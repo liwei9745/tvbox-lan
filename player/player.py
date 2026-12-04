@@ -729,6 +729,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.handle_live(u)
             if u.path in ("/cms", "/api.php/provide/vod", "/api.php/provide/vod/"):
                 return self.handle_cms(u)
+            if u.path == "/r":
+                return self.handle_redirect(u)
             if u.path == "/p":
                 return self.handle_proxy(u)
             if u.path == "/proxy":
@@ -830,13 +832,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": False, "error": str(e)}, 500)
 
     def api_play(self, body):
+        return self.send_json(self.resolve_play(body))
+
+    def resolve_play(self, body):
+        """把 playerContent 的结果解析成可播放地址（纯计算，不写响应）"""
         key = str(body.get("key") or "")
         flag = str(body.get("flag") or "")
         vid = str(body.get("id") or "")
         base = self.base()
         r = call_source(key, "playerContent", [flag, vid, []], 40, base=base)
         if not r.get("ok"):
-            return self.send_json(r)
+            return r
         d = r.get("data") or {}
         if isinstance(d, str):
             try:
@@ -845,7 +851,7 @@ class Handler(BaseHTTPRequestHandler):
                 d = {"url": d}
         url, headers = split_url_headers(d.get("url") or d.get("playUrl") or "", d.get("header"))
         if not url:
-            return self.send_json({"ok": False, "error": "播放地址为空", "raw": d})
+            return {"ok": False, "error": "播放地址为空", "raw": d}
         # 源在容器里拿到的 127.0.0.1:8000 地址，换成浏览器可达的地址
         for pref in ("http://127.0.0.1:8000", "http://localhost:8000",
                      "http://127.0.0.1:%d" % PORT, "http://localhost:%d" % PORT):
@@ -857,8 +863,8 @@ class Handler(BaseHTTPRequestHandler):
             sep = "&" if "?" in url else "?"
             if "key=" not in url:
                 url = url + sep + "key=" + quote(key, safe="")
-            return self.send_json({"ok": True, "mode": "local", "url": url,
-                                   "title": body.get("name") or "", "ms": r.get("ms")})
+            return {"ok": True, "mode": "local", "url": url,
+                    "title": body.get("name") or "", "ms": r.get("ms")}
         parse = int(d.get("parse") or 0)
         direct, ctype = (True, "") if parse == 0 else probe_direct(url, headers)
         if direct is False:
@@ -869,18 +875,52 @@ class Handler(BaseHTTPRequestHandler):
                 if direct is None:
                     direct = True
         if direct is False:
-            return self.send_json({"ok": True, "mode": "parse", "url": url,
-                                   "needParse": True, "header": headers,
-                                   "title": body.get("name") or "",
-                                   "error": "该线路返回的是网页，未能自动提取视频直链（可复制地址到外部播放器或电视端）",
-                                   "ms": r.get("ms")})
+            return {"ok": True, "mode": "parse", "url": url,
+                    "needParse": True, "header": headers,
+                    "title": body.get("name") or "",
+                    "error": "该线路返回的是网页，未能自动提取视频直链（可复制地址到外部播放器或电视端）",
+                    "ms": r.get("ms")}
         pu = proxy_url(url, headers, base)
         fmt = "hls" if ("mpegurl" in (ctype or "") or ".m3u8" in url.lower()
                         or d.get("format") == "application/vnd.apple.mpegurl") else "file"
-        return self.send_json({"ok": True, "mode": "direct", "url": url, "proxy": pu,
-                               "header": headers, "format": fmt, "parse": parse,
-                               "contentType": ctype, "title": body.get("name") or "",
-                               "ms": r.get("ms")})
+        return {"ok": True, "mode": "direct", "url": url, "proxy": pu,
+                "header": headers, "format": fmt, "parse": parse,
+                "contentType": ctype, "title": body.get("name") or "",
+                "ms": r.get("ms")}
+
+    # ---------------- 302 直连（客户端自己拉流，服务端不转发）
+    def redirect_to(self, url, code=302):
+        self.send_response(code)
+        self.send_header("Location", url)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.cors()
+        self.end_headers()
+
+    def handle_redirect(self, u):
+        qs = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+        raw = (qs.get("u") or "").strip()
+        if raw:
+            target = raw
+            if not target.startswith(("http://", "https://")):
+                pad = "=" * (-len(raw) % 4)
+                try:
+                    target = base64.urlsafe_b64decode(raw + pad).decode("utf-8", "ignore")
+                except Exception:
+                    target = ""
+            if not target.startswith(("http://", "https://")):
+                return self.send_bytes("bad url", "text/plain", 400)
+            return self.redirect_to(target)
+        key = (qs.get("key") or "").strip()
+        if not key:
+            return self.send_bytes("missing key or u", "text/plain; charset=utf-8", 400)
+        res = self.resolve_play({"key": key, "flag": qs.get("flag") or "",
+                                 "id": qs.get("id") or "", "name": qs.get("name") or ""})
+        target = res.get("url") or ""
+        if not res.get("ok") or not target.startswith(("http://", "https://")):
+            return self.send_bytes("resolve failed: %s" % (res.get("error") or "empty url"),
+                                   "text/plain; charset=utf-8", 502)
+        return self.redirect_to(target)
 
     # ---------------- 播放代理
     def handle_proxy(self, u):
@@ -1048,16 +1088,36 @@ class Handler(BaseHTTPRequestHandler):
                 "type_name": str(it.get("type_name") or ""),
             }
 
+        def play_link(ep_url, flag):
+            """给客户端返回能直接拉起播放的地址：直链原样给，网页地址给 /r（302）
+
+            这样客户端拿到的永远是「自己连源站」，服务端只做一次 302，不转发媒体流。
+            """
+            url = str(ep_url or "").strip()
+            if not url.startswith(("http://", "https://")):
+                return url
+            low = url.split("?")[0].lower()
+            if re.search(r".(m3u8|m3u|mp4|flv|ts|mkv|mov|m4a|mp3|aac|mpd)$", low):
+                return url
+            if re.match(r"^https?://(127.0.0.1|localhost)(:d+)?/", url):
+                url = self.base() + re.sub(r"^https?://(127.0.0.1|localhost)(:d+)?", "", url)
+                return url
+            q = {"key": key, "flag": flag, "id": url}
+            return self.base() + "/r?" + "&".join(
+                "%s=%s" % (k, quote(str(v), safe="")) for k, v in q.items())
+
         def full(vod):
             nd = normalize_detail(vod) or {}
             lines = nd.get("lines") or []
             froms, urls = [], []
             for i, line in enumerate(lines):
-                froms.append(str(line.get("name") or ("线路%d" % (i + 1))))
+                flag = str(line.get("name") or ("线路%d" % (i + 1)))
+                froms.append(flag)
                 segs = []
                 for ep in line.get("episodes") or []:
                     nm = str(ep.get("name") or "").replace("$", " ").replace("#", " ").strip()
-                    segs.append("%s$%s" % (nm or ("第%d集" % (len(segs) + 1)), ep.get("url") or ""))
+                    segs.append("%s$%s" % (nm or ("第%d集" % (len(segs) + 1)),
+                                           play_link(ep.get("url"), flag)))
                 urls.append("#".join(segs))
             item = short(vod)
             item.update({

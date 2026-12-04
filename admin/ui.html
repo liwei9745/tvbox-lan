@@ -318,6 +318,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
       <span style="margin-left:auto"></span>
       <button class="btn ghost" onclick="pmStep(-1)">上一集</button>
       <button class="btn ghost" onclick="pmStep(1)">下一集</button>
+      <button class="btn ghost" onclick="open302()" title="服务端只回 302，媒体流由播放器直连源站">302 直连</button>
       <button class="btn ghost" onclick="pmCopy()">复制直链</button>
       <button class="btn ghost" onclick="closePlayer()">关闭</button>
     </div>
@@ -1307,7 +1308,7 @@ async function playEpisode(li, ei){
     const url = p.proxy || p.url;
     $("#pmMsg").textContent = (p.format === "hls" ? "HLS" : "直链") + " · " + ((p.ms||0)/1000).toFixed(1) + "s";
     $("#pmLinks").innerHTML = '直链：<span class="mono">'+esc(p.url)+'</span>' +
-      (p.proxy ? ' <a href="'+esc(p.url)+'" target="_blank">新窗口</a>' : "");
+      (p.proxy ? ' · <a href="'+esc(playerBase() + "/r?u=" + toB64Url(p.url))+'" target="_blank">302 直连</a>' : "");
     await attach(url, p.format);
   }catch(e){
     $("#pmMsg").textContent = "解析失败";
@@ -1372,6 +1373,14 @@ function openInNewTab(){
   window.open(p.url, "_blank", "noopener");
 }
 
+function toB64Url(s){
+  return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function open302(){
+  const p = PLAY.last;
+  if(!p || !p.url){ toast("先点一集播一下", true); return; }
+  window.open(playerBase() + "/r?u=" + toB64Url(p.url), "_blank", "noopener");
+}
 function pmCopy(){
   const p = PLAY.last;
   if(!p || !p.url){ toast("还没有可复制的地址", true); return; }
