@@ -1,0 +1,9 @@
+requests>=2.31
+urllib3>=2.0
+pycryptodome>=3.19
+beautifulsoup4>=4.12
+lxml>=5.0
+cryptography>=42.0
+pillow>=10.0
+cssselect>=1.2
+pyquery>=2.0

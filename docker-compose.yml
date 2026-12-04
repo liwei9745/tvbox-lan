@@ -1,0 +1,73 @@
+services:
+  tvbox-lan:
+    image: nginx:alpine
+    container_name: tvbox-lan
+    restart: unless-stopped
+    ports:
+      # 左边是飞牛上的端口，被占用时改成 18081、28080 之类
+      - "18080:80"
+    volumes:
+      - ./www:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    environment:
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/tvbox.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  tvbox-admin:
+    image: python:3.12-alpine
+    container_name: tvbox-admin
+    restart: unless-stopped
+    command: ["python3", "/srv/admin/admin.py"]
+    user: "1000:1001"
+    ports:
+      - "18090:8000"
+    volumes:
+      - ./:/srv
+    environment:
+      TZ: Asia/Shanghai
+      # 想加密码就填上；留空 = 局域网内免密访问
+      ADMIN_PASSWORD: ""
+      # 后台"复制地址"用的对外端口；改了上面的端口映射要同步改这里
+      LAN_PORT: "18080"
+      # 试播服务的对外端口（下方 tvbox-player 的映射）
+      PLAYER_PORT: "18091"
+      # 容器内访问试播服务（导出时合并直播用）
+      PLAYER_INTERNAL: "http://tvbox-player:8000"
+      # 走域名/反代时固定试播服务对外地址；留空则按访问 Host 自动推断
+      # PUBLIC_PLAYER: "http://192.168.100.5:18091"
+      # 走域名/反代/非 18080 时可直接固定完整地址（优先级最高）
+      # PUBLIC_BASE: "http://tvbox.lan:18080"
+    depends_on:
+      - tvbox-lan
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  tvbox-player:
+    build: ./player
+    container_name: tvbox-player
+    restart: unless-stopped
+    user: "1000:1001"
+    ports:
+      - "18091:8000"
+    volumes:
+      - ./:/srv
+    working_dir: /srv/player
+    command: ["python", "-u", "player.py"]
+    environment:
+      TZ: Asia/Shanghai
+      ROOT: /srv
+      MAX_WORKERS: "6"
+    depends_on:
+      - tvbox-lan
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

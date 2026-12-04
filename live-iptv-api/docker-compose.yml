@@ -1,0 +1,27 @@
+# 可选：IPTV 直播源自动生成（Guovin/iptv-api，GitHub 26k+ star）
+#
+# 作用：自动采集/校验/测速公网直播源，生成 m3u/txt，供 TVBox 的 lives 引用。
+# 首次启动会跑一次完整更新，耗时可能 10~40 分钟，期间 /txt 可能是空的。
+#
+# 用法：
+#   1. 把本目录放到 /vol1/1000/docker/tvbox-lan/live-iptv-api
+#   2. 把下面的 PUBLIC_URL 改成 http://飞牛IP:18081（本机已填 192.168.100.5）
+#   3. docker compose up -d
+#   4. 验证：http://飞牛IP:18081/txt
+#   5. 在 ../www/tvbox.json 顶层加：
+#      "lives": [ { "name": "IPTV", "type": 0, "url": "http://飞牛IP:18081/txt", "playerType": 1 } ]
+
+services:
+  iptv-api:
+    image: guovern/iptv-api:latest
+    container_name: iptv-api
+    restart: unless-stopped
+    ports:
+      - "18081:8080"
+    volumes:
+      - ./config:/iptv-api/config
+      - ./output:/iptv-api/output
+    environment:
+      TZ: Asia/Shanghai
+      # 生成结果里的台标/EPG 链接会用到这个地址，改成飞牛的实际地址
+      PUBLIC_URL: "http://192.168.100.5:18081"

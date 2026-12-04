@@ -1,0 +1,1426 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""TVBox LAN 管理后台（仅标准库，无第三方依赖）
+
+目录约定（容器内）：
+  /srv/www            nginx 静态目录（tvbox.json + py/）
+  /srv/data/inbox     把 .py / .zip 丢这里，点"导入收件箱"即可
+  /srv/data/backups   每次改动前的 tvbox.json 备份
+  /srv/data/disabled  被停用的站点记录
+  /srv/data/deleted   被删除的 py（可找回）
+"""
+
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import ssl
+import sys
+import tarfile
+import threading
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shells  # noqa: E402
+
+ROOT = os.environ.get("ROOT", "/srv")
+WWW = os.path.join(ROOT, "www")
+PYDIR = os.path.join(WWW, "py")
+CFG = os.path.join(WWW, "tvbox.json")
+DATA = os.path.join(ROOT, "data")
+INBOX = os.path.join(DATA, "inbox")
+BACKUPS = os.path.join(DATA, "backups")
+DISABLED = os.path.join(DATA, "disabled.json")
+DELETED = os.path.join(DATA, "deleted")
+LIVEDIR = os.path.join(WWW, "live")
+AUDIT = os.path.join(DATA, "audit.log")
+UIFILE = os.path.join(ROOT, "admin", "ui.html")
+UPSTREAM = os.environ.get("UPSTREAM", "http://tvbox-lan").rstrip("/")
+PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+PORT = int(os.environ.get("PORT", "8000"))
+HOST = os.environ.get("HOST", "0.0.0.0")
+PLAYER_PORT = os.environ.get("PLAYER_PORT", "18091")
+PLAYER_INTERNAL = os.environ.get("PLAYER_INTERNAL", "http://tvbox-player:8000").rstrip("/")
+PUBLIC_PLAYER = os.environ.get("PUBLIC_PLAYER", "").strip().rstrip("/")
+
+LOCK = threading.RLock()
+MAX_BODY = 64 * 1024 * 1024
+BACKUP_KEEP = 30
+
+
+# ---------------------------------------------------------------- 基础工具
+def ensure_dirs():
+    for d in (WWW, PYDIR, DATA, INBOX, BACKUPS, DELETED, LIVEDIR):
+        os.makedirs(d, exist_ok=True)
+    if not os.path.exists(CFG):
+        atomic_write(CFG, json.dumps({"sites": [], "lives": []}, ensure_ascii=False, indent=2))
+
+
+def atomic_write(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def load_cfg():
+    with open(CFG, "r", encoding="utf-8-sig") as f:
+        cfg = json.load(f)
+    cfg.setdefault("sites", [])
+    cfg.setdefault("lives", [])
+    return cfg
+
+
+def now():
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def audit(action, detail=""):
+    try:
+        line = json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                           "action": action, "detail": detail}, ensure_ascii=False)
+        with open(AUDIT, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def backup_cfg(tag="auto"):
+    """改动前备份，返回备份文件名"""
+    name = f"tvbox-{now()}-{tag}.json"
+    dst = os.path.join(BACKUPS, name)
+    shutil.copy2(CFG, dst)
+    files = sorted(f for f in os.listdir(BACKUPS) if f.endswith(".json"))
+    for old in files[:-BACKUP_KEEP]:
+        try:
+            os.remove(os.path.join(BACKUPS, old))
+        except OSError:
+            pass
+    return name
+
+
+def regen_configs(cfg):
+    """每次改动后同步生成多空壳配置（失败不影响主流程）"""
+    try:
+        shells.write_static(WWW, cfg, base="", player_base=PUBLIC_PLAYER or "")
+    except Exception:
+        pass
+
+
+def save_cfg(cfg, tag="edit"):
+    backup_cfg(tag)
+    atomic_write(CFG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    regen_configs(cfg)
+
+
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def py_path_of(site):
+    api = str(site.get("api") or "")
+    if not api.startswith("./"):
+        return None
+    p = os.path.normpath(os.path.join(WWW, api[2:]))
+    if not p.startswith(WWW + os.sep):
+        return None
+    return p
+
+
+def norm_name(name):
+    s = str(name or "")
+    s = re.sub(r"[\U00010000-\U0010ffff]", "", s)
+    s = re.sub(r"[\[\]()（）·•\s\-_.,，。!！?？]+", "", s)
+    return s.lower()
+
+
+def clean_name(filename):
+    base = os.path.basename(filename)
+    base = re.sub(r"\.(py|PY)$", "", base)
+    base = re.sub(r"\s*\(\d+\)\s*$", "", base)
+    base = re.sub(r"\.py$", "", base, flags=re.I)
+    return base.strip() or "未命名"
+
+
+def site_group(name):
+    if "·" in name:
+        return name.split("·")[0].strip()
+    return "未分类"
+
+
+def decode_source(raw):
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "ignore")
+
+
+def validate_source(text):
+    if "class Spider" not in text:
+        return "缺少 class Spider 定义"
+    if "def homeContent" not in text:
+        return "缺少 homeContent 方法"
+    return None
+
+
+def dedupe_key(base):
+    k = re.sub(r"[^0-9a-zA-Z_.-]", "", base)[:24] or "site"
+    return k.lower()
+
+
+def unique_key(cfg, base):
+    used = {s.get("key") for s in cfg["sites"]}
+    k = dedupe_key(base)
+    n = 1
+    cand = k
+    while cand in used:
+        n += 1
+        cand = f"{k}-{n}"
+    return cand
+
+
+def unique_name(cfg, name):
+    used = {str(s.get("name") or "") for s in cfg["sites"]}
+    if name not in used:
+        return name
+    n = 2
+    while f"{name} ({n})" in used:
+        n += 1
+    return f"{name} ({n})"
+
+
+# ---------------------------------------------------------------- 业务
+def site_view(site, checks=None):
+    p = py_path_of(site)
+    size = os.path.getsize(p) if p and os.path.exists(p) else 0
+    item = {
+        "key": site.get("key"),
+        "name": site.get("name"),
+        "group": site_group(str(site.get("name") or "")),
+        "api": site.get("api"),
+        "file": os.path.basename(p) if p else "",
+        "size": size,
+        "ok": bool(p and os.path.exists(p)),
+    }
+    if checks and item["file"]:
+        item["http"] = checks.get(item["file"])
+    return item
+
+
+def stats(cfg):
+    sites = cfg["sites"]
+    py_files = [f for f in os.listdir(PYDIR) if f.lower().endswith(".py")]
+    referenced = set()
+    missing = 0
+    total = 0
+    for s in sites:
+        p = py_path_of(s)
+        if p and os.path.exists(p):
+            referenced.add(os.path.basename(p))
+            total += os.path.getsize(p)
+        else:
+            missing += 1
+    orphan = [f for f in py_files if f not in referenced]
+    content, names = dup_groups(cfg)
+    disabled = 0
+    if os.path.exists(DISABLED):
+        try:
+            disabled = len(json.load(open(DISABLED, "r", encoding="utf-8")))
+        except Exception:
+            disabled = 0
+    return {
+        "sites": len(sites),
+        "pyFiles": len(py_files),
+        "missing": missing,
+        "orphan": len(orphan),
+        "bytes": total,
+        "dupContent": len(content),
+        "dupName": len(names),
+        "disabled": disabled,
+        "lives": len(cfg.get("lives") or []),
+    }
+
+
+def load_disabled():
+    if not os.path.exists(DISABLED):
+        return {}
+    try:
+        return json.load(open(DISABLED, "r", encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_disabled(store):
+    atomic_write(DISABLED, json.dumps(store, ensure_ascii=False, indent=2))
+
+
+def dup_groups(cfg):
+    by_hash = {}
+    for s in cfg["sites"]:
+        p = py_path_of(s)
+        if not p or not os.path.exists(p):
+            continue
+        by_hash.setdefault(sha_file(p), []).append(s)
+    content = [v for v in by_hash.values() if len(v) > 1]
+
+    by_name = {}
+    for s in cfg["sites"]:
+        by_name.setdefault(norm_name(s.get("name")), []).append(s)
+    names = [v for v in by_name.values() if len(v) > 1]
+    return content, names
+
+
+def remove_site(cfg, site, reason="dedupe"):
+    """从配置移除站点并把 py 归档到 data/deleted"""
+    cfg["sites"] = [s for s in cfg["sites"] if s.get("key") != site.get("key")]
+    p = py_path_of(site)
+    if p and os.path.exists(p):
+        dst_dir = os.path.join(DELETED, now()[:8])
+        os.makedirs(dst_dir, exist_ok=True)
+        try:
+            shutil.move(p, os.path.join(dst_dir, f"{reason}-{os.path.basename(p)}"))
+        except OSError:
+            pass
+
+
+def import_source(cfg, filename, raw, replace_same_name=False):
+    text = decode_source(raw)
+    err = validate_source(text)
+    if err:
+        return {"file": filename, "status": "invalid", "reason": err}
+
+    digest = hashlib.sha256(raw).hexdigest()
+    for s in cfg["sites"]:
+        p = py_path_of(s)
+        if p and os.path.exists(p) and sha_file(p) == digest:
+            return {"file": filename, "status": "duplicate",
+                    "reason": f"内容与 {s.get('name')} 完全相同", "key": s.get("key")}
+
+    name = clean_name(filename)
+    target_name = None
+    if replace_same_name:
+        for s in cfg["sites"]:
+            if norm_name(s.get("name")) == norm_name(name):
+                target_name = s
+                break
+
+    stem = f"py_{digest[:10]}"
+    pyname = stem + ".py"
+    with open(os.path.join(PYDIR, pyname), "wb") as f:
+        f.write(raw)
+
+    if target_name:
+        target_name["api"] = f"./py/{pyname}"
+        audit("replace", f"{name} -> {pyname}")
+        return {"file": filename, "status": "replaced", "key": target_name.get("key"), "name": name}
+
+    site = {
+        "key": unique_key(cfg, stem),
+        "name": unique_name(cfg, name),
+        "type": 3,
+        "api": f"./py/{pyname}",
+        "searchable": 1,
+        "quickSearch": 1,
+        "filterable": 1,
+    }
+    cfg["sites"].append(site)
+    audit("import", f"{site['name']} -> {pyname}")
+    return {"file": filename, "status": "imported", "key": site["key"], "name": site["name"]}
+
+
+def http_check_all(cfg):
+    deadline = time.time() + 30
+
+    def one(site):
+        p = py_path_of(site)
+        if not p:
+            return None, "noapi"
+        rel = "/py/" + os.path.basename(p)
+        if time.time() > deadline:
+            return rel, "skip"
+        try:
+            req = Request(UPSTREAM + rel, method="GET")
+            with urlopen(req, timeout=5) as r:
+                return rel, r.status
+        except Exception as e:
+            code = getattr(e, "code", None)
+            return rel, code or "err"
+
+    checks = {}
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for rel, code in ex.map(one, cfg["sites"]):
+            if rel:
+                checks[os.path.basename(rel)] = code
+    return checks
+
+
+# ---------------------------------------------------------------- 多格式导入
+UA_FETCH = UA_PROBE if "UA_PROBE" in globals() else "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+
+
+def fetch_url(url, timeout=25, limit=12 * 1024 * 1024):
+    req = Request(url, headers={"User-Agent": UA_FETCH, "Accept": "*/*"})
+    with urlopen(req, timeout=timeout) as r:
+        return r.read(limit)
+
+
+def _is_live_text(text):
+    if "#EXTM3U" in text:
+        return True
+    hits = 0
+    for line in text.splitlines()[:80]:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if "," in s and re.search(r"https?://|rtmp://|rtsp://", s):
+            hits += 1
+    return hits >= 2
+
+
+def _import_live_file(cfg, filename, raw, base):
+    os.makedirs(LIVEDIR, exist_ok=True)
+    text = decode_source(raw)
+    ext = ".m3u" if "#EXTM3U" in text else ".txt"
+    stem = (re.sub(r"[^0-9a-z]", "", dedupe_key(os.path.splitext(os.path.basename(filename))[0])) or "live")[:32]
+    digest = hashlib.sha256(raw).hexdigest()[:8]
+    out = os.path.join(LIVEDIR, "%s-%s%s" % (stem, digest, ext))
+    with open(out, "wb") as fh:
+        fh.write(raw)
+    name = os.path.splitext(os.path.basename(filename))[0] or "直播源"
+    url = (base or "") + "/live/" + os.path.basename(out)
+    lives = cfg.setdefault("lives", [])
+    if not any(str(it.get("url")) == url for it in lives):
+        lives.append({"name": name, "type": 0, "url": url, "playerType": 1})
+    return {"file": filename, "status": "imported", "name": name, "reason": "已接入直播源 " + url}
+
+
+def _import_json(cfg, filename, raw, replace_same, base, depth=0):
+    try:
+        data = json.loads(decode_source(raw))
+    except Exception as e:
+        return [{"file": filename, "status": "invalid", "reason": "JSON 解析失败: %s" % e}]
+    if isinstance(data, list):
+        data = {"sites": data}
+    if not isinstance(data, dict):
+        return [{"file": filename, "status": "invalid", "reason": "不是 TVBox / 猫影视 配置"}]
+    if depth > 1:
+        return [{"file": filename, "status": "invalid", "reason": "多仓嵌套过深，已跳过"}]
+
+    results = []
+    for u in (data.get("urls") or [])[:10]:
+        try:
+            sub = fetch_url(str(u))
+            results.extend(_import_json(cfg, "%s → %s" % (filename, str(u)[:70]), sub, replace_same, base, depth + 1)) 
+        except Exception as e:
+            results.append({"file": filename, "status": "invalid", "reason": "多仓拉取失败: %s" % e})
+
+    py_ok = 0
+    for s in data.get("sites") or []:
+        if not isinstance(s, dict):
+            continue
+        api = str(s.get("api") or "").strip()
+        name = str(s.get("name") or "").strip() or os.path.basename(api) or "未命名"
+        if not api:
+            continue
+        if api.startswith(("./", "file://", "clan://", "assets://")):
+            results.append({"file": name, "status": "skip", "reason": "本地/相对路径源，不需要导入"})
+            continue
+        target = api.split("|")[0]
+        if target.startswith(("http://", "https://")) and target.lower().split("?")[0].endswith(".py"):
+            try:
+                content = fetch_url(target)
+            except Exception as e:
+                results.append({"file": name, "status": "invalid", "reason": "下载 py 失败: %s" % e})
+                continue
+            r = import_source(cfg, name + ".py", content, replace_same)
+            r["file"] = "%s（%s）" % (name, target.split("/")[-1][:40])
+            results.append(r)
+            py_ok += 1
+        else:
+            results.append({"file": name, "status": "skip",
+                            "reason": "非 py 源（jar/csp/CMS 接口），请在电视端直接用原始配置"})
+
+    live_added = 0
+    for l in data.get("lives") or []:
+        if not isinstance(l, dict):
+            continue
+        url = str(l.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        lives = cfg.setdefault("lives", [])
+        if any(str(it.get("url")) == url for it in lives):
+            continue
+        lives.append({"name": str(l.get("name") or "直播源"), "type": int(l.get("type") or 0),
+                      "url": url, "playerType": int(l.get("playerType") if l.get("playerType") is not None else 1)})
+        live_added += 1
+    results.append({"file": filename, "status": "imported",
+                    "reason": "配置解析完成：py 源 %d 个，直播源 %d 条" % (py_ok, live_added)})
+    return results
+
+
+def _import_archive(cfg, filename, raw, replace_same, base):
+    results = []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except Exception as e:
+        return [{"file": filename, "status": "invalid", "reason": "压缩包无法读取: %s" % e}]
+    for zi in zf.infolist():
+        if zi.is_dir() or "__MACOSX" in zi.filename or zi.filename.startswith("."):
+            continue
+        inner = zi.filename
+        try:
+            data = zf.read(zi)
+        except Exception as e:
+            results.append({"file": inner, "status": "invalid", "reason": "解压失败: %s" % e})
+            continue
+        if inner.lower().endswith(".py"):
+            results.append(import_source(cfg, inner, data, replace_same))
+        elif inner.lower().endswith((".json", ".m3u", ".m3u8", ".txt")):
+            results.extend(import_any(cfg, inner, data, replace_same, base))
+    return results or [{"file": filename, "status": "invalid", "reason": "压缩包里没有可导入的 py/json/m3u/txt"}]
+
+
+def _import_tar(cfg, filename, raw, replace_same, base):
+    results = []
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(raw), mode="r:*")
+    except Exception as e:
+        return [{"file": filename, "status": "invalid", "reason": "压缩包无法读取: %s" % e}]
+    try:
+        for m in tf.getmembers():
+            if not m.isfile() or m.name.startswith(".") or "__MACOSX" in m.name:
+                continue
+            fh = tf.extractfile(m)
+            if not fh:
+                continue
+            data = fh.read()
+            if m.name.lower().endswith(".py"):
+                results.append(import_source(cfg, m.name, data, replace_same))
+            elif m.name.lower().endswith((".json", ".m3u", ".m3u8", ".txt")):
+                results.extend(import_any(cfg, m.name, data, replace_same, base))
+    finally:
+        tf.close()
+    return results or [{"file": filename, "status": "invalid", "reason": "压缩包里没有可导入的 py/json/m3u/txt"}]
+
+
+def import_any(cfg, filename, raw, replace_same=False, base=""):
+    fn = str(filename or "upload.bin")
+    low = fn.lower()
+    if low.endswith(".py"):
+        return [import_source(cfg, fn, raw, replace_same)]
+    if low.endswith(".zip"):
+        return _import_archive(cfg, fn, raw, replace_same, base)
+    if low.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
+        return _import_tar(cfg, fn, raw, replace_same, base)
+    if low.endswith(".json"):
+        return _import_json(cfg, fn, raw, replace_same, base)
+    if low.endswith((".m3u", ".m3u8", ".txt")):
+        text = decode_source(raw)
+        if low.endswith(".txt") and not _is_live_text(text):
+            return [{"file": fn, "status": "invalid",
+                     "reason": "txt 不是直播频道表（需要 名称,地址 每行一条，或 #EXTM3U）"}]
+        return [_import_live_file(cfg, fn, raw, base)]
+    if low.endswith((".jar", ".apk", ".so")):
+        return [{"file": fn, "status": "unsupported",
+                 "reason": "jar/apk 插件源不能在服务端转成 py，请把原 jar 接口直接填给电视端"}]
+    return [{"file": fn, "status": "invalid", "reason": "不支持的文件类型"}]
+
+
+# ---------------------------------------------------------------- 测活
+LIVE_FILE = os.path.join(DATA, "liveness.json")
+LIVE_LOCK = threading.Lock()
+LIVE_STATE = {"running": False, "done": 0, "total": 0, "started": None,
+              "finished": None, "results": {}}
+
+# 这些是公共库/文档/CDN 域名，出现在 py 里不代表源能用，测活时跳过
+LIVE_SKIP_HOSTS = {
+    "github.com", "raw.githubusercontent.com", "gitee.com", "cdn.jsdelivr.net",
+    "jsdelivr.net", "unpkg.com", "www.w3.org", "w3.org", "schema.org",
+    "localhost", "127.0.0.1", "0.0.0.0", "example.com", "www.example.com",
+    "img.shields.io", "api.github.com", "ghproxy.com", "mirror.ghproxy.com",
+    "fonts.googleapis.com", "fonts.gstatic.com", "developer.mozilla.org",
+    "mozilla.org", "json-schema.org", "opensource.org", "creativecommons.org",
+    "python.org", "pypi.org", "npmjs.com", "cloudflare.com", "gstatic.com",
+}
+
+URL_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+")
+HOST_RE = re.compile(r"^(https?)://([^/:?#]+)", re.I)
+# 优先认这些显式赋值，比"出现次数最多的域名"准得多
+ASSIGN_RE = re.compile(
+    r"(?:self\.)?(?:host|hosturl|host_url|base|baseurl|base_url|api|apiurl|api_url|"
+    r"site|siteurl|site_url|domain|mainurl|main_url|homeurl|home_url)\s*=\s*[\"']"
+    r"(https?://[^\"'\s]+)",
+    re.I,
+)
+TRAIL = "'\"`[](){}<>,;、。 \t\r\n"
+
+
+def _host_of(url):
+    m = HOST_RE.match(url or "")
+    if not m:
+        return None
+    scheme, host = m.group(1).lower(), m.group(2).lower().strip(TRAIL).strip(".")
+    # 源码里偶尔写成 "https://api.xx.com','path/" 这种拼接串，截掉域名后面的垃圾
+    host = re.split(r"[^a-z0-9.\-_]", host)[0].strip(".-_")
+    if not host or "." not in host and not re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+        return None
+    if host in LIVE_SKIP_HOSTS or host.endswith(".local") or host.endswith(".invalid"):
+        return None
+    if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) and host.startswith(("10.", "127.", "192.168.", "169.254.")):
+        return None
+    return scheme, host
+
+
+def probe_target(text):
+    """挑出最可能代表该源的主域名：先看显式赋值，再退回统计"""
+    text = text or ""
+    for m in ASSIGN_RE.finditer(text):
+        got = _host_of(m.group(1))
+        if got:
+            return got[1], f"{got[0]}://{got[1]}/"
+
+    hosts = {}
+    for raw in URL_RE.findall(text):
+        got = _host_of(raw)
+        if not got:
+            continue
+        hosts[got] = hosts.get(got, 0) + 1
+    if not hosts:
+        return None, None
+    (scheme, host), _ = max(hosts.items(), key=lambda kv: kv[1])
+    return host, f"{scheme}://{host}/"
+
+
+def load_liveness():
+    if not os.path.exists(LIVE_FILE):
+        return
+    try:
+        data = json.load(open(LIVE_FILE, "r", encoding="utf-8"))
+        LIVE_STATE["results"] = data.get("results") or {}
+        LIVE_STATE["finished"] = data.get("finished")
+        LIVE_STATE["total"] = len(LIVE_STATE["results"])
+        LIVE_STATE["done"] = LIVE_STATE["total"]
+    except Exception:
+        pass
+
+
+def save_liveness():
+    with LIVE_LOCK:
+        payload = {"finished": LIVE_STATE.get("finished"), "results": LIVE_STATE.get("results") or {}}
+    try:
+        atomic_write(LIVE_FILE, json.dumps(payload, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+_NO_VERIFY = ssl.create_default_context()
+_NO_VERIFY.check_hostname = False
+_NO_VERIFY.verify_mode = ssl.CERT_NONE
+
+UA_PROBE = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/122.0 Safari/537.36")
+
+
+def probe_url(url):
+    t0 = time.time()
+    req = Request(url, headers={"User-Agent": UA_PROBE, "Accept": "*/*"}, method="GET")
+    try:
+        with urlopen(req, timeout=6) as r:
+            return r.status, int((time.time() - t0) * 1000), ""
+    except HTTPError as e:
+        return e.code, int((time.time() - t0) * 1000), ""
+    except Exception as e:
+        err = f"{type(e).__name__}: {str(e)[:90]}"
+        # 证书过期/自签很常见，但源在电视上是 verify=False 的，站点其实是通的
+        if "CERTIFICATE_VERIFY_FAILED" in err or "certificate verify failed" in err.lower():
+            try:
+                with urlopen(req, timeout=6, context=_NO_VERIFY) as r:
+                    return r.status, int((time.time() - t0) * 1000), ""
+            except HTTPError as e2:
+                return e2.code, int((time.time() - t0) * 1000), ""
+            except Exception as e2:
+                return 0, int((time.time() - t0) * 1000), f"{type(e2).__name__}: {str(e2)[:90]}"
+        return 0, int((time.time() - t0) * 1000), err
+
+
+def classify(code, err):
+    """code=0 表示没拿到 HTTP 响应，再区分'连不上'和'连上了但被拒'
+
+    soft = 连上了但对端主动断开/证书问题/间歇性 DNS 抖动，不代表源已失效；
+    只有 DNS 查不到、连接被拒、超时这类才当 dead。
+    """
+    if code:
+        return "ok" if code < 500 else "warn"
+    e = err or ""
+    soft = ("SSL", "handshake", "RemoteDisconnected", "Remote end closed",
+            "Connection reset", "ConnectionReset", "Connection aborted",
+            "BadStatusLine", "IncompleteRead", "EOF occurred",
+            # 瞬时故障：DNS 暂时解析不了、路由暂时不通，过一会儿往往又好了
+            "Try again", "temporarily unavailable", "Temporary failure",
+            "Network is unreachable", "Network unreachable", "No route to host",
+            "getaddrinfo failed", "EAI_AGAIN")
+    if any(k in e for k in soft):
+        return "warn"
+    return "dead"
+
+
+def probe_with_retry(url):
+    """失败再试一次，避免一次网络抖动就把好源判死"""
+    code, ms, err = probe_url(url)
+    if code:
+        return code, ms, err
+    time.sleep(0.6)
+    code2, ms2, err2 = probe_url(url)
+    if code2:
+        return code2, ms2, err2
+    # 两次都失败，保留信息量更大的那条（一般第二次的超时/拒连更可信）
+    return code, ms, err2 or err
+
+
+def liveness_worker(sites):
+    results = {}
+    try:
+        def work(site):
+            key = site.get("key")
+            p = py_path_of(site)
+            if not p or not os.path.exists(p):
+                return key, {"status": "skip", "reason": "py 文件缺失", "host": "", "url": "",
+                             "code": 0, "ms": 0, "err": ""}
+            try:
+                text = decode_source(open(p, "rb").read())
+            except Exception:
+                text = ""
+            host, url = probe_target(text)
+            if not host:
+                return key, {"status": "skip", "reason": "源码里没找到站点域名", "host": "", "url": "",
+                             "code": 0, "ms": 0, "err": ""}
+            code, ms, err = probe_with_retry(url)
+            status = classify(code, err)
+            return key, {"status": status, "reason": "", "host": host, "url": url,
+                         "code": code, "ms": ms, "err": err}
+
+        # 并发别开太大：太多并发容易触发对端风控/防火墙，也会把家用路由的连接表打满，
+        # 表现为"连接被拒绝"，把好源误判成 dead
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            futures = {ex.submit(work, s): s for s in sites}
+            for fut in as_completed(futures):
+                try:
+                    key, res = fut.result()
+                except Exception as e:
+                    key = futures[fut].get("key")
+                    res = {"status": "dead", "reason": "", "host": "", "url": "",
+                           "code": 0, "ms": 0, "err": f"{type(e).__name__}: {e}"}
+                if not key:
+                    continue
+                results[key] = res
+                with LIVE_LOCK:
+                    LIVE_STATE["done"] += 1
+                    LIVE_STATE["results"] = dict(results)
+    finally:
+        with LIVE_LOCK:
+            LIVE_STATE["running"] = False
+            LIVE_STATE["finished"] = now()
+            LIVE_STATE["results"] = dict(results)
+        save_liveness()
+
+
+def start_liveness():
+    with LIVE_LOCK:
+        if LIVE_STATE["running"]:
+            return False, LIVE_STATE["total"]
+        LIVE_STATE.update(running=True, done=0, total=0, started=now(), finished=None, results={})
+    with LOCK:
+        cfg = load_cfg()
+        sites = list(cfg["sites"])
+    with LIVE_LOCK:
+        LIVE_STATE["total"] = len(sites)
+    threading.Thread(target=liveness_worker, args=(sites,), daemon=True).start()
+    audit("liveness", f"开始测活 {len(sites)} 个站点")
+    return True, len(sites)
+
+
+# ---------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "TVBoxAdmin/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---- helpers
+    def authed(self):
+        if not PASSWORD:
+            return True
+        hdr = self.headers.get("Authorization") or ""
+        if not hdr.startswith("Basic "):
+            return False
+        try:
+            pair = base64.b64decode(hdr[6:]).decode("utf-8", "ignore")
+        except Exception:
+            return False
+        user, _, pw = pair.partition(":")
+        return pw == PASSWORD
+
+    def need_auth(self):
+        self.close_connection = True
+        body = b"auth required"
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="TVBox Admin"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, obj, code=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_text(self, text, ctype="text/html; charset=utf-8", code=200):
+        data = text.encode("utf-8") if isinstance(text, str) else text
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("请求体过大")
+        raw = self.rfile.read(n) if n > 0 else b"{}"
+        return json.loads(raw.decode("utf-8") or "{}")
+
+    def client_base(self):
+        env = os.environ.get("PUBLIC_BASE", "").strip()
+        if env:
+            return env.rstrip("/")
+        host = (self.headers.get("Host") or "").strip() or "localhost"
+        if host.startswith("["):
+            host = host.split("]")[0] + "]"
+        elif ":" in host:
+            host = host.rsplit(":", 1)[0]
+        port = os.environ.get("LAN_PORT", "18080")
+        return f"http://{host}:{port}"
+
+    def player_base(self):
+        env = os.environ.get("PLAYER_BASE", "").strip()
+        if env:
+            return env.rstrip("/")
+        host = (self.headers.get("Host") or "").strip() or "localhost"
+        if host.startswith("["):
+            host = host.split("]")[0] + "]"
+        elif ":" in host:
+            host = host.rsplit(":", 1)[0]
+        return f"http://{host}:{PLAYER_PORT}"
+
+    # ---- GET
+    def do_GET(self):
+        if not self.authed():
+            return self.need_auth()
+        path = urlparse(self.path).path
+        try:
+            if path in ("/", "/index.html"):
+                with open(UIFILE, "r", encoding="utf-8") as f:
+                    return self.send_text(f.read())
+            if path == "/hls.js":
+                p = os.path.join(ROOT, "admin", "hls.min.js")
+                if not os.path.exists(p):
+                    return self.send_json({"error": "hls.js 未安装"}, 404)
+                with open(p, "rb") as f:
+                    return self.send_text(f.read(), "application/javascript; charset=utf-8")
+            if path == "/api/state":
+                with LOCK:
+                    cfg = load_cfg()
+                    base = self.client_base()
+                    disabled = load_disabled()
+                    with LIVE_LOCK:
+                        live = {
+                            "running": LIVE_STATE["running"],
+                            "done": LIVE_STATE["done"],
+                            "total": LIVE_STATE["total"],
+                            "finished": LIVE_STATE["finished"],
+                            "results": dict(LIVE_STATE["results"]),
+                        }
+                    return self.send_json({
+                        "stats": stats(cfg),
+                        "sites": [site_view(s) for s in cfg["sites"]],
+                        "disabledSites": [dict(site_view(v), disabled=True) for v in disabled.values()],
+                        "lives": cfg.get("lives") or [],
+                        "upstream": UPSTREAM,
+                        "base": base,
+                        "configUrl": base + "/tvbox.json",
+                        "shortUrl": base + "/",
+                        "player": self.player_base(),
+                        "shells": self.shell_rows(),
+                        "liveness": live,
+                        "auth": bool(PASSWORD),
+                    })
+            if path.startswith("/api/cfg/"):
+                return self.api_cfg(path[len("/api/cfg/"):])
+            if path == "/api/matrix":
+                return self.send_json({"shells": self.shell_rows()})
+            if path == "/api/export":
+                return self.api_export(urlparse(self.path).query)
+            if path == "/api/backups":
+                with LOCK:
+                    items = []
+                    for f in sorted(os.listdir(BACKUPS), reverse=True):
+                        p = os.path.join(BACKUPS, f)
+                        if f.endswith(".json"):
+                            items.append({"name": f, "size": os.path.getsize(p),
+                                          "time": datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M:%S")})
+                    return self.send_json({"backups": items})
+            if path == "/api/health":
+                return self.send_json({"ok": True, "ts": now()})
+            if path == "/api/liveness":
+                with LIVE_LOCK:
+                    return self.send_json({
+                        "running": LIVE_STATE["running"],
+                        "done": LIVE_STATE["done"],
+                        "total": LIVE_STATE["total"],
+                        "started": LIVE_STATE["started"],
+                        "finished": LIVE_STATE["finished"],
+                        "results": dict(LIVE_STATE["results"]),
+                    })
+            return self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+    # ---- POST
+    def do_POST(self):
+        if not self.authed():
+            return self.need_auth()
+        path = urlparse(self.path).path
+        try:
+            body = self.body_json()
+        except Exception as e:
+            return self.send_json({"error": f"请求体解析失败: {e}"}, 400)
+
+        try:
+            if path == "/api/import":
+                return self.api_import(body)
+            if path == "/api/import-url":
+                return self.api_import_url(body)
+            if path == "/api/import-inbox":
+                return self.api_import_inbox(body)
+            if path == "/api/dedupe":
+                return self.api_dedupe(body)
+            if path == "/api/sites":
+                return self.api_sites(body)
+            if path == "/api/lives":
+                return self.api_lives(body)
+            if path == "/api/backup":
+                with LOCK:
+                    name = backup_cfg("manual")
+                    audit("backup", name)
+                    return self.send_json({"ok": True, "name": name})
+            if path == "/api/restore":
+                return self.api_restore(body)
+            if path == "/api/check":
+                with LOCK:
+                    cfg = load_cfg()
+                t0 = time.time()
+                checks = http_check_all(cfg)
+                return self.send_json({"checks": checks, "ms": int((time.time() - t0) * 1000)})
+            if path == "/api/orphans":
+                return self.api_orphans(body)
+            if path == "/api/liveness/start":
+                started, total = start_liveness()
+                return self.send_json({"started": started, "total": total})
+            if path == "/api/sites/bulk":
+                return self.api_bulk(body)
+            return self.send_json({"error": "not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+    def player_public(self):
+        if PUBLIC_PLAYER:
+            return PUBLIC_PLAYER
+        return self.player_base()
+
+    def shell_rows(self):
+        base = self.client_base()
+        pb = self.player_public()
+        return [
+            {"id": "tvbox", "label": "TVBox / 影视仓", "kind": "点播+直播", "fmt": "json",
+             "desc": "通用 TVBox json，py 用相对地址", "url": base + "/tvbox.json"},
+            {"id": "ok", "label": "OK影视", "kind": "点播+直播", "fmt": "json",
+             "desc": "OK影视 / FongMi，补齐 parses + flags", "url": base + "/ok.json"},
+            {"id": "tgyy", "label": "天光云影", "kind": "点播+直播", "fmt": "json",
+             "desc": "TVBox 系字段，py 用绝对地址", "url": base + "/tgyy.json"},
+            {"id": "catvod", "label": "猫影视 CatVod", "kind": "点播+直播", "fmt": "json",
+             "desc": "走苹果CMS 桥，sites 为 type=1", "url": base + "/api/cfg/catvod"},
+            {"id": "cms", "label": "苹果CMS 单源", "kind": "点播", "fmt": "url",
+             "desc": "只认 CMS 的壳：把 url 里的 key 换成站点 key", "url": pb + "/cms?key=站点key"},
+            {"id": "live-m3u", "label": "直播 m3u", "kind": "直播", "fmt": "m3u",
+             "desc": "把 lives 里的 txt/m3u 合并成一份", "url": pb + "/live.m3u"},
+            {"id": "live-txt", "label": "直播 txt", "kind": "直播", "fmt": "txt",
+             "desc": "TVBox 频道 txt（名称,地址）", "url": pb + "/live.txt"},
+        ]
+
+    def send_file(self, data, filename, ctype="application/octet-stream"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def api_cfg(self, kind):
+        kind = (kind or "").split("?")[0].strip("/")
+        with LOCK:
+            cfg = load_cfg()
+        base = self.client_base()
+        pb = self.player_public()
+        if kind in ("tvbox", "ok", "tgyy", "catvod"):
+            fn = shells.BUILDERS[kind]
+            obj = fn(cfg, base, pb) if kind == "catvod" else fn(cfg, base)
+            return self.send_json(obj)
+        if kind in ("live.m3u", "live", "live.m3u8"):
+            return self.send_text(shells.build_live_m3u(cfg, base), "application/vnd.apple.mpegurl")
+        if kind == "live.txt":
+            return self.send_text(shells.build_live_txt(cfg, base), "text/plain; charset=utf-8")
+        return self.send_json({"error": "未知配置类型"}, 404)
+
+    def merged_live(self, want_m3u=True):
+        path = "/live.m3u" if want_m3u else "/live.txt"
+        try:
+            return fetch_url(PLAYER_INTERNAL + path, timeout=45).decode("utf-8", "replace")
+        except Exception:
+            with LOCK:
+                cfg = load_cfg()
+            base = self.client_base()
+            return shells.build_live_m3u(cfg, base) if want_m3u else shells.build_live_txt(cfg, base)
+
+    def api_export(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        fmt = (qs.get("fmt") or "zip").lower()
+        base = self.client_base()
+        pb = self.player_public()
+        with LOCK:
+            cfg = load_cfg()
+        stamp = now()
+        if fmt == "zip":
+            readme = ("TVBox-LAN 导出包 %s\n\n"
+                      "tvbox.json  → TVBox / 影视仓 / OK影视\n"
+                      "ok.json     → OK影视（补 parses/flags）\n"
+                      "tgyy.json   → 天光云影\n"
+                      "catvod.json → 猫影视（需 18091 试播服务在跑）\n"
+                      "live.m3u / live.txt → 直播\n"
+                      "py/         → 全部 Python 源\n" % stamp)
+            live = {"live.m3u": self.merged_live(True), "live.txt": self.merged_live(False)}
+            data = shells.export_zip(cfg, base, pb, PYDIR, readme, live)
+            return self.send_file(data, "tvbox-lan-%s.zip" % stamp)
+        if fmt in ("tvbox", "ok", "tgyy", "catvod"):
+            fn = shells.BUILDERS[fmt]
+            obj = fn(cfg, base, pb) if fmt == "catvod" else fn(cfg, base)
+            return self.send_file(shells.dumps(obj).encode("utf-8"), "%s.json" % fmt,
+                                  "application/json; charset=utf-8")
+        if fmt in ("m3u", "m3u8"):
+            return self.send_file(shells.build_live_m3u(cfg, base).encode("utf-8"), "live.m3u",
+                                  "application/vnd.apple.mpegurl")
+        if fmt in ("txt", "live"):
+            return self.send_file(shells.build_live_txt(cfg, base).encode("utf-8"), "live.txt",
+                                  "text/plain; charset=utf-8")
+        return self.send_json({"error": "未知导出格式"}, 400)
+
+    # ---- APIs
+    def api_import(self, body):
+        files = body.get("files") or []
+        replace_same = bool(body.get("replaceSameName"))
+        base = self.client_base()
+        results = []
+        changed = False
+        with LOCK:
+            cfg = load_cfg()
+            for item in files:
+                fname = str(item.get("name") or "upload.bin")
+                try:
+                    raw = base64.b64decode(item.get("b64") or "")
+                except Exception:
+                    results.append({"file": fname, "status": "invalid", "reason": "base64 解码失败"})
+                    continue
+                try:
+                    res = import_any(cfg, fname, raw, replace_same, base)
+                except Exception as e:
+                    res = [{"file": fname, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
+                results.extend(res)
+                changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+            if changed:
+                save_cfg(cfg, "import")
+            return self.send_json({"results": results, "stats": stats(cfg)})
+
+    def api_import_url(self, body):
+        urls = body.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        urls = [u for u in (urls or []) if str(u).strip()][:20]
+        if not urls:
+            return self.send_json({"error": "请填写配置地址"}, 400)
+        replace_same = bool(body.get("replaceSameName"))
+        base = self.client_base()
+        results = []
+        changed = False
+        with LOCK:
+            cfg = load_cfg()
+            for u in urls:
+                u = str(u).strip()
+                if not u.startswith(("http://", "https://")):
+                    results.append({"file": u, "status": "invalid", "reason": "只支持 http(s) 地址"})
+                    continue
+                try:
+                    raw = fetch_url(u)
+                except Exception as e:
+                    results.append({"file": u, "status": "invalid", "reason": "下载失败: %s" % e})
+                    continue
+                name = os.path.basename(urlparse(u).path) or "remote.json"
+                if not os.path.splitext(name)[1]:
+                    name += ".json"
+                try:
+                    res = import_any(cfg, name, raw, replace_same, base)
+                except Exception as e:
+                    res = [{"file": u, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
+                results.extend(res)
+                changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+            if changed:
+                save_cfg(cfg, "import-url")
+            return self.send_json({"results": results, "stats": stats(cfg)})
+
+    def api_import_inbox(self, body):
+        results = []
+        changed = False
+        base = self.client_base()
+        with LOCK:
+            cfg = load_cfg()
+            names = sorted(os.listdir(INBOX))
+            if body.get("only"):
+                wanted = set(body["only"])
+                names = [n for n in names if n in wanted]
+            done_dir = os.path.join(INBOX, "done")
+            os.makedirs(done_dir, exist_ok=True)
+            for fn in names:
+                p = os.path.join(INBOX, fn)
+                if not os.path.isfile(p) or fn.startswith("."):
+                    continue
+                raw = open(p, "rb").read()
+                if not fn.lower().endswith((".py", ".zip", ".tar", ".tgz", ".tar.gz",
+                                            ".json", ".m3u", ".m3u8", ".txt")):
+                    continue
+                try:
+                    res = import_any(cfg, fn, raw, False, base)
+                except Exception as e:
+                    res = [{"file": fn, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
+                results.extend(res)
+                changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+                try:
+                    shutil.move(p, os.path.join(done_dir, f"{now()}-{fn}"))
+                except OSError:
+                    pass
+            if changed:
+                save_cfg(cfg, "inbox")
+            return self.send_json({"results": results, "stats": stats(cfg)})
+
+    def api_dedupe(self, body):
+        with LOCK:
+            cfg = load_cfg()
+            content, names = dup_groups(cfg)
+            apply = bool(body.get("apply"))
+            preview = {
+                "content": [{
+                    "keep": {"key": g[0]["key"], "name": g[0]["name"], "file": os.path.basename(py_path_of(g[0]) or "")},
+                    "drop": [{"key": s["key"], "name": s["name"], "file": os.path.basename(py_path_of(s) or "")} for s in g[1:]],
+                } for g in content],
+                "name": [],
+            }
+            for g in names:
+                sized = []
+                for s in g:
+                    p = py_path_of(s)
+                    sz = os.path.getsize(p) if p and os.path.exists(p) else 0
+                    sized.append((sz, s, p))
+                sized.sort(key=lambda x: -x[0])
+                keep_sz, keep, keep_p = sized[0]
+                keep_sha = sha_file(keep_p) if keep_p and os.path.exists(keep_p) else None
+                entry = {
+                    "keep": {"key": keep["key"], "name": keep["name"],
+                             "file": os.path.basename(keep_p) if keep_p else "", "size": keep_sz},
+                    "drop": [],
+                }
+                for sz, s, p in sized[1:]:
+                    if p and os.path.exists(p) and keep_sha and sha_file(p) == keep_sha:
+                        continue  # 内容相同，已由内容去重处理
+                    entry["drop"].append({
+                        "key": s["key"], "name": s["name"],
+                        "file": os.path.basename(p) if p else "", "size": sz,
+                    })
+                if entry["drop"]:
+                    preview["name"].append(entry)
+            if not apply:
+                return self.send_json(preview)
+
+            removed, freed = 0, 0
+            seen = set()
+            for g in content:
+                for s in g[1:]:
+                    p = py_path_of(s)
+                    sz = os.path.getsize(p) if p and os.path.exists(p) else 0
+                    remove_site(cfg, s, "dup")
+                    removed += 1
+                    freed += sz
+                    seen.add(s.get("key"))
+            for entry in preview["name"]:
+                for d in entry["drop"]:
+                    if d["key"] in seen:
+                        continue
+                    s = next((x for x in cfg["sites"] if x.get("key") == d["key"]), None)
+                    if not s:
+                        continue
+                    remove_site(cfg, s, "dupname")
+                    removed += 1
+                    freed += d.get("size") or 0
+            if removed:
+                save_cfg(cfg, "dedupe")
+                audit("dedupe", f"移除 {removed} 个重复站点，释放 {freed} 字节")
+            return self.send_json({"removed": removed, "freed": freed, "stats": stats(cfg)})
+
+    def api_sites(self, body):
+        action = body.get("action")
+        key = body.get("key")
+        with LOCK:
+            cfg = load_cfg()
+            site = next((s for s in cfg["sites"] if s.get("key") == key), None)
+
+            if action == "rename" and site:
+                new_name = str(body.get("name") or "").strip()
+                if not new_name:
+                    return self.send_json({"error": "名字不能为空"}, 400)
+                site["name"] = unique_name({**cfg, "sites": [s for s in cfg["sites"] if s.get("key") != key]}, new_name)
+                save_cfg(cfg, "rename")
+                audit("rename", f"{key} -> {site['name']}")
+                return self.send_json({"ok": True, "sites": [site_view(s) for s in cfg["sites"]]})
+
+            if action == "disable" and site:
+                store = {}
+                if os.path.exists(DISABLED):
+                    try:
+                        store = json.load(open(DISABLED, "r", encoding="utf-8"))
+                    except Exception:
+                        store = {}
+                store[key] = site
+                atomic_write(DISABLED, json.dumps(store, ensure_ascii=False, indent=2))
+                cfg["sites"] = [s for s in cfg["sites"] if s.get("key") != key]
+                save_cfg(cfg, "disable")
+                audit("disable", str(site.get("name")))
+                return self.send_json({"ok": True})
+
+            if action == "enable" and key:
+                store = {}
+                if os.path.exists(DISABLED):
+                    try:
+                        store = json.load(open(DISABLED, "r", encoding="utf-8"))
+                    except Exception:
+                        store = {}
+                item = store.pop(key, None)
+                if not item:
+                    return self.send_json({"error": "该站点不在停用列表"}, 404)
+                cfg["sites"].append(item)
+                atomic_write(DISABLED, json.dumps(store, ensure_ascii=False, indent=2))
+                save_cfg(cfg, "enable")
+                audit("enable", str(item.get("name")))
+                return self.send_json({"ok": True})
+
+            if action == "delete" and site:
+                remove_site(cfg, site, "manual")
+                save_cfg(cfg, "delete")
+                audit("delete", str(site.get("name")))
+                return self.send_json({"ok": True})
+
+            if action == "disabled-list":
+                store = {}
+                if os.path.exists(DISABLED):
+                    try:
+                        store = json.load(open(DISABLED, "r", encoding="utf-8"))
+                    except Exception:
+                        store = {}
+                return self.send_json({"disabled": [{"key": k, "name": v.get("name")} for k, v in store.items()]})
+
+            return self.send_json({"error": "未知操作"}, 400)
+
+    def api_lives(self, body):
+        lives = body.get("lives")
+        if not isinstance(lives, list):
+            return self.send_json({"error": "lives 必须是数组"}, 400)
+        cleaned = []
+        for it in lives:
+            if not isinstance(it, dict):
+                continue
+            url = str(it.get("url") or "").strip()
+            if not url:
+                continue
+            cleaned.append({
+                "name": str(it.get("name") or "直播源").strip(),
+                "type": int(it.get("type") or 0),
+                "url": url,
+                "playerType": int(it.get("playerType") if it.get("playerType") is not None else 1),
+            })
+        with LOCK:
+            cfg = load_cfg()
+            cfg["lives"] = cleaned
+            save_cfg(cfg, "lives")
+            audit("lives", f"{len(cleaned)} 个直播源")
+        return self.send_json({"ok": True, "lives": cleaned})
+
+    def api_restore(self, body):
+        name = os.path.basename(str(body.get("name") or ""))
+        src = os.path.join(BACKUPS, name)
+        if not os.path.exists(src):
+            return self.send_json({"error": "备份不存在"}, 404)
+        with LOCK:
+            backup_cfg("before-restore")
+            shutil.copy2(src, CFG)
+            audit("restore", name)
+            cfg = load_cfg()
+        return self.send_json({"ok": True, "stats": stats(cfg)})
+
+    def api_bulk(self, body):
+        action = str(body.get("action") or "")
+        with LOCK:
+            cfg = load_cfg()
+            store = load_disabled()
+
+            if action == "disable":
+                if body.get("target") == "dead":
+                    with LIVE_LOCK:
+                        res = dict(LIVE_STATE["results"])
+                    keys = [k for k, v in res.items() if v.get("status") == "dead"]
+                else:
+                    keys = [str(k) for k in (body.get("keys") or [])]
+                moved = 0
+                for k in keys:
+                    site = next((s for s in cfg["sites"] if s.get("key") == k), None)
+                    if not site:
+                        continue
+                    store[k] = site
+                    cfg["sites"] = [s for s in cfg["sites"] if s.get("key") != k]
+                    moved += 1
+                if moved:
+                    save_disabled(store)
+                    save_cfg(cfg, "bulk-disable")
+                    audit("bulk-disable", f"{moved} 个站点")
+                    with LIVE_LOCK:
+                        for k in keys:
+                            LIVE_STATE["results"].pop(k, None)
+                return self.send_json({"moved": moved, "stats": stats(cfg)})
+
+            if action == "enable":
+                keys = [str(k) for k in (body.get("keys") or [])]
+                if body.get("target") == "all":
+                    keys = list(store.keys())
+                moved = 0
+                for k in keys:
+                    item = store.pop(k, None)
+                    if not item:
+                        continue
+                    cfg["sites"].append(item)
+                    moved += 1
+                if moved:
+                    save_disabled(store)
+                    save_cfg(cfg, "bulk-enable")
+                    audit("bulk-enable", f"{moved} 个站点")
+                return self.send_json({"moved": moved, "stats": stats(cfg)})
+
+            if action == "delete":
+                keys = [str(k) for k in (body.get("keys") or [])]
+                moved = 0
+                for k in keys:
+                    site = next((s for s in cfg["sites"] if s.get("key") == k), None)
+                    if site:
+                        remove_site(cfg, site, "bulk")
+                        moved += 1
+                        continue
+                    d = store.pop(k, None)
+                    if not d:
+                        continue
+                    p = py_path_of(d)
+                    if p and os.path.exists(p):
+                        dst = os.path.join(DELETED, now()[:8], "manual")
+                        os.makedirs(dst, exist_ok=True)
+                        try:
+                            shutil.move(p, os.path.join(dst, os.path.basename(p)))
+                        except OSError:
+                            pass
+                    moved += 1
+                if moved:
+                    save_disabled(store)
+                    save_cfg(cfg, "bulk-delete")
+                    audit("bulk-delete", f"{moved} 个站点")
+                return self.send_json({"moved": moved, "stats": stats(cfg)})
+
+            return self.send_json({"error": "未知操作"}, 400)
+
+    def api_orphans(self, body):
+        with LOCK:
+            cfg = load_cfg()
+            referenced = set()
+            for s in cfg["sites"]:
+                p = py_path_of(s)
+                if p:
+                    referenced.add(os.path.basename(p))
+            orphans = [f for f in os.listdir(PYDIR) if f.lower().endswith(".py") and f not in referenced]
+            if body.get("apply"):
+                dst = os.path.join(DELETED, now()[:8], "orphan")
+                os.makedirs(dst, exist_ok=True)
+                moved = 0
+                for f in orphans:
+                    try:
+                        shutil.move(os.path.join(PYDIR, f), os.path.join(dst, f))
+                        moved += 1
+                    except OSError:
+                        pass
+                audit("orphans", f"清理 {moved} 个孤立 py")
+                return self.send_json({"moved": moved, "files": orphans})
+            return self.send_json({"files": orphans})
+
+
+def main():
+    ensure_dirs()
+    try:
+        regen_configs(load_cfg())
+    except Exception:
+        pass
+    load_liveness()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"tvbox-admin listening on {HOST}:{PORT}, upstream={UPSTREAM}, auth={'on' if PASSWORD else 'off'}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

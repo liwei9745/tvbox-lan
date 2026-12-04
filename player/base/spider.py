@@ -1,0 +1,183 @@
+# -*- coding: utf-8 -*-
+"""TVBox Python 源的 base.spider 兼容层（服务端试播用）
+
+只实现试播需要的能力：HTTP 请求、缓存、日志、代理 URL。
+不做完整 Android 外壳模拟。
+"""
+
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+
+try:
+    import requests
+except Exception:  # pragma: no cover
+    requests = None
+
+DEFAULT_UA = (
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36"
+)
+
+CACHE_DIR = os.environ.get("TVBOX_CACHE_DIR") or os.path.join(
+    os.environ.get("ROOT", "/srv"), "data", "cache"
+)
+PLAYER_BASE = (os.environ.get("PLAYER_BASE") or "http://127.0.0.1:8000").rstrip("/")
+
+_cache_lock = threading.Lock()
+
+
+def _cache_path(key):
+    h = hashlib.sha1(str(key).encode("utf-8")).hexdigest()
+    return os.path.join(CACHE_DIR, h + ".json")
+
+
+class Spider(object):
+    # 常见类属性，子类常常直接覆盖
+    host = ""
+    header = {"User-Agent": DEFAULT_UA}
+    headers = {"User-Agent": DEFAULT_UA}
+    timeout = 15
+    verify = True
+    extend = ""
+
+    def __init__(self, *args, **kwargs):
+        if args:
+            self.extend = args[0]
+        elif "extend" in kwargs:
+            self.extend = kwargs.get("extend") or ""
+        hdr = type(self).header
+        if isinstance(hdr, dict):
+            self.header = dict(hdr)
+            self.header.setdefault("User-Agent", DEFAULT_UA)
+        hds = type(self).headers
+        if isinstance(hds, dict):
+            self.headers = dict(hds)
+        self.session = None
+
+    # ---------------- 生命周期 ----------------
+    def init(self, extend=""):
+        return None
+
+    def destroy(self):
+        sess = getattr(self, "session", None)
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
+
+    def getName(self):
+        return type(self).__name__
+
+    def getDependence(self):
+        return []
+
+    def isVideoFormat(self, url):
+        u = str(url or "").lower()
+        return any(u.split("?")[0].endswith(x) for x in (".m3u8", ".mp4", ".flv", ".mkv", ".ts"))
+
+    def manualVideoCheck(self):
+        return False
+
+    # ---------------- 日志 ----------------
+    def log(self, msg):
+        try:
+            sys.stderr.write("[spider] %s\n" % (msg,))
+            sys.stderr.flush()
+        except Exception:
+            pass
+
+    # ---------------- HTTP ----------------
+    def _req_headers(self, headers):
+        if headers is None:
+            headers = getattr(self, "headers", None)
+            if not isinstance(headers, dict):
+                headers = getattr(self, "header", None)
+        if not isinstance(headers, dict):
+            headers = {}
+        h = dict(headers or {})
+        if not any(str(k).lower() == "user-agent" for k in h):
+            h["User-Agent"] = getattr(self, "ua", None) or DEFAULT_UA
+        return h
+
+    def fetch(self, url, headers=None, timeout=None, verify=True, **kwargs):
+        if requests is None:
+            return None
+        method = kwargs.pop("method", None)
+        data = kwargs.get("data")
+        if method is None:
+            method = "POST" if data is not None else "GET"
+        try:
+            to = timeout or getattr(self, "timeout", 15) or 15
+            h = self._req_headers(headers)
+            if not verify:
+                try:
+                    requests.packages.urllib3.disable_warnings()
+                except Exception:
+                    pass
+            sess = getattr(self, "session", None)
+            if sess is not None and hasattr(sess, "request"):
+                return sess.request(method.upper(), url, headers=h, timeout=to,
+                                    verify=verify, **kwargs)
+            return requests.request(method.upper(), url, headers=h, timeout=to,
+                                    verify=verify, **kwargs)
+        except Exception as e:
+            self.log("fetch fail %s :: %s" % (str(url)[:160], e))
+            return None
+
+    def get(self, url, headers=None, **kwargs):
+        kwargs.setdefault("method", "GET")
+        return self.fetch(url, headers=headers, **kwargs)
+
+    def post(self, url, data=None, headers=None, **kwargs):
+        kwargs.setdefault("method", "POST")
+        return self.fetch(url, headers=headers, data=data, **kwargs)
+
+    # ---------------- 缓存 ----------------
+    def getCache(self, key):
+        p = _cache_path(key)
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                obj = json.load(f)
+            # 过期检查
+            if obj.get("exp") and obj["exp"] < time.time():
+                return ""
+            return obj.get("v", "")
+        except Exception:
+            return ""
+
+    def setCache(self, key, value, expire=None):
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            exp = 0
+            if expire:
+                try:
+                    exp = time.time() + float(expire)
+                except Exception:
+                    exp = 0
+            tmp = _cache_path(key) + ".tmp"
+            with _cache_lock:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"v": value, "exp": exp}, f, ensure_ascii=False)
+                os.replace(tmp, _cache_path(key))
+            return True
+        except Exception as e:
+            self.log("setCache fail: %s" % e)
+            return False
+
+    # ---------------- 代理 ----------------
+    def getProxyUrl(self, local=True):
+        return PLAYER_BASE + "/proxy?do=py"
+
+    def proxyM3u8(self, param):
+        return [404, "text/plain", b"proxy not supported"]
+
+    def proxyMedia(self, param):
+        return [404, "text/plain", b"proxy not supported"]
+
+    def proxyTs(self, param):
+        return [404, "text/plain", b"proxy not supported"]

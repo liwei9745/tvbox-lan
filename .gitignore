@@ -1,0 +1,16 @@
+data/*
+!data/inbox/
+!data/inbox/README.txt
+www/py/*.py
+www/live/*
+!www/live/.gitkeep
+www/ok.json
+www/tgyy.json
+www/catvod.json
+www/live.m3u
+www/live.txt
+*.zip
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

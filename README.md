@@ -1,0 +1,135 @@
+# TVBox-LAN
+
+把一批 **TVBox / FongMi 的 Python 源**（`from base.spider import Spider`）变成一台局域网服务端：
+电视端只填一个地址就能用，后台能测活、**网页试播**、批量管理、多格式导入导出，并同时输出 **TVBox / OK影视 / 天光云影 / 猫影视** 四种空壳能吃的配置。
+
+> 只服务局域网，自带 Python 引擎在服务端跑；电视端不需要 root、不需要装 Python。
+
+---
+
+## 它解决什么问题
+
+你手上有一堆 `.py` 蜘蛛源，直接丢给电视端会遇到三件事：
+
+1. 源散落在各个文件夹里，哪個还能用、哪个已经死了，没人知道；
+2. 想加/删/改一个源，得把手机或电视端的配置重来一遍；
+3. 不同空壳（TVBox、OK影视、天光云影、猫影视）配置格式还不一样。
+
+TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配置、导入、试播、导出全在浏览器里完成。
+
+## 功能
+
+| # | 功能 | 说明 |
+|---|---|---|
+| 1 | **网页试播** | 服务端真的执行 py 源，拿到直链后用 `<video>` / hls.js 直接播；带 `Referer/UA` 代理、m3u8 分片重写、`parse=1` 网页嗅探 |
+| 2 | **可播性检测 + 批量禁用** | 逐个源真跑「首页 → 分类 → 详情 → 播放」，结果分 可播 / 半残 / 播不了；一键停用不可播的源 |
+| 3 | **多格式导入** | `.py`、`.zip`、`.tar.gz`、TVBox/猫影视 `.json`（远程 py 自动下载）、`.m3u`/`.txt` 直播表、配置地址（多仓再拉一层） |
+| 4 | **一键导出** | 完整 zip（四种配置 + 直播 + 全部 py + README）或单个配置文件 |
+| 5 | **多空壳接口** | TVBox/影视仓、OK影视、天光云影、猫影视（苹果CMS 桥）、单源 CMS、直播 m3u/txt |
+| 6 | **管理后台** | 看板、源管理（多维筛选 / 多选批量）、去重、直播、备份恢复、测活、审计 |
+
+## 架构
+
+```
+浏览器 / 电视端
+      │
+      ├── :18080  tvbox-lan   nginx：静态配置 + py 文件（只发文件，不执行）
+      ├── :18090  tvbox-admin 管理后台（纯标准库，零第三方依赖）
+      └── :18091  tvbox-player 试播 / 苹果CMS 桥 / 媒体代理（requests + hls 重写）
+                                 │
+                                 └─ 每个源一个子进程执行 base.spider 兼容层
+```
+
+- `admin` 和 `player` 都挂载同一个目录（默认 `/vol1/1000/docker/tvbox-lan`），改代码不用重建镜像。
+- 数据都在 `data/`：`inbox` 收件箱、`backups` 备份、`deleted` 归档、`disabled.json`、`liveness.json`、`usability.json`、`audit.log`。
+
+## 快速开始
+
+前提：Linux（飞牛 OS / Debian / 群晖都行）+ Docker + Docker Compose。
+
+```bash
+git clone https://github.com/<you>/tvbox-lan.git && cd tvbox-lan
+docker compose up -d
+```
+
+然后：
+
+1. 打开 `http://NAS_IP:18090`（后台）；
+2. 「导入」页拖入你的 `.py` / `.zip`，或把文件丢进 `data/inbox/` 点「导入收件箱」；
+3. 「接口」页复制地址，填到电视端：
+   - TVBox / 影视仓：`http://NAS_IP:18080/tvbox.json`
+   - OK影视：`http://NAS_IP:18080/ok.json`
+   - 天光云影：`http://NAS_IP:18080/tgyy.json`
+   - 猫影视：`http://NAS_IP:18080/api/cfg/catvod`
+4. 想验证源能不能播：后台「试播」页选一个源，点海报就能在网页里播。
+
+> 本仓库**不包含**任何第三方蜘蛛源，请自备（示例配置里 `sites` 为空）。
+
+## 接口一览
+
+| 用途 | 地址 |
+|---|---|
+| TVBox / 影视仓 | `http://NAS_IP:18080/tvbox.json` |
+| OK影视（FongMi） | `http://NAS_IP:18080/ok.json` |
+| 天光云影 | `http://NAS_IP:18080/tgyy.json` |
+| 猫影视 CatVod | `http://NAS_IP:18080/api/cfg/catvod` |
+| 苹果CMS 单源 | `http://NAS_IP:18091/cms?key=站点key` |
+| 直播 m3u（合并后） | `http://NAS_IP:18091/live.m3u` |
+| 直播 txt | `http://NAS_IP:18091/live.txt` |
+| 管理后台 | `http://NAS_IP:18090` |
+| 导出 zip | `http://NAS_IP:18090/api/export?fmt=zip` |
+
+### 猫影视为什么能跑 py 源
+
+猫影视的站点只吃 `csp_xxx`（jar）或苹果CMS 的 JSON 接口，不能加载远程 `.py`。所以 `tvbox-player` 里做了一个苹果CMS v10 兼容层：
+
+```
+GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
+  └─ 服务端执行 homeContent / categoryContent / detailContent / playerContent
+     └─ 转成 {code,msg,page,pagecount,list[{vod_play_from,vod_play_url,...}]}
+```
+
+代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
+
+## 目录结构
+
+```
+├── docker-compose.yml      nginx + admin + player
+├── nginx.conf              静态托管 + 相对路径改写
+├── deploy.sh               飞牛/Dein 上一键部署与自检
+├── admin/
+│   ├── admin.py            后台服务（纯标准库）
+│   ├── shells.py           多空壳配置生成 / 导出
+│   ├── ui.html             单页界面
+│   └── hls.min.js          本地 hls.js
+├── player/
+│   ├── player.py           试播服务 + /cms 桥 + /p 代理
+│   ├── runner.py           单源子进程执行器
+│   └── base/spider.py      base.spider 兼容层
+├── www/                    nginx 静态目录（tvbox.json + py/）
+├── data/                   收件箱 / 备份 / 归档 / 状态（不入库）
+└── live-iptv-api/          可选：Guovin/iptv-api 直播源（18081）
+```
+
+## 已知限制
+
+| 限制 | 原因 | 绕法 |
+|---|---|---|
+| 3 类源不能网页试播 | `import java`（jar 壳）、源自己起常驻本地服务、需要专用解析器 | 电视端播；或换线路 |
+| 浏览器播不了 H.265 | 浏览器解码能力 | 电视端播 |
+| 猫影视桥偏慢 | 每个请求一个子进程 | 接受；或改用 TVBox 系 |
+| 直播填的是聚合地址 | `lives` 只存 txt/m3u 地址 | `/live.m3u` 会自动合并 |
+| 后台默认无密码 | 局域网自用 | 设 `ADMIN_PASSWORD`，见 `部署说明.md` 第八节 |
+
+## 安全
+
+- 默认监听 `0.0.0.0` 且后台无鉴权，**不要直接暴露到公网**；要暴露请走反代 + `ADMIN_PASSWORD` + HTTPS。
+- 服务端会执行你导入的 `.py`，请只导入可信来源的源；容器以 `1000:1001` 运行，尽量别改成 root。
+
+## 免责声明
+
+本项目只是播放器/源的**自托管工具**，不提供、不存储、不分发任何影视内容。你导入的源、以及由此产生的访问行为，由你自行负责。
+
+## License
+
+MIT
