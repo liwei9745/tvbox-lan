@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -345,6 +346,16 @@ def _as_dict(x):
     return {}
 
 
+NET_ERRORS = ("SSL", "SSLError", "Connection", "timed out", "Timeout", "timed out",
+              "getaddrinfo", "Name or service", "Proxy", "RemoteDisconnected",
+              "ConnectionError", "Max retries", "EOF occurred", "UNEXPECTED_EOF")
+
+
+def _looks_network(msg):
+    m = str(msg or "")
+    return any(k.lower() in m.lower() for k in NET_ERRORS)
+
+
 def probe_source(src):
     """跑一遍 首页→详情→播放，判定这个源到底能不能用
 
@@ -360,7 +371,12 @@ def probe_source(src):
     try:
         h = call_source(key, "home", [], 55, base)
         if not h.get("ok"):
-            res.update(step="首页", error=friendly_error(h.get("error")))
+            err = friendly_error(h.get("error"))
+            if _looks_network(err):
+                # 连不上多半是本机网络/代理的问题，别把源判死，免得被批量禁用
+                res.update(status="weak", step="网络", error="连不上源站（网络/代理问题，不是源本身）：" + err[:80])
+            else:
+                res.update(step="首页", error=err)
             return key, res
         hd = _as_dict(h.get("data"))
         home = _as_dict(hd.get("home") or hd.get("homeContent"))
@@ -558,6 +574,68 @@ def build_live(want_m3u=True):
     return out
 
 
+# ---------------------------------------------------------------- 源站诊断
+HOST_ASSIGN = re.compile(
+    r"(?:self\.)?(?:host|hosturl|host_url|base|baseurl|base_url|api|apiurl|api_url|"
+    r"site|siteurl|site_url|domain|mainurl|main_url)\s*=\s*[\"'](https?://[^\"'\s]+)",
+    re.I,
+)
+
+
+def source_host(path):
+    """从 py 源码里猜这个源的主站地址"""
+    try:
+        text = open(path, "r", encoding="utf-8", errors="replace").read()
+    except Exception:
+        return None
+    m = HOST_ASSIGN.search(text)
+    if m:
+        return m.group(1)
+    urls = re.findall(r"https?://[A-Za-z0-9._-]+", text)
+    if not urls:
+        return None
+    counts = {}
+    for u in urls:
+        counts[u] = counts.get(u, 0) + 1
+    return max(counts.items(), key=lambda kv: kv[1])[0]
+
+
+def diagnose(key):
+    """检查这个源的站点域名：DNS 解析、HTTP 可达性、是否被代理 fake-IP 接管"""
+    src = load_sources().get(key)
+    if not src:
+        return {"ok": False, "error": "源不存在或 py 文件缺失"}
+    base = source_host(src["path"])
+    if not base:
+        return {"ok": False, "error": "源码里没找到站点域名"}
+    host = urlparse(base).netloc or base
+    out = {"ok": True, "name": src["name"], "host": host, "url": base}
+    try:
+        out["ip"] = socket.gethostbyname(host)
+    except Exception as e:
+        out["ip"] = ""
+        out["dnsError"] = str(e)[:120]
+    t0 = time.time()
+    try:
+        r = requests.get(base, timeout=(6, 12), verify=False, headers={"User-Agent": UA})
+        out.update(status=r.status_code, ms=int((time.time() - t0) * 1000))
+    except Exception as e:
+        out.update(status=0, ms=int((time.time() - t0) * 1000),
+                   error="%s: %s" % (type(e).__name__, str(e)[:160]))
+    ip = out.get("ip") or ""
+    hints = []
+    if ip.startswith("198.18."):
+        hints.append("DNS 解析到 198.18.x（代理软件的 fake-IP）：请求是被代理接管的，域名大概率被代理规则拦或节点连不上")
+    if "CERTIFICATE_VERIFY_FAILED" in (out.get("error") or ""):
+        hints.append("证书校验失败（源站证书过期/自签），一般不影响播放")
+    if out.get("status"):
+        hints.append("站点 HTTP 可达，源还可能因为接口改版而返回空内容")
+    elif not hints:
+        hints.append("站点连不上：域名已停用/被墙，或本机网络问题")
+    out["hint"] = "；".join(hints)
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TVBoxPlayer/1.0"
     protocol_version = "HTTP/1.1"
@@ -640,6 +718,9 @@ class Handler(BaseHTTPRequestHandler):
                         "finished": PROBE["finished"],
                         "results": dict(PROBE["results"]),
                     })
+            if u.path == "/api/diag":
+                qs = {k: v[0] for k, v in parse_qs(u.query).items()}
+                return self.send_json(diagnose(qs.get("key") or ""))
             if u.path == "/api/probe/result":
                 qs = {k: v[0] for k, v in parse_qs(u.query).items()}
                 with PROBE_LOCK:
@@ -680,12 +761,26 @@ class Handler(BaseHTTPRequestHandler):
                         home = json.loads(home)
                     except Exception:
                         home = {}
+                classes = home.get("class") or home.get("classes") or []
+                items = (video.get("list") if isinstance(video, dict) else None) or home.get("list") or []
+                fallback = None
+                # 很多源首页不给列表、只给分类：自动回退到第一个分类，避免「首页空」
+                if not items and isinstance(classes, list) and classes:
+                    tid = str((classes[0] or {}).get("type_id") or "")
+                    if tid:
+                        c = call_source(key, "categoryContent", [tid, "1", False, {}], 55)
+                        if c.get("ok"):
+                            cd = _as_dict(c.get("data"))
+                            got = cd.get("list") or []
+                            if got:
+                                items = got
+                                fallback = (classes[0] or {}).get("type_name") or tid
                 return self.send_json({
                     "ok": True, "ms": r.get("ms"),
-                    "classes": home.get("class") or home.get("classes") or [],
+                    "classes": classes,
                     "filters": home.get("filters") or {},
-                    "list": (video.get("list") if isinstance(video, dict) else None)
-                            or home.get("list") or [],
+                    "list": items,
+                    "fallback": fallback,
                 })
             if method == "category":
                 tid = str(body.get("tid") or "")

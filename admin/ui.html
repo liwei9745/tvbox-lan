@@ -233,6 +233,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
       <button class="btn ghost" onclick="reloadPlay()" title="重新加载当前源的首页">刷新</button>
       <button class="btn ghost" onclick="startProbe()" title="逐个源真跑一遍：首页→详情→取播放地址">检测可播性</button>
       <button class="btn danger" onclick="disableUnplayable()" title="把检测为不可播的源停用">禁用不可播</button>
+      <button class="btn ghost" onclick="diagSource()" title="检查这个源的主域名 DNS/HTTP 是否正常">诊断源站</button>
       <span class="hint" id="probeMsg"></span>
     </div>
     <div class="bar" id="probeBar" style="display:none">
@@ -240,6 +241,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
       <span class="bar-text" id="probeText"></span>
     </div>
     <span class="hint" id="playMsg"></span>
+    <div id="diagBox" class="hint" style="margin:6px 0 0"></div>
     <div class="chips" id="playCats" style="margin-bottom:12px"></div>
     <div class="panel" id="playDetail" style="display:none;margin-bottom:16px"></div>
     <div class="play-grid" id="playGrid"></div>
@@ -630,6 +632,23 @@ async function pollProbe(){
     toast("可播性检测完成");
   }catch(e){ toast("检测状态获取失败：" + e.message, true); }
   finally{ PROBE._polling = false; renderProbe(); }
+}
+async function diagSource(){
+  const k = $("#playSource").value;
+  if(!k) return toast("先选一个源", true);
+  const box = $("#diagBox");
+  box.innerHTML = '<span class="spinner"></span>诊断中…（最多 12 秒）';
+  try{
+    const r = await fetch(playerBase() + "/api/diag?key=" + encodeURIComponent(k)).then(function(x){ return x.json(); });
+    if(!r.ok){ box.innerHTML = '<span style="color:#ffb3ae">诊断失败：' + esc(r.error || "") + '</span>'; return; }
+    const color = r.status ? "#8ee6b0" : "#ffb3ae";
+    box.innerHTML = "站点 " + '<span class="mono">' + esc(r.host) + "</span>" +
+      " · DNS " + '<span class="mono">' + esc(r.ip || r.dnsError || "?") + "</span>" +
+      " · HTTP " + '<b style="color:' + color + '">' + esc(r.status || "失败") + "</b>" +
+      " · " + esc(r.ms || 0) + "ms" +
+      (r.error ? '<div class="mono" style="color:#ffb3ae">' + esc(r.error) + "</div>" : "") +
+      '<div style="margin-top:2px">' + esc(r.hint || "") + "</div>";
+  }catch(e){ box.innerHTML = '<span style="color:#ffb3ae">诊断失败：' + esc(e.message) + '</span>'; }
 }
 async function disableUnplayable(){
   const res = PROBE.results || {};
@@ -1114,13 +1133,13 @@ async function playHome(){
   $("#playGrid").innerHTML = '<div class="play-loading"><span class="spinner"></span>正在让服务端执行这个源，首次可能要十几秒…</div>';
   try{
     const r = await playApi("/api/home", {key:k});
-    playMsg("首页 · " + ((r.ms||0)/1000).toFixed(1) + "s");
+    playMsg("首页 · " + ((r.ms||0)/1000).toFixed(1) + "s" + (r.fallback ? "（首页无列表，已回退到分类「" + esc(r.fallback) + "」）" : ""));
     renderCats(r.classes || [], "");
     const list = r.list || [];
     if(!list.length){
       $("#playGrid").innerHTML = (r.classes||[]).length
         ? '<div class="play-fail">这个源首页没给列表（可能要先选分类）。上面点一个分类，或者直接搜片名。</div>'
-        : '<div class="play-fail">这个源首页什么都没返回，多半是源站改版/失效了。换一个源，或在「源管理」里停用它。</div>';
+        : '<div class="play-fail">这个源首页什么都没返回。<br>点上面「<b>诊断源站</b>」能看到它的域名解析和 HTTP 状态——如果显示 DNS 是 198.18.x，说明被代理/分流接管了，不是源的问题；如果 HTTP 全失败，就是源站挂了，换源即可。</div>';
       return;
     }
     renderVods(list);
