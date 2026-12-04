@@ -28,7 +28,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import (HTTPSHandler, ProxyHandler, Request, build_opener, urlopen)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
@@ -43,6 +43,8 @@ BACKUPS = os.path.join(DATA, "backups")
 DISABLED = os.path.join(DATA, "disabled.json")
 DELETED = os.path.join(DATA, "deleted")
 LIVEDIR = os.path.join(WWW, "live")
+SPLIT_FILE = os.path.join(DATA, "split.json")
+PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
 UIFILE = os.path.join(ROOT, "admin", "ui.html")
 UPSTREAM = os.environ.get("UPSTREAM", "http://tvbox-lan").rstrip("/")
@@ -208,7 +210,7 @@ def unique_name(cfg, name):
 
 
 # ---------------------------------------------------------------- 业务
-def site_view(site, checks=None):
+def site_view(site, checks=None, split=None):
     p = py_path_of(site)
     size = os.path.getsize(p) if p and os.path.exists(p) else 0
     item = {
@@ -222,6 +224,12 @@ def site_view(site, checks=None):
     }
     if checks and item["file"]:
         item["http"] = checks.get(item["file"])
+    host = site_host(site)
+    if host:
+        item["host"] = host
+        st = split_of(host, split)
+        if st:
+            item["split"] = st
     return item
 
 
@@ -246,8 +254,15 @@ def stats(cfg):
             disabled = len(json.load(open(DISABLED, "r", encoding="utf-8")))
         except Exception:
             disabled = 0
+    split = load_split()
+    sp = {"direct": 0, "proxy": 0, "unknown": 0}
+    for s in sites:
+        st = split_of(site_host(s), split)
+        sp[st if st in sp else "unknown"] += 1
     return {
         "sites": len(sites),
+        "splits": sp,
+        "splitTs": split.get("ts"),
         "pyFiles": len(py_files),
         "missing": missing,
         "orphan": len(orphan),
@@ -370,6 +385,92 @@ def http_check_all(cfg):
             if rel:
                 checks[os.path.basename(rel)] = code
     return checks
+
+
+# ---------------------------------------------------------------- 直连/代理分流
+HOST_ASSIGN_RE = re.compile(
+    r"(?:self\.)?(?:host|hosturl|host_url|base|baseurl|base_url|api|apiurl|api_url|"
+    r"site|siteurl|site_url|domain|mainurl|main_url)\s*=\s*[\"'](https?://[^\"'\s]+)",
+    re.I,
+)
+HOST_SKIP = {"github.com", "raw.githubusercontent.com", "cdn.jsdelivr.net", "jsdelivr.net",
+             "w3.org", "www.w3.org", "schema.org", "localhost", "127.0.0.1", "0.0.0.0",
+             "example.com", "img.shields.io", "api.github.com", "fonts.googleapis.com",
+             "fonts.gstatic.com", "mozilla.org", "python.org", "pypi.org"}
+_HOST_CACHE = {}
+
+
+def extract_host(text):
+    m = HOST_ASSIGN_RE.search(text or "")
+    if m:
+        url = m.group(1)
+    else:
+        hosts = {}
+        for h in re.findall(r"https?://([A-Za-z0-9._-]+)", text or ""):
+            h = h.lower()
+            if h in HOST_SKIP or "." not in h:
+                continue
+            hosts[h] = hosts.get(h, 0) + 1
+        if not hosts:
+            return ""
+        url = "https://" + max(hosts.items(), key=lambda kv: kv[1])[0]
+    host = re.sub(r"^https?://", "", url).split("/")[0].split(":")[0].lower().strip(".")
+    return host
+
+
+def site_host(site):
+    p = py_path_of(site)
+    if not p or not os.path.exists(p):
+        return ""
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return ""
+    cached = _HOST_CACHE.get(p)
+    if cached and cached[0] == mt:
+        return cached[1]
+    try:
+        text = decode_source(open(p, "rb").read())
+    except Exception:
+        text = ""
+    host = extract_host(text)
+    _HOST_CACHE[p] = (mt, host)
+    return host
+
+
+def load_split():
+    try:
+        with open(SPLIT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_split(d):
+    atomic_write(SPLIT_FILE, json.dumps(d, ensure_ascii=False, indent=2))
+
+
+def load_proxy():
+    try:
+        with open(PROXY_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    return {"enabled": bool(d.get("enabled")), "url": str(d.get("url") or "")}
+
+
+def save_proxy(d):
+    atomic_write(PROXY_FILE, json.dumps(d, ensure_ascii=False, indent=2))
+
+
+def split_of(host, split):
+    if not host or not split:
+        return ""
+    item = (split.get("domains") or {}).get(host)
+    if not item:
+        return ""
+    return item.get("status") or ""
 
 
 # ---------------------------------------------------------------- 多格式导入
@@ -495,6 +596,10 @@ def _import_archive(cfg, filename, raw, replace_same, base):
             results.append(import_source(cfg, inner, data, replace_same))
         elif inner.lower().endswith((".json", ".m3u", ".m3u8", ".txt")):
             results.extend(import_any(cfg, inner, data, replace_same, base))
+    names = [n.lower() for n in zf.namelist()]
+    if any(n.endswith(".jar") for n in names) or any(n.startswith("js/") and n.endswith(".js") for n in names):
+        return results + [{"file": filename, "status": "unsupported",
+                           "reason": "这是 PG/drpy 包（pg.jar + js/），只能放电视端（影视/OK影视）用；服务端跑不了 jar/js"}]
     return results or [{"file": filename, "status": "invalid", "reason": "压缩包里没有可导入的 py/json/m3u/txt"}]
 
 
@@ -865,9 +970,13 @@ class Handler(BaseHTTPRequestHandler):
                             "finished": LIVE_STATE["finished"],
                             "results": dict(LIVE_STATE["results"]),
                         }
+                    split = load_split()
                     return self.send_json({
                         "stats": stats(cfg),
-                        "sites": [site_view(s) for s in cfg["sites"]],
+                        "sites": [site_view(s, split=split) for s in cfg["sites"]],
+                        "split": {"ts": split.get("ts"), "source": split.get("source"),
+                                  "count": len(split.get("domains") or {})},
+                        "proxy": load_proxy(),
                         "disabledSites": [dict(site_view(v), disabled=True) for v in disabled.values()],
                         "lives": cfg.get("lives") or [],
                         "upstream": UPSTREAM,
@@ -883,6 +992,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_cfg(path[len("/api/cfg/"):])
             if path == "/api/matrix":
                 return self.send_json({"shells": self.shell_rows()})
+            if path == "/api/split":
+                split = load_split()
+                return self.send_json({"ts": split.get("ts"), "source": split.get("source"),
+                                       "count": len(split.get("domains") or {}),
+                                       "domains": split.get("domains") or {}})
+            if path == "/api/proxy":
+                return self.send_json(load_proxy())
             if path == "/api/export":
                 return self.api_export(urlparse(self.path).query)
             if path == "/api/backups":
@@ -923,6 +1039,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/import":
                 return self.api_import(body)
+            if path == "/api/split":
+                return self.api_split(body)
+            if path == "/api/proxy":
+                return self.api_proxy(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -1059,6 +1179,77 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(shells.build_live_txt(cfg, base).encode("utf-8"), "live.txt",
                                   "text/plain; charset=utf-8")
         return self.send_json({"error": "未知导出格式"}, 400)
+
+    def api_split(self, body):
+        domains = body.get("domains")
+        if isinstance(domains, list):
+            d = {}
+            for it in domains:
+                if isinstance(it, dict) and it.get("domain"):
+                    d[str(it["domain"]).lower()] = {"status": it.get("status") or "proxy",
+                                                    "code": it.get("code"), "ms": it.get("ms")}
+                elif isinstance(it, (list, tuple)) and len(it) >= 2:
+                    code, dom = it[0], it[1]
+                    d[str(dom).lower()] = {"status": "direct" if str(code).startswith(("2", "3")) else "proxy",
+                                           "code": code}
+            domains = d
+        if not isinstance(domains, dict) or not domains:
+            return self.send_json({"error": "domains 必须是非空对象或数组"}, 400)
+        clean = {}
+        for k, v in list(domains.items())[:3000]:
+            key = str(k).strip().lower()
+            if not key:
+                continue
+            if isinstance(v, dict):
+                st = str(v.get("status") or "").lower()
+                if st not in ("direct", "proxy"):
+                    st = "direct" if str(v.get("code") or "").startswith(("2", "3")) else "proxy"
+                clean[key] = {"status": st, "code": v.get("code"), "ms": v.get("ms")}
+            else:
+                st = str(v).lower()
+                clean[key] = {"status": st if st in ("direct", "proxy") else "proxy"}
+        data = {"ts": int(time.time()), "source": str(body.get("source") or "router"), "domains": clean}
+        with LOCK:
+            save_split(data)
+        audit("split", "%d 个域名" % len(clean))
+        cnt = {"direct": 0, "proxy": 0}
+        for v in clean.values():
+            cnt[v["status"]] = cnt.get(v["status"], 0) + 1
+        return self.send_json({"ok": True, "count": len(clean), "stats": cnt})
+
+    def test_proxy(self, url, target):
+        proxy = {"http": url, "https": url} if url else None
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        handlers = [HTTPSHandler(context=ctx)]
+        if proxy:
+            handlers.insert(0, ProxyHandler(proxy))
+        opener = build_opener(*handlers)
+        t0 = time.time()
+        try:
+            req = Request(target, headers={"User-Agent": UA_PROBE})
+            with opener.open(req, timeout=12) as r:
+                return {"ok": True, "status": r.status, "ms": int((time.time() - t0) * 1000),
+                        "target": target, "via": url or "direct"}
+        except Exception as e:
+            return {"ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:120]),
+                    "ms": int((time.time() - t0) * 1000), "target": target, "via": url or "direct"}
+
+    def api_proxy(self, body):
+        if body.get("action") == "test":
+            return self.send_json(self.test_proxy(str(body.get("url") or "").strip(),
+                                                  str(body.get("target") or "https://www.baidu.com/").strip()))
+        cur = load_proxy()
+        url = str(body.get("url", cur["url"]) or "").strip()
+        enabled = bool(body.get("enabled", True))
+        if url and not re.match(r"^(https?|socks5h?)://", url, re.I):
+            return self.send_json({"error": "代理地址需要以 http:// https:// socks5:// socks5h:// 开头"}, 400)
+        d = {"enabled": bool(url) and enabled, "url": url, "ts": int(time.time())}
+        with LOCK:
+            save_proxy(d)
+        audit("proxy", json.dumps(d, ensure_ascii=False))
+        return self.send_json({"ok": True, "proxy": d})
 
     # ---- APIs
     def api_import(self, body):

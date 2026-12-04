@@ -149,6 +149,12 @@ def call_source(key, method, args, timeout=45, base=None):
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TVBOX_CACHE_DIR"] = CACHE
+    pm = proxy_map()
+    if pm:
+        env["HTTP_PROXY"] = pm["http"]
+        env["HTTPS_PROXY"] = pm["https"]
+        env["ALL_PROXY"] = pm["https"]
+        env["NO_PROXY"] = "127.0.0.1,localhost,::1"
     env["PLAYER_BASE"] = PUBLIC_BASE or base or ("http://127.0.0.1:%d" % PORT)
     started = time.time()
     proc = None
@@ -223,7 +229,7 @@ def proxy_url(url, headers, base):
 def probe_direct(url, headers):
     """返回 (is_direct, content_type)"""
     try:
-        r = requests.get(url, headers=headers, timeout=(6, 12), stream=True,
+        r = rget(url, headers=headers, timeout=(6, 12), stream=True,
                          verify=False, allow_redirects=True)
         ct = (r.headers.get("Content-Type") or "").lower()
         chunk = b""
@@ -275,7 +281,7 @@ def extract_media(html, page_url, headers, depth=0):
         if m:
             sub = urljoin(page_url, m.group(1))
             try:
-                r = requests.get(sub, headers=headers, timeout=(8, 15), verify=False)
+                r = rget(sub, headers=headers, timeout=(8, 15), verify=False)
                 return extract_media(r.text, r.url or sub, headers, depth + 1)
             except Exception:
                 return None
@@ -284,7 +290,7 @@ def extract_media(html, page_url, headers, depth=0):
 
 def sniff_play_url(url, headers):
     try:
-        r = requests.get(url, headers=headers, timeout=(8, 20), verify=False)
+        r = rget(url, headers=headers, timeout=(8, 20), verify=False)
         r.encoding = r.apparent_encoding or "utf-8"
         found = extract_media(r.text, r.url or url, headers)
         if not found:
@@ -471,6 +477,40 @@ def start_probe():
     return True, len(sources)
 
 
+# ---------------------------------------------------------------- 代理设置（后台可配）
+PROXY_FILE = os.path.join(DATA, "proxy.json")
+PROXY_CACHE = {"mtime": 0, "map": None}
+
+
+def proxy_map():
+    """读 data/proxy.json；后台改了立即生效（按 mtime 缓存）"""
+    try:
+        st = os.stat(PROXY_FILE)
+    except OSError:
+        PROXY_CACHE.update(mtime=0, map=None)
+        return None
+    if PROXY_CACHE["mtime"] == st.st_mtime:
+        return PROXY_CACHE["map"]
+    pm = None
+    try:
+        with open(PROXY_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("enabled") and str(d.get("url") or "").strip():
+            url = str(d["url"]).strip()
+            pm = {"http": url, "https": url}
+    except Exception:
+        pm = None
+    PROXY_CACHE.update(mtime=st.st_mtime, map=pm)
+    return pm
+
+
+def rget(url, **kw):
+    pm = proxy_map()
+    if pm and "proxies" not in kw:
+        kw["proxies"] = pm
+    return requests.get(url, **kw)
+
+
 # ---------------------------------------------------------------- 直播聚合
 LIVE_CACHE = {"ts": 0.0, "m3u": "", "txt": ""}
 LIVE_LOCK = threading.Lock()
@@ -544,7 +584,7 @@ def build_live(want_m3u=True):
             continue
         fallback = str(l.get("name") or ("直播%d" % (i + 1)))
         try:
-            r = requests.get(url, timeout=(6, 20), verify=False, headers={"User-Agent": UA})
+            r = rget(url, timeout=(6, 20), verify=False, headers={"User-Agent": UA})
             text = r.content.decode("utf-8", "replace")
         except Exception:
             continue
@@ -617,7 +657,7 @@ def diagnose(key):
         out["dnsError"] = str(e)[:120]
     t0 = time.time()
     try:
-        r = requests.get(base, timeout=(6, 12), verify=False, headers={"User-Agent": UA})
+        r = rget(base, timeout=(6, 12), verify=False, headers={"User-Agent": UA})
         out.update(status=r.status_code, ms=int((time.time() - t0) * 1000))
     except Exception as e:
         out.update(status=0, ms=int((time.time() - t0) * 1000),
@@ -943,7 +983,7 @@ class Handler(BaseHTTPRequestHandler):
         if rng:
             hdrs["Range"] = rng
         try:
-            r = requests.get(url, headers=hdrs, timeout=(10, 40), stream=True,
+            r = rget(url, headers=hdrs, timeout=(10, 40), stream=True,
                              verify=False, allow_redirects=True)
         except Exception as e:
             return self.send_bytes("upstream error: %s" % e, "text/plain", 502)

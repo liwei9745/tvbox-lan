@@ -125,6 +125,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
   <button data-tab="dedupe">去重</button>
   <button data-tab="live">直播</button>
   <button data-tab="backup">备份</button>
+  <button data-tab="settings">设置</button>
 </nav>
 
 <main>
@@ -191,6 +192,9 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
         <option value="probe-ok">可播（检测通过）</option>
         <option value="probe-bad">不可播 / 半残</option>
         <option value="probe-none">未做可播检测</option>
+        <option value="split-direct">可直连</option>
+        <option value="split-proxy">需代理</option>
+        <option value="split-none">未测分流</option>
       </select>
       <label class="hint" style="display:flex;align-items:center;gap:6px">
         <input type="checkbox" id="showDisabled" onchange="renderSites()"> 显示已停用
@@ -217,7 +221,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
       <table>
         <thead><tr>
           <th style="width:30px"><input type="checkbox" id="checkAll" onchange="toggleAll(this.checked)"></th>
-          <th>名称</th><th>分组</th><th>文件</th><th>大小</th><th>py</th><th>测活</th><th>可播</th>
+          <th>名称</th><th>分组</th><th>文件</th><th>大小</th><th>py</th><th>分流</th><th>测活</th><th>可播</th>
           <th style="width:330px">操作</th></tr></thead>
         <tbody id="siteBody"></tbody>
       </table>
@@ -297,6 +301,30 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
     </div>
   </section>
 
+  <!-- 设置 -->
+  <section id="tab-settings">
+    <div class="panel" style="margin-bottom:14px">
+      <h3>代理设置（服务端请求源站时用）</h3>
+      <div class="row">
+        <input type="text" id="proxyUrl" placeholder="http://192.168.100.2:7890 或 socks5h://127.0.0.1:1080" style="flex:1;min-width:320px">
+        <label class="hint" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="proxyOn"> 启用</label>
+        <button class="btn" onclick="saveProxy()">保存</button>
+        <button class="btn ghost" onclick="testProxy()">测试</button>
+      </div>
+      <div class="hint" id="proxyMsg">留空 = 直连。保存后立即生效（试播、导入、测活都会走它），不用重启容器。</div>
+      <div class="hint" id="proxyState" style="margin-top:6px">—</div>
+    </div>
+    <div class="panel">
+      <h3>直连 / 需代理 分流数据</h3>
+      <div class="hint" id="splitState">—</div>
+      <div class="hint" style="margin-top:8px">
+        这份数据由<b>路由器侧</b>实测「直连能不能通」后推送过来（服务端自己走的是路由器分流，测不出直连）：
+      </div>
+      <pre class="mono" style="white-space:pre-wrap;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:6px">curl -s -X POST -H 'Content-Type: application/json'   --data @/tmp/split.json http://192.168.100.5:18090/api/split</pre>
+      <div class="hint">数据格式：{"source":"router","domains":{"example.com":{"status":"direct"}}}</div>
+    </div>
+  </section>
+
   <!-- 备份 -->
   <section id="tab-backup">
     <div class="row">
@@ -369,6 +397,8 @@ async function refresh(){
     renderLiveSummary();
     renderShells();
     renderProbe();
+    renderProxy();
+    renderSplitMeta();
     if(LIVE.running && !POLLING) pollLiveness();
     $("#upstream").textContent = st.upstream;
     $("#state").textContent = "已连接";
@@ -394,7 +424,9 @@ function renderCards(){
     ["重复内容组", s.dupContent ?? 0, "组"],
     ["同名不同源", s.dupName ?? 0, "组"],
     ["孤立 py", s.orphan ?? 0, "个"],
-    ["直播源", s.lives ?? 0, "条"]
+    ["直播源", s.lives ?? 0, "条"],
+    ["可直连", (s.splits && s.splits.direct) ?? "-", "个"],
+    ["需代理", (s.splits && s.splits.proxy) ?? "-", "个"]
   ];
   $("#cards").innerHTML = cards.map(([k,v,u])=>
     `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}${u?`<small>${u}</small>`:""}</div></div>`).join("");
@@ -659,6 +691,52 @@ async function disableUnplayable(){
   try{ const r = await api("/api/sites/bulk", {action:"disable", keys: bad}); await refresh(); toast("已停用 " + r.moved + " 个"); }
   catch(e){ toast(e.message, true); }
 }
+function splitTag(x){
+  if(!x || !x.split) return '<span class="hint" title="' + esc(x && x.host ? x.host : "") + '">—</span>';
+  if(x.split === "direct") return '<span class="tag ok" title="直连可达：' + esc(x.host || "") + '">直连</span>';
+  return '<span class="tag" style="color:#ffd479;border-color:#5a4a1f" title="直连不通，需走代理：' + esc(x.host || "") + '">代理</span>';
+}
+
+function renderProxy(){
+  const p = S.proxy || {};
+  const url = $("#proxyUrl");
+  if(!url) return;
+  if(document.activeElement !== url) url.value = p.url || "";
+  $("#proxyOn").checked = !!p.enabled;
+  $("#proxyState").innerHTML = p.url
+    ? (p.enabled ? '<span class="tag ok">已启用</span> ' : '<span class="tag">未启用</span> ') + '<span class="mono">' + esc(p.url) + "</span>"
+    : '<span class="tag">直连</span> 没有配置代理';
+}
+
+function renderSplitMeta(){
+  const box = $("#splitState");
+  if(!box) return;
+  const sd = S.split || {};
+  const st = S.stats || {};
+  if(!sd.ts){ box.innerHTML = '<span class="tag">未测</span> 还没有收到分流数据，源列表里会显示「—」'; return; }
+  const d = new Date(sd.ts * 1000);
+  const ts = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0") + " " + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+  const sp = st.splits || {};
+  box.innerHTML = '<span class="tag ok">已同步</span> ' + esc(ts) + " · 来源 " + esc(sd.source || "-") + " · " + (sd.count||0) + " 个域名 · 可直连 <b>" + (sp.direct||0) + "</b> / 需代理 <b>" + (sp.proxy||0) + "</b> / 未测 <b>" + (sp.unknown||0) + "</b>";
+}
+
+async function saveProxy(){
+  try{
+    const r = await api("/api/proxy", {enabled: $("#proxyOn").checked, url: ($("#proxyUrl").value||"").trim()});
+    S.proxy = r.proxy; renderProxy(); toast(r.proxy.enabled ? "代理已启用" : "已保存（未启用）");
+  }catch(e){ toast(e.message, true); }
+}
+
+async function testProxy(){
+  const box = $("#proxyMsg");
+  box.innerHTML = '<span class="spinner"></span>测试中…';
+  try{
+    const r = await api("/api/proxy", {action:"test", url: ($("#proxyUrl").value||"").trim()});
+    box.innerHTML = r.ok
+      ? '<span class="tag ok">通</span> ' + esc(r.via) + " · HTTP " + r.status + " · " + r.ms + "ms · " + esc(r.target)
+      : '<span class="tag bad">不通</span> ' + esc(r.via) + " · " + esc(r.error || "");
+  }catch(e){ box.innerHTML = '<span class="tag bad">测试失败</span> ' + esc(e.message); }
+}
 function liveOf(key){
   return (LIVE.results && LIVE.results[key]) || null;
 }
@@ -704,6 +782,9 @@ function renderSites(){
     if(st === "probe-ok" && (!pr || pr.status !== "ok")) return false;
     if(st === "probe-bad" && (!pr || pr.status === "ok")) return false;
     if(st === "probe-none" && pr) return false;
+    if(st === "split-direct" && x.split !== "direct") return false;
+    if(st === "split-proxy" && x.split !== "proxy") return false;
+    if(st === "split-none" && x.split) return false;
     if(!q) return true;
     return (x.name + " " + x.key + " " + x.file).toLowerCase().includes(q);
   });
@@ -726,11 +807,12 @@ function renderSites(){
       <td class="mono">${esc(x.file)}</td>
       <td class="mono">${x.size?kb(x.size):"-"}</td>
       <td>${x.ok?'<span class="tag ok">正常</span>':'<span class="tag bad">缺失</span>'} ${httpTag}</td>
+      <td>${splitTag(x)}</td>
       <td>${liveTag(x.key)}</td>
       <td>${probeTag(x.key)}</td>
       <td>${actions}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="9" class="hint" style="padding:22px">没有匹配的站点</td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="hint" style="padding:22px">没有匹配的站点</td></tr>`;
   updateSel();
 }
 
@@ -1415,6 +1497,7 @@ document.querySelectorAll("nav button").forEach(b=>{
     if(b.dataset.tab === "backup") loadBackups();
     if(b.dataset.tab === "dedupe") previewDedupe();
     if(b.dataset.tab === "shell") renderShells();
+    if(b.dataset.tab === "settings"){ renderProxy(); renderSplitMeta(); }
     if(b.dataset.tab === "play"){ initPlay({auto:true}); loadProbeOnce(); }
     if(b.dataset.tab === "sites"){ loadProbeOnce(); renderSites(); }
   });
