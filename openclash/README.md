@@ -173,3 +173,36 @@ rules:
 4. 加了 fake-ip-filter 的域名，DNS 会走真实解析，**被污染时可能解析到错误 IP**；
    如果发现某个域名的 DNS 结果不对，把它从 filter 里移除，继续用 fake-ip + 代理；
 5. 这套规则只影响「这些域名」，不会改变你其它流量的分流。
+
+---
+
+## 九、这台路由器上的实际状态（2026-12-04 已装好）
+
+| 项 | 状态 |
+|---|---|
+| 系统 | iStoreOS 25.12.6 x86_64 |
+| 日常用 | **OpenClash**（默认关，临时切到 PassWall） |
+| 已写入 | `/etc/openclash/custom/openclash_custom_rules.list` 第 20–73 行：52 条 `DOMAIN-SUFFIX,<域名>,DIRECT` |
+| 已写入 | `/etc/openclash/custom/openclash_custom_fake_filter.list` 第 181–234 行：52 条 `+.<域名>` |
+| 已开启 | `openclash.config.enable_custom_clash_rules=1`、`custom_fakeip_filter=1` |
+| 备份 | `/root/openclash.uci.bak-20261204-205858`、`/root/openclash-custom-bak-20261204-205858.tgz` |
+
+这 52 个域名是「路由器直连实测能通」的那批（2xx/3xx），其余 118 个直连不通，继续走代理。
+
+⚠️ **PassWall 和 OpenClash 会抢同一套 nftables/TPROXY，切换时务必先停一个再起另一个**：
+
+```sh
+/etc/init.d/passwall stop && /etc/init.d/openclash start     # 切到 OpenClash
+/etc/init.d/openclash stop && /etc/init.d/passwall start     # 切回 PassWall
+```
+
+回滚 OpenClash 这次改动：
+
+```sh
+cp /root/openclash.uci.bak-20261204-205858 /etc/config/openclash
+tar xzf /root/openclash-custom-bak-20261204-205858.tgz -C /etc/openclash
+/etc/init.d/openclash restart
+```
+
+或者只删两块内容：`openclash_custom_rules.list` 里 `## ==== TVBOX-LAN ... END ====` 之间，
+`openclash_custom_fake_filter.list` 同理，然后把两个开关关掉。
