@@ -231,6 +231,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
   <!-- 试播 -->
   <section id="tab-play">
     <div class="row">
+      <input type="search" id="srcFilter" placeholder="搜源：按名称过滤（200+ 个源）" style="min-width:220px" oninput="filterSources()">
       <select id="playSource" style="min-width:260px;max-width:380px" onchange="onPlaySource()"></select>
       <input type="search" id="playKw" placeholder="片名关键词，回车搜索" onkeydown="if(event.key==='Enter')playSearch()">
       <button class="btn" onclick="playSearch()">搜索</button>
@@ -557,6 +558,7 @@ async function importUrl(){
   try{
     const r = await api("/api/import-url", {urls: urls, replaceSameName: $("#replaceSame").checked});
     box.innerHTML = importRows(r.results);
+    PLAY.loaded = false;
     await refresh();
     const ok = r.results.filter(function(x){ return x.status === "imported" || x.status === "replaced"; }).length;
     toast("导入完成：" + ok + " 项成功");
@@ -1018,6 +1020,7 @@ async function doImport(files){
     for(const f of files) payload.push({name:f.name, b64: await readB64(f)});
     const r = await api("/api/import", {files: payload, replaceSameName: $("#replaceSame").checked});
     box.innerHTML = importRows(r.results);
+    PLAY.loaded = false;
     await refresh();
     toast(`导入完成：${r.results.filter(x=>x.status==="imported"||x.status==="replaced").length} 个成功`);
   }catch(e){
@@ -1032,6 +1035,7 @@ async function importInbox(){
     if(!r.results.length) return toast("收件箱 data/inbox 里没有文件");
     $("#importResult").innerHTML = r.results.map(x=>
       `<div class="item"><div class="g"><b>${esc(x.file)}</b><div class="hint">${esc(x.reason||x.status)}</div></div><span class="tag ${x.status==="imported"?"ok":"bad"}">${esc(x.status)}</span></div>`).join("");
+    PLAY.loaded = false;
     await refresh(); toast("收件箱导入完成");
   }catch(e){ toast(e.message, true); }
 }
@@ -1109,13 +1113,45 @@ function playerBase(){
 
 function playMsg(html){ $("#playMsg").innerHTML = html; }
 
-async function playApi(path, body){
+async function playApi(path, body, signal){
   const r = await fetch(playerBase() + path, {
-    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body)
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body), signal: signal
   });
   const j = await r.json().catch(()=>({ok:false, error:"响应不是 JSON（试播服务未启动？）"}));
   if(!j.ok) throw new Error(j.error || ("HTTP " + r.status));
   return j;
+}
+
+function cancelPlay(){ try{ if(PLAY.abort) PLAY.abort.abort(); }catch(e){} }
+
+// 带「已用 Ns + 取消」的调用：夸克类源首页要 30s+，不给反馈会以为卡死
+async function playCall(path, body, label){
+  const t0 = Date.now();
+  PLAY.abort = new AbortController();
+  const timer = setInterval(function(){
+    const s = Math.round((Date.now() - t0) / 1000);
+    playMsg('<span class="spinner"></span>' + label + " · " + s + 's <a href="javascript:void(0)" onclick="cancelPlay()" style="color:#ffb3ae;margin-left:8px">取消</a>');
+  }, 500);
+  try{ return await playApi(path, body, PLAY.abort.signal); }
+  finally{ clearInterval(timer); PLAY.abort = null; }
+}
+
+function filterSources(){
+  const q = ($("#srcFilter").value || "").trim().toLowerCase();
+  const sel = $("#playSource");
+  if(!sel) return;
+  let firstVisible = "";
+  for(const opt of sel.options){
+    if(!opt.value) continue;
+    const hit = !q || (opt.textContent || "").toLowerCase().includes(q);
+    opt.hidden = !hit;
+    opt.disabled = !hit;
+    if(hit && !firstVisible) firstVisible = opt.value;
+  }
+  if(q && firstVisible && (!sel.value || sel.options[sel.selectedIndex]?.hidden)){
+    sel.value = firstVisible;
+    onPlaySource();
+  }
 }
 
 function ensureHls(){
@@ -1196,9 +1232,16 @@ function playPick(){
 async function gotoPlay(key){
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.tab === "play"));
   document.querySelectorAll("section").forEach(s=>s.classList.toggle("on", s.id === "tab-play"));
+  // 刚导入的源不在缓存的源列表里——重新拉一次，否则下拉框里没有这个 option，点了什么都不会发生
+  if(!PLAY.loaded || !(PLAY.sources || []).some(function(s){ return s.key === key; })){
+    PLAY.loaded = false;
+  }
   await initPlay({auto:false});
   const sel = $("#playSource");
   if(!sel) return;
+  const sf = $("#srcFilter");
+  if(sf){ sf.value = ""; filterSources(); }
+  window.scrollTo({top:0, behavior:"smooth"});
   sel.value = key;
   PLAY.key = key; PLAY.vod = null; PLAY.ep = 0;
   $("#playDetail").style.display = "none";
@@ -1215,7 +1258,7 @@ async function playHome(){
   playMsg('<span class="spinner"></span>加载首页…');
   $("#playGrid").innerHTML = '<div class="play-loading"><span class="spinner"></span>正在让服务端执行这个源，首次可能要十几秒…</div>';
   try{
-    const r = await playApi("/api/home", {key:k});
+    const r = await playCall("/api/home", {key:k}, "加载首页");
     playMsg("首页 · " + ((r.ms||0)/1000).toFixed(1) + "s" + (r.fallback ? "（首页无列表，已回退到分类「" + esc(r.fallback) + "」）" : ""));
     renderCats(r.classes || [], "");
     const list = r.list || [];
@@ -1227,9 +1270,10 @@ async function playHome(){
     }
     renderVods(list);
   }catch(e){
+    if(e && e.name === "AbortError"){ playMsg("已取消"); $("#playGrid").innerHTML = '<div class="play-fail">已取消加载。</div>'; return; }
     playMsg("");
     $("#playGrid").innerHTML = '<div class="play-fail">加载失败：'+esc(e.message)+
-      '<br>源站慢或被墙时很常见，换一个源试试；一直失败就在「源管理」里停用。</div>';
+      '<br>夸克类源首页要 30 秒以上，超时就重试；一直失败就在「源管理」里停用。</div>';
   }
 }
 
@@ -1256,7 +1300,7 @@ async function playCat(tid){
   playMsg('<span class="spinner"></span>加载分类…');
   $("#playGrid").innerHTML = '<div class="play-loading"><span class="spinner"></span>加载中…</div>';
   try{
-    const r = await playApi("/api/category", {key:PLAY.key, tid:tid||"", pg:"1"});
+    const r = await playCall("/api/category", {key:PLAY.key, tid:tid||"", pg:"1"}, "加载分类");
     playMsg("分类 · " + (r.list||[]).length + " 条 · " + ((r.ms||0)/1000).toFixed(1) + "s");
     const list = r.list || [];
     if(!list.length){
@@ -1280,7 +1324,7 @@ async function playSearch(){
   $("#playDetail").style.display = "none";
   $("#playCats").innerHTML = "";
   try{
-    const r = await playApi("/api/search", {key:k, wd});
+    const r = await playCall("/api/search", {key:k, wd}, "搜索中");
     playMsg('搜索「'+wd+'」· '+(r.list||[]).length+' 条 · '+((r.ms||0)/1000).toFixed(1)+'s');
     const list = r.list || [];
     if(!list.length){
@@ -1311,7 +1355,7 @@ function renderVods(list){
 async function openVod(id){
   playMsg('<span class="spinner"></span>读取详情…');
   try{
-    const r = await playApi("/api/detail", {key:PLAY.key, id:String(id)});
+    const r = await playCall("/api/detail", {key:PLAY.key, id:String(id)}, "读取详情");
     PLAY.vod = r.vod; PLAY.line = 0; PLAY.ep = 0;
     playMsg("详情 · " + ((r.ms||0)/1000).toFixed(1) + "s");
     renderDetail();
