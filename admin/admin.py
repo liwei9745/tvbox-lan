@@ -962,6 +962,17 @@ class Handler(BaseHTTPRequestHandler):
             return PUBLIC_PLAYER
         return self.player_base()
 
+    def admin_base(self):
+        env = os.environ.get("PUBLIC_ADMIN", "").strip()
+        if env:
+            return env.rstrip("/")
+        host = (self.headers.get("Host") or "").strip() or "localhost"
+        if host.startswith("["):
+            host = host.split("]")[0] + "]"
+        elif ":" in host:
+            host = host.rsplit(":", 1)[0]
+        return "http://%s:%s" % (host, os.environ.get("ADMIN_PORT", "18090"))
+
     def shell_rows(self):
         base = self.client_base()
         pb = self.player_public()
@@ -973,7 +984,7 @@ class Handler(BaseHTTPRequestHandler):
             {"id": "tgyy", "label": "天光云影", "kind": "点播+直播", "fmt": "json",
              "desc": "TVBox 系字段，py 用绝对地址", "url": base + "/tgyy.json"},
             {"id": "catvod", "label": "猫影视 CatVod", "kind": "点播+直播", "fmt": "json",
-             "desc": "走苹果CMS 桥，sites 为 type=1", "url": base + "/api/cfg/catvod"},
+             "desc": "走苹果CMS 桥，sites 为 type=1", "url": self.admin_base() + "/api/cfg/catvod"},
             {"id": "cms", "label": "苹果CMS 单源", "kind": "点播", "fmt": "url",
              "desc": "只认 CMS 的壳：把 url 里的 key 换成站点 key", "url": pb + "/cms?key=站点key"},
             {"id": "live-m3u", "label": "直播 m3u", "kind": "直播", "fmt": "m3u",

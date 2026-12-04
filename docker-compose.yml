@@ -37,6 +37,8 @@ services:
       PLAYER_PORT: "18091"
       # 容器内访问试播服务（导出时合并直播用）
       PLAYER_INTERNAL: "http://tvbox-player:8000"
+      # 后台自己的对外端口，用于生成 /api/cfg/catvod 这类「只能由后台提供」的地址
+      ADMIN_PORT: "18090"
       # 走域名/反代时固定试播服务对外地址；留空则按访问 Host 自动推断
       # PUBLIC_PLAYER: "http://192.168.100.5:18091"
       # 走域名/反代/非 18080 时可直接固定完整地址（优先级最高）

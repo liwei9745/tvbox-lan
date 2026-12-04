@@ -461,7 +461,7 @@ LIVE_LOCK = threading.Lock()
 
 
 def _parse_live_text(text, fallback):
-    """把 m3u / tvbox txt 解析成 [(名称, 地址)]"""
+    """把 m3u / tvbox txt 解析成 [(名称, 地址)]，过滤更新时间之类的伪频道"""
     out = []
     if "#EXTM3U" in text:
         cur = ""
@@ -475,19 +475,40 @@ def _parse_live_text(text, fallback):
             elif s.startswith("#"):
                 continue
             else:
-                out.append((cur or fallback, s))
+                if not _is_junk_channel(cur):
+                    out.append((cur or fallback, s))
                 cur = ""
         return out
+    genre = ""
     for line in text.splitlines():
         s = line.strip()
-        if not s or s.startswith("#") or s.endswith("#genre#"):
+        if not s or s.startswith("#"):
+            continue
+        if s.endswith("#genre#"):
+            genre = s[: -len("#genre#")].strip(",").strip()
+            continue
+        if genre in ("\U0001f558\ufe0f\u66f4\u65b0\u65f6\u95f4", "\u66f4\u65b0\u65f6\u95f4"):
             continue
         if "," in s:
             name, _, url = s.partition(",")
-            out.append((name.strip(), url.strip()))
+            name = name.strip()
         else:
-            out.append((fallback, s))
+            name, url = fallback, s
+        if _is_junk_channel(name):
+            continue
+        out.append((name or fallback, url.strip()))
     return out
+
+
+def _is_junk_channel(name):
+    n = (name or "").strip()
+    if not n:
+        return False
+    if n.lower() in ("url", "\u66f4\u65b0\u65f6\u95f4"):
+        return True
+    if re.match(r"^\d{4}-\d{2}-\d{2}", n):
+        return True
+    return False
 
 
 def build_live(want_m3u=True):
