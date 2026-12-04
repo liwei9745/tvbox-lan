@@ -369,7 +369,7 @@ def probe_source(src):
            "error": "", "vod": "", "ms": 0}
     t0 = time.time()
     try:
-        h = call_source(key, "home", [], 55, base)
+        h = call_source(key, "home", [], 22, base)
         if not h.get("ok"):
             err = friendly_error(h.get("error"))
             if _looks_network(err):
@@ -385,7 +385,7 @@ def probe_source(src):
         items = video.get("list") or home.get("list") or []
         if not items and classes:
             tid = (classes[0] or {}).get("type_id", "")
-            c = call_source(key, "categoryContent", [tid, "1", False, {}], 45, base)
+            c = call_source(key, "categoryContent", [tid, "1", False, {}], 20, base)
             if c.get("ok"):
                 items = _as_dict(c.get("data")).get("list") or []
             if not items:
@@ -397,7 +397,7 @@ def probe_source(src):
 
         vod = items[0] or {}
         res["vod"] = str(vod.get("vod_name") or "")
-        d = call_source(key, "detailContent", [vod.get("vod_id", "")], 40, base)
+        d = call_source(key, "detailContent", [vod.get("vod_id", "")], 20, base)
         if not d.get("ok"):
             res.update(step="详情", error=friendly_error(d.get("error")))
             return key, res
@@ -412,7 +412,7 @@ def probe_source(src):
             return key, res
         line = lines[0]
         ep = line["episodes"][0]
-        p = call_source(key, "playerContent", [line.get("name", ""), ep.get("url", ""), []], 40, base)
+        p = call_source(key, "playerContent", [line.get("name", ""), ep.get("url", ""), []], 20, base)
         if not p.get("ok"):
             res.update(step="播放", error=friendly_error(p.get("error")))
             return key, res
@@ -448,7 +448,7 @@ def start_probe():
     def worker():
         try:
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            with ThreadPoolExecutor(max_workers=4) as ex:
+            with ThreadPoolExecutor(max_workers=8) as ex:
                 futs = [ex.submit(probe_source, s) for s in sources]
                 for fut in as_completed(futs):
                     try:
