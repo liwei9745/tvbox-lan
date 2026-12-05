@@ -326,7 +326,7 @@
   <!-- 源管理 -->
   <section id="tab-sites">
     <div class="row">
-      <input type="search" id="q" placeholder="搜索名称 / key / 文件…" oninput="renderSites()">
+      <input type="search" id="q" placeholder="搜索名称 / key / 文件…" oninput="scheduleSites()">
       <select id="groupFilter" onchange="renderSites()"><option value="">全部分组</option></select>
       <select id="statusFilter" onchange="renderSites()">
         <option value="">全部状态</option>
@@ -585,16 +585,27 @@ async function refresh(){
     const st = await api("/api/state");
     S = st;
     LIVE = st.liveness || LIVE;
-    renderCards();
-    renderUrls();
-    renderSites();
-    renderLives();
-    renderLiveSummary();
-    renderShells();
-    renderProbe();
-    renderProxy();
-    renderSplitMeta();
-    renderPublish();
+    // 只有数据真的变了才重绘：200 行表格 + 1600 个按钮，每次刷新都重建会明显卡顿
+    const sig = JSON.stringify([
+      st.stats && st.stats.sites, st.stats && st.stats.pyFiles, st.stats && st.stats.disabled,
+      st.stats && st.stats.lives, st.stats && st.stats.splits,
+      st.split && st.split.ts, st.publish && st.publish.published,
+      (st.lives || []).length, (st.sites || []).length, (st.disabledSites || []).length,
+      st.liveness && st.liveness.done, st.liveness && st.liveness.finished
+    ]);
+    if(sig !== LAST_SIG){
+      LAST_SIG = sig;
+      renderCards();
+      renderUrls();
+      renderSites();
+      renderLives();
+      renderLiveSummary();
+      renderShells();
+      renderProbe();
+      renderProxy();
+      renderSplitMeta();
+      renderPublish();
+    }
     if(LIVE.running && !POLLING) pollLiveness();
     $("#upstream").textContent = st.upstream;
     const sp = st.stats.splits || {};
@@ -1120,6 +1131,19 @@ function liveTag(key){
   return `<span class="tag" title="${esc(r.reason||"")}">跳过</span>`;
 }
 
+let SITES_PAGE = 1;
+const SITES_PAGE_SIZE = 60;
+let SITES_ALL = false;
+let sitesTimer = null;
+function scheduleSites(){
+  clearTimeout(sitesTimer);
+  sitesTimer = setTimeout(function(){ SITES_PAGE = 1; renderSites(); }, 180);
+}
+function sitesPage(list){
+  return SITES_ALL ? list : list.slice(0, SITES_PAGE * SITES_PAGE_SIZE);
+}
+function moreSites(){ SITES_PAGE++; renderSites(); }
+function allSites(){ SITES_ALL = true; renderSites(); }
 function renderSites(){
   const q = ($("#q").value || "").trim().toLowerCase();
   const g = $("#groupFilter").value;
@@ -1157,8 +1181,10 @@ function renderSites(){
     return (x.name + " " + x.key + " " + x.file).toLowerCase().includes(q);
   });
 
-  $("#siteCount").textContent = `显示 ${rows.length} / ${list.length}`;
-  $("#siteBody").innerHTML = rows.map(x=>{
+  const shown = sitesPage(rows);
+  $("#siteCount").innerHTML = `显示 ${shown.length} / ${rows.length}（共 ${list.length}）` +
+    (!SITES_ALL && rows.length > shown.length ? ' · <a href="javascript:void(0)" onclick="moreSites()">加载更多</a> · <a href="javascript:void(0)" onclick="allSites()">全部显示</a>' : "");
+  $("#siteBody").innerHTML = shown.map(x=>{
     const http = CHECKS[x.file];
     const httpTag = http === undefined ? "" : (http === 200 ? '<span class="tag ok">200</span>' : `<span class="tag bad">${esc(http)}</span>`);
     const actions = x.disabled
@@ -1465,6 +1491,7 @@ async function restoreBackup(name){
 
 /* ---------- 试播 ---------- */
 let PLAY = { sources: [], key: "", vod: null, line: 0, ep: 0, hls: null, last: null, loaded: false };
+let LAST_SIG = "";
 let SEL = new Set();
 let PROBE = { running: false, done: 0, total: 0, results: {}, finished: null, _loaded: false, _polling: false };
 
@@ -1975,7 +2002,8 @@ document.addEventListener("keydown", e=>{
 });
 
 refresh();
-setInterval(refresh, 30000);
+setInterval(function(){ if(!document.hidden) refresh(); }, 30000);
+document.addEventListener("visibilitychange", function(){ if(!document.hidden) refresh(); });
 </script>
 </body>
 </html>
