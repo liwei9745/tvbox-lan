@@ -1176,11 +1176,11 @@ class Handler(BaseHTTPRequestHandler):
         pb = self.player_public()
         return [
             {"id": "tvbox", "label": "TVBox / 影视仓", "kind": "点播+直播", "fmt": "json",
-             "desc": "通用 TVBox json，py 用相对地址", "url": base + "/tvbox.json"},
+             "desc": "通用 TVBox json（nginx 自动改写成绝对地址）", "url": base + "/tvbox.json"},
             {"id": "ok", "label": "OK影视", "kind": "点播+直播", "fmt": "json",
-             "desc": "OK影视 / FongMi，补齐 parses + flags", "url": base + "/ok.json"},
+             "desc": "OK影视 / FongMi，同构且不含空 parses", "url": base + "/ok.json"},
             {"id": "tgyy", "label": "天光云影", "kind": "点播+直播", "fmt": "json",
-             "desc": "TVBox 系字段，py 用绝对地址", "url": base + "/tgyy.json"},
+             "desc": "TVBox 系字段，py 绝对地址", "url": base + "/tgyy.json"},
             {"id": "catvod", "label": "猫影视 CatVod", "kind": "点播+直播", "fmt": "json",
              "desc": "走苹果CMS 桥，sites 为 type=1", "url": self.admin_base() + "/api/cfg/catvod"},
             {"id": "cms", "label": "苹果CMS 单源", "kind": "点播", "fmt": "url",
