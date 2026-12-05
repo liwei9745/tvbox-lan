@@ -177,7 +177,7 @@ def write_static(www, cfg, base=None, player_base=""):
     return written
 
 
-def export_zip(cfg, base=None, player_base="", py_dir=None, readme="", live_override=None):
+def export_zip(cfg, base=None, player_base="", py_dir=None, readme="", live_override=None, py_keep=None):
     """打包：四种配置 + 直播 + 全部 py + 说明"""
     live_override = live_override or {}
     buf = io.BytesIO()
@@ -189,6 +189,8 @@ def export_zip(cfg, base=None, player_base="", py_dir=None, readme="", live_over
         if py_dir and os.path.isdir(py_dir):
             for fn in sorted(os.listdir(py_dir)):
                 if not fn.lower().endswith(".py"):
+                    continue
+                if py_keep is not None and fn not in py_keep:
                     continue
                 p = os.path.join(py_dir, fn)
                 if os.path.isfile(p):

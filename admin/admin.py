@@ -36,7 +36,10 @@ import shells  # noqa: E402
 ROOT = os.environ.get("ROOT", "/srv")
 WWW = os.path.join(ROOT, "www")
 PYDIR = os.path.join(WWW, "py")
-CFG = os.path.join(WWW, "tvbox.json")
+# 完整配置放 data/（后台增删改都改它）；www/tvbox.json 是「发布给客户端的视图」
+CFG = os.path.join(ROOT, "data", "sites.json")
+PUB = os.path.join(WWW, "tvbox.json")
+PUBLISH_FILE = os.path.join(ROOT, "data", "publish.json")
 DATA = os.path.join(ROOT, "data")
 INBOX = os.path.join(DATA, "inbox")
 BACKUPS = os.path.join(DATA, "backups")
@@ -65,7 +68,15 @@ def ensure_dirs():
     for d in (WWW, PYDIR, DATA, INBOX, BACKUPS, DELETED, LIVEDIR):
         os.makedirs(d, exist_ok=True)
     if not os.path.exists(CFG):
-        atomic_write(CFG, json.dumps({"sites": [], "lives": []}, ensure_ascii=False, indent=2))
+        # 老版本把完整配置直接放在 www/tvbox.json —— 迁移一次，再生成发布视图
+        seed = {"sites": [], "lives": []}
+        if os.path.exists(PUB):
+            try:
+                with open(PUB, "r", encoding="utf-8-sig") as f:
+                    seed = json.load(f)
+            except Exception:
+                pass
+        atomic_write(CFG, json.dumps(seed, ensure_ascii=False, indent=2) + "\n")
 
 
 def atomic_write(path, text):
@@ -113,12 +124,66 @@ def backup_cfg(tag="auto"):
     return name
 
 
-def regen_configs(cfg):
-    """每次改动后同步生成多空壳配置（失败不影响主流程）"""
+def load_publish():
     try:
-        shells.write_static(WWW, cfg, base="", player_base=PUBLIC_PLAYER or "")
+        with open(PUBLISH_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    return {"mode": str(d.get("mode") or "all"),
+            "dropDead": bool(d.get("dropDead", True)),
+            "dropUnplayable": bool(d.get("dropUnplayable", True))}
+
+
+def save_publish(d):
+    atomic_write(PUBLISH_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def load_usability():
+    try:
+        with open(os.path.join(DATA, "usability.json"), "r", encoding="utf-8") as f:
+            return json.load(f).get("results") or {}
+    except Exception:
+        return {}
+
+
+def published_cfg(cfg):
+    """按发布策略过滤：只把「健康」的源放进给客户端的配置"""
+    st = load_publish()
+    if st["mode"] != "healthy":
+        return cfg
+    live = (load_liveness() or {}).get("results") or {}
+    probe = load_usability()
+    keep = []
+    for s in cfg["sites"]:
+        k = s.get("key")
+        if st["dropDead"] and (live.get(k) or {}).get("status") == "dead":
+            continue
+        if st["dropUnplayable"] and (probe.get(k) or {}).get("status") == "fail":
+            continue
+        keep.append(s)
+    out = dict(cfg)
+    out["sites"] = keep
+    return out
+
+
+def publish(cfg):
+    """把发布视图写到 www/tvbox.json，并同步生成其它空壳配置"""
+    pub = published_cfg(cfg)
+    try:
+        atomic_write(PUB, json.dumps(pub, ensure_ascii=False, indent=2) + "\n")
     except Exception:
         pass
+    try:
+        shells.write_static(WWW, pub, base="", player_base=PUBLIC_PLAYER or "")
+    except Exception:
+        pass
+    return pub
+
+
+def regen_configs(cfg):
+    """每次改动后同步生成多空壳配置（失败不影响主流程）"""
+    publish(cfg)
 
 
 def save_cfg(cfg, tag="edit"):
@@ -982,6 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
                         "split": {"ts": split.get("ts"), "source": split.get("source"),
                                   "count": len(split.get("domains") or {})},
                         "proxy": load_proxy(),
+                        "publish": dict(load_publish(), published=len(published_cfg(cfg)["sites"])),
                         "disabledSites": [dict(site_view(v), disabled=True) for v in disabled.values()],
                         "lives": cfg.get("lives") or [],
                         "upstream": UPSTREAM,
@@ -1004,6 +1070,9 @@ class Handler(BaseHTTPRequestHandler):
                                        "domains": split.get("domains") or {}})
             if path == "/api/proxy":
                 return self.send_json(load_proxy())
+            if path == "/api/publish":
+                return self.send_json(dict(load_publish(), published=len(published_cfg(load_cfg())["sites"]),
+                                           total=len(load_cfg()["sites"])))
             if path == "/api/export":
                 return self.api_export(urlparse(self.path).query)
             if path == "/api/backups":
@@ -1048,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_split(body)
             if path == "/api/proxy":
                 return self.api_proxy(body)
+            if path == "/api/publish":
+                return self.api_publish(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -1133,6 +1204,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_cfg()
         base = self.client_base()
         pb = self.player_public()
+        cfg = published_cfg(cfg)
         if kind in ("tvbox", "ok", "tgyy", "catvod"):
             fn = shells.BUILDERS[kind]
             obj = fn(cfg, base, pb) if kind == "catvod" else fn(cfg, base)
@@ -1159,7 +1231,7 @@ class Handler(BaseHTTPRequestHandler):
         base = self.client_base()
         pb = self.player_public()
         with LOCK:
-            cfg = load_cfg()
+            cfg = published_cfg(load_cfg())
         stamp = now()
         if fmt == "zip":
             readme = ("TVBox-LAN 导出包 %s\n\n"
@@ -1170,7 +1242,12 @@ class Handler(BaseHTTPRequestHandler):
                       "live.m3u / live.txt → 直播\n"
                       "py/         → 全部 Python 源\n" % stamp)
             live = {"live.m3u": self.merged_live(True), "live.txt": self.merged_live(False)}
-            data = shells.export_zip(cfg, base, pb, PYDIR, readme, live)
+            keep = set()
+            for s in cfg["sites"]:
+                p = py_path_of(s)
+                if p:
+                    keep.add(os.path.basename(p))
+            data = shells.export_zip(cfg, base, pb, PYDIR, readme, live, py_keep=keep)
             return self.send_file(data, "tvbox-lan-%s.zip" % stamp)
         if fmt in ("tvbox", "ok", "tgyy", "catvod"):
             fn = shells.BUILDERS[fmt]
@@ -1255,6 +1332,24 @@ class Handler(BaseHTTPRequestHandler):
             save_proxy(d)
         audit("proxy", json.dumps(d, ensure_ascii=False))
         return self.send_json({"ok": True, "proxy": d})
+
+    def api_publish(self, body):
+        st = load_publish()
+        if "mode" in body:
+            mode = str(body.get("mode") or "all")
+            if mode not in ("all", "healthy"):
+                return self.send_json({"error": "mode 只能是 all / healthy"}, 400)
+            st["mode"] = mode
+        if "dropDead" in body:
+            st["dropDead"] = bool(body.get("dropDead"))
+        if "dropUnplayable" in body:
+            st["dropUnplayable"] = bool(body.get("dropUnplayable"))
+        with LOCK:
+            save_publish(st)
+            cfg = load_cfg()
+            pub = publish(cfg)
+        audit("publish", json.dumps(st, ensure_ascii=False))
+        return self.send_json({"ok": True, "publish": dict(st, published=len(pub["sites"]), total=len(cfg["sites"]))})
 
     # ---- APIs
     def api_import(self, body):
@@ -1512,6 +1607,7 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copy2(src, CFG)
             audit("restore", name)
             cfg = load_cfg()
+            publish(cfg)
         return self.send_json({"ok": True, "stats": stats(cfg)})
 
     def api_bulk(self, body):

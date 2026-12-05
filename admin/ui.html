@@ -441,6 +441,18 @@
   <!-- 设置 -->
   <section id="tab-settings">
     <div class="panel" style="margin-bottom:14px">
+      <h3>发布过滤（决定客户端能导入到哪些源）</h3>
+      <div class="row">
+        <label class="hint"><input type="radio" name="pubMode" value="all" onchange="savePublish()"> 全部源</label>
+        <label class="hint"><input type="radio" name="pubMode" value="healthy" onchange="savePublish()"> 只发健康源</label>
+        <label class="hint"><input type="checkbox" id="pubDead" onchange="savePublish()"> 排除测活「失效」</label>
+        <label class="hint"><input type="checkbox" id="pubFail" onchange="savePublish()"> 排除可播「播不了」</label>
+        <button class="btn ghost" onclick="savePublish(true)">立即重新发布</button>
+      </div>
+      <div class="hint" id="pubState">—</div>
+      <div class="hint" style="margin-top:4px">「停用」的源本来就不进配置；这里额外控制「测活失效」「不可播」的源是否发布给客户端。</div>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
       <h3>代理设置（服务端请求源站时用）</h3>
       <div class="row">
         <input type="text" id="proxyUrl" placeholder="http://192.168.100.2:7890 或 socks5h://127.0.0.1:1080" style="flex:1;min-width:320px">
@@ -538,6 +550,7 @@ async function refresh(){
     renderProbe();
     renderProxy();
     renderSplitMeta();
+    renderPublish();
     if(LIVE.running && !POLLING) pollLiveness();
     $("#upstream").textContent = st.upstream;
     const sp = st.stats.splits || {};
@@ -840,6 +853,31 @@ function splitTag(x){
   return '<span class="tag" style="color:#ffd479;border-color:#5a4a1f" title="直连不通，需走代理：' + esc(x.host || "") + '">代理</span>';
 }
 
+function renderPublish(){
+  const p = S.publish || {};
+  const mode = p.mode === "healthy" ? "healthy" : "all";
+  document.querySelectorAll('input[name=pubMode]').forEach(function(el){ el.checked = el.value === mode; });
+  const d = $("#pubDead"), f = $("#pubFail");
+  if(d) d.checked = p.dropDead !== false;
+  if(f) f.checked = p.dropUnplayable !== false;
+  const box = $("#pubState");
+  if(!box) return;
+  const pub = (p.published === undefined) ? "-" : p.published;
+  const tot = (p.total === undefined) ? "-" : p.total;
+  box.innerHTML = (mode === "healthy"
+    ? '<span class="tag ok">只发健康源</span> '
+    : '<span class="tag">全部源</span> ')
+    + "当前发布 <b>" + pub + "</b> / " + tot + " 个源到客户端";
+}
+
+async function savePublish(force){
+  const mode = (document.querySelector('input[name=pubMode]:checked') || {}).value || "all";
+  try{
+    const r = await api("/api/publish", {mode: mode, dropDead: $("#pubDead").checked, dropUnplayable: $("#pubFail").checked});
+    S.publish = r.publish; renderPublish(); renderCards(); toast("已重新发布：" + r.publish.published + " 个源");
+    await refresh();
+  }catch(e){ toast(e.message, true); }
+}
 function renderProxy(){
   const p = S.proxy || {};
   const url = $("#proxyUrl");

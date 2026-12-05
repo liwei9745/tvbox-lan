@@ -32,7 +32,13 @@ except Exception:
 
 ROOT = os.environ.get("ROOT", "/srv")
 WWW = os.path.join(ROOT, "www")
-CFG = os.path.join(WWW, "tvbox.json")
+# 完整配置在 data/sites.json（后台可能只发布「健康源」，但试播要能测全部）
+CFG_FULL = os.path.join(ROOT, "data", "sites.json")
+CFG_PUB = os.path.join(WWW, "tvbox.json")
+
+
+def config_path():
+    return CFG_FULL if os.path.exists(CFG_FULL) else CFG_PUB
 DATA = os.path.join(ROOT, "data")
 TMP = os.path.join(DATA, "tmp")
 CACHE = os.path.join(DATA, "cache")
@@ -92,14 +98,14 @@ def site_group(name):
 
 def load_sources():
     try:
-        st = os.stat(CFG)
+        st = os.stat(config_path())
     except OSError:
         return {}
     with SRC_LOCK:
         if SRC_CACHE["mtime"] == st.st_mtime:
             return SRC_CACHE["items"]
         try:
-            with open(CFG, "r", encoding="utf-8-sig") as f:
+            with open(config_path(), "r", encoding="utf-8-sig") as f:
                 cfg = json.load(f)
         except Exception:
             return SRC_CACHE["items"]
@@ -573,7 +579,7 @@ def build_live(want_m3u=True):
         if time.time() - LIVE_CACHE["ts"] < 120 and LIVE_CACHE[key]:
             return LIVE_CACHE[key]
     try:
-        with open(CFG, "r", encoding="utf-8-sig") as f:
+        with open(config_path(), "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except Exception:
         cfg = {}
