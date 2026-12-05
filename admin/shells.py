@@ -19,9 +19,9 @@ from urllib.parse import quote
 
 FLAGS = ["qq", "iqiyi", "youku", "mgtv", "wasu", "bilibili"]
 
-PARSE_DEFAULT = [
-    {"name": "聚合解析", "type": 1, "url": "", "ext": {"flag": ["qq", "iqiyi", "youku", "mgtv", "wasu", "bilibili"]}},
-]
+# 注意：parse 的 url 不能为空——部分壳（OK影视）遇到空 url 会整份配置判为无效。
+# 我们的源全是 py 蜘蛛，自己就能给出播放地址，不需要额外解析器，所以留空数组。
+PARSE_DEFAULT = []
 
 
 def _abs_api(api, base):

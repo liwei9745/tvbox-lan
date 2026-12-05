@@ -311,6 +311,16 @@
       </div>
       <div class="hint">zip 里含四种配置 + 直播 m3u/txt + 全部 py + README，可以直接丢给电视端或再分发。</div>
     </div>
+
+    <div class="panel">
+      <h3>接口自检（按客户端视角）</h3>
+      <div class="row">
+        <button class="btn" onclick="checkCfgs()">检查全部接口</button>
+        <span class="hint" id="cfgCheckMsg"></span>
+      </div>
+      <div id="cfgCheck" class="list"></div>
+      <div class="hint">会检查：能否拉到、源是不是绝对地址、parses 有没有空 url、抽样 py 是否 200。</div>
+    </div>
   </section>
 
   <!-- 源管理 -->
@@ -666,6 +676,26 @@ async function copyText(text, label){
 }
 
 /* ---------- 多空壳接口 / 导出 ---------- */
+async function checkCfgs(){
+  const box = $("#cfgCheck");
+  box.innerHTML = '<div class="item"><div class="g"><span class="spinner"></span>检查中…</div></div>';
+  try{
+    const r = await api("/api/checkcfg");
+    box.innerHTML = r.results.map(function(x){
+      const ok = x.ok;
+      const issues = (x.issues || []).map(function(i){ return "<div class=\"hint\" style=\"color:#ffb3ae\">" + esc(i) + "</div>"; }).join("");
+      return '<div class="item"><div class="g"><b>' + esc(x.label) + "</b>" +
+        ' <span class="mono">' + esc(x.url) + "</span>" +
+        (x.sites !== undefined ? ' <span class="hint">' + x.sites + " 个源</span>" : "") +
+        issues + "</div>" +
+        '<span class="tag ' + (ok ? "ok" : "bad") + '">' + (ok ? "通过" : "有问题") + "</span></div>";
+    }).join("");
+    const bad = r.results.filter(function(x){ return !x.ok; }).length;
+    $("#cfgCheckMsg").textContent = bad ? (bad + " 个接口有问题") : "全部通过";
+  }catch(e){
+    box.innerHTML = '<div class="item"><div class="g" style="color:#ffb3ae">' + esc(e.message) + "</div></div>";
+  }
+}
 function renderShells(){
   const box = $("#shellList");
   if(!box) return;

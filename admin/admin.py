@@ -132,7 +132,7 @@ def load_publish():
         d = {}
     return {"mode": str(d.get("mode") or "all"),
             "dropDead": bool(d.get("dropDead", True)),
-            "dropUnplayable": bool(d.get("dropUnplayable", True))}
+            "dropUnplayable": bool(d.get("dropUnplayable", False))}
 
 
 def save_publish(d):
@@ -1070,6 +1070,8 @@ class Handler(BaseHTTPRequestHandler):
                                        "domains": split.get("domains") or {}})
             if path == "/api/proxy":
                 return self.send_json(load_proxy())
+            if path == "/api/checkcfg":
+                return self.api_checkcfg()
             if path == "/api/publish":
                 return self.send_json(dict(load_publish(), published=len(published_cfg(load_cfg())["sites"]),
                                            total=len(load_cfg()["sites"])))
@@ -1350,6 +1352,73 @@ class Handler(BaseHTTPRequestHandler):
             pub = publish(cfg)
         audit("publish", json.dumps(st, ensure_ascii=False))
         return self.send_json({"ok": True, "publish": dict(st, published=len(pub["sites"]), total=len(cfg["sites"]))})
+
+    def api_checkcfg(self):
+        """按客户端视角自检各个接口：能不能拉到、源是不是绝对地址、py 能不能打开"""
+        out = []
+        base = self.client_base()
+        pb = self.player_public()
+        for cid, label, path in (("tvbox", "TVBox / 影视仓", "/tvbox.json"),
+                                 ("ok", "OK影视", "/ok.json"),
+                                 ("tgyy", "天光云影", "/tgyy.json")):
+            url = UPSTREAM + path
+            item = {"id": cid, "label": label, "url": base + path, "ok": False, "issues": []}
+            try:
+                req = Request(url, headers={"User-Agent": "tvbox-selfcheck"})
+                with urlopen(req, timeout=10) as r:
+                    raw = r.read()
+                d = json.loads(raw)
+                sites = d.get("sites") or []
+                item["sites"] = len(sites)
+                if not sites:
+                    item["issues"].append("sites 为空")
+                rel = [s for s in sites if str(s.get("api") or "").startswith("./")]
+                if rel:
+                    item["issues"].append("%d 个源仍是相对路径 ./py/（壳解析不了）" % len(rel))
+                if cid == "ok" and any(not str(p.get("url") or "").strip() for p in (d.get("parses") or [])):
+                    item["issues"].append("parses 里有空 url（OK影视 会整份判无效）")
+                bad = 0
+                for s in sites[:3]:
+                    api = str(s.get("api") or "")
+                    if not api.startswith("http"):
+                        continue
+                    try:
+                        with urlopen(Request(api, headers={"User-Agent": "tvbox-selfcheck"}), timeout=8) as r2:
+                            if r2.status != 200:
+                                bad += 1
+                    except Exception:
+                        bad += 1
+                if bad:
+                    item["issues"].append("抽样 %d 个 py 打不开" % bad)
+                item["ok"] = not item["issues"]
+            except Exception as e:
+                item["issues"].append("拉取失败：%s" % str(e)[:90])
+            out.append(item)
+
+        with LOCK:
+            cfg = published_cfg(load_cfg())
+        try:
+            cv = shells.build_catvod(cfg, base, pb)
+            item = {"id": "catvod", "label": "猫影视 CatVod", "url": base + "/api/cfg/catvod",
+                    "ok": bool(cv["sites"]), "sites": len(cv["sites"]), "issues": []}
+            if cv["sites"] and not str(cv["sites"][0].get("api") or "").startswith("http"):
+                item["issues"].append("sites 的 api 不是绝对地址")
+                item["ok"] = False
+            out.append(item)
+        except Exception as e:
+            out.append({"id": "catvod", "label": "猫影视 CatVod", "url": base + "/api/cfg/catvod",
+                        "ok": False, "issues": ["构建失败：%s" % str(e)[:80]]})
+
+        try:
+            with urlopen(Request(PLAYER_INTERNAL + "/health", headers={"User-Agent": "tvbox-selfcheck"}),
+                         timeout=6) as r:
+                ph = json.loads(r.read())
+            out.append({"id": "player", "label": "试播 / CMS 桥", "url": pb + "/cms?key=站点key",
+                        "ok": bool(ph.get("ok")), "issues": [] if ph.get("ok") else ["player 未就绪"]})
+        except Exception as e:
+            out.append({"id": "player", "label": "试播 / CMS 桥", "url": pb + "/cms?key=站点key",
+                        "ok": False, "issues": ["连不上试播服务：%s" % str(e)[:80]]})
+        return self.send_json({"results": out, "ts": int(time.time())})
 
     # ---- APIs
     def api_import(self, body):
