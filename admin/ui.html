@@ -341,6 +341,10 @@
         <option value="split-direct">可直连</option>
         <option value="split-proxy">需代理</option>
         <option value="split-none">未测分流</option>
+        <option value="scan-cookie">需要 Cookie</option>
+        <option value="scan-qr">需要扫码登录</option>
+        <option value="scan-java">依赖 Android(Java)</option>
+        <option value="scan-local">自起本地服务</option>
       </select>
       <label class="hint" style="display:flex;align-items:center;gap:6px">
         <input type="checkbox" id="showDisabled" onchange="renderSites()"> 显示已停用
@@ -514,6 +518,25 @@
     <video id="pmVideo" controls playsinline preload="metadata"></video>
     <div class="hint" id="pmLinks" style="margin-top:8px"></div>
     <div id="pmLines"></div>
+  </div>
+</div>
+
+<div class="modal" id="credModal">
+  <div class="box" style="width:min(720px,100%)">
+    <div class="modal-head">
+      <b id="credTitle">凭据</b>
+      <span class="hint" id="credMsg"></span>
+      <span style="margin-left:auto"></span>
+      <button class="btn ghost" onclick="closeCred()">关闭</button>
+    </div>
+    <div class="hint" style="margin-bottom:8px">把浏览器里复制的 Cookie 整段粘进来（形如 <span class="mono">a=1; b=2</span>）。保存后试播与客户端请求都会带上它。</div>
+    <textarea id="credCookie" rows="6" style="width:100%;font-family:var(--mono);font-size:12px" placeholder="粘贴 Cookie…"></textarea>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="credUa" placeholder="自定义 User-Agent（可空）" style="flex:1">
+      <button class="btn" onclick="saveCred()">保存</button>
+      <button class="btn ghost" onclick="testCred()">测试</button>
+      <button class="btn danger" onclick="clearCred()">清除</button>
+    </div>
   </div>
 </div>
 
@@ -877,6 +900,60 @@ async function disableUnplayable(){
   try{ const r = await api("/api/sites/bulk", {action:"disable", keys: bad}); await refresh(); toast("已停用 " + r.moved + " 个"); }
   catch(e){ toast(e.message, true); }
 }
+function flagTags(x){
+  const fl = x.flags || [];
+  const map = { cookie: ["Cookie", "需要 Cookie / 登录态"], qr: ["扫码", "需要扫码登录"],
+                java: ["Java", "依赖 Android Java/DEX，网页和纯 py 壳跑不了"],
+                local: ["本地服务", "源会自起 127.0.0.1 本地服务，客户端可能不支持"] };
+  return fl.map(function(k){
+    const m = map[k]; if(!m) return "";
+    const cls = (k === "cookie" || k === "qr") ? "warn" : "";
+    return ' <span class="tag ' + cls + '" title="' + esc(m[1]) + '">' + m[0] + "</span>";
+  }).join("");
+}
+
+function credBtn(x){
+  const fl = x.flags || [];
+  if(!fl.includes("cookie") && !fl.includes("qr")) return "";
+  return ' <button class="btn ghost" style="padding:4px 9px" onclick="openCred(\'' + esc(x.key) + '\',\'' + esc(x.name) + '\')">凭据</button>';
+}
+
+let CRED_KEY = "";
+async function openCred(key, name){
+  CRED_KEY = key;
+  $("#credTitle").textContent = "凭据 · " + (name || key);
+  $("#credMsg").textContent = "";
+  $("#credModal").classList.add("on");
+  try{
+    const r = await api("/api/creds?key=" + encodeURIComponent(key));
+    $("#credCookie").value = r.cookie || "";
+    $("#credUa").value = r.ua || "";
+    $("#credMsg").innerHTML = r.has ? '<span class="tag ok">已配置</span>' : '<span class="tag">未配置</span>';
+  }catch(e){ $("#credMsg").textContent = e.message; }
+}
+function closeCred(){ $("#credModal").classList.remove("on"); }
+async function saveCred(){
+  try{
+    const r = await api("/api/creds", {key: CRED_KEY, cookie: $("#credCookie").value, ua: $("#credUa").value});
+    $("#credMsg").innerHTML = r.has ? '<span class="tag ok">已保存</span>' : '<span class="tag">已清空</span>';
+    toast(r.has ? "凭据已保存" : "凭据已清空");
+    await refresh();
+  }catch(e){ toast(e.message, true); }
+}
+async function testCred(){
+  $("#credMsg").innerHTML = '<span class="spinner"></span>用这个 Cookie 跑一次首页…';
+  try{
+    const r = await api("/api/creds", {key: CRED_KEY, action: "test"});
+    $("#credMsg").innerHTML = r.ok
+      ? '<span class="tag ok">通</span> ' + (r.classes||0) + " 分类 / " + (r.list||0) + " 条 / " + (r.ms||0) + "ms"
+      : '<span class="tag bad">失败</span> ' + esc(r.error || "");
+  }catch(e){ $("#credMsg").innerHTML = '<span class="tag bad">失败</span> ' + esc(e.message); }
+}
+async function clearCred(){
+  if(!confirm("清除这个源的 Cookie？")) return;
+  try{ await api("/api/creds", {key: CRED_KEY, action: "clear"}); $("#credCookie").value = ""; $("#credMsg").innerHTML = '<span class="tag">已清空</span>'; await refresh(); }
+  catch(e){ toast(e.message, true); }
+}
 function splitTag(x){
   if(!x || !x.split) return '<span class="hint" title="' + esc(x && x.host ? x.host : "") + '">—</span>';
   if(x.split === "direct") return '<span class="tag ok" title="直连可达：' + esc(x.host || "") + '">直连</span>';
@@ -996,6 +1073,10 @@ function renderSites(){
     if(st === "split-direct" && x.split !== "direct") return false;
     if(st === "split-proxy" && x.split !== "proxy") return false;
     if(st === "split-none" && x.split) return false;
+    if(st === "scan-cookie" && !(x.flags || []).includes("cookie")) return false;
+    if(st === "scan-qr" && !(x.flags || []).includes("qr")) return false;
+    if(st === "scan-java" && !(x.flags || []).includes("java")) return false;
+    if(st === "scan-local" && !(x.flags || []).includes("local")) return false;
     if(!q) return true;
     return (x.name + " " + x.key + " " + x.file).toLowerCase().includes(q);
   });
@@ -1007,13 +1088,13 @@ function renderSites(){
     const actions = x.disabled
       ? `<button class="btn" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', true)">启用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`
-      : `<button class="btn ghost accent" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button>
+      : `<button class="btn ghost accent" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button>${credBtn(x)}
          <button class="btn ghost" style="padding:4px 9px" onclick="renameSite('${esc(x.key)}')">改名</button>
          <button class="btn ghost" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', false)">停用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`;
     return `<tr${x.disabled ? ' style="opacity:.45"' : ''}>
       <td><input type="checkbox" class="rowchk" data-key="${esc(x.key)}" ${SEL.has(x.key) ? "checked" : ""} onchange="onRowCheck(this)"></td>
-      <td>${esc(x.name)}${x.disabled ? ' <span class="tag">已停用</span>' : ''}</td>
+      <td>${esc(x.name)}${x.disabled ? ' <span class="tag">已停用</span>' : ''}${flagTags(x)}</td>
       <td><span class="tag">${esc(x.group)}</span></td>
       <td class="mono">${esc(x.file)}</td>
       <td class="mono">${x.size?kb(x.size):"-"}</td>

@@ -27,6 +27,11 @@ CACHE_DIR = os.environ.get("TVBOX_CACHE_DIR") or os.path.join(
 )
 PLAYER_BASE = (os.environ.get("PLAYER_BASE") or "http://127.0.0.1:8000").rstrip("/")
 
+# 后台「凭据」里填的 Cookie / UA，由 player 通过环境变量传进来
+CRED_COOKIE = (os.environ.get("TVBOX_CRED_COOKIE") or "").strip()
+CRED_UA = (os.environ.get("TVBOX_CRED_UA") or "").strip()
+COOKIE_KEYS = ("cookie", "ck", "cookies", "token", "authorization", "auth")
+
 _cache_lock = threading.Lock()
 
 
@@ -101,7 +106,9 @@ class Spider(object):
             headers = {}
         h = dict(headers or {})
         if not any(str(k).lower() == "user-agent" for k in h):
-            h["User-Agent"] = getattr(self, "ua", None) or DEFAULT_UA
+            h["User-Agent"] = CRED_UA or getattr(self, "ua", None) or DEFAULT_UA
+        if CRED_COOKIE and not any(str(k).lower() == "cookie" for k in h):
+            h["Cookie"] = CRED_COOKIE
         return h
 
     def fetch(self, url, headers=None, timeout=None, verify=True, **kwargs):
@@ -139,6 +146,11 @@ class Spider(object):
 
     # ---------------- 缓存 ----------------
     def getCache(self, key):
+        # 没有缓存时，用后台配置的 Cookie 兜底（很多源第一句就是 cookie = self.getCache("cookie")）
+        if CRED_COOKIE and str(key).strip().lower() in COOKIE_KEYS:
+            p0 = _cache_path(key)
+            if not os.path.exists(p0):
+                return CRED_COOKIE
         p = _cache_path(key)
         try:
             with open(p, "r", encoding="utf-8") as f:

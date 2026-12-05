@@ -155,6 +155,11 @@ def call_source(key, method, args, timeout=45, base=None):
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TVBOX_CACHE_DIR"] = CACHE
+    cred = load_cred(key)
+    if cred.get("cookie"):
+        env["TVBOX_CRED_COOKIE"] = str(cred["cookie"])
+    if cred.get("ua"):
+        env["TVBOX_CRED_UA"] = str(cred["ua"])
     pm = proxy_map()
     if pm:
         env["HTTP_PROXY"] = pm["http"]
@@ -481,6 +486,19 @@ def start_probe():
 
     threading.Thread(target=worker, daemon=True).start()
     return True, len(sources)
+
+
+# ---------------------------------------------------------------- 凭据（Cookie）
+CRED_FILE = os.path.join(DATA, "creds.json")
+
+
+def load_cred(key):
+    try:
+        with open(CRED_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get(str(key)) or {}
+    except Exception:
+        return {}
 
 
 # ---------------------------------------------------------------- 代理设置（后台可配）

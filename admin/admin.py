@@ -46,6 +46,7 @@ BACKUPS = os.path.join(DATA, "backups")
 DISABLED = os.path.join(DATA, "disabled.json")
 DELETED = os.path.join(DATA, "deleted")
 LIVEDIR = os.path.join(WWW, "live")
+CRED_FILE = os.path.join(ROOT, "data", "creds.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -289,6 +290,10 @@ def site_view(site, checks=None, split=None):
     }
     if checks and item["file"]:
         item["http"] = checks.get(item["file"])
+    if p and os.path.exists(p):
+        flags = scan_py(p)
+        if flags:
+            item["flags"] = flags
     host = site_host(site)
     if host:
         item["host"] = host
@@ -536,6 +541,51 @@ def split_of(host, split):
     if not item:
         return ""
     return item.get("status") or ""
+
+
+# ---------------------------------------------------------------- 源特性扫描 / 凭据
+_SCAN_CACHE = {}
+
+
+def load_creds():
+    try:
+        with open(CRED_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_creds(d):
+    atomic_write(CRED_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def scan_py(path):
+    """静态扫描 py：要不要 Java、有没有本地服务、要不要 Cookie/扫码"""
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return []
+    cached = _SCAN_CACHE.get(path)
+    if cached and cached[0] == mt:
+        return cached[1]
+    try:
+        text = decode_source(open(path, "rb").read())
+    except Exception:
+        text = ""
+    low = text.lower()
+    flags = []
+    if ("app_process" in text or "dexclassloader" in low or "com.chaquo" in low
+            or "from java import" in text or "import java" in text):
+        flags.append("java")
+    if re.search(r"127\.0\.0\.1:(\d{2,5})", text):
+        flags.append("local")
+    if re.search(r"getcache\(\s*[\"'](cookie|ck|cookies)[\"']", low) or "getcookie" in low:
+        flags.append("cookie")
+    if re.search("扫码|二维码|qrcode|qr_code", text, re.I):
+        flags.append("qr")
+    _SCAN_CACHE[path] = (mt, flags)
+    return flags
 
 
 # ---------------------------------------------------------------- 多格式导入
@@ -1072,6 +1122,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(load_proxy())
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
+            if path == "/api/creds":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                c = load_creds().get(qs.get("key") or "") or {}
+                return self.send_json({"key": qs.get("key") or "", "cookie": c.get("cookie") or "",
+                                       "ua": c.get("ua") or "", "has": bool(c.get("cookie"))})
             if path == "/api/publish":
                 return self.send_json(dict(load_publish(), published=len(published_cfg(load_cfg())["sites"]),
                                            total=len(load_cfg()["sites"])))
@@ -1121,6 +1176,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_proxy(body)
             if path == "/api/publish":
                 return self.api_publish(body)
+            if path == "/api/creds":
+                return self.api_creds(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -1419,6 +1476,46 @@ class Handler(BaseHTTPRequestHandler):
             out.append({"id": "player", "label": "试播 / CMS 桥", "url": pb + "/cms?key=站点key",
                         "ok": False, "issues": ["连不上试播服务：%s" % str(e)[:80]]})
         return self.send_json({"results": out, "ts": int(time.time())})
+
+    def api_creds(self, body):
+        key = str(body.get("key") or "").strip()
+        if not key:
+            return self.send_json({"error": "缺少 key"}, 400)
+        action = str(body.get("action") or "")
+        if action == "clear":
+            with LOCK:
+                creds = load_creds()
+                creds.pop(key, None)
+                save_creds(creds)
+            audit("creds", "clear " + key)
+            return self.send_json({"ok": True, "cleared": True})
+        if action == "test":
+            payload = json.dumps({"key": key}).encode()
+            try:
+                req = Request(PLAYER_INTERNAL + "/api/home", data=payload,
+                              headers={"Content-Type": "application/json", "User-Agent": "tvbox-creds-test"})
+                with urlopen(req, timeout=90) as r:
+                    d = json.loads(r.read())
+                return self.send_json({"ok": bool(d.get("ok")), "classes": len(d.get("classes") or []),
+                                       "list": len(d.get("list") or []), "ms": int(d.get("ms") or 0),
+                                       "error": d.get("error") or ""})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:120])})
+        cookie = str(body.get("cookie") or "").strip()
+        ua = str(body.get("ua") or "").strip()
+        with LOCK:
+            creds = load_creds()
+            if cookie or ua:
+                item = creds.get(key) or {}
+                item["cookie"] = cookie
+                item["ua"] = ua
+                item["ts"] = int(time.time())
+                creds[key] = item
+            else:
+                creds.pop(key, None)
+            save_creds(creds)
+        audit("creds", "save " + key)
+        return self.send_json({"ok": True, "has": bool(cookie)})
 
     # ---- APIs
     def api_import(self, body):
