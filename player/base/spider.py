@@ -105,8 +105,12 @@ class Spider(object):
         if not isinstance(headers, dict):
             headers = {}
         h = dict(headers or {})
-        if not any(str(k).lower() == "user-agent" for k in h):
-            h["User-Agent"] = CRED_UA or getattr(self, "ua", None) or DEFAULT_UA
+        if CRED_UA:
+            # 后台明确填了 UA 就以它为准
+            h = {k: v for k, v in h.items() if str(k).lower() != "user-agent"}
+            h["User-Agent"] = CRED_UA
+        elif not any(str(k).lower() == "user-agent" for k in h):
+            h["User-Agent"] = getattr(self, "ua", None) or DEFAULT_UA
         if CRED_COOKIE and not any(str(k).lower() == "cookie" for k in h):
             h["Cookie"] = CRED_COOKIE
         return h

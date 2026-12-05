@@ -46,6 +46,7 @@ BACKUPS = os.path.join(DATA, "backups")
 DISABLED = os.path.join(DATA, "disabled.json")
 DELETED = os.path.join(DATA, "deleted")
 LIVEDIR = os.path.join(WWW, "live")
+QRDIR = os.path.join(WWW, "qr")
 CRED_FILE = os.path.join(ROOT, "data", "creds.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
@@ -66,7 +67,7 @@ BACKUP_KEEP = 30
 
 # ---------------------------------------------------------------- 基础工具
 def ensure_dirs():
-    for d in (WWW, PYDIR, DATA, INBOX, BACKUPS, DELETED, LIVEDIR):
+    for d in (WWW, PYDIR, DATA, INBOX, BACKUPS, DELETED, LIVEDIR, QRDIR):
         os.makedirs(d, exist_ok=True)
     if not os.path.exists(CFG):
         # 老版本把完整配置直接放在 www/tvbox.json —— 迁移一次，再生成发布视图
@@ -1178,6 +1179,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_publish(body)
             if path == "/api/creds":
                 return self.api_creds(body)
+            if path == "/api/qr":
+                return self.api_qr(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -1516,6 +1519,23 @@ class Handler(BaseHTTPRequestHandler):
             save_creds(creds)
         audit("creds", "save " + key)
         return self.send_json({"ok": True, "has": bool(cookie)})
+
+    def api_qr(self, body):
+        """扫码登录助手把二维码图片推过来，存到 www/qr/ 下，网页直接看"""
+        key = str(body.get("key") or "").strip()
+        b64 = str(body.get("b64") or "")
+        if not key or not b64:
+            return self.send_json({"error": "缺少 key 或 b64"}, 400)
+        safe = re.sub(r"[^0-9A-Za-z_.-]", "", key)[:64] or "qr"
+        try:
+            raw = base64.b64decode(b64.split(",")[-1])
+        except Exception as e:
+            return self.send_json({"error": "base64 解码失败: %s" % e}, 400)
+        os.makedirs(QRDIR, exist_ok=True)
+        path = os.path.join(QRDIR, safe + ".png")
+        with open(path, "wb") as f:
+            f.write(raw)
+        return self.send_json({"ok": True, "url": self.client_base() + "/qr/" + safe + ".png?ts=" + str(int(time.time()))})
 
     # ---- APIs
     def api_import(self, body):
