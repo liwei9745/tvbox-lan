@@ -5,130 +5,266 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TVBox 源管理</title>
 <style>
+
   :root{
-    --bg:#0f1216; --panel:#171b21; --panel2:#1e242c; --line:#2a323d;
-    --text:#e6ebf2; --dim:#8b98a8; --acc:#4c9aff; --ok:#38c172; --warn:#f0a500; --bad:#e5534b;
+    --bg:#0b0e13; --bg-soft:#0e1218; --surface:#12171f; --surface-2:#161c25; --surface-3:#1b222c;
+    --line:#222a35; --line-2:#2c3644;
+    --text:#e9eef6; --text-2:#c6cfdb; --muted:#8b98aa;
+    --accent:#5aa2ff; --accent-strong:#3d8bfd; --accent-ink:#07101d;
+    --ok:#3ecf8e; --ok-bg:#0f2a20; --ok-line:#1d5a41;
+    --warn:#e6b455; --warn-bg:#2a2213; --warn-line:#5a4a1f;
+    --bad:#f0716a; --bad-bg:#2a1618; --bad-line:#5c2a2c;
+    --r-sm:6px; --r:9px; --r-lg:14px;
+    --rail:236px;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Consolas,monospace;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-  a{color:var(--acc);text-decoration:none}
-  header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);background:#12161b;position:sticky;top:0;z-index:5}
-  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.4px}
-  header .meta{margin-left:auto;font-size:12px;color:var(--dim);display:flex;gap:14px;align-items:center}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px}
-  nav{display:flex;gap:4px;padding:10px 22px;border-bottom:1px solid var(--line);background:#12161b;position:sticky;top:57px;z-index:4;flex-wrap:wrap}
-  nav button{background:none;border:0;color:var(--dim);padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px}
-  nav button:hover{background:var(--panel2);color:var(--text)}
-  nav button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
-  main{padding:20px 22px 60px;max-width:1320px;margin:0 auto}
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
-  .url-row{display:grid;grid-template-columns:120px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
-  .url-row:last-child{border-bottom:0}
-  .url-row .u{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;color:#bcd2ef;background:#11161d;border:1px solid var(--line);border-radius:8px;padding:7px 10px;overflow:auto;white-space:nowrap;cursor:copy}
-  .url-row .u:hover{border-color:var(--acc)}
-  .bar{position:relative;height:26px;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:12px}
-  .bar-fill{height:100%;width:0;background:linear-gradient(90deg,#2b6cb0,#4c9aff);transition:width .25s ease}
-  .bar-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#dbe7f5;letter-spacing:.3px}
-  @media(max-width:640px){.url-row{grid-template-columns:1fr}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-  .card .k{font-size:12px;color:var(--dim)}
-  .card .v{font-size:26px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
-  .card .v small{font-size:12px;color:var(--dim);font-weight:400;margin-left:4px}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.6 var(--font);
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  ::selection{background:#1d3b63;color:#fff}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
+
+  /* ---------------- 布局 ---------------- */
+  .app{display:flex;min-height:100vh}
+  .rail{width:var(--rail);flex:0 0 var(--rail);background:var(--bg-soft);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;position:sticky;top:0;height:100vh;padding:18px 12px 12px}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 8px 16px}
+  .brand .logo{width:30px;height:30px;border-radius:8px;background:linear-gradient(180deg,#1d2a3d,#142032);
+    border:1px solid #2a3a52;display:grid;place-items:center;font:600 11px/1 var(--mono);color:#9fc3ff;letter-spacing:.5px}
+  .brand b{display:block;font-size:13px;letter-spacing:.2px}
+  .brand small{display:block;color:var(--muted);font-size:11px}
+  nav{display:flex;flex-direction:column;gap:2px}
+  nav button{position:relative;display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+    background:none;border:0;color:var(--text-2);padding:8px 10px;border-radius:var(--r-sm);
+    font:inherit;font-size:13px;cursor:pointer;transition:background .12s ease,color .12s ease}
+  nav button:hover{background:var(--surface-2);color:var(--text)}
+  nav button.on{background:var(--surface-3);color:var(--text);font-weight:600}
+  nav button.on::before{content:"";position:absolute;left:-12px;top:7px;bottom:7px;width:2px;border-radius:2px;background:var(--accent)}
+  .rail-foot{margin-top:auto;padding:12px 8px 4px;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:11.5px;color:var(--muted)}
+  .rail-foot .mono{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.75}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(62,207,142,.12);flex:0 0 auto}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:flex-end;gap:16px;
+    padding:18px 28px 14px;background:rgba(11,14,19,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .crumb h1{margin:0;font-size:17px;font-weight:650;letter-spacing:.2px}
+  .crumb p{margin:2px 0 0;color:var(--muted);font-size:12px}
+  .topbar .meta{margin-left:auto;display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px}
+  main{padding:22px 28px 72px;max-width:1360px;width:100%}
+  @media (max-width:900px){
+    .app{flex-direction:column}
+    .rail{width:auto;flex:none;height:auto;position:sticky;top:0;z-index:30;padding:10px 12px;
+      border-right:0;border-bottom:1px solid var(--line)}
+    .brand{padding:0 4px 10px}
+    nav{flex-direction:row;overflow-x:auto;gap:4px;padding-bottom:2px;scrollbar-width:none}
+    nav::-webkit-scrollbar{display:none}
+    nav button{white-space:nowrap;width:auto;padding:7px 12px;background:var(--surface);border:1px solid var(--line)}
+    nav button.on::before{display:none}
+    nav button.on{background:#182231;border-color:#2d4a72}
+    .rail-foot{display:none}
+    .topbar{padding:12px 16px 10px;position:static}
+    main{padding:16px 16px 56px}
+  }
+
+  /* ---------------- 通用 ---------------- */
   section{display:none}
-  section.on{display:block}
+  section.on{display:block;animation:fade .18s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  h3{margin:0 0 10px;font-size:11.5px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
   .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-  input[type=text],input[type=password],input[type=search],select,textarea{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 11px;font:inherit;outline:none}
-  input:focus,textarea:focus{border-color:var(--acc)}
-  input[type=search]{min-width:260px}
-  button.btn{background:var(--acc);color:#08121f;border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
-  button.btn.ghost{background:var(--panel2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line);font-weight:500}
-  button.btn.danger{background:#3a1f20;color:#ffb3ae;box-shadow:inset 0 0 0 1px #5a2b2b}
-  button.btn:disabled{opacity:.45;cursor:not-allowed}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
-  th{color:var(--dim);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--bg);z-index:1}
-  tr:hover td{background:#141920}
-  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);color:var(--dim)}
-  .tag.ok{color:#8ee6b0;border-color:#245c3c;background:#12251b}
-  .tag.bad{color:#ffb3ae;border-color:#5a2b2b;background:#251213}
-  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:var(--dim)}
-  .scroll{max-height:calc(100vh - 330px);overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
-  .drop{border:2px dashed var(--line);border-radius:14px;padding:38px;text-align:center;color:var(--dim);background:var(--panel);transition:.15s}
-  .drop.hot{border-color:var(--acc);background:#131c28;color:var(--text)}
+  .hint{color:var(--muted);font-size:12px}
+  .mono{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media (max-width:900px){.split{grid-template-columns:1fr}}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px}
+  .panel + .panel{margin-top:16px}
+
+  /* 统计卡 */
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin-bottom:18px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+  .card .k{font-size:11.5px;color:var(--muted);letter-spacing:.2px}
+  .card .v{font-size:24px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+  .card .v small{font-size:11.5px;color:var(--muted);font-weight:400;margin-left:3px;letter-spacing:0}
+
+  /* 地址行 */
+  .url-row{display:grid;grid-template-columns:120px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)}
+  .url-row:last-child{border-bottom:0}
+  .url-row > .hint:first-child{color:var(--text-2);font-weight:500}
+  .url-row .u{font-family:var(--mono);font-size:12px;color:#b7cdea;background:#0d1219;border:1px solid var(--line);
+    border-radius:var(--r-sm);padding:7px 10px;overflow:auto;white-space:nowrap;cursor:copy;transition:border-color .12s}
+  .url-row .u:hover{border-color:#33507a}
+
+  /* 控件 */
+  input[type=text],input[type=password],input[type=search],select,textarea{
+    background:var(--surface-2);border:1px solid var(--line);color:var(--text);border-radius:var(--r-sm);
+    padding:7px 10px;font:inherit;font-size:13px;outline:none;transition:border-color .12s,background .12s}
+  input:hover,select:hover{border-color:var(--line-2)}
+  input:focus,select:focus,textarea:focus{border-color:#3f6aa8;background:#141b25}
+  input[type=search]{min-width:240px}
+  select{max-width:340px}
+  label.hint{display:inline-flex;align-items:center;gap:6px}
+  input[type=checkbox]{width:14px;height:14px;accent-color:var(--accent-strong);cursor:pointer}
+  button.btn{background:var(--accent-strong);color:var(--accent-ink);border:1px solid transparent;border-radius:var(--r-sm);
+    padding:7px 13px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:filter .12s,background .12s}
+  button.btn:hover{filter:brightness(1.08)}
+  button.btn:active{filter:brightness(.96)}
+  button.btn.ghost{background:var(--surface-2);color:var(--text-2);border-color:var(--line);font-weight:500}
+  button.btn.ghost:hover{background:var(--surface-3);color:var(--text)}
+  button.btn.danger{background:var(--bad-bg);color:#ffc4c0;border-color:var(--bad-line);font-weight:500}
+  button.btn.danger:hover{background:#341a1c}
+  button.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+  button.btn.big{padding:9px 20px;font-size:14px;border-radius:var(--r)}
+
+  /* 表格 */
+  .scroll{max-height:calc(100vh - 320px);overflow:auto;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface)}
+  table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{position:sticky;top:0;z-index:1;background:var(--surface-2);color:var(--muted);
+    font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;border-bottom:1px solid var(--line-2)}
+  tbody tr{transition:background .1s}
+  tbody tr:hover td{background:var(--surface-2)}
+  tbody tr:last-child td{border-bottom:0}
+  td.mono{font-size:12px}
+
+  /* 标签 */
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:1.7;padding:0 7px;border-radius:5px;
+    border:1px solid var(--line);color:var(--muted);background:var(--surface-2);white-space:nowrap}
+  .tag.ok{color:#8ff0c0;border-color:var(--ok-line);background:var(--ok-bg)}
+  .tag.bad{color:#ffb3ae;border-color:var(--bad-line);background:var(--bad-bg)}
+  .tag.warn{color:#ffd479;border-color:var(--warn-line);background:var(--warn-bg)}
+
+  /* 进度条 */
+  .bar{position:relative;height:26px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;margin-bottom:12px}
+  .bar-fill{height:100%;width:0;background:linear-gradient(90deg,#2b5c99,#4f8fe0);transition:width .25s ease}
+  .bar-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11.5px;color:#dce8f7;letter-spacing:.3px}
+
+  /* 导入 / 列表 */
+  .drop{border:1.5px dashed var(--line-2);border-radius:var(--r-lg);padding:34px;text-align:center;color:var(--muted);background:var(--surface);transition:.15s}
+  .drop.hot{border-color:#3f6aa8;background:#101a28;color:var(--text)}
   .list{display:flex;flex-direction:column;gap:8px;margin-top:14px}
-  .item{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:center}
+  .item{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:9px 12px;display:flex;gap:10px;align-items:center}
   .item .g{flex:1;min-width:0}
-  .item .g b{font-weight:500}
-  .hint{color:var(--dim);font-size:12px}
-  .toast{position:fixed;right:18px;bottom:18px;background:#1d2430;border:1px solid var(--line);border-left:3px solid var(--acc);padding:10px 14px;border-radius:8px;max-width:420px;font-size:13px;box-shadow:0 10px 30px #0008;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
+  .item .g b{font-weight:600;font-size:13px}
+
+  /* 直播 */
+  .live-row{display:grid;grid-template-columns:150px 1fr auto;gap:8px;margin-bottom:8px}
+  @media (max-width:700px){.live-row{grid-template-columns:1fr}}
+
+  /* Toast */
+  .toast{position:fixed;right:20px;bottom:20px;background:#1a2230;border:1px solid var(--line-2);border-left:3px solid var(--accent);
+    padding:10px 14px;border-radius:var(--r);max-width:420px;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.5);
+    opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:60}
   .toast.show{opacity:1;transform:none}
   .toast.err{border-left-color:var(--bad)}
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  @media(max-width:900px){.split{grid-template-columns:1fr}}
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
-  .panel h3{margin:0 0 10px;font-size:13px;color:var(--dim);font-weight:500;letter-spacing:.3px;text-transform:uppercase}
-  .live-row{display:grid;grid-template-columns:140px 1fr auto;gap:8px;margin-bottom:8px}
-  @media(max-width:700px){.live-row{grid-template-columns:1fr}}
 
-  /* 试播 */
+  /* ---------------- 试播 ---------------- */
   .chips{display:flex;gap:6px;flex-wrap:wrap}
-  .chip{background:var(--panel);border:1px solid var(--line);color:var(--dim);border-radius:20px;padding:5px 12px;font-size:12px;cursor:pointer;user-select:none}
-  .chip:hover{color:var(--text);border-color:#3a4a5e}
-  .chip.on{background:#14263c;color:#bcd2ef;border-color:#2f5d8f}
-  .play-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
-  .vod{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;transition:.15s}
-  .vod:hover{border-color:#3a4a5e;transform:translateY(-1px)}
-  .vod .pic{width:100%;aspect-ratio:2/3;object-fit:cover;background:#0c1015;display:block}
-  .vod .pic.ph{display:flex;align-items:center;justify-content:center;color:#39424e;font-size:28px}
-  .vod .n{padding:7px 9px 3px;font-size:12.5px;line-height:1.35;height:38px;overflow:hidden}
-  .vod .r{padding:0 9px 8px;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vod .wrap{position:relative}
-.vod .pbadge{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:50%;background:#000a;border:1px solid #ffffff40;color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;pointer-events:none}
-.vod:hover .pbadge{background:var(--acc);color:#08121f;border-color:transparent}
-.vod:hover .pic{filter:brightness(1.08)}
-.detail-head{display:flex;gap:14px;align-items:flex-start}
-.play-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 2px}
-button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
-.eps-title{display:flex;align-items:center;gap:8px;margin:14px 0 6px;font-size:13px;color:var(--text)}
-.eps.wide{max-height:260px}
-.play-loading{grid-column:1/-1;display:flex;align-items:center;gap:10px;color:var(--dim);font-size:13px;padding:26px 4px}
-.play-fail{grid-column:1/-1;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;color:var(--dim);font-size:13px;line-height:1.7}
-  .modal{position:fixed;inset:0;background:#000b;display:none;z-index:30;padding:20px;overflow:auto}
-  .modal.on{display:flex;align-items:flex-start;justify-content:center}
-  .modal .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;width:min(1100px,100%);padding:14px;box-shadow:0 30px 80px #000c}
-  .modal video{width:100%;max-height:64vh;background:#000;border-radius:10px;display:block}
-  .modal-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .chip{background:var(--surface-2);border:1px solid var(--line);color:var(--muted);border-radius:20px;
+    padding:4px 12px;font-size:12px;cursor:pointer;user-select:none;transition:.12s}
+  .chip:hover{color:var(--text);border-color:var(--line-2)}
+  .chip.on{background:#152a42;color:#cfe4ff;border-color:#2f5d8f}
+  .play-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:14px}
+  .vod{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;cursor:pointer;transition:.15s}
+  .vod:hover{border-color:#35527a;transform:translateY(-1px)}
+  .vod .wrap{position:relative}
+  .vod .pic{width:100%;aspect-ratio:2/3;object-fit:cover;background:#0a0e14;display:block}
+  .vod .pic.ph{display:flex;align-items:center;justify-content:center;color:#33404f;font-size:26px}
+  .vod .pbadge{position:absolute;right:8px;bottom:8px;width:34px;height:34px;border-radius:50%;
+    background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.22);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:13px;pointer-events:none}
+  .vod:hover .pbadge{background:var(--accent-strong);color:var(--accent-ink);border-color:transparent}
+  .vod .n{padding:8px 9px 3px;font-size:12.5px;line-height:1.35;height:38px;overflow:hidden}
+  .vod .r{padding:0 9px 9px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .detail-head{display:flex;gap:14px;align-items:flex-start}
+  .play-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 2px}
+  .eps-title{display:flex;align-items:center;gap:8px;margin:14px 0 6px;font-size:12.5px;color:var(--text-2)}
   .eps{display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto;padding-right:4px}
-  .ep{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer}
-  .ep:hover{border-color:#3a4a5e}
-  .ep.on{background:#14263c;border-color:#2f5d8f;color:#cfe4ff}
+  .eps.wide{max-height:260px}
+  .ep{background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
+  .ep:hover{border-color:var(--line-2);color:var(--text)}
+  .ep.on{background:#152a42;border-color:#2f5d8f;color:#cfe4ff}
   .line-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px}
-  .spinner{display:inline-block;width:12px;height:12px;border:2px solid #3a4a5e;border-top-color:var(--acc);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}
+  .play-loading{grid-column:1/-1;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;padding:26px 4px}
+  .play-fail{grid-column:1/-1;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+    padding:18px;color:var(--text-2);font-size:13px;line-height:1.75}
+  .spinner{display:inline-block;width:12px;height:12px;border:2px solid #33404f;border-top-color:var(--accent);
+    border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}
   @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* 弹层 */
+  .modal{position:fixed;inset:0;background:rgba(5,8,12,.78);backdrop-filter:blur(3px);display:none;z-index:50;padding:20px;overflow:auto}
+  .modal.on{display:flex;align-items:flex-start;justify-content:center}
+  .modal .box{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-lg);
+    width:min(1080px,100%);padding:14px;box-shadow:0 30px 90px rgba(0,0,0,.6)}
+  .modal video{width:100%;max-height:64vh;background:#000;border-radius:var(--r);display:block}
+  .modal-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .modal-head b{font-size:14px}
+  pre{font-family:var(--mono);font-size:12px;color:var(--text-2);background:#0d1219;border:1px solid var(--line);
+    border-radius:var(--r-sm);padding:10px;overflow:auto}
+
+  button.btn.accent{background:#141d2a;color:#a8c8ff;border-color:#2f4a6e}
+  button.btn.accent:hover{background:#1a2739;color:#cfe0ff}
+  @media (max-width:760px){
+    .url-row{grid-template-columns:1fr;gap:6px;padding:12px 0}
+    .url-row .u{white-space:normal;word-break:break-all;font-size:11.5px}
+    .url-row > div:last-child{justify-content:flex-start!important}
+    .scroll{overflow-x:auto}
+    .scroll table{min-width:760px}
+    .cards{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+    input[type=search]{min-width:0;width:100%}
+    .row > .btn{padding:7px 10px}
+  }
+
+  @media (max-width:760px){
+    .scroll table{min-width:700px}
+    .scroll th:nth-child(4),.scroll td:nth-child(4),
+    .scroll th:nth-child(5),.scroll td:nth-child(5),
+    .scroll th:nth-child(9),.scroll td:nth-child(9){display:none}
+    .scroll th,.scroll td{padding:9px 8px}
+    .scroll td:nth-child(2){white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+    .scroll th:last-child,.scroll td:last-child{width:auto!important;white-space:nowrap}
+    .scroll td button{padding:4px 8px!important;font-size:11.5px}
+    .rail nav{-webkit-mask-image:linear-gradient(90deg,#000 94%,transparent);mask-image:linear-gradient(90deg,#000 94%,transparent)}
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>TVBox 源管理</h1>
-  <div class="meta">
-    <span><span class="dot" id="dot"></span><span id="state">连接中…</span></span>
-    <span class="mono" id="upstream"></span>
-  </div>
-</header>
-
-<nav>
-  <button data-tab="dash" class="on">看板</button>
-  <button data-tab="shell">接口</button>
-  <button data-tab="sites">源管理</button>
-  <button data-tab="play">试播</button>
-  <button data-tab="import">导入</button>
-  <button data-tab="dedupe">去重</button>
-  <button data-tab="live">直播</button>
-  <button data-tab="backup">备份</button>
-  <button data-tab="settings">设置</button>
-</nav>
-
-<main>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <span class="logo">TV</span>
+      <span class="brand-txt"><b>TVBox LAN</b><small>源管理控制台</small></span>
+    </div>
+    <nav aria-label="主导航">
+      <button data-tab="dash" class="on">看板</button>
+      <button data-tab="shell">接口</button>
+      <button data-tab="sites">源管理</button>
+      <button data-tab="play">试播</button>
+      <button data-tab="import">导入</button>
+      <button data-tab="dedupe">去重</button>
+      <button data-tab="live">直播</button>
+      <button data-tab="backup">备份</button>
+      <button data-tab="settings">设置</button>
+    </nav>
+    <div class="rail-foot">
+      <span class="dot" id="dot"></span><span id="state">连接中…</span>
+      <span class="mono" id="upstream"></span>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb">
+        <h1 id="pageTitle">看板</h1>
+        <p id="pageSub">总览、接口地址与整体状态</p>
+      </div>
+      <div class="meta"><span class="hint" id="topHint"></span></div>
+    </header>
+    <main>
   <!-- 看板 -->
   <section id="tab-dash" class="on">
     <div class="cards" id="cards"></div>
@@ -139,7 +275,7 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
     <div class="split">
       <div class="panel">
         <h3>最近操作</h3>
-        <div id="recent" class="hint">—</div>
+        <div id="recent" class="hint">暂无记录（审计日志见 data/audit.log）</div>
       </div>
       <div class="panel">
         <h3>自检 / 测活</h3>
@@ -338,6 +474,8 @@ button.btn.big{padding:10px 22px;font-size:15px;border-radius:10px}
     </div>
   </section>
 </main>
+  </div>
+</div>
 
 <div class="modal" id="playModal">
   <div class="box">
@@ -402,6 +540,9 @@ async function refresh(){
     renderSplitMeta();
     if(LIVE.running && !POLLING) pollLiveness();
     $("#upstream").textContent = st.upstream;
+    const sp = st.stats.splits || {};
+    const th = $("#topHint");
+    if(th) th.textContent = (st.stats.sites || 0) + " 源 · 直连 " + (sp.direct || 0) + " · 代理 " + (sp.proxy || 0);
     $("#state").textContent = "已连接";
     $("#dot").style.background = "var(--ok)";
     if(st.stats.missing || st.stats.dupContent || st.stats.dupName){
@@ -798,7 +939,7 @@ function renderSites(){
     const actions = x.disabled
       ? `<button class="btn" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', true)">启用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`
-      : `<button class="btn" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button>
+      : `<button class="btn ghost accent" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button>
          <button class="btn ghost" style="padding:4px 9px" onclick="renameSite('${esc(x.key)}')">改名</button>
          <button class="btn ghost" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', false)">停用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`;
@@ -1229,23 +1370,21 @@ function playPick(){
   return k;
 }
 
-async function gotoPlay(key){
-  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x.dataset.tab === "play"));
-  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on", s.id === "tab-play"));
-  // 刚导入的源不在缓存的源列表里——重新拉一次，否则下拉框里没有这个 option，点了什么都不会发生
-  if(!PLAY.loaded || !(PLAY.sources || []).some(function(s){ return s.key === key; })){
-    PLAY.loaded = false;
-  }
-  await initPlay({auto:false});
+function gotoPlay(key){
+  history.pushState({tab: "play"}, "", "/play?src=" + encodeURIComponent(key));
+  activate("play");
+  window.scrollTo({top:0, behavior:"smooth"});
+}
+
+async function selectAndPlay(key){
   const sel = $("#playSource");
   if(!sel) return;
   const sf = $("#srcFilter");
   if(sf){ sf.value = ""; filterSources(); }
-  window.scrollTo({top:0, behavior:"smooth"});
   sel.value = key;
   PLAY.key = key; PLAY.vod = null; PLAY.ep = 0;
   $("#playDetail").style.display = "none";
-  playHome();
+  await playHome();
 }
 
 async function playHome(){
@@ -1533,19 +1672,78 @@ function closePlayer(){
   v.removeAttribute("src");
 }
 
-/* ---------- 导航 ---------- */
-document.querySelectorAll("nav button").forEach(b=>{
-  b.addEventListener("click", ()=>{
-    document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on", x===b));
-    document.querySelectorAll("section").forEach(s=>s.classList.toggle("on", s.id === "tab-"+b.dataset.tab));
-    if(b.dataset.tab === "backup") loadBackups();
-    if(b.dataset.tab === "dedupe") previewDedupe();
-    if(b.dataset.tab === "shell") renderShells();
-    if(b.dataset.tab === "settings"){ renderProxy(); renderSplitMeta(); }
-    if(b.dataset.tab === "play"){ initPlay({auto:true}); loadProbeOnce(); }
-    if(b.dataset.tab === "sites"){ loadProbeOnce(); renderSites(); }
+/* ---------- 路由：每个标签页一个地址 ---------- */
+const ROUTES = ["dash", "shell", "sites", "play", "import", "dedupe", "live", "backup", "settings"];
+const PAGE_META = {
+  dash: ["看板", "总览、接口地址与整体状态"],
+  shell: ["接口", "TVBox / OK影视 / 天光云影 / 猫影视 与导出"],
+  sites: ["源管理", "筛选、批量停用删除、逐行试播"],
+  play: ["试播", "在浏览器里直接跑源并播放"],
+  import: ["导入", "py / 压缩包 / 配置地址"],
+  dedupe: ["去重", "内容重复与同名不同源"],
+  live: ["直播", "lives 列表与合并输出"],
+  backup: ["备份", "tvbox.json 历史与恢复"],
+  settings: ["设置", "服务端代理与分流数据"]
+};
+
+function routeOf(){
+  const path = location.pathname.replace(/\/+$/, "");
+  const last = path.split("/").pop() || "";
+  if(ROUTES.includes(last)) return last;
+  const hash = (location.hash || "").replace(/^#\/?/, "");
+  return ROUTES.includes(hash) ? hash : "dash";
+}
+
+function urlFor(tab){
+  const u = new URL(location.href);
+  u.pathname = "/" + tab;
+  if(tab !== "play") u.search = "";
+  return u.pathname + (u.search || "");
+}
+
+function activate(tab, opts){
+  opts = opts || {};
+  if(!ROUTES.includes(tab)) tab = "dash";
+  document.querySelectorAll("nav button").forEach(function(b){
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("on", on);
+    if(on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+  document.querySelectorAll("section").forEach(function(s){
+    s.classList.toggle("on", s.id === "tab-" + tab);
+  });
+  const meta = PAGE_META[tab] || ["", ""];
+  const t = $("#pageTitle"), sub = $("#pageSub");
+  if(t) t.textContent = meta[0];
+  if(sub) sub.textContent = meta[1];
+  document.title = "TVBox LAN · " + meta[0];
+  if(opts.push) history.pushState({tab: tab}, "", urlFor(tab));
+  else if(opts.replace) history.replaceState({tab: tab}, "", urlFor(tab));
+
+  if(tab === "backup") loadBackups();
+  if(tab === "dedupe") previewDedupe();
+  if(tab === "shell") renderShells();
+  if(tab === "sites"){ loadProbeOnce(); renderSites(); }
+  if(tab === "settings"){ renderProxy(); renderSplitMeta(); }
+  if(tab === "play"){
+    loadProbeOnce();
+    const src = new URLSearchParams(location.search).get("src");
+    if(src){ initPlay({auto:false}).then(function(){ selectAndPlay(src); }); }
+    else initPlay({auto:true});
+  }
+}
+
+function go(tab){
+  activate(tab, {push:true});
+  window.scrollTo({top:0, behavior:"smooth"});
+}
+
+/* ---------- 导航 ---------- */
+document.querySelectorAll("nav button").forEach(function(b){
+  b.addEventListener("click", function(){ go(b.dataset.tab); });
 });
+window.addEventListener("popstate", function(){ activate(routeOf()); });
+activate(routeOf(), {replace:true});
 
 document.addEventListener("keydown", e=>{
   if(e.key === "Escape" && $("#playModal").classList.contains("on")) closePlayer();

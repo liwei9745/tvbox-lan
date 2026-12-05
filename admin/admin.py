@@ -951,6 +951,11 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
+            if path.strip("/") in ("dash", "shell", "sites", "play", "import",
+                                    "dedupe", "live", "backup", "settings"):
+                # 每个标签页一个地址：/sites /play?src=xxx …
+                with open(UIFILE, "r", encoding="utf-8") as f:
+                    return self.send_text(f.read())
             if path == "/hls.js":
                 p = os.path.join(ROOT, "admin", "hls.min.js")
                 if not os.path.exists(p):
