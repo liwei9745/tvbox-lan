@@ -537,11 +537,22 @@
       <button class="btn ghost" onclick="testCred()">测试</button>
       <button class="btn danger" onclick="clearCred()">清除</button>
     </div>
+
+    <div id="qrWrap" style="display:none;margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+      <div class="row">
+        <button class="btn" onclick="startQrLogin()">扫码登录</button>
+        <button class="btn ghost" onclick="stopQrLogin()">停止</button>
+        <span class="hint" id="qrMsg"></span>
+      </div>
+      <img id="qrImg" alt="登录二维码" style="width:200px;height:200px;background:#fff;border-radius:8px;display:none">
+      <div class="hint" style="margin-top:6px">用手机 App 扫上面的码；过期会自动刷新，扫完自动填入上面的 Cookie 框。</div>
+    </div>
   </div>
 </div>
 
 <div class="toast" id="toast"></div>
 
+<script src="/qrcode.js"></script>
 <script>
 let S = { sites: [], stats: {}, lives: [] };
 let CHECKS = {};
@@ -918,9 +929,74 @@ function credBtn(x){
   return ' <button class="btn ghost" style="padding:4px 9px" onclick="openCred(\'' + esc(x.key) + '\',\'' + esc(x.name) + '\')">凭据</button>';
 }
 
+let QR_TIMER = null;
+
+function renderQr(url){
+  if(typeof qrcode !== "function"){ $("#qrMsg").innerHTML = '<span class="tag bad">qrcode.js 未加载</span>'; return; }
+  const qr = qrcode(0, "M");
+  qr.addData(url);
+  qr.make();
+  $("#qrImg").src = qr.createDataURL(6, 2);
+  $("#qrImg").style.display = "block";
+}
+
+async function startQrLogin(){
+  const box = $("#qrMsg");
+  box.innerHTML = '<span class="spinner"></span>生成二维码…';
+  try{
+    const r = await api("/api/qrlogin", {key: CRED_KEY, action: "start"});
+    if(!r.ok) throw new Error(r.error || "生成失败");
+    renderQr(r.url);
+    box.innerHTML = '<span class="spinner"></span>等待扫码…';
+    pollQr();
+  }catch(e){ box.innerHTML = '<span class="tag bad">失败</span> ' + esc(e.message); }
+}
+
+function pollQr(){
+  if(QR_TIMER) clearInterval(QR_TIMER);
+  let tick = 0;
+  QR_TIMER = setInterval(async function(){
+    tick++;
+    try{
+      const st = await api("/api/qrlogin/status?key=" + encodeURIComponent(CRED_KEY));
+      if(st.state === "ok"){
+        clearInterval(QR_TIMER); QR_TIMER = null;
+        $("#qrMsg").innerHTML = '<span class="tag ok">已登录</span> ' + esc(st.message || "");
+        const c = await api("/api/creds?key=" + encodeURIComponent(CRED_KEY));
+        $("#credCookie").value = c.cookie || "";
+        $("#credUa").value = c.ua || "";
+        toast("扫码登录成功，Cookie 已保存");
+        await refresh();
+      }else if(st.state === "confirmed"){
+        $("#qrMsg").innerHTML = '<span class="tag ok">已扫码</span> 请在手机上点确认';
+      }else if(st.state === "expired"){
+        clearInterval(QR_TIMER); QR_TIMER = null;
+        $("#qrMsg").innerHTML = '<span class="tag bad">已过期</span> ' + esc(st.message || "") + ' <a href="javascript:void(0)" onclick="startQrLogin()">重新生成</a>';
+      }else if(st.state === "error" || st.state === "idle"){
+        clearInterval(QR_TIMER); QR_TIMER = null;
+        $("#qrMsg").innerHTML = '<span class="tag bad">失败</span> ' + esc(st.message || "");
+      }else if(tick % 2 === 0){
+        $("#qrMsg").innerHTML = '<span class="spinner"></span>' + esc(st.message || "等待扫码");
+      }
+    }catch(e){ }
+  }, 3000);
+}
+
+async function stopQrLogin(){
+  if(QR_TIMER){ clearInterval(QR_TIMER); QR_TIMER = null; }
+  try{ await api("/api/qrlogin", {key: CRED_KEY, action: "stop"}); }catch(e){}
+  $("#qrMsg").textContent = "已停止";
+  $("#qrImg").style.display = "none";
+}
+
 let CRED_KEY = "";
 async function openCred(key, name){
   CRED_KEY = key;
+  const site = (S.sites || []).find(function(x){ return x.key === key; }) || {};
+  const hasQr = (site.flags || []).includes("qr");
+  $("#qrWrap").style.display = hasQr ? "block" : "none";
+  $("#qrImg").style.display = "none";
+  $("#qrMsg").textContent = "";
   $("#credTitle").textContent = "凭据 · " + (name || key);
   $("#credMsg").textContent = "";
   $("#credModal").classList.add("on");

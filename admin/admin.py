@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import (HTTPSHandler, ProxyHandler, Request, build_opener, urlopen)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +58,10 @@ PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 PLAYER_PORT = os.environ.get("PLAYER_PORT", "18091")
 PLAYER_INTERNAL = os.environ.get("PLAYER_INTERNAL", "http://tvbox-player:8000").rstrip("/")
+LOGIN_INTERNAL = os.environ.get("LOGIN_INTERNAL", "http://tvbox-login:8000").rstrip("/")
+BILI_SESS = {}
+BILI_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/122.0 Safari/537.36")
 PUBLIC_PLAYER = os.environ.get("PUBLIC_PLAYER", "").strip().rstrip("/")
 
 LOCK = threading.RLock()
@@ -1072,6 +1076,12 @@ class Handler(BaseHTTPRequestHandler):
                 # 每个标签页一个地址：/sites /play?src=xxx …
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
+            if path == "/qrcode.js":
+                p = os.path.join(ROOT, "admin", "qrcode.js")
+                if not os.path.exists(p):
+                    return self.send_json({"error": "qrcode.js 未安装"}, 404)
+                with open(p, "rb") as fh:
+                    return self.send_text(fh.read(), "application/javascript; charset=utf-8")
             if path == "/hls.js":
                 p = os.path.join(ROOT, "admin", "hls.min.js")
                 if not os.path.exists(p):
@@ -1123,6 +1133,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(load_proxy())
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
+            if path == "/api/qrlogin/qr":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    with urlopen(LOGIN_INTERNAL + "/qr?key=" + quote(qs.get("key") or "", safe=""), timeout=8) as r:
+                        data = r.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return self.wfile.write(data)
+                except Exception:
+                    return self.send_json({"error": "no qr"}, 404)
+            if path == "/api/qrlogin/status":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(self.bili_status(qs.get("key") or ""))
             if path == "/api/creds":
                 qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 c = load_creds().get(qs.get("key") or "") or {}
@@ -1179,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_publish(body)
             if path == "/api/creds":
                 return self.api_creds(body)
+            if path == "/api/qrlogin":
+                return self.api_qrlogin(body)
             if path == "/api/qr":
                 return self.api_qr(body)
             if path == "/api/import-url":
@@ -1536,6 +1564,75 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "wb") as f:
             f.write(raw)
         return self.send_json({"ok": True, "url": self.client_base() + "/qr/" + safe + ".png?ts=" + str(int(time.time()))})
+
+    def bili_poll(self, qrcode_key):
+        url = ("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key="
+               + quote(qrcode_key, safe=""))
+        req = Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
+        with urlopen(req, timeout=12) as r:
+            return json.loads(r.read())
+
+    def bili_status(self, key):
+        s = BILI_SESS.get(key)
+        if not s:
+            return {"running": False, "state": "idle", "message": ""}
+        try:
+            d = self.bili_poll(s["qrcode_key"])
+        except Exception as e:
+            return {"running": True, "state": "waiting", "message": "轮询失败：%s" % str(e)[:60]}
+        data = d.get("data") or {}
+        code = data.get("code")
+        if d.get("code") != 0:
+            return {"running": True, "state": "error", "message": str(d.get("message") or "")[:80]}
+        if code == 0:
+            q = parse_qs(urlparse(data.get("url") or "").query)
+            parts = []
+            for n in ("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"):
+                if q.get(n):
+                    parts.append("%s=%s" % (n, q[n][0]))
+            cookie = "; ".join(parts)
+            if cookie:
+                with LOCK:
+                    creds = load_creds()
+                    item = creds.get(key) or {}
+                    item["cookie"] = cookie
+                    item["ua"] = BILI_UA
+                    item["ts"] = int(time.time())
+                    creds[key] = item
+                    save_creds(creds)
+                audit("creds", "qr-login " + key)
+                BILI_SESS.pop(key, None)
+                return {"running": False, "state": "ok", "message": "登录成功，已保存 %d 个 Cookie" % len(parts)}
+            return {"running": False, "state": "error", "message": "登录成功但没解析到 Cookie"}
+        if code == 86101:
+            return {"running": True, "state": "waiting", "message": "等待扫码"}
+        if code == 86090:
+            return {"running": True, "state": "confirmed", "message": "已扫码，请在手机上确认"}
+        if code == 86038:
+            BILI_SESS.pop(key, None)
+            return {"running": False, "state": "expired", "message": "二维码已过期，重新点扫码登录"}
+        return {"running": True, "state": "waiting", "message": str(data.get("message") or "")[:60]}
+
+    def api_qrlogin(self, body):
+        key = str(body.get("key") or "").strip()
+        act = str(body.get("action") or "start")
+        if not key:
+            return self.send_json({"error": "缺少 key"}, 400)
+        if act == "stop":
+            BILI_SESS.pop(key, None)
+            return self.send_json({"ok": True})
+        try:
+            req = Request("https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
+                          headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
+            with urlopen(req, timeout=12) as r:
+                d = json.loads(r.read())
+            if d.get("code") != 0:
+                raise RuntimeError(d.get("message") or "generate failed")
+            data = d.get("data") or {}
+            BILI_SESS[key] = {"qrcode_key": data.get("qrcode_key"), "ts": time.time()}
+            return self.send_json({"ok": True, "mode": "bili", "url": data.get("url")})
+        except Exception as e:
+            return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
 
     # ---- APIs
     def api_import(self, body):
