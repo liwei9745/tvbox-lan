@@ -3707,11 +3707,7 @@ def start_engine_scan(keys=None):
                             pass
                         else:
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
-                            if site["engine_fails"] >= 2 and (site.get("stage") or "") != "rejected":
-                                site["stage"] = "rejected"
-                                save_cfg(cfg2, "engine-reject")
-                            else:
-                                save_cfg(cfg2, "engine-fail")
+                            save_cfg(cfg2, "engine-fail")
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
         finally:
