@@ -48,6 +48,9 @@ DELETED = os.path.join(DATA, "deleted")
 LIVEDIR = os.path.join(WWW, "live")
 QRDIR = os.path.join(WWW, "qr")
 CRED_FILE = os.path.join(ROOT, "data", "creds.json")
+WEB_FILE = os.path.join(ROOT, "data", "web_sources.json")
+L5_FILE = os.path.join(ROOT, "data", "android_playback_verified.json")
+PARSECHECK_FILE = os.path.join(ROOT, "data", "parsecheck.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -618,6 +621,111 @@ def scan_py(path):
     return flags
 
 
+# ---------------------------------------------------------------- 在线源 / L5 证据
+def load_web():
+    try:
+        with open(WEB_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except Exception:
+        return []
+
+
+def save_web(items):
+    atomic_write(WEB_FILE, json.dumps(items, ensure_ascii=False, indent=2) + "\n")
+
+
+def classify_web(url, body, ctype):
+    low = (ctype or "").lower()
+    try:
+        text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+    except Exception:
+        text = ""
+    head = text[:8192].lstrip()
+    if head.startswith("{") or "json" in low:
+        try:
+            d = json.loads(body if isinstance(body, (str, bytes)) else text)
+            if isinstance(d, dict) and isinstance(d.get("sites"), list):
+                return "tvbox_json"
+            if isinstance(d, dict) and isinstance(d.get("urls"), list):
+                return "multi_repo"
+            if isinstance(d, dict) and ("list" in d or "code" in d) and "vod" in json.dumps(d)[:4000].lower():
+                return "cms_api"
+        except Exception:
+            pass
+        return "json_other"
+    if head.startswith("#EXTM3U"):
+        return "m3u"
+    if re.search(r"(?m)^[^,#\n]{1,40},https?://", text[:20000]) and "text/plain" in low:
+        return "txt_live"
+    if "class Spider" in text[:20000] or "python" in low:
+        return "py"
+    if "html" in low:
+        return "web_app"
+    return "unknown"
+
+
+def web_check(item, timeout=15):
+    url = item.get("url") or ""
+    t0 = time.time()
+    try:
+        req = Request(url, headers={"User-Agent": UA_PROBE, "Accept": "*/*"})
+        with urlopen(req, timeout=timeout) as r:
+            body = r.read(300000)
+            code = r.status
+            ctype = r.headers.get("Content-Type") or ""
+            final = r.url or url
+        item.update(http=code, ctype=ctype.split(";")[0], size=len(body),
+                    ms=int((time.time() - t0) * 1000), final=final, error="")
+        item["type"] = classify_web(final, body, ctype)
+        if item["type"] == "web_app":
+            m = re.search(r"<title>(.*?)</title>", body.decode("utf-8", "replace"), re.S)
+            item["title"] = (m.group(1).strip()[:60] if m else "")
+        item["issues"] = []
+        if item["type"] in ("tvbox_json", "multi_repo"):
+            try:
+                d = json.loads(body)
+                sites = d.get("sites") or []
+                item["sites"] = len(sites)
+                if item["type"] == "tvbox_json":
+                    if not sites:
+                        item["issues"].append("sites 为空")
+                    bad = [x for x in sites if not str((x or {}).get("key") or "").strip()
+                           or not str((x or {}).get("api") or "").strip()]
+                    if bad:
+                        item["issues"].append("%d 个站点缺 key/api" % len(bad))
+                    keys = [str((x or {}).get("key") or "") for x in sites]
+                    dup = len(keys) - len(set(keys))
+                    if dup:
+                        item["issues"].append("%d 个重复 key" % dup)
+                    rel = [x for x in sites if str((x or {}).get("api") or "").startswith("./")]
+                    if rel:
+                        item["issues"].append("%d 个站点用相对路径（客户端可能解析不了）" % len(rel))
+            except Exception as e:
+                item["sites"] = 0
+                item["issues"].append("JSON 解析失败: %s" % str(e)[:60])
+        item["status"] = "ok" if code < 400 else "warn"
+    except Exception as e:
+        item.update(http=0, ms=int((time.time() - t0) * 1000), status="dead",
+                    error="%s: %s" % (type(e).__name__, str(e)[:100]))
+    item["checked"] = int(time.time())
+    return item
+
+
+def load_l5():
+    try:
+        with open(L5_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {"items": {}, "updated": None}
+    except Exception:
+        return {"items": {}, "updated": None}
+
+
+def save_l5(d):
+    d["updated"] = int(time.time())
+    atomic_write(L5_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
 # ---------------------------------------------------------------- 多格式导入
 UA_FETCH = UA_PROBE if "UA_PROBE" in globals() else "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 
@@ -1008,6 +1116,137 @@ def start_liveness():
 
 
 # ---------------------------------------------------------------- HTTP
+# ---------------------------------------------------------------- 解析候选批量验证（P4）
+PARSECHECK = {"running": False, "done": 0, "total": 0, "started": None,
+              "finished": None, "results": {}}
+PARSECHECK_LOCK = threading.Lock()
+
+
+def load_parsecheck():
+    try:
+        with open(PARSECHECK_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict) and d.get("results"):
+            return d
+    except Exception:
+        pass
+    with PARSECHECK_LOCK:
+        return {k: (dict(v) if isinstance(v, dict) else v) for k, v in PARSECHECK.items()}
+
+
+def save_parsecheck():
+    with PARSECHECK_LOCK:
+        payload = {"running": PARSECHECK["running"], "done": PARSECHECK["done"],
+                   "total": PARSECHECK["total"], "started": PARSECHECK["started"],
+                   "finished": PARSECHECK["finished"],
+                   "results": dict(PARSECHECK["results"]), "updated": int(time.time())}
+    try:
+        atomic_write(PARSECHECK_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    except Exception:
+        pass
+
+
+def _pj(url, payload, timeout=90):
+    req = Request(url, data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json", "User-Agent": "tvbox-parsecheck"})
+    with urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def _parsecheck_one(key):
+    """home -> detail -> play -> 交给解析桥，看能不能出媒体"""
+    out = {"status": "fail", "step": "", "error": "", "play_url": "", "parse": {}}
+    try:
+        h = _pj(PLAYER_INTERNAL + "/api/home", {"key": key}, 60)
+        out["step"] = "home"
+        if not h.get("ok"):
+            out["error"] = str(h.get("error") or "")[:100]
+            return out
+        lst = h.get("list") or []
+        if not lst:
+            import time as _t
+            c = _pj(PLAYER_INTERNAL + "/api/category", {"key": key, "tid": "", "pg": "1"}, 60)
+            lst = c.get("list") or []
+        if not lst:
+            out.update(status="weak", step="home", error="首页/分类无内容")
+            return out
+        d = _pj(PLAYER_INTERNAL + "/api/detail", {"key": key, "id": str(lst[0].get("vod_id") or "")}, 60)
+        out["step"] = "detail"
+        if not d.get("ok"):
+            out["error"] = str(d.get("error") or "")[:100]
+            return out
+        lines = ((d.get("vod") or {}).get("lines") or [])
+        if not lines:
+            out.update(status="weak", step="detail", error="无线路")
+            return out
+        ep = (lines[0].get("episodes") or [{}])[0]
+        p = _pj(PLAYER_INTERNAL + "/api/play",
+                {"key": key, "flag": lines[0].get("name") or "", "id": ep.get("url") or ""}, 90)
+        out["step"] = "play"
+        url = str(p.get("url") or "")
+        out["play_url"] = url
+        if not url:
+            out["error"] = str(p.get("error") or "播放地址为空")[:100]
+            return out
+        try:
+            req = Request(PARSE_BRIDGE + "/parse?url=" + quote(url, safe=""),
+                          headers={"User-Agent": "tvbox-parsecheck"})
+            with urlopen(req, timeout=40) as r:
+                out["parse"] = json.loads(r.read())
+            p = out["parse"] or {}
+            media = str(p.get("media") or p.get("play") or "")
+            if not media:
+                cand = str(p.get("url") or "")
+                if re.search(r"\.(m3u8|mp4|flv|ts|m4a|mp3)(\?|$)", cand, re.I) or p.get("format") in ("hls", "file"):
+                    media = cand
+            if media:
+                out["status"] = "bridged"
+                out["media"] = media
+            else:
+                out["status"] = "weak"
+                out["error"] = "解析桥只回页面地址（%s），未出媒体" % str((p or {}).get("mode") or "?")[:20]
+        except Exception as e:
+            out["status"] = "weak"
+            out["error"] = "解析桥: %s" % str(e)[:80]
+    except Exception as e:
+        out["error"] = "%s: %s" % (type(e).__name__, str(e)[:90])
+    return out
+
+
+def start_parsecheck(keys):
+    with LOCK:
+        cfg = load_cfg()
+    names = {s.get("key"): s.get("name") for s in cfg["sites"]}
+    if not keys:
+        marks = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
+        keys = [k for k, n in names.items() if n and any(m in n for m in marks)]
+    keys = [k for k in keys if k in names][:12]
+    with PARSECHECK_LOCK:
+        if PARSECHECK["running"]:
+            return False
+        PARSECHECK.update(running=True, done=0, total=len(keys), started=now(),
+                          finished=None, results={})
+    save_parsecheck()
+
+    def worker():
+        try:
+            for k in keys:
+                res = _parsecheck_one(k)
+                with PARSECHECK_LOCK:
+                    PARSECHECK["results"][k] = res
+                    PARSECHECK["done"] += 1
+                save_parsecheck()
+        finally:
+            with PARSECHECK_LOCK:
+                PARSECHECK["running"] = False
+                PARSECHECK["finished"] = now()
+            save_parsecheck()
+
+    threading.Thread(target=worker, daemon=True).start()
+    audit("parsecheck", "%d 个候选" % len(keys))
+    return True
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TVBoxAdmin/1.0"
     protocol_version = "HTTP/1.1"
@@ -1096,7 +1335,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
-            if path.strip("/") in ("dash", "shell", "sites", "play", "import",
+            if path.strip("/") in ("dash", "shell", "web", "sites", "play", "import",
                                     "dedupe", "live", "backup", "settings"):
                 # 每个标签页一个地址：/sites /play?src=xxx …
                 with open(UIFILE, "r", encoding="utf-8") as f:
@@ -1133,6 +1372,8 @@ class Handler(BaseHTTPRequestHandler):
                         "split": {"ts": split.get("ts"), "source": split.get("source"),
                                   "count": len(split.get("domains") or {})},
                         "proxy": load_proxy(),
+                        "webSources": load_web(),
+                        "l5": dict(load_l5(), count=len(load_l5().get("items") or {})),
                         "publish": dict(load_publish(), published=len(published_cfg(cfg)["sites"])),
                         "disabledSites": [dict(site_view(v), disabled=True) for v in disabled.values()],
                         "lives": cfg.get("lives") or [],
@@ -1161,6 +1402,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(about_info(self))
                 except Exception as e:
                     return self.send_json({"error": str(e)[:120]}, 500)
+            if path == "/api/websrc":
+                return self.send_json({"items": load_web()})
+            if path == "/api/l5":
+                return self.send_json(load_l5())
+            if path == "/api/parsecheck":
+                return self.send_json(load_parsecheck())
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
             if path == "/api/qrlogin/qr":
@@ -1239,6 +1486,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_qrlogin(body)
             if path == "/api/qr":
                 return self.api_qr(body)
+            if path == "/api/websrc":
+                return api_websrc(self, body)
+            if path == "/api/l5":
+                return api_l5(self, body)
+            if path == "/api/parsecheck":
+                return api_parsecheck(self, body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -1299,6 +1552,9 @@ class Handler(BaseHTTPRequestHandler):
              "desc": "实测媒体响应平衡版（当前 19 个源）", "url": base + "/ok.json"},
             {"id": "ok-safe", "label": "OK影视安全版", "kind": "点播+直播", "fmt": "json",
              "desc": "最保守的低风险视图", "url": base + "/ok-safe.json"},
+            {"id": "ok-android", "label": "Android 实机版", "kind": "点播+直播", "fmt": "json",
+             "desc": "只放 L5 实机验证通过（结果为 ok）的源",
+             "url": base + "/api/cfg/ok-android"},
             {"id": "ok-lab", "label": "OK影视全量实验版", "kind": "点播+直播", "fmt": "json",
              "desc": "全量 200 源，含未验证/需特定运行时源", "url": self.admin_base() + "/api/cfg/ok-lab"},
             {"id": "tgyy", "label": "天光云影", "kind": "点播+直播", "fmt": "json",
@@ -1338,6 +1594,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(obj)
         if kind == "ok-safe":
             return self.send_json(shells.build_ok_safe(cfg, base=base, player_base=pb))
+        if kind == "ok-android":
+            l5 = load_l5().get("items") or {}
+            keep = {k for k, v in l5.items() if (v or {}).get("status") == "ok"}
+            with LOCK:
+                full = load_cfg()
+            sub = dict(full)
+            sub["sites"] = [x for x in full["sites"] if x.get("key") in keep]
+            return self.send_json(shells.build_ok(sub, base=base, player_base=pb))
         if kind in ("live.m3u", "live", "live.m3u8"):
             return self.send_text(shells.build_live_m3u(cfg, base), "application/vnd.apple.mpegurl")
         if kind == "live.txt":
@@ -1386,6 +1650,15 @@ class Handler(BaseHTTPRequestHandler):
             fn = shells.BUILDERS[fmt]
             obj = fn(cfg, base, pb)
             return self.send_file(shells.dumps(obj).encode("utf-8"), "%s.json" % fmt,
+                                  "application/json; charset=utf-8")
+        if fmt == "ok-android":
+            l5 = load_l5().get("items") or {}
+            keep = {k for k, v in l5.items() if (v or {}).get("status") == "ok"}
+            full = load_cfg()
+            sub = dict(full)
+            sub["sites"] = [x for x in full["sites"] if x.get("key") in keep]
+            obj = shells.build_ok(sub, base=base, player_base=pb)
+            return self.send_file(shells.dumps(obj).encode("utf-8"), "ok-android.json",
                                   "application/json; charset=utf-8")
         if fmt == "ok-safe":
             obj = shells.build_ok_safe(cfg, base=base, player_base=pb)
@@ -1713,68 +1986,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "mode": "bili", "url": data.get("url")})
         except Exception as e:
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
-
-def _count_sites(path):
-    try:
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            return len(json.load(fh).get("sites") or [])
-    except Exception:
-        return 0
-
-
-def about_info(self):
-    with LOCK:
-        cfg = load_cfg()
-        pub = published_cfg(cfg)
-    ok_n = _count_sites(os.path.join(WWW, "ok.json"))
-    safe_n = _count_sites(os.path.join(WWW, "ok-safe.json"))
-    lab_n = len(cfg["sites"])
-    try:
-        with open(os.path.join(DATA, "playback_verified.json"), "r", encoding="utf-8") as fh:
-            verified = json.load(fh)
-        l4 = int(verified.get("count") or len(verified.get("items") or verified.get("results") or []))
-    except Exception:
-        l4 = 0
-    try:
-        with open(os.path.join(DATA, "usability.json"), "r", encoding="utf-8") as fh:
-            probe = json.load(fh).get("results") or {}
-    except Exception:
-        probe = {}
-    probe_ok = sum(1 for v in probe.values() if v.get("status") == "ok")
-    base = self.client_base()
-    pb = self.player_public()
-    bridge = ""
-    try:
-        with urlopen(Request(PARSE_BRIDGE + "/health", headers={"User-Agent": "tvbox-about"}), timeout=3) as r:
-            bridge = "up" if r.status == 200 else "err"
-    except Exception:
-        bridge = "unknown"
-    return {
-        "name": "TVBox-LAN",
-        "version": APP_VERSION,
-        "repo": REPO_URL,
-        "license": "MIT",
-        "base": base,
-        "player": pb,
-        "views": [
-            {"id": "ok", "label": "平衡版 ok.json", "url": base + "/ok.json", "sites": ok_n,
-             "desc": "NAS 侧媒体响应（L4）已确认 + 未判 dead"},
-            {"id": "ok-safe", "label": "保守版 ok-safe.json", "url": base + "/ok-safe.json", "sites": safe_n,
-             "desc": "L4 中再排除 parse/本地服务等风险"},
-            {"id": "ok-lab", "label": "全量实验版", "url": self.admin_base() + "/api/cfg/ok-lab", "sites": lab_n,
-             "desc": "全部源，含未验证与 Android 运行时依赖"},
-        ],
-        "evidence": {
-            "l4": l4,
-            "probe_ok": probe_ok,
-            "sites": len(cfg["sites"]),
-        },
-        "services": {"player": bool(pb), "parse_bridge": bridge},
-        "docs": [
-            {"label": "交接文档 TRAE", "path": "TRAE_交接文档.md"},
-            {"label": "部署说明", "path": "部署说明.md"},
-        ],
-    }
 
 
     # ---- APIs
@@ -2134,6 +2345,142 @@ def about_info(self):
                 audit("orphans", f"清理 {moved} 个孤立 py")
                 return self.send_json({"moved": moved, "files": orphans})
             return self.send_json({"files": orphans})
+
+
+
+def _count_sites(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            return len(json.load(fh).get("sites") or [])
+    except Exception:
+        return 0
+
+
+def about_info(self):
+    with LOCK:
+        cfg = load_cfg()
+        pub = published_cfg(cfg)
+    ok_n = _count_sites(os.path.join(WWW, "ok.json"))
+    safe_n = _count_sites(os.path.join(WWW, "ok-safe.json"))
+    lab_n = len(cfg["sites"])
+    try:
+        with open(os.path.join(DATA, "playback_verified.json"), "r", encoding="utf-8") as fh:
+            verified = json.load(fh)
+        l4 = int(verified.get("count") or len(verified.get("items") or verified.get("results") or []))
+    except Exception:
+        l4 = 0
+    try:
+        with open(os.path.join(DATA, "usability.json"), "r", encoding="utf-8") as fh:
+            probe = json.load(fh).get("results") or {}
+    except Exception:
+        probe = {}
+    probe_ok = sum(1 for v in probe.values() if v.get("status") == "ok")
+    base = self.client_base()
+    pb = self.player_public()
+    bridge = ""
+    try:
+        with urlopen(Request(PARSE_BRIDGE + "/health", headers={"User-Agent": "tvbox-about"}), timeout=3) as r:
+            bridge = "up" if r.status == 200 else "err"
+    except Exception:
+        bridge = "unknown"
+    return {
+        "name": "TVBox-LAN",
+        "version": APP_VERSION,
+        "repo": REPO_URL,
+        "license": "MIT",
+        "base": base,
+        "player": pb,
+        "views": [
+            {"id": "ok", "label": "平衡版 ok.json", "url": base + "/ok.json", "sites": ok_n,
+             "desc": "NAS 侧媒体响应（L4）已确认 + 未判 dead"},
+            {"id": "ok-safe", "label": "保守版 ok-safe.json", "url": base + "/ok-safe.json", "sites": safe_n,
+             "desc": "L4 中再排除 parse/本地服务等风险"},
+            {"id": "ok-lab", "label": "全量实验版", "url": self.admin_base() + "/api/cfg/ok-lab", "sites": lab_n,
+             "desc": "全部源，含未验证与 Android 运行时依赖"},
+        ],
+        "evidence": {
+            "l4": l4,
+            "probe_ok": probe_ok,
+            "sites": len(cfg["sites"]),
+            "l5_ok": sum(1 for v in (load_l5().get("items") or {}).values()
+                         if (v or {}).get("status") == "ok"),
+            "l5_total": len(load_l5().get("items") or {}),
+            "web": len(load_web()),
+        },
+        "services": {"player": bool(pb), "parse_bridge": bridge},
+        "docs": [
+            {"label": "交接文档 TRAE", "path": "TRAE_交接文档.md"},
+            {"label": "部署说明", "path": "部署说明.md"},
+        ],
+    }
+
+
+
+def api_websrc(self, body):
+    act = str(body.get("action") or "add")
+    items = load_web()
+    if act == "delete":
+        url = str(body.get("url") or "")
+        items = [x for x in items if x.get("url") != url]
+        with LOCK:
+            save_web(items)
+        return self.send_json({"ok": True, "items": items})
+    if act in ("check", "all"):
+        targets = items if act == "all" else [x for x in items if x.get("url") == str(body.get("url") or "")]
+        for it in targets:
+            web_check(it)
+        with LOCK:
+            save_web(items)
+        return self.send_json({"ok": True, "checked": len(targets), "items": items})
+    url = str(body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return self.send_json({"error": "只支持 http(s) 地址"}, 400)
+    for it in items:
+        if it.get("url") == url:
+            web_check(it)
+            with LOCK:
+                save_web(items)
+            return self.send_json({"ok": True, "exists": True, "item": it})
+    item = {"url": url, "name": str(body.get("name") or ""), "added": int(time.time())}
+    item["id"] = hashlib.sha1(url.encode("utf-8")).hexdigest()[:10]
+    web_check(item)
+    items.append(item)
+    with LOCK:
+        save_web(items)
+    audit("websrc", url)
+    return self.send_json({"ok": True, "item": item, "items": items})
+
+def api_l5(self, body):
+    key = str(body.get("key") or "").strip()
+    if not key:
+        return self.send_json({"error": "缺少 key"}, 400)
+    d = load_l5()
+    items = d.get("items") or {}
+    if str(body.get("action")) == "clear":
+        items.pop(key, None)
+    else:
+        status = str(body.get("status") or "").strip()
+        if status not in ("ok", "black", "nodep", "parse", "net"):
+            return self.send_json({"error": "status 只能是 ok/black/nodep/parse/net"}, 400)
+        items[key] = {"status": status, "note": str(body.get("note") or "")[:300],
+                      "device": str(body.get("device") or "")[:80],
+                      "ts": int(time.time())}
+    d["items"] = items
+    with LOCK:
+        save_l5(d)
+    audit("l5", "%s %s" % (key, body.get("status") or "clear"))
+    ok = sum(1 for v in items.values() if (v or {}).get("status") == "ok")
+    return self.send_json({"ok": True, "items": items, "okCount": ok})
+
+def api_parsecheck(self, body):
+    keys = body.get("keys")
+    if not isinstance(keys, list):
+        keys = []
+    keys = [str(k) for k in keys][:12]
+    started = start_parsecheck(keys)
+    with PARSECHECK_LOCK:
+        total = PARSECHECK["total"]
+    return self.send_json({"ok": True, "started": started, "total": total})
 
 
 def main():

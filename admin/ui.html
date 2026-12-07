@@ -256,6 +256,7 @@
     <nav aria-label="主导航">
       <button data-tab="dash" class="on">看板</button>
       <button data-tab="shell">接口</button>
+      <button data-tab="web">在线源</button>
       <button data-tab="sites">源管理</button>
       <button data-tab="play">试播</button>
       <button data-tab="import">导入</button>
@@ -339,6 +340,26 @@
       </div>
       <div id="cfgCheck" class="list"></div>
       <div class="hint">会检查：能否拉到、源是不是绝对地址、parses 有没有空 url、抽样 py 是否 200。</div>
+    </div>
+  </section>
+
+  <!-- 在线源 -->
+  <section id="tab-web">
+    <div class="panel" style="margin-bottom:14px">
+      <h3>导入在线源（自动识别格式 + 有效性检查）</h3>
+      <div class="row">
+        <input type="text" id="webUrl" placeholder="https://example.pages.dev/  也支持 tvbox.json / m3u / txt / .py 地址" style="flex:1;min-width:340px">
+        <button class="btn" onclick="addWeb()">导入并检查</button>
+        <button class="btn ghost" onclick="checkWebAll()">全部重新检查</button>
+        <span class="hint" id="webMsg"></span>
+      </div>
+      <div class="hint">自动识别：TVBox JSON / 多仓 / 苹果CMS / m3u / 直播 txt / Python 源 / 网页应用；TVBox JSON 会额外校验 key、api、重复项。</div>
+    </div>
+    <div class="scroll" style="max-height:62vh">
+      <table>
+        <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>HTTP</th><th>大小</th><th>耗时</th><th>站点</th><th>上次检查</th><th style="width:240px">操作</th></tr></thead>
+        <tbody id="webBody"></tbody>
+      </table>
     </div>
   </section>
 
@@ -584,6 +605,32 @@
   </div>
 </div>
 
+<div class="modal" id="l5Modal">
+  <div class="box" style="width:min(560px,100%)">
+    <div class="modal-head">
+      <b id="l5Title">L5 实机验证</b>
+      <span class="hint" id="l5Msg"></span>
+      <span style="margin-left:auto"></span>
+      <button class="btn ghost" onclick="closeL5()">关闭</button>
+    </div>
+    <div class="hint" style="margin-bottom:8px">在电视端 OK影视 里实际播一集，按结果记录。L5 是唯一能代表“真的能播”的证据。</div>
+    <div class="row">
+      <select id="l5Status" style="min-width:180px">
+        <option value="ok">实机可播</option>
+        <option value="black">黑屏 / 无画面</option>
+        <option value="nodep">缺依赖（Java/本地服务）</option>
+        <option value="parse">需要专用解析</option>
+        <option value="net">网络不可达</option>
+      </select>
+      <input type="text" id="l5Note" placeholder="备注：哪一集、什么现象（可空）" style="flex:1;min-width:200px">
+    </div>
+    <div class="row" style="margin-bottom:0">
+      <button class="btn" onclick="saveL5()">保存</button>
+      <button class="btn ghost" onclick="clearL5()">清除记录</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="/qrcode.js"></script>
@@ -615,6 +662,7 @@ async function openAbout(){
       row("许可", esc(a.license)) +
       views +
       row("证据", "L4 媒体响应 <b>" + (ev.l4 || 0) + "</b> 个 · 服务端探测 ok <b>" + (ev.probe_ok || 0) + "</b> / 总源 " + (ev.sites || 0)) +
+      row("L5 实机", "可播 <b>" + (ev.l5_ok || 0) + "</b> / 已记录 " + (ev.l5_total || 0) + " · 在线源 " + (ev.web || 0) + " 个") +
       row("服务", "试播 " + (sv.player ? "✓" : "✗") + " · 解析桥 " + esc(sv.parse_bridge || "unknown")) +
       row("文档", (a.docs || []).map(function(d){ return esc(d.path); }).join(" · "));
     $("#aboutVer").textContent = "v" + a.version;
@@ -651,6 +699,7 @@ async function refresh(){
       st.stats && st.stats.lives, st.stats && st.stats.splits,
       st.split && st.split.ts, st.publish && st.publish.published,
       (st.lives || []).length, (st.sites || []).length, (st.disabledSites || []).length,
+      (st.webSources || []).map(function(x){ return x.checked || 0; }).join(","),
       st.liveness && st.liveness.done, st.liveness && st.liveness.finished
     ]);
     if(sig !== LAST_SIG){
@@ -665,6 +714,7 @@ async function refresh(){
       renderProxy();
       renderSplitMeta();
       renderPublish();
+      renderWeb();
     }
     if(LIVE.running && !POLLING) pollLiveness();
     $("#upstream").textContent = st.upstream;
@@ -1212,6 +1262,113 @@ function sitesPage(list){
 }
 function moreSites(){ SITES_PAGE++; renderSites(); }
 function allSites(){ SITES_ALL = true; renderSites(); }
+/* ---------- 在线源 ---------- */
+const WEB_TYPE = {
+  tvbox_json: "TVBox 配置", multi_repo: "多仓", cms_api: "苹果CMS", json_other: "JSON",
+  m3u: "直播 m3u", txt_live: "直播 txt", py: "Python 源", web_app: "网页应用", unknown: "未知",
+};
+function webStatusTag(it){
+  const map = { ok: ["ok", "正常"], warn: ["warn", "警告"], dead: ["bad", "打不开"] };
+  const m = map[it.status] || ["", it.status || "?"];
+  return '<span class="tag ' + m[0] + '">' + m[1] + "</span>";
+}
+function fmtTime(ts){
+  if(!ts) return "-";
+  const d = new Date(ts * 1000);
+  const p = function(n){ return String(n).padStart(2, "0"); };
+  return (d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function renderWeb(){
+  const box = $("#webBody");
+  if(!box) return;
+  const items = (S.webSources || []);
+  if(!items.length){ box.innerHTML = '<tr><td colspan="9" class="hint" style="padding:22px">还没有导入在线源。粘贴一个地址点「导入并检查」即可。</td></tr>'; return; }
+  box.innerHTML = items.map(function(it){
+    const issues = (it.issues || []).map(function(x){ return '<div class="hint" style="color:#ffb479">' + esc(x) + "</div>"; }).join("");
+    return "<tr>" +
+      '<td><div>' + esc(it.name || it.title || "-") + "</div><div class=\"mono\">" + esc(it.url) + "</div>" + issues + "</td>" +
+      '<td><span class="tag">' + esc(WEB_TYPE[it.type] || it.type || "-") + "</span></td>" +
+      "<td>" + webStatusTag(it) + (it.error ? '<div class="hint" style="color:#ffb3ae">' + esc(it.error) + "</div>" : "") + "</td>" +
+      '<td class="mono">' + (it.http || "-") + "</td>" +
+      '<td class="mono">' + (it.size ? kb(it.size) : "-") + "</td>" +
+      '<td class="mono">' + (it.ms ? it.ms + "ms" : "-") + "</td>" +
+      '<td class="mono">' + (it.sites || "-") + "</td>" +
+      '<td class="mono">' + fmtTime(it.checked) + "</td>" +
+      '<td><div class="row" style="margin:0;gap:6px">' +
+        '<button class="btn ghost" style="padding:4px 9px" onclick="checkWeb(\'' + esc(it.url) + '\')">检查</button>' +
+        '<a class="btn ghost" style="padding:4px 9px;text-decoration:none" href="' + esc(it.url) + '" target="_blank" rel="noopener">打开</a>' +
+        (it.type === "tvbox_json" || it.type === "multi_repo"
+          ? '<button class="btn ghost" style="padding:4px 9px" onclick="importWebSites(\'' + esc(it.url) + '\')">导入站点</button>' : "") +
+        '<button class="btn danger" style="padding:4px 9px" onclick="delWeb(\'' + esc(it.url) + '\')">删除</button>' +
+      "</div></td></tr>";
+  }).join("");
+}
+async function addWeb(){
+  const url = ($("#webUrl").value || "").trim();
+  if(!url) return toast("先填一个地址", true);
+  $("#webMsg").innerHTML = '<span class="spinner"></span>抓取并识别…';
+  try{
+    const r = await api("/api/websrc", {url: url});
+    $("#webMsg").textContent = r.exists ? "已存在，已重新检查" : "导入完成";
+    $("#webUrl").value = "";
+    await refresh();
+    renderWeb();
+    const it = r.item || {};
+    toast("识别为 " + (WEB_TYPE[it.type] || it.type || "未知") + "，" + (it.status || ""));
+  }catch(e){ $("#webMsg").textContent = ""; toast(e.message, true); }
+}
+async function checkWeb(url){
+  try{ await api("/api/websrc", {action: "check", url: url}); await refresh(); renderWeb(); toast("已重新检查"); }
+  catch(e){ toast(e.message, true); }
+}
+async function checkWebAll(){
+  try{ const r = await api("/api/websrc", {action: "all"}); await refresh(); renderWeb(); toast("已检查 " + (r.checked||0) + " 个"); }
+  catch(e){ toast(e.message, true); }
+}
+async function delWeb(url){
+  if(!confirm("删除这条在线源记录？（不会删远端东西）")) return;
+  try{ await api("/api/websrc", {action: "delete", url: url}); await refresh(); renderWeb(); }catch(e){ toast(e.message, true); }
+}
+async function importWebSites(url){
+  try{
+    const r = await api("/api/import-url", {urls: [url], replaceSameName: false});
+    const ok = (r.results || []).filter(function(x){ return x.status === "imported" || x.status === "replaced"; }).length;
+    toast("导入完成：" + ok + " 项（" + (r.results || []).length + " 条结果）");
+    await refresh(); renderWeb();
+  }catch(e){ toast(e.message, true); }
+}
+
+/* ---------- L5 实机验证 ---------- */
+const L5_LABEL = { ok: ["ok", "实机可播"], black: ["bad", "黑屏/无画面"], nodep: ["warn", "缺依赖"], parse: ["warn", "需解析"], net: ["warn", "网络不可达"] };
+function l5Of(key){ return ((S.l5 || {}).items || {})[key] || null; }
+function l5Tag(x){
+  const v = l5Of(x.key);
+  if(!v) return "";
+  const m = L5_LABEL[v.status] || ["", v.status];
+  return ' <span class="tag ' + m[0] + '" title="' + esc(v.note || "") + '">L5·' + esc(m[1]) + "</span>";
+}
+let L5_KEY = "";
+function openL5(key, name){
+  L5_KEY = key;
+  const v = l5Of(key) || {};
+  $("#l5Title").textContent = "L5 实机验证 · " + (name || key);
+  $("#l5Status").value = v.status || "ok";
+  $("#l5Note").value = v.note || "";
+  $("#l5Msg").textContent = v.ts ? ("上次记录：" + fmtTime(v.ts)) : "还没有记录";
+  $("#l5Modal").classList.add("on");
+}
+function closeL5(){ $("#l5Modal").classList.remove("on"); }
+async function saveL5(){
+  try{
+    await api("/api/l5", {key: L5_KEY, status: $("#l5Status").value, note: $("#l5Note").value, device: "OK影视 Android"});
+    closeL5(); await refresh(); toast("已记录 L5 结果");
+  }catch(e){ toast(e.message, true); }
+}
+async function clearL5(){
+  try{ await api("/api/l5", {key: L5_KEY, action: "clear"}); closeL5(); await refresh(); toast("已清除"); }
+  catch(e){ toast(e.message, true); }
+}
+
 function renderSites(){
   const q = ($("#q").value || "").trim().toLowerCase();
   const g = $("#groupFilter").value;
@@ -1258,13 +1415,13 @@ function renderSites(){
     const actions = x.disabled
       ? `<button class="btn" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', true)">启用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`
-      : `<button class="btn ghost accent" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button>${credBtn(x)}
+      : `<button class="btn ghost accent" style="padding:4px 9px" onclick="gotoPlay('${esc(x.key)}')">试播</button><button class="btn ghost" style="padding:4px 9px" onclick="openL5('${esc(x.key)}','${esc(x.name)}')">L5</button>${credBtn(x)}
          <button class="btn ghost" style="padding:4px 9px" onclick="renameSite('${esc(x.key)}')">改名</button>
          <button class="btn ghost" style="padding:4px 9px" onclick="toggleSite('${esc(x.key)}', false)">停用</button>
          <button class="btn danger" style="padding:4px 9px" onclick="deleteSite('${esc(x.key)}')">删除</button>`;
     return `<tr${x.disabled ? ' style="opacity:.45"' : ''}>
       <td><input type="checkbox" class="rowchk" data-key="${esc(x.key)}" ${SEL.has(x.key) ? "checked" : ""} onchange="onRowCheck(this)"></td>
-      <td>${esc(x.name)}${x.disabled ? ' <span class="tag">已停用</span>' : ''}${flagTags(x)}</td>
+      <td>${esc(x.name)}${x.disabled ? ' <span class="tag">已停用</span>' : ''}${flagTags(x)}${l5Tag(x)}</td>
       <td><span class="tag">${esc(x.group)}</span></td>
       <td class="mono">${esc(x.file)}</td>
       <td class="mono">${x.size?kb(x.size):"-"}</td>
@@ -1993,10 +2150,11 @@ function closePlayer(){
 }
 
 /* ---------- 路由：每个标签页一个地址 ---------- */
-const ROUTES = ["dash", "shell", "sites", "play", "import", "dedupe", "live", "backup", "settings"];
+const ROUTES = ["dash", "shell", "web", "sites", "play", "import", "dedupe", "live", "backup", "settings"];
 const PAGE_META = {
   dash: ["看板", "总览、接口地址与整体状态"],
   shell: ["接口", "TVBox / OK影视 / 天光云影 / 猫影视 与导出"],
+  web: ["在线源", "导入外部地址，自动识别格式并做有效性检查"],
   sites: ["源管理", "筛选、批量停用删除、逐行试播"],
   play: ["试播", "在浏览器里直接跑源并播放"],
   import: ["导入", "py / 压缩包 / 配置地址"],
@@ -2043,6 +2201,7 @@ function activate(tab, opts){
   if(tab === "backup") loadBackups();
   if(tab === "dedupe") previewDedupe();
   if(tab === "shell") renderShells();
+  if(tab === "web") renderWeb();
   if(tab === "sites"){ loadProbeOnce(); renderSites(); }
   if(tab === "settings"){ renderProxy(); renderSplitMeta(); }
   if(tab === "play"){
