@@ -252,6 +252,14 @@
   .about-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   .star-btn{padding:4px 10px;font-size:12px}
   .star-btn.on{color:#ffd76a;border-color:#6b5a1f;background:#2a2213}
+
+  .guide-table{width:100%;border-collapse:collapse;font-size:12.5px}
+  .guide-table th{text-align:left;color:var(--muted);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
+  .guide-table td{padding:8px;border-bottom:1px dashed var(--line);vertical-align:top}
+  .guide-table tr:last-child td{border-bottom:0}
+  .guide-table .url{font-family:var(--mono);font-size:12px;word-break:break-all}
+  .guide-table .tag{margin-left:6px}
+  .guide-note{color:var(--muted);font-size:11.5px;margin-top:2px}
 </style>
 </head>
 <body>
@@ -678,6 +686,19 @@
   </div>
 </div>
 
+<div class="modal" id="guideModal">
+  <div class="box" style="width:min(920px,100%)">
+    <div class="modal-head">
+      <b>接口使用说明</b>
+      <span class="hint" id="guideSub"></span>
+      <span style="margin-left:auto"></span>
+      <button class="btn ghost" onclick="closeGuide()">关闭</button>
+    </div>
+    <div id="guideBody" class="hint">读取中…</div>
+    <div id="guideTips" class="hint" style="margin-top:12px"></div>
+  </div>
+</div>
+
 <div class="modal" id="starModal">
   <div class="box" style="width:min(620px,100%)">
     <div class="modal-head">
@@ -711,6 +732,43 @@ let POLLING = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
+
+/* ---------- 接口使用说明 ---------- */
+async function openGuide(){
+  $("#guideModal").classList.add("on");
+  const box = $("#guideBody"), tips = $("#guideTips");
+  box.innerHTML = '<span class="spinner"></span>读取中…';
+  try{
+    const g = await api("/api/guide");
+    const rows = (g.rows || []).map(function(r){
+      return "<tr>" +
+        "<td><b>" + esc(r.app) + "</b>" + (r.primary ? ' <span class="tag ok">推荐</span>' : "") + "</td>" +
+        '<td><div class="url">' + esc(r.url) + '</div><div class="guide-note">' + esc(r.note || "") + "</div></td>" +
+        '<td class="mono">' + (r.sites || 0) + " 源</td>" +
+        '<td><button class="btn ghost" style="padding:4px 9px" onclick="copyText(\'' + esc(r.url) + '\')">复制</button></td>' +
+        "</tr>";
+    }).join("");
+    box.className = "";
+    box.innerHTML = '<table class="guide-table"><thead><tr><th style="width:130px">客户端</th><th>填这个地址</th><th style="width:70px">规模</th><th style="width:64px"></th></tr></thead><tbody>' + rows + "</tbody></table>";
+    $("#guideSub").textContent = "局域网地址：" + g.base;
+    tips.innerHTML = (g.tips || []).map(function(t){ return "· " + esc(t); }).join("<br>");
+  }catch(e){
+    box.innerHTML = '<span class="tag bad">读取失败</span> ' + esc(e.message);
+  }
+}
+function closeGuide(){ $("#guideModal").classList.remove("on"); }
+function copyText(text){
+  if(navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(text).then(function(){ toast("已复制"); }, function(){ fallbackCopy(text); });
+  } else fallbackCopy(text);
+}
+function fallbackCopy(text){
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand("copy"); toast("已复制"); }catch(e){ toast("复制失败，请手动选中", true); }
+  document.body.removeChild(ta);
+}
 
 /* ---------- GitHub Star ---------- */
 let STAR_STATE = null;
@@ -786,7 +844,7 @@ async function openAbout(){
       row("证据", "L4 媒体响应 <b>" + (ev.l4 || 0) + "</b> 个 · 服务端探测 ok <b>" + (ev.probe_ok || 0) + "</b> / 总源 " + (ev.sites || 0)) +
       row("L5 实机", "可播 <b>" + (ev.l5_ok || 0) + "</b> / 已记录 " + (ev.l5_total || 0) + " · 在线源 " + (ev.web || 0) + " 个") +
       row("服务", "试播 " + (sv.player ? "✓" : "✗") + " · 解析桥 " + esc(sv.parse_bridge || "unknown")) +
-      row("接口说明", '<a href="javascript:void(0)" onclick="closeAbout(); go(\'shell\')">接口使用说明</a>');
+      row("接口说明", '<a href="javascript:void(0)" onclick="closeAbout(); openGuide()">接口使用说明</a>');
     $("#aboutVer").textContent = "v" + a.version;
   }catch(e){
     box.innerHTML = '<span class="tag bad">读取失败</span> ' + esc(e.message);
@@ -2466,6 +2524,7 @@ window.addEventListener("popstate", function(){ activate(routeOf()); });
 const INITIAL_HASH = location.hash;
 activate(routeOf(), {replace:true});
 if(INITIAL_HASH === "#about") setTimeout(openAbout, 300);
+if(INITIAL_HASH === "#guide") setTimeout(openGuide, 300);
 
 document.addEventListener("keydown", e=>{
   if(e.key === "Escape"){

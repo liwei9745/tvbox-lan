@@ -1671,6 +1671,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/guide":
+                return self.send_json(guide_info(self))
             if path == "/api/star":
                 return self.send_json(gh_public())
             if path == "/api/stage":
@@ -2760,6 +2762,53 @@ def api_star(self, body):
             return self.send_json({"ok": True, "starred": False})
         return self.send_json({"ok": False, "error": "取消 Star 失败（%s）" % code}, 400)
     return self.send_json(gh_public())
+
+
+def guide_info(self):
+    base = self.client_base()
+    admin = self.admin_base()
+    pb = self.player_public()
+    l5 = load_l5().get("items") or {}
+    l5_ok = sum(1 for v in l5.values() if (v or {}).get("status") == "ok")
+    try:
+        lives = len(load_cfg().get("lives") or [])
+    except Exception:
+        lives = 0
+    rows = [
+        {"app": "TVBox / FongMi", "url": base + "/tvbox.json", "primary": True,
+         "sites": _count_sites(os.path.join(WWW, "tvbox.json")),
+         "note": "通用客户端填这个；已按发布策略过滤"},
+        {"app": "OK影视", "url": base + "/ok.json", "primary": True,
+         "sites": _count_sites(os.path.join(WWW, "ok.json")),
+         "note": "补了 parses/flags，推荐先用这个"},
+        {"app": "OK影视 · 保守版", "url": base + "/ok-safe.json",
+         "sites": _count_sites(os.path.join(WWW, "ok-safe.json")),
+         "note": "再排掉 parse/本地服务/Java 风险"},
+        {"app": "OK影视 · 实机版", "url": admin + "/api/cfg/ok-android", "sites": l5_ok,
+         "note": "只放 L5 实机验证通过的源，可能为空"},
+        {"app": "天光云影", "url": base + "/tgyy.json",
+         "sites": _count_sites(os.path.join(WWW, "tgyy.json")),
+         "note": "抖音/网页嗅探更宽容，优先试高危源"},
+        {"app": "猫影视 / CatVod", "url": base + "/catvod.json",
+         "sites": _count_sites(os.path.join(WWW, "catvod.json")),
+         "note": "CMS 桥 + py 混合结构"},
+        {"app": "全量实验", "url": admin + "/api/cfg/ok-lab", "sites": len(load_cfg()["sites"]),
+         "note": "200 个全量，含未验证/Android 依赖源，仅供调试"},
+        {"app": "直播（m3u）", "url": base + "/live.m3u", "sites": lives,
+         "note": "电视直播列表，可直接给 IPTV 播放器"},
+        {"app": "直播（txt）", "url": base + "/live.txt", "sites": lives,
+         "note": "部分老壳只认 txt 格式"},
+    ]
+    return {
+        "base": base, "admin": admin, "player": pb,
+        "rows": rows,
+        "tips": [
+            "填地址时不要带多余空格；同一局域网直连 NAS IP 即可，不需要域名。",
+            "OK影视若提示“配置格式错误”，先换 ok-safe.json 试；仍失败看接口页的自检。",
+            "电视端播不了但 NAS 能播，多半是编码（H.265）或需要专用解析，去候选区看“结论”列。",
+            "改了源之后不用重装 App，电视端点“刷新配置”即可。",
+        ],
+    }
 
 
 def stage_counts(cfg):
