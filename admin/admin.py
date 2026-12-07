@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, quote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 from urllib.request import (HTTPSHandler, ProxyHandler, Request, build_opener, urlopen)
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler
@@ -3504,48 +3504,23 @@ def save_netprobe(d):
 
 def _egress_ip(proxy=None, timeout=8):
     try:
-        opener = build_opener(ProxyHandler({"http": proxy, "https": proxy} if proxy else {}),
-                              HTTPSHandler(context=_SSL))
-        req = Request("http://ip.3322.net/", headers={"User-Agent": "curl/8"})
+        headers = {"User-Agent": "curl/8"}
+        use_proxy = {}
+        if proxy:
+            u = urlparse(proxy)
+            if u.username:
+                tok = base64.b64encode(("%s:%s" % (unquote(u.username), unquote(u.password or ""))).encode()).decode()
+                headers["Proxy-Authorization"] = "Basic " + tok
+                hostport = "%s://%s:%s" % (u.scheme, u.hostname, u.port)
+                use_proxy = {"http": hostport, "https": hostport}
+            else:
+                use_proxy = {"http": proxy, "https": proxy}
+        opener = build_opener(ProxyHandler(use_proxy), HTTPSHandler(context=_SSL))
+        req = Request("http://ip.3322.net/", headers=headers)
         with opener.open(req, timeout=timeout) as r:
             return (r.read(64) or b"").decode("utf-8", "replace").strip()
     except Exception:
         return ""
-
-
-def apply_tv_verdict(key, res, host):
-    with LOCK:
-        d = load_tvverify()
-        items = d.get("items") or {}
-        items[key] = {"verdict": res.get("verdict") or "error",
-                      "frames": res.get("vframes") or res.get("frames") or 0,
-                      "aframes": res.get("aframes") or 0,
-                      "pos0": res.get("pos0"), "pos1": res.get("pos1"),
-                      "fatal": (res.get("fatal") or [])[-3:],
-                      "error": res.get("error") or "",
-                      "ts": int(time.time()), "host": host}
-        d["items"] = items
-        save_tvverify(d)
-        cfg = load_cfg()
-        site = next((x for x in cfg["sites"] if x.get("key") == key), None)
-        if site is not None:
-            items[key]["name"] = site.get("name") or key
-            v = items[key]["verdict"]
-            if v == "ok" and (site.get("stage") or "") != "promoted":
-                site["stage"] = "promoted"
-                site["stage_view"] = "ok-engine"
-                site["promoted_at"] = int(time.time())
-                save_cfg(cfg, "tvjudge-ok")
-            elif v == "fail":
-                site["tv_fails"] = int(site.get("tv_fails") or 0) + 1
-                if site["tv_fails"] >= 2 and (site.get("stage") or "") != "rejected":
-                    site["stage"] = "rejected"
-                    save_cfg(cfg, "tvjudge-reject")
-                else:
-                    save_cfg(cfg, "tvjudge-fail")
-            save_tvverify(d)
-    return items.get(key) or {}
-
 
 def start_tvverify(host, keys):
     with LOCK:

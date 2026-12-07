@@ -270,6 +270,28 @@
   .adb-pill.bad .dot{background:#f0716a;box-shadow:0 0 6px #f0716a}
   .adb-pill.warn{color:#ffd79a;border-color:#5a4a1f;background:#2a2213}
   .adb-pill.warn .dot{background:#e6b455;box-shadow:0 0 6px #e6b455}
+
+  .tabs2{display:flex;gap:8px;align-items:center}
+  .tab2{padding:7px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);
+    color:var(--muted);font-size:13px;cursor:pointer}
+  .tab2.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  .stage-grid{display:grid;grid-template-columns:minmax(0,1fr) 470px;gap:14px;align-items:start}
+  .stage-main{min-width:0}
+  .stage-side{min-width:0}
+  .pbar{height:8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden}
+  .pbar i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#3ecf8e,#4aa8ff);transition:width .4s}
+  .led{width:9px;height:9px;border-radius:50%;background:var(--muted);display:inline-block}
+  .led.on{background:#3ecf8e;box-shadow:0 0 7px #3ecf8e}
+  .led.busy{background:#e6b455;box-shadow:0 0 7px #e6b455}
+  .led.bad{background:#f0716a;box-shadow:0 0 7px #f0716a}
+  table.compact th,table.compact td{padding:6px 8px;font-size:12px}
+  .stage-side{min-width:0}
+  .stage-side table td:last-child,.stage-side table th:last-child{white-space:nowrap}
+  .stage-side table td:last-child .btn{margin:1px 0}
+  .stage-side table{table-layout:auto;width:100%}
+  .stage-side table td:nth-child(2){white-space:normal;max-width:150px}
+  .stage-side .scroll{overflow:auto}
+  @media (max-width:1100px){ .stage-grid{grid-template-columns:1fr} }
 </style>
 </head>
 <body>
@@ -385,92 +407,107 @@
 
   <!-- 候选区 -->
   <section id="tab-stage">
-    <div class="panel" style="margin-bottom:14px">
-      <div class="row">
-        <b style="font-size:13px">电视端 ADB</b>
-        <span class="adb-pill" id="adbPill"><span class="dot" id="adbDot"></span><span id="adbState">未连接</span></span>
-        <input type="text" id="adbHost" value="192.168.100.158" placeholder="电视 IP，如 192.168.100.158" style="min-width:200px">
-        <button class="btn" onclick="adbConnect()">连接</button>
-        <button class="btn ghost" onclick="adbStatus()">设备状态</button>
-        <button class="btn ghost" onclick="adbShot()">截图</button>
-        <button class="btn ghost" onclick="adbLog()">日志</button>
-        <button class="btn ghost" onclick="adbInstall()">装 APK</button>
-        <button class="btn ghost" onclick="adbLaunch()">启动 OK影视</button>
-        <button class="btn ghost" onclick="adbL5()">L5 取证</button>
-        <button class="btn" onclick="tvJudgeAuto()">L5判定（自动识别源）</button>
-        <button class="btn ghost" onclick="tvVerifyAll()">批量实测</button>
-        <span class="hint" id="tvMsg"></span>
+    <div class="panel" style="margin-bottom:12px">
+      <div class="tabs2">
+        <button class="tab2 active" id="tabEngine" onclick="stageMode('engine')">引擎扫描（KO 引擎）</button>
+        <button class="tab2" id="tabAdb" onclick="stageMode('adb')">电视真机检测</button>
+        <span class="hint" style="margin-left:auto">先用引擎批量扫，再用电视抽查几个</span>
       </div>
-      <div class="row" style="margin-top:8px">
-        <span class="hint">遥控：</span>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(19)">↑</button>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(20)">↓</button>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(21)">←</button>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(22)">→</button>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(23)">确定</button>
-        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(4)">返回</button>
-        <span class="hint" id="adbMsg"></span>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <span class="hint">测试网络：</span>
-        <select id="netMode" style="min-width:150px" onchange="saveNet()">
-          <option value="direct">仅直连</option>
-          <option value="proxy">仅代理</option>
-          <option value="both">直连优先 + 代理兜底</option>
-        </select>
-        <input type="text" id="netProxy" placeholder="http://192.168.100.2:7890" style="min-width:240px">
-        <button class="btn ghost" onclick="checkNet()">检测出口 IP</button>
-        <span class="hint" id="netMsg"></span>
-      </div>
-      <div class="hint">电视需打开「ADB 调试 / 网络调试」，首次连接会在电视上弹「允许调试」，点允许即可。</div>
-      <pre id="adbOut" class="mono" style="display:none;max-height:220px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px;font-size:11.5px"></pre>
-      <img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">
     </div>
 
-    <div class="panel" style="margin-bottom:14px">
-      <div class="row">
-        <b style="font-size:13px">候选源</b>
-        <span class="hint" id="stageCount"></span>
-        <span style="margin-left:auto"></span>
-        <select id="stageView" style="min-width:190px">
-          <option value="ok">转入 ok.json（平衡版）</option>
-          <option value="ok-safe">转入 ok-safe.json（保守版）</option>
-          <option value="ok-engine">转入 KO引擎验证版（ok-engine）</option>
-          <option value="ok-android">转入 ok-android（需 L5）</option>
-        </select>
-        <button class="btn" onclick="checkStageAll()">检测全部候选</button>
-        <button class="btn ghost" onclick="checkStageSel()">检测选中</button>
-        <button class="btn" onclick="promoteStage()">批量转正</button>
-        <button class="btn ghost" onclick="rejectStage()">退回候选</button>
+    <div class="stage-grid">
+      <div class="stage-main">
+        <div class="panel" id="panelEngine">
+          <div class="row">
+            <span class="led" id="engLed"></span>
+            <b style="font-size:13px">引擎扫描</b>
+            <span class="hint" id="engMsg">未开始</span>
+            <span style="margin-left:auto"></span>
+            <button class="btn" onclick="startEngScan()">开始扫描全部源</button>
+            <button class="btn ghost" onclick="promoteEngineOk()">把通过的源放进候选</button>
+          </div>
+          <div class="pbar" style="margin-top:10px"><i id="engBar"></i></div>
+          <div class="hint" style="margin-top:8px">用与电视同款的 KO 引擎逐个跑「首页 → 详情 → 播放」，确认真能拿到可播放的视频/音频地址；跑完会问你要不要自动放进候选。</div>
+        </div>
+
+        <div class="panel" id="panelAdb" style="display:none">
+          <div class="row">
+            <b style="font-size:13px">电视连接</b>
+            <span class="adb-pill" id="adbPill"><span class="dot" id="adbDot"></span><span id="adbState">未连接</span></span>
+            <input type="text" id="adbHost" value="192.168.100.158" placeholder="电视 IP，如 192.168.100.158" style="min-width:190px">
+            <button class="btn" onclick="adbConnect()">连接</button>
+            <button class="btn ghost" onclick="adbStatus()">刷新状态</button>
+            <button class="btn ghost" onclick="adbLaunch()">打开 OK影视</button>
+            <button class="btn ghost" onclick="adbShot()">截屏</button>
+            <button class="btn" onclick="tvJudgeAuto()">检测当前播放</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <span class="hint">遥控：</span>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(19)">↑</button>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(20)">↓</button>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(21)">←</button>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(22)">→</button>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(23)">确定</button>
+            <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(4)">返回</button>
+            <span class="hint" id="adbMsg"></span>
+          </div>
+          <div class="hint" style="margin-top:6px">电视需打开「ADB 调试 / 网络调试」，首次连接会在电视上弹「允许调试」，点允许即可。</div>
+          <pre id="adbOut" class="mono" style="display:none;max-height:200px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px;font-size:11.5px"></pre>
+          <img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">
+        </div>
+
+        <div class="panel" style="margin-top:12px">
+          <div class="row">
+            <b style="font-size:13px">扫描结果</b>
+            <span class="hint" id="deepSummary">未扫描</span>
+            <span style="margin-left:auto"></span>
+            <button class="btn ghost" onclick="startDeep()">服务器快速扫描</button>
+            <button class="btn ghost" onclick="loadDeep()">刷新结果</button>
+          </div>
+          <div class="pbar" style="margin-top:10px"><i id="deepBar"></i></div>
+          <div class="scroll" style="max-height:52vh;margin-top:8px">
+            <table>
+              <thead><tr><th>源</th><th>分级</th><th>分</th><th>服务器</th><th>302</th><th>分片</th><th>引擎</th><th>编码</th><th>尝试</th><th>说明</th></tr></thead>
+              <tbody id="deepBody"><tr><td colspan="10" class="hint" style="padding:16px">还没有扫描结果</td></tr></tbody>
+            </table>
+          </div>
+        </div>
       </div>
-      <div class="hint">检测流程：L1 首页 → L2 详情 → L3 播放地址 → 服务端拉流 → 客户端 302 裸拉 → m3u8 首分片。转正后才会进入对外接口。</div>
-    </div>
-    <div class="scroll" style="max-height:64vh">
-      <table>
-        <thead><tr>
-          <th style="width:34px"><input type="checkbox" id="stageAll" onchange="stageToggleAll(this.checked)"></th>
-          <th>源</th><th>状态</th><th>达标</th><th>L5·真机</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
-        </tr></thead>
-        <tbody id="stageBody"></tbody>
-      </table>
-    </div>
-    <div class="panel" style="margin-top:16px">
-      <div class="row">
-        <b style="font-size:13px">深度扫描</b>
-        <span class="hint" id="deepSummary">未扫描</span>
-        <span style="margin-left:auto"></span>
-        <button class="btn" onclick="startDeep()">深度扫描全部源</button>
-        <button class="btn" onclick="startEngScan()">引擎扫描（全部）</button>
-        <span class="hint" id="engMsg"></span>
-        <button class="btn ghost" onclick="loadDeep()">刷新</button>
-      </div>
-      <div class="hint">每个源最多试 2 条线路 × 2 集，分别用「带源声明头」和「裸请求」拉流，HLS 再取首个分片；比单次检测更能反映真实可播性。</div>
-      <div class="scroll" style="max-height:46vh;margin-top:10px">
-        <table>
-          <thead><tr><th>源</th><th>分级</th><th>分</th><th>服务端</th><th>302</th><th>分片</th><th>引擎</th><th>编码</th><th>尝试</th><th>说明</th></tr></thead>
-          <tbody id="deepBody"><tr><td colspan="10" class="hint" style="padding:16px">还没有扫描结果</td></tr></tbody>
-        </table>
-      </div>
+
+      <aside class="stage-side">
+        <div class="panel">
+          <div class="row">
+            <b style="font-size:13px">候选源</b>
+            <span class="hint" id="stageCount"></span>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <select id="stageView" style="flex:1">
+              <option value="ok">转入 平衡版（ok.json）</option>
+              <option value="ok-safe">转入 保守版（ok-safe）</option>
+              <option value="ok-engine">转入 引擎验证版（ok-engine）</option>
+              <option value="ok-android">转入 真机验证版（ok-android）</option>
+            </select>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn ghost" onclick="checkStageAll()">全部检测</button>
+            <button class="btn ghost" onclick="checkStageSel()">检测选中</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn" onclick="promoteStage()">一键转正</button>
+            <button class="btn ghost" onclick="rejectStage()">退回候选</button>
+          </div>
+          <div class="hint" style="margin-top:6px">转正后才会进入对外接口</div>
+        </div>
+        <div class="scroll" style="max-height:60vh">
+          <table class="compact">
+            <thead><tr>
+              <th style="width:28px"><input type="checkbox" id="stageAll" onchange="stageToggleAll(this.checked)"></th>
+              <th>源</th><th>状态</th><th>达标</th><th>真机</th><th>结论</th><th style="width:150px">操作</th>
+            </tr></thead>
+            <tbody id="stageBody"></tbody>
+          </table>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -904,6 +941,35 @@ async function adbInstall(){
   toast(r.ok ? "安装成功" : "安装失败", !r.ok);
 }
 
+/* ---------- 候选区布局 ---------- */
+function stageMode(m){
+  const e = $("#panelEngine"), a = $("#panelAdb");
+  if(e) e.style.display = (m === "engine") ? "" : "none";
+  if(a) a.style.display = (m === "adb") ? "" : "none";
+  if($("#tabEngine")) $("#tabEngine").classList.toggle("active", m === "engine");
+  if($("#tabAdb")) $("#tabAdb").classList.toggle("active", m === "adb");
+}
+function setBar(id, done, total){
+  const el = $(id);
+  if(el) el.style.width = (total ? Math.min(100, Math.round(done * 100 / total)) : 0) + "%";
+}
+function setLed(id, cls){
+  const el = $(id);
+  if(el) el.className = "led" + (cls ? " " + cls : "");
+}
+async function promoteEngineOk(){
+  try{
+    const d = await api("/api/engine");
+    const arr = d.results || [];
+    const keys = arr.filter(function(x){ return x && x.media_ok; }).map(function(x){ return x.key; });
+    if(!keys.length) return toast("还没有通过引擎扫描的源", true);
+    if(!confirm("把 " + keys.length + " 个通过引擎验证的源放进候选区？")) return;
+    await api("/api/stage", {action: "candidate", keys: keys});
+    toast("已放入候选区 " + keys.length + " 个");
+    await refresh(); loadStage();
+  }catch(e){ toast(e.message, true); }
+}
+
 /* ---------- 电视端 ADB 状态 ---------- */
 function adbStateOk(text){ const p=$("#adbPill"); p.className="adb-pill ok"; $("#adbDot").style.background=""; $("#adbState").textContent=text||"已连接"; }
 function adbStateBad(text){ const p=$("#adbPill"); p.className="adb-pill bad"; $("#adbState").textContent=text||"连接失败"; }
@@ -1021,19 +1087,28 @@ async function startEngScan(){
   const r = await api("/api/engine/scan", {});
   if(!r.started) return toast("引擎扫描已在跑", true);
   toast("开始引擎扫描 " + (r.total||0) + " 站");
+  setLed("engLed", "busy");
   pollEng();
 }
 async function pollEng(){
   const d = await api("/api/engine/scan");
   const job = d.job || {};
+  const s2 = d.summary || {};
   const msg = $("#engMsg");
+  setBar("engBar", job.done, job.total);
   if(job.running){
+    setLed("engLed", "busy");
     if(msg) msg.innerHTML = '<span class="spinner"></span>' + job.done + "/" + job.total + " · " + (job.current||"");
     clearTimeout(ENG_TIMER); ENG_TIMER = setTimeout(pollEng, 4000);
   }else{
-    const s2 = d.summary || {};
-    if(msg) msg.textContent = "引擎扫描完成：通过 " + (s2.media_ok||0) + "/" + (s2.total||0);
+    setLed("engLed", (s2.media_ok||0) > 0 ? "on" : "");
+    if(msg) msg.textContent = "扫描完成：可播放 " + (s2.media_ok||0) + " / " + (s2.total||0);
     await refresh(); loadDeep(); loadStage();
+    if((s2.media_ok||0) > 0){
+      if(confirm("扫描完成，" + (s2.media_ok||0) + " 个源确认可播放，是否放进候选区？")){
+        await promoteEngineOk();
+      }
+    }
   }
 }
 async function startDeep(){
@@ -1089,6 +1164,7 @@ async function loadDeep(){
         }).join("");
       }
     }
+    if($("#deepBar")) setBar("deepBar", job.done || 0, job.total || 0);
     if(job.running){ clearTimeout(DEEP_TIMER); DEEP_TIMER = setTimeout(loadDeep, 4000); }
   }catch(e){}
 }
@@ -1926,7 +2002,7 @@ function renderStage(){
     return sa - sb;
   });
   if(!rows.length){
-    box.innerHTML = '<tr><td colspan="13" class="hint" style="padding:22px">候选区是空的。到「导入」页勾选「先入候选区」导入，或对已有源点「退回候选」。</td></tr>';
+    box.innerHTML = '<tr><td colspan="7" class="hint" style="padding:22px">候选区是空的。到「导入」页勾选「先入候选区」导入，或对已有源点「退回候选」。</td></tr>';
     return;
   }
   box.innerHTML = rows.map(function(x){
@@ -1940,18 +2016,11 @@ function renderStage(){
       "<td>" + stageStreakTag(x.key) + "</td>" +
       "<td>" + tvTag(it) + "</td>" +
       "<td>" + stageVerdict(it) + "</td>" +
-      '<td class="mono">' + l3 + "</td>" +
-      "<td>" + stageCell(v.server_ok) + "</td>" +
-      "<td>" + stageCell(v.direct_ok) + "</td>" +
-      "<td>" + stageCell(v.seg_ok) + "</td>" +
-      '<td class="mono">' + esc(v.codec || "-") + "</td>" +
-      '<td class="hint" style="max-width:260px">' + esc(v.fail || "") + "</td>" +
-      '<td class="mono">' + (v.checked ? fmtTime(v.checked) : "-") + "</td>" +
-      '<td><div class="row" style="margin:0;gap:6px">' +
-        '<button class="btn ghost" style="padding:4px 9px" onclick="checkStageOne(\'' + esc(x.key) + '\')">检测</button>' +
-        '<button class="btn ghost" style="padding:4px 9px" onclick="tvJudge(\'' + esc(x.key) + '\')">L5判定</button>' +
-        '<button class="btn" style="padding:4px 9px" onclick="promoteOne(\'' + esc(x.key) + '\')">转正</button>' +
-        '<button class="btn ghost" style="padding:4px 9px" onclick="resetOne(\'' + esc(x.key) + '\')">重置</button>' +
+      '<td><div class="row" style="margin:0;gap:4px;flex-wrap:wrap">' +
+        '<button class="btn ghost" style="padding:3px 7px;font-size:11px" onclick="checkStageOne(\'' + esc(x.key) + '\')">检测</button>' +
+        '<button class="btn ghost" style="padding:3px 7px;font-size:11px" onclick="tvJudge(\'' + esc(x.key) + '\')">真机</button>' +
+        '<button class="btn" style="padding:3px 7px;font-size:11px" onclick="promoteOne(\'' + esc(x.key) + '\')">转正</button>' +
+      "</div></td></tr>";
       "</div></td></tr>";
   }).join("");
 }
