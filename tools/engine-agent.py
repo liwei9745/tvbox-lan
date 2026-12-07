@@ -9,6 +9,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 18101
+NETPROBE = "/vol1/1000/docker/tvbox-lan/data/netprobe.json"
 BASE = "http://127.0.0.1:9978/api/v1"
 
 
@@ -23,10 +24,29 @@ def call(path, payload=None, timeout=30):
         return json.loads(r.read())
 
 
-def head_media(url, timeout=15):
+def load_proxy():
     try:
+        with open(NETPROBE, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except Exception:
+        return ""
+    base = (d.get("proxy") or "").strip()
+    if not base:
+        return ""
+    if "@" in base.split("://")[-1]:
+        return base
+    if d.get("auth") and d.get("user"):
+        u = urllib.parse.urlparse(base)
+        return "%s://%s:%s@%s" % (u.scheme, urllib.parse.quote(str(d["user"]), safe=""),
+                                  urllib.parse.quote(str(d.get("pass") or ""), safe=""), u.netloc)
+    return base
+
+
+def head_media(url, timeout=15, proxy=""):
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-2047"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with opener.open(req, timeout=timeout) as r:
             ct = (r.headers.get("Content-Type") or "").lower()
             body = r.read(2048)
         media = any(x in ct for x in ("video/", "audio/", "mpegurl", "mp2t", "octet-stream"))
@@ -79,8 +99,16 @@ def probe(key):
             return out
         out["engine_ok"] = True
         media, ct = head_media(direct)
+        via = "direct"
+        if not media:
+            proxy = load_proxy()
+            if proxy:
+                media2, ct2 = head_media(direct, proxy=proxy)
+                if media2:
+                    media, ct, via = True, ct2, "proxy"
         out["media_ok"] = media
         out["media_ct"] = ct[:40]
+        out["via"] = via
         if not media:
             out["error"] = "direct 非媒体: " + (ct or "?")[:40]
     except Exception as e:

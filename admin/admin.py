@@ -2008,7 +2008,7 @@ class Handler(BaseHTTPRequestHandler):
                 cur = load_netprobe()
                 if str(body.get("action")) == "check":
                     direct = _egress_ip("")
-                    proxy = _egress_ip(cur["proxy"]) if cur.get("proxy") else ""
+                    proxy = _egress_ip(net_proxy_url(cur)) if cur.get("proxy") else ""
                     cur["last"] = {"ts": int(time.time()), "direct": direct, "proxy": proxy,
                                    "same": bool(direct and proxy and direct == proxy)}
                     save_netprobe(cur)
@@ -3494,8 +3494,26 @@ def save_tvverify(d):
 
 def load_netprobe():
     d = _read_json(NETPROBE_FILE, {}) or {}
-    return {"mode": d.get("mode") or "direct", "proxy": d.get("proxy") or "http://192.168.100.2:7890",
+    return {"mode": d.get("mode") or "direct",
+            "proxy": d.get("proxy") or "http://192.168.100.2:7890",
+            "auth": bool(d.get("auth")),
+            "user": d.get("user") or "",
+            "pass": d.get("pass") or "",
             "last": d.get("last") or {}}
+
+
+def net_proxy_url(cfg=None):
+    cfg = cfg or load_netprobe()
+    base = cfg.get("proxy") or ""
+    if not base:
+        return ""
+    if "@" in base.split("://")[-1]:
+        return base
+    if cfg.get("auth") and cfg.get("user"):
+        u = urlparse(base)
+        return "%s://%s:%s@%s" % (u.scheme, quote(str(cfg["user"]), safe=""),
+                                  quote(str(cfg["pass"] or ""), safe=""), u.netloc)
+    return base
 
 
 def save_netprobe(d):
@@ -3658,6 +3676,13 @@ def start_engine_scan(keys=None):
                 with ENGSCAN_LOCK:
                     ENGSCAN["current"] = names.get(k) or k
                 res = engine_probe_one(k)
+                if not res.get("media_ok"):
+                    time.sleep(2)
+                    res2 = engine_probe_one(k)
+                    if res2.get("media_ok"):
+                        res2["retried"] = True
+                        res = res2
+                time.sleep(1.2)
                 res["name"] = names.get(k) or k
                 res["ts"] = int(time.time())
                 results.append(res)
