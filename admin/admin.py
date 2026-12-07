@@ -54,6 +54,7 @@ WEB_FILE = os.path.join(ROOT, "data", "web_sources.json")
 L5_FILE = os.path.join(ROOT, "data", "android_playback_verified.json")
 PARSECHECK_FILE = os.path.join(ROOT, "data", "parsecheck.json")
 STAGE_FILE = os.path.join(ROOT, "data", "staging.json")
+GH_FILE = os.path.join(ROOT, "data", "github.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -1670,6 +1671,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/star":
+                return self.send_json(gh_public())
             if path == "/api/stage":
                 d = load_stage()
                 with STAGE_LOCK:
@@ -1761,6 +1764,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_qr(body)
             if path == "/api/websrc":
                 return api_websrc(self, body)
+            if path == "/api/star":
+                return api_star(self, body)
             if path == "/api/stage":
                 return api_stage(self, body)
             if path == "/api/l5":
@@ -2633,6 +2638,128 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"moved": moved, "files": orphans})
             return self.send_json({"files": orphans})
 
+
+
+# ---------------------------------------------------------------- GitHub star
+GH_REPO = "liwei9745/tvbox-lan"
+
+
+def load_gh():
+    try:
+        with open(GH_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_gh(d):
+    atomic_write(GH_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+    try:
+        os.chmod(GH_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def gh_request(path, token="", method="GET", body=None, timeout=15):
+    url = "https://api.github.com" + path
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "tvbox-lan",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else {})
+    except HTTPError as e:
+        raw = b""
+        try:
+            raw = e.read()
+        except Exception:
+            pass
+        try:
+            js = json.loads(raw) if raw else {}
+        except Exception:
+            js = {"message": raw.decode("utf-8", "replace")[:200]}
+        return e.code, js
+
+
+def gh_public():
+    d = load_gh()
+    token = str(d.get("token") or "")
+    out = {"repo": GH_REPO, "configured": bool(token), "login": d.get("login") or "",
+           "starred": None, "count": d.get("count"), "checked": d.get("checked"), "error": ""}
+    now = int(time.time())
+    if not out["count"] or now - int(d.get("checked") or 0) > 300:
+        code, js = gh_request("/repos/" + GH_REPO)
+        if code == 200:
+            out["count"] = int(js.get("stargazers_count") or 0)
+            d["count"] = out["count"]
+            d["checked"] = now
+            save_gh(d)
+        else:
+            out["error"] = "计数获取失败: %s" % str(js.get("message") or code)[:80]
+    if token:
+        code, js = gh_request("/user", token)
+        if code == 200:
+            out["login"] = js.get("login") or ""
+            d["login"] = out["login"]
+            save_gh(d)
+        elif code == 401:
+            out["error"] = "Token 无效或已过期"
+            out["configured"] = False
+        code2, _ = gh_request("/user/starred/" + GH_REPO, token)
+        if code2 == 204:
+            out["starred"] = True
+        elif code2 == 404:
+            out["starred"] = False
+        elif code2 == 401:
+            out["error"] = "Token 无权访问（需要 public_repo 权限）"
+    return out
+
+
+def api_star(self, body):
+    act = str(body.get("action") or "status")
+    d = load_gh()
+    if act == "token":
+        token = str(body.get("token") or "").strip()
+        if not token:
+            return self.send_json({"ok": False, "error": "Token 为空"}, 400)
+        code, js = gh_request("/user", token)
+        if code != 200:
+            return self.send_json({"ok": False, "error": "Token 校验失败（%s）: %s"
+                                   % (code, str(js.get("message") or "")[:80])}, 400)
+        d["token"] = token
+        d["login"] = js.get("login") or ""
+        save_gh(d)
+        audit("star", "保存 token")
+        return self.send_json({"ok": True, "login": d["login"]})
+    if act == "forget":
+        d.pop("token", None)
+        d.pop("login", None)
+        save_gh(d)
+        return self.send_json({"ok": True})
+    token = str(d.get("token") or "")
+    if not token:
+        return self.send_json({"ok": False, "error": "还没有配置 GitHub Token"}, 400)
+    if act == "star":
+        code, js = gh_request("/user/starred/" + GH_REPO, token, method="PUT", body={})
+        if code in (204, 200):
+            audit("star", "已 star")
+            return self.send_json({"ok": True, "starred": True})
+        return self.send_json({"ok": False, "error": "Star 失败（%s）: %s"
+                               % (code, str(js.get("message") or "")[:100])}, 400)
+    if act == "unstar":
+        code, js = gh_request("/user/starred/" + GH_REPO, token, method="DELETE")
+        if code in (204, 200):
+            return self.send_json({"ok": True, "starred": False})
+        return self.send_json({"ok": False, "error": "取消 Star 失败（%s）" % code}, 400)
+    return self.send_json(gh_public())
 
 
 def stage_counts(cfg):

@@ -248,6 +248,10 @@
   .about-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
   .about-foot a{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;text-decoration:none}
   .about-foot a:hover{color:var(--text);text-decoration:underline}
+
+  .about-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .star-btn{padding:4px 10px;font-size:12px}
+  .star-btn.on{color:#ffd76a;border-color:#6b5a1f;background:#2a2213}
 </style>
 </head>
 <body>
@@ -639,10 +643,11 @@
     </div>
     <div id="aboutBody" class="hint">读取中…</div>
     <div class="about-foot">
-      <a href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener noreferrer">
+      <a class="gh-link" href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener noreferrer">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
         项目地址：github.com/liwei9745/tvbox-lan
       </a>
+      <button class="btn star-btn" id="starBtn" type="button" onclick="toggleStar()" title="给这个项目点个 Star">★ Star</button>
     </div>
   </div>
 </div>
@@ -673,6 +678,27 @@
   </div>
 </div>
 
+<div class="modal" id="starModal">
+  <div class="box" style="width:min(620px,100%)">
+    <div class="modal-head">
+      <b>给项目点个 Star</b>
+      <span class="hint" id="starMsg"></span>
+      <span style="margin-left:auto"></span>
+      <button class="btn ghost" onclick="closeStar()">关闭</button>
+    </div>
+    <div class="hint" style="margin-bottom:10px">
+      Star 需要 GitHub Token（只需一次）：<a href="https://github.com/settings/tokens/new?scopes=public_repo&description=tvbox-lan" target="_blank" rel="noopener">点这里创建</a>，
+      勾选 <b>public_repo</b> 即可，生成后粘贴到下面。Token 只保存在本机 <span class="mono">data/github.json</span>。
+    </div>
+    <div class="row">
+      <input type="password" id="starToken" placeholder="ghp_… 或 github_pat_…" style="flex:1;min-width:280px" autocomplete="off">
+      <button class="btn" onclick="saveStarToken()">保存</button>
+      <button class="btn ghost" onclick="forgetStarToken()">清除</button>
+    </div>
+    <div class="hint" id="starWho" style="margin-top:8px"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="/qrcode.js"></script>
@@ -686,8 +712,62 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
 
+/* ---------- GitHub Star ---------- */
+let STAR_STATE = null;
+async function loadStar(){
+  try{
+    const d = await api("/api/star");
+    STAR_STATE = d;
+    const btn = $("#starBtn");
+    if(!btn) return;
+    const n = (d.count === null || d.count === undefined) ? "" : " " + d.count;
+    btn.textContent = (d.starred ? "★ 已 Star" : "☆ Star") + n;
+    btn.classList.toggle("on", !!d.starred);
+    const who = $("#starWho");
+    if(who){
+      who.textContent = d.configured
+        ? ("当前账号：" + (d.login || "?") + (d.error ? " · " + d.error : ""))
+        : ("未配置 Token" + (d.error ? " · " + d.error : ""));
+    }
+  }catch(e){ /* 忽略 */ }
+}
+function openStar(){
+  $("#starModal").classList.add("on");
+  loadStar();
+}
+function closeStar(){ $("#starModal").classList.remove("on"); }
+async function toggleStar(){
+  const d = STAR_STATE || {};
+  if(!d.configured){ return openStar(); }
+  if(d.starred){
+    if(!confirm("取消 Star？")) return;
+  }
+  try{
+    const r = await api("/api/star", {action: d.starred ? "unstar" : "star"});
+    if(!r.ok) throw new Error(r.error || "失败");
+    toast(d.starred ? "已取消 Star" : "已 Star，谢谢！");
+    await loadStar();
+  }catch(e){ toast(e.message, true); openStar(); }
+}
+async function saveStarToken(){
+  const tk = ($("#starToken").value || "").trim();
+  if(!tk) return toast("先填 Token", true);
+  try{
+    const r = await api("/api/star", {action: "token", token: tk});
+    $("#starToken").value = "";
+    toast("已保存，账号 " + (r.login || ""));
+    await loadStar();
+    if(!(STAR_STATE || {}).starred) toast("现在可以点 Star 了");
+  }catch(e){ toast(e.message, true); }
+}
+async function forgetStarToken(){
+  try{ await api("/api/star", {action: "forget"}); toast("已清除 Token"); await loadStar(); }
+  catch(e){ toast(e.message, true); }
+}
+
 async function openAbout(){
   $("#aboutModal").classList.add("on");
+  loadStar();
   const box = $("#aboutBody");
   box.innerHTML = '<span class="spinner"></span>读取中…';
   try{
