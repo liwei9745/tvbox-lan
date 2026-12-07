@@ -43,6 +43,22 @@ def logcat(host, pid, lines="800"):
     return out or ""
 
 
+def dump_xml(host):
+    adb(host, "shell", "uiautomator", "dump", "/sdcard/ui.xml", timeout=30)
+    rc, out, _ = adb(host, "shell", "cat", "/sdcard/ui.xml", timeout=30)
+    return out or ""
+
+
+def tap_node(host, xml, needle):
+    for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml or ""):
+        if needle in (m.group(1) or ""):
+            x = (int(m.group(2)) + int(m.group(4))) // 2
+            y = (int(m.group(3)) + int(m.group(5))) // 2
+            adb(host, "shell", "input", "tap", str(x), str(y))
+            return True
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="192.168.100.158:5555")
@@ -59,30 +75,36 @@ def main():
     time.sleep(6)
     res["steps"].append("launched")
 
+    # 回到首页
+    for _ in range(3):
+        xml = dump_xml(host)
+        if "首页" in xml:
+            break
+        key(host, 4)
+        time.sleep(1.5)
+
     if args.site:
-        key(host, 23)          # 站点名获焦 → 打开选站
+        key(host, 23)
         time.sleep(2)
-        # 选站弹窗里用 DPAD 找目标；先用 text dump 定位
-        rc, xml, _ = adb(host, "shell", "uiautomator", "dump", "/sdcard/ui.xml", timeout=30)
-        rc, xml, _ = adb(host, "shell", "cat", "/sdcard/ui.xml", timeout=30)
-        if args.site in (xml or ""):
-            # 通过多次右/下移动不可靠，改用 dump 坐标 tap（弹窗是普通 View，tap 有效）
-            for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml or ""):
-                if args.site in m.group(1):
-                    x = (int(m.group(2)) + int(m.group(4))) // 2
-                    y = (int(m.group(3)) + int(m.group(5))) // 2
-                    adb(host, "shell", "input", "tap", str(x), str(y))
-                    res["steps"].append("site-tap")
-                    break
-            time.sleep(6)
+        xml = dump_xml(host)
+        if not tap_node(host, xml, args.site):
+            key(host, 19); time.sleep(0.5); key(host, 19); time.sleep(0.5)
+            key(host, 23); time.sleep(2)
+            xml = dump_xml(host)
+            tap_node(host, xml, args.site)
+        res["steps"].append("site-select")
+        time.sleep(7)
 
     for _ in range(max(1, args.downs)):
         key(host, 20)
-        time.sleep(0.6)
+        time.sleep(0.7)
     res["steps"].append("focus-content")
-    key(host, 23)              # 打开详情
+    key(host, 23)
     time.sleep(5)
-    res["steps"].append("detail")
+    xml = dump_xml(host)
+    res["steps"].append("detail" if ("站源" in xml or "简介" in xml) else "detail?")
+    key(host, 23)
+    res["steps"].append("play")
 
     rc, pidout, _ = adb(host, "shell", "pidof", PKG, timeout=15)
     pid = (pidout or "").strip().split()[0] if (pidout or "").strip() else ""

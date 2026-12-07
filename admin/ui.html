@@ -397,6 +397,8 @@
         <button class="btn ghost" onclick="adbInstall()">装 APK</button>
         <button class="btn ghost" onclick="adbLaunch()">启动 OK影视</button>
         <button class="btn ghost" onclick="adbL5()">L5 取证</button>
+        <button class="btn" onclick="tvVerifyAll()">电视端实测（全部引擎站）</button>
+        <span class="hint" id="tvMsg"></span>
       </div>
       <div class="row" style="margin-top:8px">
         <span class="hint">遥控：</span>
@@ -407,6 +409,17 @@
         <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(23)">确定</button>
         <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(4)">返回</button>
         <span class="hint" id="adbMsg"></span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <span class="hint">测试网络：</span>
+        <select id="netMode" style="min-width:150px" onchange="saveNet()">
+          <option value="direct">仅直连</option>
+          <option value="proxy">仅代理</option>
+          <option value="both">直连优先 + 代理兜底</option>
+        </select>
+        <input type="text" id="netProxy" placeholder="http://192.168.100.2:7890" style="min-width:240px">
+        <button class="btn ghost" onclick="checkNet()">检测出口 IP</button>
+        <span class="hint" id="netMsg"></span>
       </div>
       <div class="hint">电视需打开「ADB 调试 / 网络调试」，首次连接会在电视上弹「允许调试」，点允许即可。</div>
       <pre id="adbOut" class="mono" style="display:none;max-height:220px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px;font-size:11.5px"></pre>
@@ -435,7 +448,7 @@
       <table>
         <thead><tr>
           <th style="width:34px"><input type="checkbox" id="stageAll" onchange="stageToggleAll(this.checked)"></th>
-          <th>源</th><th>状态</th><th>达标</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
+          <th>源</th><th>状态</th><th>达标</th><th>L5·真机</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
         </tr></thead>
         <tbody id="stageBody"></tbody>
       </table>
@@ -920,6 +933,55 @@ async function adbL5(){
   box.textContent = r.count ? ("命中 " + r.count + " 条：\n" + (r.hits||[]).join("\n")) : "没有发现 ExoPlayer/错误关键字（可能还没开始播放）";
   $("#adbMsg").textContent = "";
   toast(r.count ? ("抓到 " + r.count + " 条线索") : "暂无异常线索");
+}
+
+/* ---------- 电视端实测 / 测试网络 ---------- */
+function tvTag(it){
+  const tv = it && it.tv;
+  if(!tv) return '<span class="hint">-</span>';
+  const map = { ok: ["ok", "可播"], fail: ["bad", "失败"], uncertain: ["warn", "存疑"], error: ["bad", "异常"] };
+  const m = map[tv.verdict] || ["", tv.verdict || "?"];
+  return '<span class="tag ' + m[0] + '" title="帧 ' + (tv.frames||0) + '">' + m[1] + "</span>";
+}
+let TV_TIMER = null;
+async function tvVerifyAll(){
+  const r = await api("/api/tvverify", {host: adbHost() || "192.168.100.158"});
+  if(!r.started) return toast("已有实测任务在跑", true);
+  toast("开始实测 " + (r.total||0) + " 个站");
+  pollTv();
+}
+async function pollTv(){
+  const d = await api("/api/tvverify");
+  const job = d.job || {};
+  const msg = $("#tvMsg");
+  if(job.running){
+    if(msg) msg.innerHTML = '<span class="spinner"></span>' + job.done + "/" + job.total + " · " + (job.current||"");
+    clearTimeout(TV_TIMER); TV_TIMER = setTimeout(pollTv, 5000);
+  }else{
+    if(msg) msg.textContent = "实测完成 " + job.done + "/" + job.total;
+    await refresh(); loadStage();
+  }
+}
+async function loadNet(){
+  const d = await api("/api/netprobe");
+  if($("#netMode")) $("#netMode").value = d.mode || "direct";
+  if($("#netProxy")) $("#netProxy").value = d.proxy || "";
+  const last = d.last || {};
+  if(last.ts && $("#netMsg")){
+    $("#netMsg").textContent = "直连出口 " + (last.direct||"?") + " · 代理出口 " + (last.proxy||"不可用") + (last.same ? "（相同→疑似透明代理）" : "");
+  }
+}
+async function saveNet(){
+  await api("/api/netprobe", {mode: $("#netMode").value, proxy: $("#netProxy").value.trim()});
+  toast("已保存");
+}
+async function checkNet(){
+  $("#netMsg").textContent = "检测中…";
+  try{
+    const r = await api("/api/netprobe", {action: "check"});
+    const l = (r.config||{}).last || {};
+    $("#netMsg").textContent = "直连出口 " + (l.direct||"失败") + " · 代理出口 " + (l.proxy||"不可用") + (l.same ? "（相同→疑似透明代理）" : "");
+  }catch(e){ $("#netMsg").textContent = ""; toast(e.message, true); }
 }
 
 /* ---------- 深度扫描 ---------- */
@@ -1803,6 +1865,7 @@ async function loadStage(){
   }
   renderStage();
   adbAuto();
+  loadNet();
   if(job.running){
     clearTimeout(STAGE_TIMER);
     STAGE_TIMER = setTimeout(loadStage, 3000);
@@ -1833,6 +1896,7 @@ function renderStage(){
       "<td>" + esc(x.name) + '<div class="mono hint">' + esc(x.key) + "</div></td>" +
       "<td>" + stageStatusTag(it, x) + "</td>" +
       "<td>" + stageStreakTag(x.key) + "</td>" +
+      "<td>" + tvTag(it) + "</td>" +
       "<td>" + stageVerdict(it) + "</td>" +
       '<td class="mono">' + l3 + "</td>" +
       "<td>" + stageCell(v.server_ok) + "</td>" +

@@ -65,6 +65,10 @@ DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
 ENGINE_FILE = os.path.join(ROOT, "data", "engine_probe.json")
 MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
+TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
+NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
+TVVERIFY = {"running": False, "done": 0, "total": 0, "host": "", "started": None, "current": ""}
+TVVERIFY_LOCK = threading.Lock()
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -1690,6 +1694,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/tvverify":
+                with TVVERIFY_LOCK:
+                    job = dict(TVVERIFY)
+                return self.send_json({"job": job, "items": load_tvverify().get("items") or {}})
+            if path == "/api/netprobe":
+                return self.send_json(load_netprobe())
             if path == "/api/adb":
                 qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 act = qs.get("action") or "devices"
@@ -1759,9 +1769,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/stage":
                 d = load_stage()
                 _nm = name_map()
+                _tv = load_tvverify().get("items") or {}
                 for _k, _v in (d.get("items") or {}).items():
                     if isinstance(_v, dict) and not _v.get("name"):
                         _v["name"] = _nm.get(_k) or ""
+                    if _k in _tv:
+                        _v["tv"] = _tv[_k]
                 with STAGE_LOCK:
                     job = dict(STAGE)
                 return self.send_json({"items": d.get("items") or {}, "updated": d.get("updated"),
@@ -1923,6 +1936,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"started": started, "total": total})
             if path == "/api/sites/bulk":
                 return self.api_bulk(body)
+            if path == "/api/tvverify":
+                host = str(body.get("host") or "192.168.100.158")
+                keys = body.get("keys")
+                if not isinstance(keys, list):
+                    keys = [str(k) for k in (keys or [])]
+                if not keys:
+                    eng = load_engine().get("items") or {}
+                    keys = [k for k, v in eng.items() if (v or {}).get("media_ok")]
+                started = start_tvverify(host if ":" in host else host + ":5555", keys)
+                return self.send_json({"ok": True, "started": started, "total": len(keys)})
+            if path == "/api/netprobe":
+                cur = load_netprobe()
+                if str(body.get("action")) == "check":
+                    direct = _egress_ip("")
+                    proxy = _egress_ip(cur["proxy"]) if cur.get("proxy") else ""
+                    cur["last"] = {"ts": int(time.time()), "direct": direct, "proxy": proxy,
+                                   "same": bool(direct and proxy and direct == proxy)}
+                    save_netprobe(cur)
+                    return self.send_json({"ok": True, "config": cur})
+                if body.get("mode"):
+                    cur["mode"] = str(body["mode"])
+                if body.get("proxy"):
+                    cur["proxy"] = str(body["proxy"])
+                save_netprobe(cur)
+                return self.send_json({"ok": True, "config": cur})
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -3386,6 +3424,101 @@ def _deep_count():
                and int((v or {}).get("score") or 0) >= 50)
 
 
+def load_tvverify():
+    d = _read_json(TVVERIFY_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}, "updated": None}
+
+
+def save_tvverify(d):
+    d["updated"] = int(time.time())
+    atomic_write(TVVERIFY_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def load_netprobe():
+    d = _read_json(NETPROBE_FILE, {}) or {}
+    return {"mode": d.get("mode") or "direct", "proxy": d.get("proxy") or "http://192.168.100.2:7890",
+            "last": d.get("last") or {}}
+
+
+def save_netprobe(d):
+    atomic_write(NETPROBE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def _egress_ip(proxy=None, timeout=8):
+    try:
+        opener = build_opener(ProxyHandler({"http": proxy, "https": proxy} if proxy else {}),
+                              HTTPSHandler(context=_SSL))
+        req = Request("http://ip.3322.net/", headers={"User-Agent": "curl/8"})
+        with opener.open(req, timeout=timeout) as r:
+            return (r.read(64) or b"").decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+
+
+def start_tvverify(host, keys):
+    with LOCK:
+        cfg = load_cfg()
+    names = {x.get("key"): x.get("name") for x in cfg["sites"]}
+    keys = [k for k in keys if k and k in names][:40]
+    if not keys:
+        return False
+    with TVVERIFY_LOCK:
+        if TVVERIFY["running"]:
+            return False
+        TVVERIFY.update(running=True, done=0, total=len(keys), host=host, started=now(), current="")
+    audit("tvverify", "%s 共 %d 站" % (host, len(keys)))
+
+    def worker():
+        try:
+            for k in keys:
+                with TVVERIFY_LOCK:
+                    TVVERIFY["current"] = names.get(k) or k
+                try:
+                    url = (ADB_AGENT + "/tvverify?host=" + quote(host, safe="")
+                           + "&site=" + quote(names.get(k) or "", safe="") + "&key=" + quote(k, safe=""))
+                    with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=260) as r:
+                        data = json.loads(r.read())
+                    res = data.get("result") or {}
+                except Exception as e:
+                    res = {"verdict": "error", "error": str(e)[:120]}
+                with LOCK:
+                    d = load_tvverify()
+                    items = d.get("items") or {}
+                    items[k] = {"verdict": res.get("verdict") or "error",
+                                "frames": res.get("frames") or 0,
+                                "fatal": (res.get("fatal") or [])[-3:],
+                                "error": res.get("error") or "",
+                                "ts": int(time.time()), "host": host,
+                                "name": names.get(k) or k}
+                    d["items"] = items
+                    save_tvverify(d)
+                    # 自动转正/禁用
+                    cfg2 = load_cfg()
+                    site = next((x for x in cfg2["sites"] if x.get("key") == k), None)
+                    if site is not None:
+                        v = items[k]["verdict"]
+                        if v == "ok" and (site.get("stage") or "") != "promoted":
+                            site["stage"] = "promoted"
+                            site["stage_view"] = "ok-engine"
+                            site["promoted_at"] = int(time.time())
+                            save_cfg(cfg2, "tvverify-ok")
+                        elif v == "fail":
+                            site["tv_fails"] = int(site.get("tv_fails") or 0) + 1
+                            if site["tv_fails"] >= 2 and (site.get("stage") or "") != "rejected":
+                                site["stage"] = "rejected"
+                                save_cfg(cfg2, "tvverify-reject")
+                            else:
+                                save_cfg(cfg2, "tvverify-fail")
+                with TVVERIFY_LOCK:
+                    TVVERIFY["done"] += 1
+        finally:
+            with TVVERIFY_LOCK:
+                TVVERIFY["running"] = False
+                TVVERIFY["current"] = ""
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
 def name_map():
     m = {}
     try:
@@ -3461,9 +3594,9 @@ def guide_info(self):
          "note": "CMS 桥 + py 混合结构"},
         {"app": "全量实验", "url": admin + "/api/cfg/ok-lab", "sites": len(load_cfg()["sites"]),
          "note": "200 个全量，含未验证/Android 依赖源，仅供调试"},
-        {"app": "直播（m3u）", "url": base + "/live.m3u", "sites": lives,
+        {"app": "直播（m3u）", "url": pb + "/live.m3u", "sites": lives,
          "note": "电视直播列表，可直接给 IPTV 播放器"},
-        {"app": "直播（txt）", "url": base + "/live.txt", "sites": lives,
+        {"app": "直播（txt）", "url": pb + "/live.txt", "sites": lives,
          "note": "部分老壳只认 txt 格式"},
     ]
     return {
