@@ -256,6 +256,7 @@
     <nav aria-label="主导航">
       <button data-tab="dash" class="on">看板</button>
       <button data-tab="shell">接口</button>
+      <button data-tab="stage">候选区</button>
       <button data-tab="web">在线源</button>
       <button data-tab="sites">源管理</button>
       <button data-tab="play">试播</button>
@@ -340,6 +341,36 @@
       </div>
       <div id="cfgCheck" class="list"></div>
       <div class="hint">会检查：能否拉到、源是不是绝对地址、parses 有没有空 url、抽样 py 是否 200。</div>
+    </div>
+  </section>
+
+  <!-- 候选区 -->
+  <section id="tab-stage">
+    <div class="panel" style="margin-bottom:14px">
+      <div class="row">
+        <b style="font-size:13px">候选源</b>
+        <span class="hint" id="stageCount"></span>
+        <span style="margin-left:auto"></span>
+        <select id="stageView" style="min-width:190px">
+          <option value="ok">转入 ok.json（平衡版）</option>
+          <option value="ok-safe">转入 ok-safe.json（保守版）</option>
+          <option value="ok-android">转入 ok-android（需 L5）</option>
+        </select>
+        <button class="btn" onclick="checkStageAll()">检测全部候选</button>
+        <button class="btn ghost" onclick="checkStageSel()">检测选中</button>
+        <button class="btn" onclick="promoteStage()">批量转正</button>
+        <button class="btn ghost" onclick="rejectStage()">退回候选</button>
+      </div>
+      <div class="hint">检测流程：L1 首页 → L2 详情 → L3 播放地址 → 服务端拉流 → 客户端 302 裸拉 → m3u8 首分片。转正后才会进入对外接口。</div>
+    </div>
+    <div class="scroll" style="max-height:64vh">
+      <table>
+        <thead><tr>
+          <th style="width:34px"><input type="checkbox" id="stageAll" onchange="stageToggleAll(this.checked)"></th>
+          <th>源</th><th>状态</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
+        </tr></thead>
+        <tbody id="stageBody"></tbody>
+      </table>
     </div>
   </section>
 
@@ -465,6 +496,7 @@
     </div>
     <div class="row" style="margin-top:12px">
       <label class="hint"><input type="checkbox" id="replaceSame"> 同名站点直接替换（不新增）</label>
+      <label class="hint"><input type="checkbox" id="importCandidate" checked> 先入候选区（检测通过后再转正到接口）</label>
     </div>
     <div class="list" id="importResult"></div>
   </section>
@@ -1262,6 +1294,123 @@ function sitesPage(list){
 }
 function moreSites(){ SITES_PAGE++; renderSites(); }
 function allSites(){ SITES_ALL = true; renderSites(); }
+/* ---------- 候选区 ---------- */
+const VERDICT_LABEL = {
+  dual: ["ok", "双端可播"], client302: ["ok", "客户端 302"], server: ["warn", "仅服务端（需代理/头）"],
+  weak_hls: ["warn", "m3u8 分片失败"], page: ["warn", "网页需解析"], local: ["bad", "内网地址"], none: ["bad", "不可用"],
+};
+let STAGE_TIMER = null;
+let STAGE_ITEMS = {};
+function stageStatusTag(it, site){
+  const st = (site.stage || "");
+  if(st === "promoted") return '<span class="tag ok">已转正</span>';
+  if(st === "rejected") return '<span class="tag bad">已退回</span>';
+  if(st === "candidate") return '<span class="tag warn">候选</span>';
+  return '<span class="tag">普通</span>';
+}
+function stageVerdict(it){
+  if(!it) return '<span class="hint">未检测</span>';
+  const m = VERDICT_LABEL[it.verdict] || ["", it.verdict];
+  return '<span class="tag ' + m[0] + '">' + esc(m[1]) + "</span>";
+}
+function stageCell(ok, txt){
+  return ok ? '<span class="tag ok">' + (txt || "✓") + "</span>" : '<span class="tag">×</span>';
+}
+async function loadStage(){
+  if(!(S.sites || []).length){ try{ await refresh(); }catch(e){} }
+  const r = await api("/api/stage");
+  STAGE_ITEMS = r.items || {};
+  const counts = r.counts || {};
+  const job = r.job || {};
+  if($("#stageCount")){
+    $("#stageCount").innerHTML = "候选 <b>" + (counts.candidate || 0) + "</b> · 已转正 " + (counts.promoted || 0) +
+      " · 已退回 " + (counts.rejected || 0) +
+      (job.running ? ' · <span class="spinner"></span>检测中 ' + job.done + "/" + job.total : "");
+  }
+  renderStage();
+  if(job.running){
+    clearTimeout(STAGE_TIMER);
+    STAGE_TIMER = setTimeout(loadStage, 3000);
+  }
+}
+function renderStage(){
+  const box = $("#stageBody");
+  if(!box) return;
+  const sites = (S.sites || []).slice();
+  const rows = sites.filter(function(x){
+    return (x.stage || "") === "candidate" || !!(STAGE_ITEMS || {})[x.key];
+  });
+  rows.sort(function(a, b){
+    const sa = (a.stage || "") === "candidate" ? 0 : 1;
+    const sb = (b.stage || "") === "candidate" ? 0 : 1;
+    return sa - sb;
+  });
+  if(!rows.length){
+    box.innerHTML = '<tr><td colspan="12" class="hint" style="padding:22px">候选区是空的。到「导入」页勾选「先入候选区」导入，或对已有源点「退回候选」。</td></tr>';
+    return;
+  }
+  box.innerHTML = rows.map(function(x){
+    const it = (STAGE_ITEMS || {})[x.key] || null;
+    const v = it || {};
+    const l3 = (v.l1 && v.l2 && v.l3) ? "L1-L3 ✓" : [v.l1 ? "1" : "-", v.l2 ? "2" : "-", v.l3 ? "3" : "-"].join("");
+    return "<tr>" +
+      '<td><input type="checkbox" class="stage-cb" value="' + esc(x.key) + '"></td>' +
+      "<td>" + esc(x.name) + '<div class="mono hint">' + esc(x.key) + "</div></td>" +
+      "<td>" + stageStatusTag(it, x) + "</td>" +
+      "<td>" + stageVerdict(it) + "</td>" +
+      '<td class="mono">' + l3 + "</td>" +
+      "<td>" + stageCell(v.server_ok) + "</td>" +
+      "<td>" + stageCell(v.direct_ok) + "</td>" +
+      "<td>" + stageCell(v.seg_ok) + "</td>" +
+      '<td class="mono">' + esc(v.codec || "-") + "</td>" +
+      '<td class="hint" style="max-width:260px">' + esc(v.fail || "") + "</td>" +
+      '<td class="mono">' + (v.checked ? fmtTime(v.checked) : "-") + "</td>" +
+      '<td><div class="row" style="margin:0;gap:6px">' +
+        '<button class="btn ghost" style="padding:4px 9px" onclick="checkStageOne(\'' + esc(x.key) + '\')">检测</button>' +
+        '<button class="btn" style="padding:4px 9px" onclick="promoteOne(\'' + esc(x.key) + '\')">转正</button>' +
+        '<button class="btn ghost" style="padding:4px 9px" onclick="resetOne(\'' + esc(x.key) + '\')">重置</button>' +
+      "</div></td></tr>";
+  }).join("");
+}
+function stageToggleAll(on){
+  document.querySelectorAll(".stage-cb").forEach(function(c){ c.checked = on; });
+}
+function stageSel(){
+  return Array.from(document.querySelectorAll(".stage-cb:checked")).map(function(c){ return c.value; });
+}
+async function checkStageAll(){
+  try{ await api("/api/stage", {action: "check"}); toast("已开始检测候选"); loadStage(); }
+  catch(e){ toast(e.message, true); }
+}
+async function checkStageSel(){
+  const keys = stageSel();
+  if(!keys.length) return toast("先勾选", true);
+  try{ await api("/api/stage", {action: "check", keys: keys}); loadStage(); }catch(e){ toast(e.message, true); }
+}
+async function checkStageOne(key){
+  try{ await api("/api/stage", {action: "check", keys: [key]}); loadStage(); }catch(e){ toast(e.message, true); }
+}
+async function promote(keys){
+  if(!keys.length) return toast("先勾选", true);
+  const view = $("#stageView").value;
+  try{
+    const r = await api("/api/stage", {action: "promote", keys: keys, view: view});
+    toast("已转正 " + (r.changed || 0) + " 个 → " + view);
+    await refresh(); loadStage();
+  }catch(e){ toast(e.message, true); }
+}
+async function promoteStage(){ promote(stageSel()); }
+async function promoteOne(key){ promote([key]); }
+async function rejectStage(){
+  const keys = stageSel();
+  if(!keys.length) return toast("先勾选", true);
+  try{ await api("/api/stage", {action: "candidate", keys: keys}); await refresh(); loadStage(); toast("已退回候选区"); }
+  catch(e){ toast(e.message, true); }
+}
+async function resetOne(key){
+  try{ await api("/api/stage", {action: "reset", keys: [key]}); await refresh(); loadStage(); }catch(e){ toast(e.message, true); }
+}
+
 /* ---------- 在线源 ---------- */
 const WEB_TYPE = {
   tvbox_json: "TVBox 配置", multi_repo: "多仓", cms_api: "苹果CMS", json_other: "JSON",
@@ -2150,11 +2299,12 @@ function closePlayer(){
 }
 
 /* ---------- 路由：每个标签页一个地址 ---------- */
-const ROUTES = ["dash", "shell", "web", "sites", "play", "import", "dedupe", "live", "backup", "settings"];
+const ROUTES = ["dash", "shell", "stage", "web", "sites", "play", "import", "dedupe", "live", "backup", "settings"];
 const PAGE_META = {
   dash: ["看板", "总览、接口地址与整体状态"],
   shell: ["接口", "TVBox / OK影视 / 天光云影 / 猫影视 与导出"],
   web: ["在线源", "导入外部地址，自动识别格式并做有效性检查"],
+  stage: ["候选区", "导入的源先入候选，检测通过后再转正到接口"],
   sites: ["源管理", "筛选、批量停用删除、逐行试播"],
   play: ["试播", "在浏览器里直接跑源并播放"],
   import: ["导入", "py / 压缩包 / 配置地址"],
@@ -2201,6 +2351,7 @@ function activate(tab, opts){
   if(tab === "backup") loadBackups();
   if(tab === "dedupe") previewDedupe();
   if(tab === "shell") renderShells();
+  if(tab === "stage") loadStage();
   if(tab === "web") renderWeb();
   if(tab === "sites"){ loadProbeOnce(); renderSites(); }
   if(tab === "settings"){ renderProxy(); renderSplitMeta(); }

@@ -27,8 +27,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 from urllib.request import (HTTPSHandler, ProxyHandler, Request, build_opener, urlopen)
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
@@ -51,6 +53,7 @@ CRED_FILE = os.path.join(ROOT, "data", "creds.json")
 WEB_FILE = os.path.join(ROOT, "data", "web_sources.json")
 L5_FILE = os.path.join(ROOT, "data", "android_playback_verified.json")
 PARSECHECK_FILE = os.path.join(ROOT, "data", "parsecheck.json")
+STAGE_FILE = os.path.join(ROOT, "data", "staging.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -184,7 +187,14 @@ def published_cfg(cfg):
     keep = []
     for s in cfg["sites"]:
         k = s.get("key")
+        stage = (s.get("stage") or "").strip()
+        if stage in ("candidate", "rejected"):
+            continue
         if st["dropDead"] and (live.get(k) or {}).get("status") == "dead":
+            continue
+        if stage == "promoted":
+            # 人工/L5 转正的源不再受"playable 白名单"限制，但仍受 dead 过滤
+            keep.append(s)
             continue
         ust = (probe.get(k) or {}).get("status")
         if st["mode"] == "playable" and k not in verified:
@@ -321,6 +331,10 @@ def site_view(site, checks=None, split=None):
         "size": size,
         "ok": bool(p and os.path.exists(p)),
     }
+    if site.get("stage"):
+        item["stage"] = site.get("stage")
+    if site.get("stage_view"):
+        item["stageView"] = site.get("stage_view")
     if checks and item["file"]:
         item["http"] = checks.get(item["file"])
     if p and os.path.exists(p):
@@ -619,6 +633,257 @@ def scan_py(path):
         flags.append("qr")
     _SCAN_CACHE[path] = (mt, flags)
     return flags
+
+
+# ---------------------------------------------------------------- 候选区（staging）
+STAGE = {"running": False, "done": 0, "total": 0, "started": None, "finished": None, "keys": []}
+STAGE_LOCK = threading.Lock()
+_SSL = ssl.create_default_context()
+_SSL.check_hostname = False
+_SSL.verify_mode = ssl.CERT_NONE
+BARE_UA = "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0 Mobile Safari/537.36"
+
+
+def load_stage():
+    try:
+        with open(STAGE_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict) and isinstance(d.get("items"), dict):
+            return d
+    except Exception:
+        pass
+    return {"items": {}, "updated": None}
+
+
+def save_stage(d):
+    d["updated"] = int(time.time())
+    atomic_write(STAGE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+class _RedirectCounter(HTTPRedirectHandler):
+    max_redirections = 5
+
+    def __init__(self):
+        self.count = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.count += 1
+        return HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
+
+
+def _is_private_host(url):
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return True
+    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+        return True
+    return bool(re.match(r"^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)", host))
+
+
+def _is_media_ct(ct):
+    ct = (ct or "").lower()
+    return any(x in ct for x in ("video/", "audio/", "mpegurl", "mp2t", "octet-stream"))
+
+
+def _media_like(res):
+    """content-type 或文件头像媒体/播放列表都算（不少源把 m3u8 标成 text/plain）"""
+    if _is_media_ct(res.get("ct")):
+        return True
+    body = res.get("body") or b""
+    head = body[:16].lstrip()
+    if head[:7].upper() == b"#EXTM3U":
+        return True
+    return bool(re.match(rb"^(ID3|\xff\xfb|\x00\x00\x00.{4}ftyp)", body[:16], re.S))
+
+
+def _fetch_head(url, headers=None, timeout=18, rng="bytes=0-4095"):
+    """按客户端视角抓一小段：跟随 302（<=5 次），返回状态、内容类型、最终地址、重定向次数。"""
+    opener = build_opener(ProxyHandler({}), _RedirectCounter(), HTTPSHandler(context=_SSL))
+    h = {"User-Agent": BARE_UA, "Accept": "*/*"}
+    h.update(headers or {})
+    if rng:
+        h["Range"] = rng
+    req = Request(url, headers=h)
+    t0 = time.time()
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            body = r.read(8192)
+            return {"ok": r.status in (200, 206), "code": r.status, "ct": r.headers.get("Content-Type") or "",
+                    "final": r.url, "ms": int((time.time() - t0) * 1000), "body": body,
+                    "redirects": 0, "error": ""}
+    except HTTPError as e:
+        body = b""
+        try:
+            body = e.read(2048)
+        except Exception:
+            pass
+        return {"ok": e.code in (200, 206), "code": e.code, "ct": (e.headers or {}).get("Content-Type") or "",
+                "final": getattr(e, "url", url), "ms": int((time.time() - t0) * 1000), "body": body,
+                "redirects": 0, "error": "HTTP %s" % e.code}
+    except Exception as e:
+        return {"ok": False, "code": 0, "ct": "", "final": url, "ms": int((time.time() - t0) * 1000),
+                "body": b"", "redirects": 0, "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+
+
+def _hls_codec(body):
+    try:
+        t = body.decode("utf-8", "replace")
+    except Exception:
+        return ""
+    m = re.search(r"CODECS=\"?([^\",\r\n]+)", t, re.I)
+    if not m:
+        return ""
+    c = m.group(1).lower()
+    if "hvc1" in c or "hev1" in c:
+        return "hevc"
+    if "avc1" in c:
+        return "h264"
+    if "dvh" in c or "dolby" in c:
+        return "dolby"
+    return c[:20]
+
+
+def _hls_first_seg(url, body, headers=None):
+    try:
+        t = body.decode("utf-8", "replace")
+    except Exception:
+        return ""
+    base = url.split("?")[0]
+    base = base[:base.rfind("/") + 1]
+    for line in t.splitlines():
+        ln = line.strip()
+        if ln and not ln.startswith("#"):
+            return urljoin(base, ln)
+    return ""
+
+
+def _stage_check_one(key):
+    out = {"key": key, "l1": False, "l2": False, "l3": False,
+           "server_ok": False, "direct_ok": False, "seg_ok": False,
+           "verdict": "none", "codec": "", "fail": "", "url": "", "final": "",
+           "ct": "", "code": 0, "check_mode": "", "headers": {},
+           "checked": int(time.time()), "samples": []}
+    try:
+        h = _pj(PLAYER_INTERNAL + "/api/home", {"key": key}, 60)
+        if not h.get("ok"):
+            out["fail"] = "L1 首页失败: " + str(h.get("error") or "")[:80]
+            return out
+        lst = h.get("list") or []
+        if not lst:
+            c = _pj(PLAYER_INTERNAL + "/api/category", {"key": key, "tid": "", "pg": "1"}, 60)
+            lst = c.get("list") or []
+        if not lst:
+            out["fail"] = "L1 首页/分类无内容"
+            return out
+        out["l1"] = True
+        d = _pj(PLAYER_INTERNAL + "/api/detail", {"key": key, "id": str(lst[0].get("vod_id") or "")}, 60)
+        if not d.get("ok"):
+            out["fail"] = "L2 详情失败: " + str(d.get("error") or "")[:80]
+            return out
+        lines = ((d.get("vod") or {}).get("lines") or [])
+        eps = (lines[0].get("episodes") or []) if lines else []
+        if not lines or not eps:
+            out["fail"] = "L2 无线路/剧集"
+            return out
+        out["l2"] = True
+        p = _pj(PLAYER_INTERNAL + "/api/play",
+                {"key": key, "flag": lines[0].get("name") or "", "id": eps[0].get("url") or ""}, 90)
+        url = str(p.get("url") or "")
+        out["url"] = url
+        out["check_mode"] = str(p.get("mode") or "")
+        hdr = p.get("header") or {}
+        if isinstance(hdr, str):
+            try:
+                hdr = json.loads(hdr)
+            except Exception:
+                hdr = {}
+        out["headers"] = hdr if isinstance(hdr, dict) else {}
+        if not url:
+            out["fail"] = "L3 播放地址为空: " + str(p.get("error") or "")[:80]
+            return out
+        out["l3"] = True
+        if _is_private_host(url):
+            out["fail"] = "L3 地址是内网/本机（Android 端不可达）"
+            out["verdict"] = "local"
+            return out
+        if out["check_mode"] == "parse":
+            out["fail"] = "L3 返回网页，需要专用解析"
+            out["verdict"] = "page"
+            return out
+        # 服务端视角：带着源声明的 headers 拉
+        srv = _fetch_head(url, out["headers"])
+        out["samples"].append({"who": "server", "code": srv["code"], "ct": srv["ct"],
+                               "ok": srv["ok"] and _is_media_ct(srv["ct"]), "ms": srv["ms"],
+                               "error": srv["error"]})
+        out["server_ok"] = bool(srv["ok"] and _media_like(srv))
+        # 客户端 302 视角：裸请求（不额外带 Referer/Cookie，模拟电视直接拉）
+        cli = _fetch_head(url, {})
+        out["samples"].append({"who": "client", "code": cli["code"], "ct": cli["ct"],
+                               "ok": cli["ok"] and _is_media_ct(cli["ct"]), "ms": cli["ms"],
+                               "error": cli["error"]})
+        out["direct_ok"] = bool(cli["ok"] and _media_like(cli))
+        out["final"] = cli["final"]
+        out["ct"] = cli["ct"] or srv["ct"]
+        out["code"] = cli["code"] or srv["code"]
+        hls = ("mpegurl" in (out["ct"] or "").lower()) or (".m3u8" in url.lower()) \
+              or (cli["body"] or srv["body"] or b"")[:7].upper() == b"#EXTM3U"
+        if hls:
+            out["codec"] = _hls_codec(cli["body"] or srv["body"])
+            seg = _hls_first_seg(out["final"] or url, cli["body"] or srv["body"], out["headers"])
+            if seg:
+                sg = _fetch_head(seg, out["headers"], rng="bytes=0-2047")
+                out["seg_ok"] = bool(sg["ok"] and len(sg["body"] or b"") > 0)
+                out["samples"].append({"who": "segment", "code": sg["code"], "ct": sg["ct"],
+                                       "ok": out["seg_ok"], "ms": sg["ms"], "error": sg["error"]})
+        if out["direct_ok"] and out["server_ok"]:
+            out["verdict"] = "dual"
+        elif out["direct_ok"]:
+            out["verdict"] = "client302"
+        elif out["server_ok"]:
+            out["verdict"] = "server"
+        elif out["l3"]:
+            out["verdict"] = "page"
+            out["fail"] = "直链拉不到媒体（可能已失效/需要签名）"
+        if hls and out["verdict"] in ("dual", "client302", "server") and not out["seg_ok"]:
+            out["verdict"] = "weak_hls"
+            out["fail"] = "m3u8 能取到但首个分片失败"
+    except Exception as e:
+        out["fail"] = "%s: %s" % (type(e).__name__, str(e)[:90])
+    return out
+
+
+def start_stage_check(keys):
+    with LOCK:
+        cfg = load_cfg()
+    by_key = {x.get("key"): x for x in cfg["sites"]}
+    if not keys:
+        keys = [k for k, x in by_key.items() if (x.get("stage") or "") == "candidate"]
+    keys = [k for k in keys if k in by_key][:60]
+    with STAGE_LOCK:
+        if STAGE["running"]:
+            return False
+        STAGE.update(running=True, done=0, total=len(keys), started=now(), finished=None, keys=keys)
+    audit("stage", "检测 %d 个候选" % len(keys))
+
+    def worker():
+        try:
+            for k in keys:
+                res = _stage_check_one(k)
+                with LOCK:
+                    d = load_stage()
+                    items = d.get("items") or {}
+                    items[k] = res
+                    d["items"] = items
+                    save_stage(d)
+                with STAGE_LOCK:
+                    STAGE["done"] += 1
+        finally:
+            with STAGE_LOCK:
+                STAGE["running"] = False
+                STAGE["finished"] = now()
+    threading.Thread(target=worker, daemon=True).start()
+    return True
 
 
 # ---------------------------------------------------------------- 在线源 / L5 证据
@@ -1335,7 +1600,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
-            if path.strip("/") in ("dash", "shell", "web", "sites", "play", "import",
+            if path.strip("/") in ("dash", "shell", "stage", "web", "sites", "play", "import",
                                     "dedupe", "live", "backup", "settings"):
                 # 每个标签页一个地址：/sites /play?src=xxx …
                 with open(UIFILE, "r", encoding="utf-8") as f:
@@ -1373,6 +1638,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "count": len(split.get("domains") or {})},
                         "proxy": load_proxy(),
                         "webSources": load_web(),
+                        "stage": stage_counts(cfg),
                         "l5": dict(load_l5(), count=len(load_l5().get("items") or {})),
                         "publish": dict(load_publish(), published=len(published_cfg(cfg)["sites"])),
                         "disabledSites": [dict(site_view(v), disabled=True) for v in disabled.values()],
@@ -1404,6 +1670,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/stage":
+                d = load_stage()
+                with STAGE_LOCK:
+                    job = dict(STAGE)
+                return self.send_json({"items": d.get("items") or {}, "updated": d.get("updated"),
+                                       "job": job,
+                                       "counts": stage_counts(load_cfg())})
             if path == "/api/l5":
                 return self.send_json(load_l5())
             if path == "/api/parsecheck":
@@ -1488,6 +1761,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_qr(body)
             if path == "/api/websrc":
                 return api_websrc(self, body)
+            if path == "/api/stage":
+                return api_stage(self, body)
             if path == "/api/l5":
                 return api_l5(self, body)
             if path == "/api/parsecheck":
@@ -2010,9 +2285,15 @@ class Handler(BaseHTTPRequestHandler):
                     res = [{"file": fname, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
                 changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+            if body.get("candidate"):
+                for r in results:
+                    if r.get("status") in ("imported", "replaced") and r.get("key"):
+                        for site in cfg["sites"]:
+                            if site.get("key") == r["key"]:
+                                site["stage"] = "candidate"
             if changed:
                 save_cfg(cfg, "import")
-            return self.send_json({"results": results, "stats": stats(cfg)})
+            return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
     def api_import_url(self, body):
         urls = body.get("urls")
@@ -2046,9 +2327,15 @@ class Handler(BaseHTTPRequestHandler):
                     res = [{"file": u, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
                 changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+            if body.get("candidate"):
+                for r in results:
+                    if r.get("status") in ("imported", "replaced") and r.get("key"):
+                        for site in cfg["sites"]:
+                            if site.get("key") == r["key"]:
+                                site["stage"] = "candidate"
             if changed:
                 save_cfg(cfg, "import-url")
-            return self.send_json({"results": results, "stats": stats(cfg)})
+            return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
     def api_import_inbox(self, body):
         results = []
@@ -2346,6 +2633,59 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"moved": moved, "files": orphans})
             return self.send_json({"files": orphans})
 
+
+
+def stage_counts(cfg):
+    out = {"candidate": 0, "promoted": 0, "rejected": 0, "plain": 0}
+    for x in cfg.get("sites") or []:
+        st = (x.get("stage") or "").strip()
+        if st in out:
+            out[st] += 1
+        else:
+            out["plain"] += 1
+    return out
+
+
+def api_stage(self, body):
+    act = str(body.get("action") or "check")
+    keys = body.get("keys")
+    if isinstance(keys, str):
+        keys = [keys]
+    if not isinstance(keys, list):
+        keys = []
+    keys = [str(k) for k in keys][:60]
+    with LOCK:
+        cfg = load_cfg()
+    by_key = {x.get("key"): x for x in cfg["sites"]}
+    if act == "check":
+        started = start_stage_check(keys)
+        with STAGE_LOCK:
+            total = STAGE["total"]
+        return self.send_json({"ok": True, "started": started, "total": total})
+    if act in ("promote", "reject", "reset", "candidate"):
+        changed = 0
+        for k in keys:
+            site = by_key.get(k)
+            if not site:
+                continue
+            if act == "promote":
+                site["stage"] = "promoted"
+                site["stage_view"] = str(body.get("view") or "ok")
+                site["promoted_at"] = int(time.time())
+            elif act == "reject":
+                site["stage"] = "rejected"
+            elif act == "candidate":
+                site["stage"] = "candidate"
+            else:
+                site.pop("stage", None)
+                site.pop("stage_view", None)
+            changed += 1
+        if changed:
+            with LOCK:
+                save_cfg(cfg, "stage-" + act)
+            audit("stage", "%s %d 个" % (act, changed))
+        return self.send_json({"ok": True, "changed": changed, "counts": stage_counts(cfg)})
+    return self.send_json({"error": "未知动作"}, 400)
 
 
 def _count_sites(path):
