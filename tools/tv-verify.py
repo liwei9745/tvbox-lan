@@ -20,6 +20,22 @@ PKG = "com.fongmi.android.tv"
 FATAL = re.compile(r"(PlaybackException|ERROR_CODE_|Decoder init failed|UnrecognizedInputFormat"
                    r"|HttpDataSource\$HttpDataSourceException|Source error)", re.I)
 FRAME = re.compile(r"(MediaCodec.*(QIB|render)|VideoFrameRelease|onOutputFormatChanged)", re.I)
+AUDIO = re.compile(r"(AudioTrack|AudioSink|MediaCodec.*audio|audio decoder|offload)", re.I)
+AUDIO_HINT = ("听书", "音乐", "DJ", "有声", "广播", "相声", "评书", "FM")
+
+
+def media_session_playing(host):
+    rc, out, _ = adb(host, "shell", "dumpsys", "media_session", timeout=25)
+    for ln in (out or "").splitlines():
+        if "state=PlaybackState" in ln and "state=3" in ln:
+            return True
+    return False
+
+
+def audio_route(host):
+    rc, out, _ = adb(host, "shell", "dumpsys", "audio_flinger", timeout=25)
+    txt = out or ""
+    return txt.count("Track") > 0 and ("ACTIVE" in txt or "active" in txt)
 
 
 def adb(host, *args, timeout=40, binary=False):
@@ -66,10 +82,15 @@ def main():
     ap.add_argument("--downs", type=int, default=2)
     ap.add_argument("--wait", type=int, default=12)
     ap.add_argument("--out", default="")
+    ap.add_argument("--mode", default="auto", choices=["auto", "audio", "video"])
+    ap.add_argument("--judge-only", action="store_true", help="不操作 UI，只判定当前是否在播放")
     args = ap.parse_args()
     host = args.host if ":" in args.host else args.host + ":5555"
     res = {"host": host, "site": args.site, "ok": None, "verdict": "uncertain",
            "frames": 0, "fatal": [], "steps": [], "error": ""}
+
+    if args.judge_only:
+        return judge(host, res, args)
 
     adb(host, "shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", timeout=30)
     time.sleep(6)
@@ -115,14 +136,21 @@ def main():
     time.sleep(max(4, args.wait))
 
     log = logcat(host, pid)
-    frames = len([ln for ln in log.splitlines() if FRAME.search(ln)])
+    vframes = len([ln for ln in log.splitlines() if FRAME.search(ln)])
+    aframes = len([ln for ln in log.splitlines() if AUDIO.search(ln)])
     fatal = [ln for ln in log.splitlines() if FATAL.search(ln)]
-    res["frames"] = frames
+    playing = media_session_playing(host)
+    is_audio = args.mode == "audio" or (args.mode == "auto" and any(h in (args.site or "") for h in AUDIO_HINT))
+    res["vframes"] = vframes
+    res["aframes"] = aframes
+    res["media_session"] = playing
+    res["kind"] = "audio" if is_audio else "video"
+    res["frames"] = aframes if is_audio else vframes
     res["fatal"] = fatal[-20:]
     if fatal:
         res["verdict"] = "fail"
         res["ok"] = False
-    elif frames > 0:
+    elif (aframes if is_audio else vframes) > 0 or playing:
         res["verdict"] = "ok"
         res["ok"] = True
     else:
@@ -130,6 +158,48 @@ def main():
         res["ok"] = None
     res["log_lines"] = len(log.splitlines())
     print(json.dumps({k: res[k] for k in ("host", "site", "verdict", "frames", "ok", "steps")}, ensure_ascii=False))
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False, indent=2)
+    return 0
+
+
+def session_state(host):
+    rc, out, _ = adb(host, "shell", "dumpsys", "media_session", timeout=25)
+    playing, pos = False, 0
+    for ln in (out or "").splitlines():
+        if "state=PlaybackState" in ln:
+            if "state=3" in ln:
+                playing = True
+            m = re.search(r"position=(\d+)", ln)
+            if m:
+                pos = max(pos, int(m.group(1)))
+    return playing, pos
+
+
+def judge(host, res, args):
+    rc, pidout, _ = adb(host, "shell", "pidof", PKG, timeout=15)
+    pid = (pidout or "").strip().split()[0] if (pidout or "").strip() else ""
+    p0, pos0 = session_state(host)
+    adb(host, "shell", "logcat", "-c", timeout=20)
+    time.sleep(8)
+    log = logcat(host, pid)
+    p1, pos1 = session_state(host)
+    vframes = len([ln for ln in log.splitlines() if FRAME.search(ln)])
+    aframes = len([ln for ln in log.splitlines() if AUDIO.search(ln)])
+    fatal = [ln for ln in log.splitlines() if FATAL.search(ln)]
+    res.update({"vframes": vframes, "aframes": aframes, "playing": p1,
+                "pos0": pos0, "pos1": pos1, "advanced": pos1 > pos0,
+                "fatal": fatal[-10:], "steps": ["judge-only"]})
+    if fatal:
+        res["verdict"], res["ok"] = "fail", False
+    elif vframes > 0 or pos1 > pos0:
+        res["verdict"], res["ok"] = "ok", True
+    elif p1 and not p0:
+        res["verdict"], res["ok"] = "ok", True
+    else:
+        res["verdict"], res["ok"] = "uncertain", None
+    print(json.dumps({k: res[k] for k in ("host", "verdict", "vframes", "aframes", "pos0", "pos1")}, ensure_ascii=False))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=2)
