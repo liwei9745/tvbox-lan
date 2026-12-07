@@ -397,7 +397,8 @@
         <button class="btn ghost" onclick="adbInstall()">装 APK</button>
         <button class="btn ghost" onclick="adbLaunch()">启动 OK影视</button>
         <button class="btn ghost" onclick="adbL5()">L5 取证</button>
-        <button class="btn" onclick="tvVerifyAll()">电视端实测（全部引擎站）</button>
+        <button class="btn" onclick="tvJudgeAuto()">L5判定（自动识别源）</button>
+        <button class="btn ghost" onclick="tvVerifyAll()">批量实测</button>
         <span class="hint" id="tvMsg"></span>
       </div>
       <div class="row" style="margin-top:8px">
@@ -944,6 +945,15 @@ function tvTag(it){
   return '<span class="tag ' + m[0] + '" title="帧 ' + (tv.frames||0) + '">' + m[1] + "</span>";
 }
 let TV_TIMER = null;
+async function tvJudgeAuto(){
+  try{
+    toast("识别当前站点并判定（约 12 秒）…");
+    const r = await api("/api/tvverify/judge", {host: adbHost() || "192.168.100.158"});
+    const it = r.item || {};
+    toast("判定：" + (it.verdict || "?") + " · 源 " + (it.name || r.matched || "?") + " · 帧 " + (it.frames||0));
+    await refresh(); loadStage();
+  }catch(e){ toast(e.message, true); }
+}
 async function tvJudge(key){
   try{
     toast("判定当前播放（约 10 秒）…");

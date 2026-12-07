@@ -13,6 +13,20 @@ from urllib.parse import parse_qs, urlparse
 PORT = int(os.environ.get("PORT", "18099"))
 ADB = "/usr/bin/adb"
 DATA = "/vol1/1000/docker/tvbox-lan/data/l5_adb"
+LAST_SITE = {}
+
+
+def detect_site(host):
+    rc, out, _ = run((["-s", host] if host else []) + ["shell", "uiautomator", "dump", "/sdcard/ui.xml"], 40)
+    rc, xml, _ = run((["-s", host] if host else []) + ["shell", "cat", "/sdcard/ui.xml"], 40)
+    names = []
+    for m in re.finditer(r'text="([^"]*)"', xml or ""):
+        t = m.group(1)
+        if re.search(r"(影视|听书|音乐|短剧|直播|动漫|相声|有声|广播)·", t) and t not in names:
+            names.append(t)
+    if names:
+        LAST_SITE[host] = names[0]
+    return names
 
 
 def clean_host(raw):
@@ -119,9 +133,21 @@ class H(BaseHTTPRequestHandler):
             code = str(q.get("code") or "23")
             rc, out, err = run((["-s", host] if host else []) + ["shell", "input", "keyevent", code], 20)
             return self._json(200, {"ok": rc == 0, "error": err.strip()})
+        if p == "/site":
+            host = clean_host(q.get("host") or "")
+            rc, out, _ = run((["-s", host] if host else []) + ["shell", "uiautomator", "dump", "/sdcard/ui.xml"], 40)
+            rc, xml, _ = run((["-s", host] if host else []) + ["shell", "cat", "/sdcard/ui.xml"], 40)
+            names = detect_site(host)
+            return self._json(200, {"ok": bool(names), "sites": names[:8],
+                                    "site": names[0] if names else (LAST_SITE.get(host) or "")})
         if p == "/judge":
             host = clean_host(q.get("host") or "")
-            key = q.get("key") or "unknown"
+            key = q.get("key") or ""
+            site_name = ""
+            if not key:
+                names = detect_site(host)
+                site_name = names[0] if names else (LAST_SITE.get(host) or "")
+                key = "auto"
             outdir = "/vol1/1000/docker/tvbox-lan/data/l5_tv"
             os.makedirs(outdir, exist_ok=True)
             out = os.path.join(outdir, "%d-%s.json" % (int(time.time()), key))
@@ -136,6 +162,7 @@ class H(BaseHTTPRequestHandler):
                 if not data:
                     txt = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
                     data = {"verdict": "uncertain", "raw": txt[-1:]}
+                data["site"] = site_name
                 return self._json(200, {"ok": data.get("verdict") == "ok", "result": data})
             except subprocess.TimeoutExpired:
                 return self._json(200, {"ok": False, "error": "判定超时"})

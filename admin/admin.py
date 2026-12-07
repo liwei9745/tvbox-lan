@@ -1938,18 +1938,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_bulk(body)
             if path == "/api/tvverify/judge":
                 key = str(body.get("key") or "").strip()
-                if not key:
-                    return self.send_json({"error": "缺少 key"}, 400)
                 host = str(body.get("host") or "192.168.100.158")
                 host = host if ":" in host else host + ":5555"
                 try:
-                    url = ADB_AGENT + "/judge?host=" + quote(host, safe="") + "&key=" + quote(key, safe="")
-                    with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=140) as r:
+                    url = ADB_AGENT + "/judge?host=" + quote(host, safe="")
+                    if key:
+                        url += "&key=" + quote(key, safe="")
+                    with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=160) as r:
                         data = json.loads(r.read())
                 except Exception as e:
                     return self.send_json({"ok": False, "error": "判定失败: %s" % str(e)[:100]}, 502)
-                item = apply_tv_verdict(key, data.get("result") or {}, host)
-                return self.send_json({"ok": True, "item": item})
+                res = data.get("result") or {}
+                site_name = str(res.get("site") or "").strip()
+                if not key:
+                    with LOCK:
+                        cfg = load_cfg()
+                    hit = None
+                    for x in cfg["sites"]:
+                        n = str(x.get("name") or "")
+                        if site_name and (n == site_name or n in site_name or site_name in n):
+                            hit = x.get("key")
+                            break
+                    key = hit or ("auto:" + (site_name or "unknown"))
+                    res["site"] = site_name
+                item = apply_tv_verdict(key, res, host)
+                return self.send_json({"ok": True, "item": item, "matched": key})
+            if path == "/api/tvverify/site":
+                host = str(body.get("host") or "192.168.100.158")
+                host = host if ":" in host else host + ":5555"
+                try:
+                    with urlopen(Request(ADB_AGENT + "/site?host=" + quote(host, safe=""),
+                                         headers={"User-Agent": "tvbox-admin"}), timeout=80) as r:
+                        return self.send_json(json.loads(r.read()))
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": str(e)[:100]}, 502)
             if path == "/api/tvverify":
                 host = str(body.get("host") or "192.168.100.158")
                 keys = body.get("keys")
