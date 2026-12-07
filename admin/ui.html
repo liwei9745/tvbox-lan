@@ -377,6 +377,22 @@
   <section id="tab-stage">
     <div class="panel" style="margin-bottom:14px">
       <div class="row">
+        <b style="font-size:13px">电视端 ADB</b>
+        <input type="text" id="adbHost" placeholder="电视 IP，如 192.168.100.6" style="min-width:220px">
+        <button class="btn" onclick="adbConnect()">连接</button>
+        <button class="btn ghost" onclick="adbStatus()">设备状态</button>
+        <button class="btn ghost" onclick="adbShot()">截图</button>
+        <button class="btn ghost" onclick="adbLog()">日志</button>
+        <button class="btn ghost" onclick="adbInstall()">装 APK</button>
+        <span class="hint" id="adbMsg"></span>
+      </div>
+      <div class="hint">电视需打开「ADB 调试 / 网络调试」，首次连接会在电视上弹「允许调试」，点允许即可。</div>
+      <pre id="adbOut" class="mono" style="display:none;max-height:220px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px;font-size:11.5px"></pre>
+      <img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">
+    </div>
+
+    <div class="panel" style="margin-bottom:14px">
+      <div class="row">
         <b style="font-size:13px">候选源</b>
         <span class="hint" id="stageCount"></span>
         <span style="margin-left:auto"></span>
@@ -761,6 +777,56 @@ let POLLING = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
+
+/* ---------- 电视端 ADB ---------- */
+function adbHost(){ return ($("#adbHost").value || "").trim(); }
+async function adbCall(action, extra){
+  const host = adbHost();
+  if(!host && action !== "devices"){ toast("先填电视 IP", true); return null; }
+  const q = "/api/adb?action=" + action + "&host=" + encodeURIComponent(host) + (extra || "");
+  try{ return await api(q); }catch(e){ toast(e.message, true); return null; }
+}
+async function adbConnect(){
+  $("#adbMsg").textContent = "连接中…";
+  const r = await adbCall("connect");
+  if(!r) return;
+  $("#adbMsg").textContent = r.raw || r.error || "";
+  if(!r.ok) toast(r.error || "连接失败", true);
+  else toast("已连接 " + (r.host || ""));
+  adbStatus();
+}
+async function adbStatus(){
+  const r = await adbCall("devices");
+  if(!r) return;
+  const box = $("#adbOut");
+  box.style.display = "block";
+  box.textContent = r.raw || r.error || "";
+}
+async function adbShot(){
+  const host = adbHost();
+  if(!host) return toast("先填电视 IP", true);
+  const img = $("#adbImg");
+  img.src = "/api/adb?action=screencap&host=" + encodeURIComponent(host) + "&t=" + Date.now();
+  img.style.display = "block";
+  img.onerror = function(){ toast("截图失败（可能未授权/黑屏）", true); };
+}
+async function adbLog(){
+  $("#adbMsg").textContent = "读日志…";
+  const r = await adbCall("logcat", "&lines=300");
+  if(!r) return;
+  const box = $("#adbOut");
+  box.style.display = "block";
+  box.textContent = r.out || r.error || "";
+  $("#adbMsg").textContent = "";
+}
+async function adbInstall(){
+  if(!confirm("把 NAS 上的 OK影视 APK 装到电视？")) return;
+  $("#adbMsg").textContent = "安装中（可能 1–2 分钟）…";
+  const r = await adbCall("install");
+  if(!r) return;
+  $("#adbMsg").textContent = (r.out || r.error || "").slice(0, 120);
+  toast(r.ok ? "安装成功" : "安装失败", !r.ok);
+}
 
 /* ---------- 深度扫描 ---------- */
 const TIER_LABEL = {

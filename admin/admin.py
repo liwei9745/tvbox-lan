@@ -64,6 +64,7 @@ PUB_FILES = ("tvbox.json", "ok.json", "ok-safe.json", "tgyy.json", "catvod.json"
 DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
 ENGINE_FILE = os.path.join(ROOT, "data", "engine_probe.json")
 MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
+ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -1689,6 +1690,31 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/adb":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                act = qs.get("action") or "devices"
+                host = qs.get("host") or ""
+                sub = {"devices": "/devices", "connect": "/connect", "disconnect": "/disconnect",
+                       "shell": "/shell", "logcat": "/logcat", "screencap": "/screencap",
+                       "install": "/install"}.get(act, "/devices")
+                url = ADB_AGENT + sub + "?host=" + quote(host, safe="")
+                for k in ("cmd", "lines"):
+                    if qs.get(k):
+                        url += "&" + k + "=" + quote(qs[k], safe="")
+                try:
+                    with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=120) as r:
+                        data = json.loads(r.read())
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": "adb agent 不可用: %s" % str(e)[:100]}, 502)
+                if act == "screencap" and data.get("ok") and data.get("png"):
+                    png = base64.b64decode(data["png"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(png)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return self.wfile.write(png)
+                return self.send_json(data)
             if path == "/api/engine":
                 return self.send_json(load_engine())
             if path == "/api/deepscan":
