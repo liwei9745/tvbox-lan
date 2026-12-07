@@ -44,9 +44,25 @@ def first_item(site_key):
     return [], ""
 
 
+def check_media(url, timeout=15):
+    """用 Range 小请求确认 direct 真是媒体（不是图片/网页）"""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-2047"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ct = (r.headers.get("Content-Type") or "").lower()
+            body = r.read(4096)
+        if any(x in ct for x in ("video/", "audio/", "mpegurl", "mp2t", "octet-stream")):
+            return True, ct
+        if body[:7].upper() == b"#EXTM3U":
+            return True, ct or "hls"
+        return False, ct or "?"
+    except Exception as e:
+        return False, "ERR:" + str(e)[:40]
+
+
 def probe(key):
     out = {"key": key, "source": "", "home": 0, "detail": False, "plays": 0,
-           "direct": "", "error": "", "engine_ok": False}
+           "direct": "", "error": "", "engine_ok": False, "media_ok": False, "media_ct": ""}
     try:
         lst, src = first_item(key)
         out["source"] = src
@@ -70,6 +86,11 @@ def probe(key):
         out["direct"] = direct
         if direct:
             out["engine_ok"] = True
+            ok, ct = check_media(direct)
+            out["media_ok"] = ok
+            out["media_ct"] = ct
+            if not ok:
+                out["error"] = "direct 非媒体: " + ct
         else:
             out["error"] = str(p.get("error") or "无播放地址")[:80]
     except Exception as e:
@@ -96,10 +117,11 @@ def main():
     for k in keys:
         r = probe(k)
         results.append(r)
-        print(json.dumps({x: r[x] for x in ("key", "home", "detail", "plays", "engine_ok", "direct", "error")},
+        print(json.dumps({x: r[x] for x in ("key", "home", "detail", "plays", "engine_ok", "media_ok", "media_ct", "direct", "error")},
                          ensure_ascii=False), flush=True)
     ok = sum(1 for r in results if r["engine_ok"])
-    print("SUMMARY total=%d engine_ok=%d" % (len(results), ok))
+    media = sum(1 for r in results if r.get("media_ok"))
+    print("SUMMARY total=%d engine_ok=%d media_ok=%d" % (len(results), ok, media))
     if out_path:
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({"ts": __import__("time").time(), "results": results}, f, ensure_ascii=False, indent=2)

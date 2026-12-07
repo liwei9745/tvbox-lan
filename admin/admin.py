@@ -1699,6 +1699,7 @@ class Handler(BaseHTTPRequestHandler):
                     e = eng.get(k)
                     if e:
                         v["engine_ok"] = e["engine_ok"]
+                        v["engine_media_ok"] = e.get("media_ok")
                         v["engine_direct"] = e["direct"]
                 with DEEP_LOCK:
                     job = dict(DEEP)
@@ -1918,6 +1919,9 @@ class Handler(BaseHTTPRequestHandler):
              "desc": "实测媒体响应平衡版（当前 19 个源）", "url": base + "/ok.json"},
             {"id": "ok-safe", "label": "OK影视安全版", "kind": "点播+直播", "fmt": "json",
              "desc": "最保守的低风险视图", "url": base + "/ok-safe.json"},
+            {"id": "ok-engine", "label": "KO引擎验证版", "kind": "点播+直播", "fmt": "json",
+             "desc": "KO影视原生引擎跑通且 direct 确认是媒体",
+             "url": base + "/api/cfg/ok-engine"},
             {"id": "ok-deep", "label": "深度扫描版", "kind": "点播+直播", "fmt": "json",
              "desc": "多线路/多集/双策略拉流通过（直链或客户端 302）",
              "url": base + "/api/cfg/ok-deep"},
@@ -1963,6 +1967,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(obj)
         if kind == "ok-safe":
             return self.send_json(shells.build_ok_safe(cfg, base=base, player_base=pb))
+        if kind == "ok-engine":
+            eng = load_engine().get("items") or {}
+            keep = {k for k, v in eng.items() if (v or {}).get("media_ok")}
+            with LOCK:
+                full = load_cfg()
+            sub = dict(full)
+            sub["sites"] = [x for x in full["sites"] if x.get("key") in keep
+                            and (x.get("stage") or "") != "rejected"]
+            return self.send_json(shells.build_ok(sub, base=base, player_base=pb))
         if kind == "ok-deep":
             deep = load_deep().get("items") or {}
             keep = {k for k, v in deep.items()
@@ -3329,11 +3342,13 @@ def load_engine():
     for r in d.get("results") or []:
         k = r.get("key")
         if k:
-            items[k] = {"engine_ok": bool(r.get("engine_ok")), "direct": r.get("direct") or "",
+            items[k] = {"engine_ok": bool(r.get("engine_ok")), "media_ok": bool(r.get("media_ok")),
+                        "media_ct": r.get("media_ct") or "", "direct": r.get("direct") or "",
                         "plays": r.get("plays") or 0, "error": r.get("error") or "",
                         "source": r.get("source") or ""}
     ok = sum(1 for v in items.values() if v.get("engine_ok"))
-    return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok}
+    media = sum(1 for v in items.values() if v.get("media_ok"))
+    return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}
 
 
 def guide_info(self):
