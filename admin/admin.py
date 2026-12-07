@@ -1936,6 +1936,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"started": started, "total": total})
             if path == "/api/sites/bulk":
                 return self.api_bulk(body)
+            if path == "/api/tvverify/judge":
+                key = str(body.get("key") or "").strip()
+                if not key:
+                    return self.send_json({"error": "缺少 key"}, 400)
+                host = str(body.get("host") or "192.168.100.158")
+                host = host if ":" in host else host + ":5555"
+                try:
+                    url = ADB_AGENT + "/judge?host=" + quote(host, safe="") + "&key=" + quote(key, safe="")
+                    with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=140) as r:
+                        data = json.loads(r.read())
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": "判定失败: %s" % str(e)[:100]}, 502)
+                item = apply_tv_verdict(key, data.get("result") or {}, host)
+                return self.send_json({"ok": True, "item": item})
             if path == "/api/tvverify":
                 host = str(body.get("host") or "192.168.100.158")
                 keys = body.get("keys")
@@ -3453,6 +3467,40 @@ def _egress_ip(proxy=None, timeout=8):
             return (r.read(64) or b"").decode("utf-8", "replace").strip()
     except Exception:
         return ""
+
+
+def apply_tv_verdict(key, res, host):
+    with LOCK:
+        d = load_tvverify()
+        items = d.get("items") or {}
+        items[key] = {"verdict": res.get("verdict") or "error",
+                      "frames": res.get("vframes") or res.get("frames") or 0,
+                      "aframes": res.get("aframes") or 0,
+                      "pos0": res.get("pos0"), "pos1": res.get("pos1"),
+                      "fatal": (res.get("fatal") or [])[-3:],
+                      "error": res.get("error") or "",
+                      "ts": int(time.time()), "host": host}
+        d["items"] = items
+        save_tvverify(d)
+        cfg = load_cfg()
+        site = next((x for x in cfg["sites"] if x.get("key") == key), None)
+        if site is not None:
+            items[key]["name"] = site.get("name") or key
+            v = items[key]["verdict"]
+            if v == "ok" and (site.get("stage") or "") != "promoted":
+                site["stage"] = "promoted"
+                site["stage_view"] = "ok-engine"
+                site["promoted_at"] = int(time.time())
+                save_cfg(cfg, "tvjudge-ok")
+            elif v == "fail":
+                site["tv_fails"] = int(site.get("tv_fails") or 0) + 1
+                if site["tv_fails"] >= 2 and (site.get("stage") or "") != "rejected":
+                    site["stage"] = "rejected"
+                    save_cfg(cfg, "tvjudge-reject")
+                else:
+                    save_cfg(cfg, "tvjudge-fail")
+            save_tvverify(d)
+    return items.get(key) or {}
 
 
 def start_tvverify(host, keys):

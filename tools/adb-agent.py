@@ -119,6 +119,28 @@ class H(BaseHTTPRequestHandler):
             code = str(q.get("code") or "23")
             rc, out, err = run((["-s", host] if host else []) + ["shell", "input", "keyevent", code], 20)
             return self._json(200, {"ok": rc == 0, "error": err.strip()})
+        if p == "/judge":
+            host = clean_host(q.get("host") or "")
+            key = q.get("key") or "unknown"
+            outdir = "/vol1/1000/docker/tvbox-lan/data/l5_tv"
+            os.makedirs(outdir, exist_ok=True)
+            out = os.path.join(outdir, "%d-%s.json" % (int(time.time()), key))
+            cmd = ["python3", "/vol1/1000/docker/tvbox-lan/tools/tv-verify.py",
+                   "--host", host, "--judge-only", "--out", out]
+            try:
+                r = subprocess.run(cmd, capture_output=True, timeout=120)
+                data = {}
+                if os.path.exists(out):
+                    with open(out, encoding="utf-8") as fh:
+                        data = json.load(fh)
+                if not data:
+                    txt = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+                    data = {"verdict": "uncertain", "raw": txt[-1:]}
+                return self._json(200, {"ok": data.get("verdict") == "ok", "result": data})
+            except subprocess.TimeoutExpired:
+                return self._json(200, {"ok": False, "error": "判定超时"})
+            except Exception as e:
+                return self._json(200, {"ok": False, "error": str(e)[:120]})
         if p == "/tvverify":
             host = clean_host(q.get("host") or "")
             site = q.get("site") or ""

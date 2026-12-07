@@ -944,6 +944,16 @@ function tvTag(it){
   return '<span class="tag ' + m[0] + '" title="帧 ' + (tv.frames||0) + '">' + m[1] + "</span>";
 }
 let TV_TIMER = null;
+async function tvJudge(key){
+  try{
+    toast("判定当前播放（约 10 秒）…");
+    const r = await api("/api/tvverify/judge", {key: key, host: adbHost() || "192.168.100.158"});
+    const it = r.item || {};
+    const v = it.verdict || "?";
+    toast("判定结果：" + v + "（帧 " + (it.frames||0) + "，位置 " + (it.pos1||0) + "）");
+    await refresh(); loadStage();
+  }catch(e){ toast(e.message, true); }
+}
 async function tvVerifyAll(){
   const r = await api("/api/tvverify", {host: adbHost() || "192.168.100.158"});
   if(!r.started) return toast("已有实测任务在跑", true);
@@ -1907,6 +1917,7 @@ function renderStage(){
       '<td class="mono">' + (v.checked ? fmtTime(v.checked) : "-") + "</td>" +
       '<td><div class="row" style="margin:0;gap:6px">' +
         '<button class="btn ghost" style="padding:4px 9px" onclick="checkStageOne(\'' + esc(x.key) + '\')">检测</button>' +
+        '<button class="btn ghost" style="padding:4px 9px" onclick="tvJudge(\'' + esc(x.key) + '\')">L5判定</button>' +
         '<button class="btn" style="padding:4px 9px" onclick="promoteOne(\'' + esc(x.key) + '\')">转正</button>' +
         '<button class="btn ghost" style="padding:4px 9px" onclick="resetOne(\'' + esc(x.key) + '\')">重置</button>' +
       "</div></td></tr>";
