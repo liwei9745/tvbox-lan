@@ -67,7 +67,11 @@ MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
+ENGINE_BASE = os.environ.get("ENGINE_BASE", "http://172.17.0.1:18101").rstrip("/")
+ENGINE_AUTO_HOURS = float(os.environ.get("ENGINE_AUTO_HOURS", "6"))
 TVVERIFY = {"running": False, "done": 0, "total": 0, "host": "", "started": None, "current": ""}
+ENGSCAN = {"running": False, "done": 0, "total": 0, "started": None, "current": ""}
+ENGSCAN_LOCK = threading.Lock()
 TVVERIFY_LOCK = threading.Lock()
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
@@ -1726,6 +1730,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return self.wfile.write(png)
                 return self.send_json(data)
+            if path == "/api/engine/scan":
+                with ENGSCAN_LOCK:
+                    job = dict(ENGSCAN)
+                d = load_engine_raw()
+                rs = d.get("results") or []
+                return self.send_json({"job": job,
+                                       "summary": {"total": len(rs),
+                                                   "engine_ok": sum(1 for x in rs if x.get("engine_ok")),
+                                                   "media_ok": sum(1 for x in rs if x.get("media_ok"))},
+                                       "updated": d.get("ts")})
             if path == "/api/engine":
                 return self.send_json(load_engine())
             if path == "/api/deepscan":
@@ -1936,6 +1950,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"started": started, "total": total})
             if path == "/api/sites/bulk":
                 return self.api_bulk(body)
+            if path == "/api/engine/scan":
+                keys = body.get("keys")
+                if not isinstance(keys, list):
+                    keys = None
+                started = start_engine_scan(keys)
+                with ENGSCAN_LOCK:
+                    total = ENGSCAN["total"]
+                return self.send_json({"ok": True, "started": started, "total": total})
             if path == "/api/tvverify/judge":
                 key = str(body.get("key") or "").strip()
                 host = str(body.get("host") or "192.168.100.158")
@@ -3617,6 +3639,104 @@ def name_map():
     return m
 
 
+def _engine_json(path, payload=None, timeout=25):
+    data = None
+    headers = {"User-Agent": "tvbox-admin"}
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+    req = Request(ENGINE_BASE + path, data=data, headers=headers)
+    with urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def engine_probe_one(key):
+    try:
+        d = _engine_json("/probe?key=" + quote(key, safe=""), timeout=120)
+        return d.get("result") or {}
+    except Exception as e:
+        return {"key": key, "engine_ok": False, "media_ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+
+
+def start_engine_scan(keys=None):
+    with LOCK:
+        cfg = load_cfg()
+    names = {x.get("key"): x.get("name") for x in cfg["sites"]}
+    try:
+        sites = _engine_json("/sites", timeout=40).get("sites") or []
+        eng_keys = [x.get("key") for x in sites if x.get("key")]
+    except Exception:
+        eng_keys = [x.get("key") for x in cfg["sites"]]
+    targets = [k for k in (keys or eng_keys) if k in names]
+    if not targets:
+        return False
+    with ENGSCAN_LOCK:
+        if ENGSCAN["running"]:
+            return False
+        ENGSCAN.update(running=True, done=0, total=len(targets), started=now(), current="")
+    audit("enginescan", "%d 站" % len(targets))
+
+    def worker():
+        results = []
+        try:
+            for k in targets:
+                with ENGSCAN_LOCK:
+                    ENGSCAN["current"] = names.get(k) or k
+                res = engine_probe_one(k)
+                res["name"] = names.get(k) or k
+                res["ts"] = int(time.time())
+                results.append(res)
+                with LOCK:
+                    d = load_engine_raw()
+                    items = {x.get("key"): x for x in d.get("results") or [] if x.get("key")}
+                    items[k] = res
+                    d["results"] = list(items.values())
+                    d["ts"] = int(time.time())
+                    atomic_write(ENGINE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+                    cfg2 = load_cfg()
+                    site = next((x for x in cfg2["sites"] if x.get("key") == k), None)
+                    if site is not None:
+                        if res["media_ok"]:
+                            site["engine_fails"] = 0
+                            if (site.get("stage") or "") != "promoted":
+                                site["stage"] = "promoted"
+                                site["stage_view"] = "ok-engine"
+                                site["promoted_at"] = int(time.time())
+                                save_cfg(cfg2, "engine-ok")
+                        elif res["engine_ok"]:
+                            pass
+                        else:
+                            site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
+                            if site["engine_fails"] >= 2 and (site.get("stage") or "") != "rejected":
+                                site["stage"] = "rejected"
+                                save_cfg(cfg2, "engine-reject")
+                            else:
+                                save_cfg(cfg2, "engine-fail")
+                with ENGSCAN_LOCK:
+                    ENGSCAN["done"] += 1
+        finally:
+            with ENGSCAN_LOCK:
+                ENGSCAN["running"] = False
+                ENGSCAN["current"] = ""
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
+def engine_loop():
+    """定时引擎扫描（默认每 6 小时），失败不影响主流程"""
+    while True:
+        try:
+            time.sleep(max(1800, int(ENGINE_AUTO_HOURS * 3600)))
+            if not ENGSCAN["running"]:
+                start_engine_scan()
+        except Exception:
+            time.sleep(600)
+
+
+def load_engine_raw():
+    return _read_json(ENGINE_FILE, {}) or {}
+
+
 def load_engine():
     d = _read_json(ENGINE_FILE, {}) or {}
     items = {}
@@ -3868,6 +3988,7 @@ def api_parsecheck(self, body):
 
 def main():
     start_monitor()
+    threading.Thread(target=engine_loop, daemon=True).start()
     ensure_dirs()
     try:
         regen_configs(load_cfg())

@@ -460,6 +460,8 @@
         <span class="hint" id="deepSummary">未扫描</span>
         <span style="margin-left:auto"></span>
         <button class="btn" onclick="startDeep()">深度扫描全部源</button>
+        <button class="btn" onclick="startEngScan()">引擎扫描（全部）</button>
+        <span class="hint" id="engMsg"></span>
         <button class="btn ghost" onclick="loadDeep()">刷新</button>
       </div>
       <div class="hint">每个源最多试 2 条线路 × 2 集，分别用「带源声明头」和「裸请求」拉流，HLS 再取首个分片；比单次检测更能反映真实可播性。</div>
@@ -1013,6 +1015,26 @@ let DEEP_TIMER = null;
 function deepTierTag(t){
   const m = TIER_LABEL[t] || ["", t || "?"];
   return '<span class="tag ' + m[0] + '">' + esc(m[1]) + "</span>";
+}
+let ENG_TIMER = null;
+async function startEngScan(){
+  const r = await api("/api/engine/scan", {});
+  if(!r.started) return toast("引擎扫描已在跑", true);
+  toast("开始引擎扫描 " + (r.total||0) + " 站");
+  pollEng();
+}
+async function pollEng(){
+  const d = await api("/api/engine/scan");
+  const job = d.job || {};
+  const msg = $("#engMsg");
+  if(job.running){
+    if(msg) msg.innerHTML = '<span class="spinner"></span>' + job.done + "/" + job.total + " · " + (job.current||"");
+    clearTimeout(ENG_TIMER); ENG_TIMER = setTimeout(pollEng, 4000);
+  }else{
+    const s2 = d.summary || {};
+    if(msg) msg.textContent = "引擎扫描完成：通过 " + (s2.media_ok||0) + "/" + (s2.total||0);
+    await refresh(); loadDeep(); loadStage();
+  }
 }
 async function startDeep(){
   try{

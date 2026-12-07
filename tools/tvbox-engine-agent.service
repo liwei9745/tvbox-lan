@@ -1,0 +1,16 @@
+[Unit]
+Description=TVBox-LAN KO engine probe agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/tvbox-engine-agent.py
+Environment=PORT=18101
+Restart=always
+RestartSec=3
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target
