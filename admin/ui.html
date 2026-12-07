@@ -412,8 +412,8 @@
       <div class="hint">每个源最多试 2 条线路 × 2 集，分别用「带源声明头」和「裸请求」拉流，HLS 再取首个分片；比单次检测更能反映真实可播性。</div>
       <div class="scroll" style="max-height:46vh;margin-top:10px">
         <table>
-          <thead><tr><th>源</th><th>分级</th><th>分</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>尝试</th><th>说明</th></tr></thead>
-          <tbody id="deepBody"><tr><td colspan="9" class="hint" style="padding:16px">还没有扫描结果</td></tr></tbody>
+          <thead><tr><th>源</th><th>分级</th><th>分</th><th>服务端</th><th>302</th><th>分片</th><th>引擎</th><th>编码</th><th>尝试</th><th>说明</th></tr></thead>
+          <tbody id="deepBody"><tr><td colspan="10" class="hint" style="padding:16px">还没有扫描结果</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -790,7 +790,7 @@ async function loadDeep(){
       $("#deepSummary").innerHTML = job.running
         ? '<span class="spinner"></span>扫描中 ' + job.done + "/" + job.total
         : (keys.length
-            ? ('共 ' + keys.length + " 个 · 直链 " + (summ.direct||0) + " · 仅302 " + (summ.client||0) +
+            ? ('共 ' + keys.length + " 个 · 引擎通过 " + ((d.engine && d.engine.ok) || 0) + " · 直链 " + (summ.direct||0) + " · 仅302 " + (summ.client||0) +
                " · 仅服务端 " + (summ.proxy||0) + " · 需解析 " + (summ.parse||0) +
                " · 失效 " + (summ.dead||0))
             : "未扫描");
@@ -818,6 +818,7 @@ async function loadDeep(){
             "<td>" + stageCell(v.server_ok) + "</td>" +
             "<td>" + stageCell(v.direct_ok) + "</td>" +
             "<td>" + stageCell(v.seg_ok) + "</td>" +
+            "<td>" + (v.engine_ok === undefined ? '<span class="hint">-</span>' : stageCell(v.engine_ok)) + "</td>" +
             '<td class="mono">' + esc(v.codec || "-") + "</td>" +
             '<td class="mono">' + (v.tried || 0) + "</td>" +
             '<td class="hint">' + esc(v.fail || "") + "</td></tr>";
@@ -1746,7 +1747,7 @@ function renderWeb(){
   const box = $("#webBody");
   if(!box) return;
   const items = (S.webSources || []);
-  if(!items.length){ box.innerHTML = '<tr><td colspan="9" class="hint" style="padding:22px">还没有导入在线源。粘贴一个地址点「导入并检查」即可。</td></tr>'; return; }
+  if(!items.length){ box.innerHTML = '<tr><td colspan="10" class="hint" style="padding:22px">还没有导入在线源。粘贴一个地址点「导入并检查」即可。</td></tr>'; return; }
   box.innerHTML = items.map(function(it){
     const issues = (it.issues || []).map(function(x){ return '<div class="hint" style="color:#ffb479">' + esc(x) + "</div>"; }).join("");
     return "<tr>" +

@@ -62,6 +62,7 @@ SAMPLES = os.path.join(ROOT, "data", "samples.jsonl")
 ROLLOUT = os.path.join(ROOT, "data", "rollout.json")
 PUB_FILES = ("tvbox.json", "ok.json", "ok-safe.json", "tgyy.json", "catvod.json")
 DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
+ENGINE_FILE = os.path.join(ROOT, "data", "engine_probe.json")
 MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
@@ -1688,12 +1689,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/engine":
+                return self.send_json(load_engine())
             if path == "/api/deepscan":
                 d = load_deep()
+                eng = load_engine().get("items") or {}
+                items = d.get("items") or {}
+                for k, v in items.items():
+                    e = eng.get(k)
+                    if e:
+                        v["engine_ok"] = e["engine_ok"]
+                        v["engine_direct"] = e["direct"]
                 with DEEP_LOCK:
                     job = dict(DEEP)
                 return self.send_json({"job": job, "summary": d.get("summary") or {},
-                                       "items": d.get("items") or {}, "updated": d.get("updated")})
+                                       "items": items, "updated": d.get("updated"),
+                                       "engine": {"total": len(eng), "ok": sum(1 for x in eng.values() if x.get("engine_ok"))}})
             if path == "/api/versions":
                 return self.send_json({"current": current_version(), "items": list_versions(20)})
             if path == "/api/rollout":
@@ -3310,6 +3321,19 @@ def _deep_count():
     return sum(1 for v in d.values()
                if (v or {}).get("tier") in ("direct", "client")
                and int((v or {}).get("score") or 0) >= 50)
+
+
+def load_engine():
+    d = _read_json(ENGINE_FILE, {}) or {}
+    items = {}
+    for r in d.get("results") or []:
+        k = r.get("key")
+        if k:
+            items[k] = {"engine_ok": bool(r.get("engine_ok")), "direct": r.get("direct") or "",
+                        "plays": r.get("plays") or 0, "error": r.get("error") or "",
+                        "source": r.get("source") or ""}
+    ok = sum(1 for v in items.values() if v.get("engine_ok"))
+    return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok}
 
 
 def guide_info(self):
