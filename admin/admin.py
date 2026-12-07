@@ -2001,6 +2001,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(obj)
         if kind == "ok-safe":
             return self.send_json(shells.build_ok_safe(cfg, base=base, player_base=pb))
+        if kind == "one":
+            qs = parse_qs(urlparse(self.path).query)
+            want = (qs.get("key") or [""])[0]
+            with LOCK:
+                full = load_cfg()
+            sub = dict(full)
+            sub["sites"] = [x for x in full["sites"] if x.get("key") == want]
+            if not sub["sites"]:
+                return self.send_json({"error": "站点不存在: " + want}, 404)
+            obj = shells.build_ok(sub, base=base, player_base=pb)
+            obj["name"] = "单站验证·" + str(sub["sites"][0].get("name") or want)
+            return self.send_json(obj)
         if kind == "ok-engine":
             eng = load_engine().get("items") or {}
             keep = {k for k, v in eng.items() if (v or {}).get("media_ok")}
@@ -2009,7 +2021,9 @@ class Handler(BaseHTTPRequestHandler):
             sub = dict(full)
             sub["sites"] = [x for x in full["sites"] if x.get("key") in keep
                             and (x.get("stage") or "") != "rejected"]
-            return self.send_json(shells.build_ok(sub, base=base, player_base=pb))
+            obj = shells.build_ok(sub, base=base, player_base=pb)
+            obj["name"] = "KO引擎验证版"
+            return self.send_json(obj)
         if kind == "ok-deep":
             deep = load_deep().get("items") or {}
             keep = {k for k, v in deep.items()
@@ -2021,7 +2035,9 @@ class Handler(BaseHTTPRequestHandler):
             sub = dict(full)
             sub["sites"] = [x for x in full["sites"] if x.get("key") in keep
                             and (x.get("stage") or "") not in ("rejected",)]
-            return self.send_json(shells.build_ok(sub, base=base, player_base=pb))
+            obj = shells.build_ok(sub, base=base, player_base=pb)
+            obj["name"] = "深度扫描版"
+            return self.send_json(obj)
         if kind == "ok-android":
             l5 = load_l5().get("items") or {}
             keep = {k for k, v in l5.items() if (v or {}).get("status") == "ok"}
