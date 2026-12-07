@@ -61,6 +61,7 @@ SAMPLES = os.path.join(ROOT, "data", "samples.jsonl")
 ROLLOUT = os.path.join(ROOT, "data", "rollout.json")
 PUB_FILES = ("tvbox.json", "ok.json", "ok-safe.json", "tgyy.json", "catvod.json")
 DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
+MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -922,6 +923,8 @@ def classify_web(url, body, ctype):
                 return "tvbox_json"
             if isinstance(d, dict) and isinstance(d.get("urls"), list):
                 return "multi_repo"
+            if isinstance(d, dict) and isinstance(d.get("plugins"), list):
+                return "idj_sub"
             if isinstance(d, dict) and ("list" in d or "code" in d) and "vod" in json.dumps(d)[:4000].lower():
                 return "cms_api"
         except Exception:
@@ -955,6 +958,12 @@ def web_check(item, timeout=15):
             m = re.search(r"<title>(.*?)</title>", body.decode("utf-8", "replace"), re.S)
             item["title"] = (m.group(1).strip()[:60] if m else "")
         item["issues"] = []
+        if item["type"] == "idj_sub":
+            try:
+                item["sites"] = len((json.loads(body) or {}).get("plugins") or [])
+                item["title"] = str((json.loads(body) or {}).get("name") or "")[:40]
+            except Exception:
+                item["sites"] = 0
         if item["type"] in ("tvbox_json", "multi_repo"):
             try:
                 d = json.loads(body)
@@ -1943,7 +1952,8 @@ class Handler(BaseHTTPRequestHandler):
             deep = load_deep().get("items") or {}
             keep = {k for k, v in deep.items()
                     if (v or {}).get("tier") in ("direct", "client")
-                    and int((v or {}).get("score") or 0) >= 50}
+                    and int((v or {}).get("score") or 0) >= 50
+                    and (v or {}).get("probe_ok") is not False}
             with LOCK:
                 full = load_cfg()
             sub = dict(full)
@@ -3103,6 +3113,18 @@ def _tier_of(res):
     return "dead"
 
 
+def _probe_media(url, headers=None, timeout=30):
+    """调用宿主 ffprobe 服务，判断能不能真正解码"""
+    try:
+        q = "?url=" + quote(url, safe="")
+        if headers:
+            q += "&h=" + quote(base64.b64encode(json.dumps(headers).encode()).decode(), safe="")
+        with urlopen(MEDIA_PROBE + "/probe" + q, timeout=timeout) as r:
+            return json.loads(r.read())
+    except Exception as e:
+        return {"ok": None, "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+
+
 def _deep_check_one(key, max_lines=2, max_eps=2):
     out = {"key": key, "tier": "dead", "score": 0, "l1": False, "l2": False, "l3": False,
            "server_ok": False, "direct_ok": False, "seg_ok": False, "hls": False,
@@ -3133,7 +3155,7 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
                         {"key": key, "flag": line.get("name") or "", "id": ep.get("url") or ""}, 90)
                 url = str(p.get("url") or "")
                 mode = str(p.get("mode") or "")
-                at = {"line": line.get("name") or "", "url": url, "mode": mode,
+                at = {"line": line.get("name") or "", "url": url, "mode": mode, "headers": None,
                       "server": False, "client": False, "seg": False, "hls": False,
                       "codec": "", "ct": "", "err": ""}
                 if not url:
@@ -3156,6 +3178,7 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
                         hdr = json.loads(hdr)
                     except Exception:
                         hdr = {}
+                at["headers"] = hdr if isinstance(hdr, dict) else {}
                 srv = _fetch_head(url, hdr if isinstance(hdr, dict) else {})
                 cli = _fetch_head(url, {})
                 at["server"] = bool(srv["ok"] and _media_like(srv))
@@ -3186,6 +3209,18 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
                        seg_ok=best["seg"], hls=best["hls"], codec=best["codec"],
                        url=best["url"], score=best["score"])
             out["tier"] = _tier_of(out)
+            try:
+                pr = _probe_media(best["url"], best.get("headers") or {})
+                out["probe_ok"] = pr.get("ok")
+                out["probe"] = {k: pr.get(k) for k in ("video", "audio", "height", "format", "error") if pr.get(k) is not None}
+                if out["tier"] in ("direct", "client") and pr.get("ok") is False:
+                    err = str(pr.get("error") or "")
+                    if (not out.get("hls")) or ("codec" in err.lower()) or ("invalid data" in err.lower()):
+                        out["tier"] = "weak"
+                        out["fail"] = "能拉到但解不了码：" + err[-60:]
+                        out["score"] = max(0, int(out.get("score") or 0) - 20)
+            except Exception:
+                pass
             if out["tier"] in ("dead", "weak"):
                 out["fail"] = "拉不到媒体（%d 次尝试）" % out["tried"]
         else:

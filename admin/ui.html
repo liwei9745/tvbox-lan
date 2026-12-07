@@ -1728,7 +1728,8 @@ async function resetOne(key){
 /* ---------- 在线源 ---------- */
 const WEB_TYPE = {
   tvbox_json: "TVBox 配置", multi_repo: "多仓", cms_api: "苹果CMS", json_other: "JSON",
-  m3u: "直播 m3u", txt_live: "直播 txt", py: "Python 源", web_app: "网页应用", unknown: "未知",
+  m3u: "直播 m3u", txt_live: "直播 txt", py: "Python 源", web_app: "网页应用",
+  idj_sub: "iDj 插件订阅（TVBox 不兼容）", unknown: "未知",
 };
 function webStatusTag(it){
   const map = { ok: ["ok", "正常"], warn: ["warn", "警告"], dead: ["bad", "打不开"] };

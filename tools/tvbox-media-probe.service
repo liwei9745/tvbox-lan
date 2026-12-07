@@ -1,0 +1,16 @@
+[Unit]
+Description=TVBox-LAN media probe (ffprobe)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/tvbox-media-probe.py
+Environment=PORT=18098
+Restart=always
+RestartSec=3
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target
