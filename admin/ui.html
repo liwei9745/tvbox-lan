@@ -231,6 +231,19 @@
     .scroll td button{padding:4px 8px!important;font-size:11.5px}
     .rail nav{-webkit-mask-image:linear-gradient(90deg,#000 94%,transparent);mask-image:linear-gradient(90deg,#000 94%,transparent)}
   }
+
+  .rail-links{display:flex;align-items:center;gap:10px;padding:10px 8px 2px;margin-top:8px;border-top:1px solid var(--line)}
+  .rail-links a,.rail-links button{display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--muted);
+    font:inherit;font-size:12px;cursor:pointer;padding:4px 7px;border-radius:6px;text-decoration:none}
+  .rail-links a:hover,.rail-links button:hover{color:var(--text);background:var(--surface-2)}
+  .about-row{display:grid;grid-template-columns:104px 1fr;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .about-row:last-child{border-bottom:0}
+  .about-row .k{color:var(--muted);font-size:12px}
+  .about-row .v{min-width:0;word-break:break-all}
+
+  .icon-btn{display:inline-flex;align-items:center;gap:6px;color:var(--muted);background:none;border:1px solid transparent;
+    border-radius:6px;padding:4px 8px;font:inherit;font-size:12px;cursor:pointer;text-decoration:none}
+  .icon-btn:hover{color:var(--text);background:var(--surface-2);border-color:var(--line);text-decoration:none}
 </style>
 </head>
 <body>
@@ -262,7 +275,11 @@
         <h1 id="pageTitle">看板</h1>
         <p id="pageSub">总览、接口地址与整体状态</p>
       </div>
-      <div class="meta"><span class="hint" id="topHint"></span></div>
+      <div class="meta">
+        <span class="hint" id="topHint"></span>
+        <a class="icon-btn" href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
+        <button class="icon-btn" type="button" onclick="openAbout()" title="关于 TVBox-LAN">关于</button>
+      </div>
     </header>
     <main>
   <!-- 看板 -->
@@ -303,7 +320,9 @@
       <div class="row">
         <button class="btn" onclick="exportAs('zip')">导出完整包（zip）</button>
         <button class="btn ghost" onclick="exportAs('tvbox')">tvbox.json</button>
-        <button class="btn ghost" onclick="exportAs('ok')">ok.json</button>
+        <button class="btn ghost" onclick="exportAs('ok')">ok.json（27个实测）</button>
+        <button class="btn ghost" onclick="exportAs('ok-safe')">ok-safe.json（3个保守）</button>
+        <button class="btn ghost" onclick="exportAs('ok-lab')">ok-lab.json（全量200）</button>
         <button class="btn ghost" onclick="exportAs('tgyy')">tgyy.json</button>
         <button class="btn ghost" onclick="exportAs('catvod')">catvod.json</button>
         <button class="btn ghost" onclick="exportAs('m3u')">直播 m3u</button>
@@ -459,8 +478,11 @@
       <div class="row">
         <label class="hint"><input type="radio" name="pubMode" value="all" onchange="savePublish()"> 全部源</label>
         <label class="hint"><input type="radio" name="pubMode" value="healthy" onchange="savePublish()"> 只发健康源</label>
+        <label class="hint"><input type="radio" name="pubMode" value="playable" onchange="savePublish()"> 只发实测可播</label>
         <label class="hint"><input type="checkbox" id="pubDead" onchange="savePublish()"> 排除测活「失效」</label>
         <label class="hint"><input type="checkbox" id="pubFail" onchange="savePublish()"> 排除可播「播不了」</label>
+        <label class="hint"><input type="checkbox" id="pubWeak" onchange="savePublish()"> 排除「半残」</label>
+        <label class="hint"><input type="checkbox" id="pubRisky" onchange="savePublish()"> 排除 parse/java/local 风险源</label>
         <button class="btn ghost" onclick="savePublish(true)">立即重新发布</button>
       </div>
       <div class="hint" id="pubState">—</div>
@@ -550,6 +572,18 @@
   </div>
 </div>
 
+<div class="modal" id="aboutModal">
+  <div class="box" style="width:min(760px,100%)">
+    <div class="modal-head">
+      <b>关于 TVBox-LAN</b>
+      <span class="hint" id="aboutVer"></span>
+      <span style="margin-left:auto"></span>
+      <button class="btn ghost" onclick="closeAbout()">关闭</button>
+    </div>
+    <div id="aboutBody" class="hint">读取中…</div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="/qrcode.js"></script>
@@ -563,6 +597,32 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
 
+async function openAbout(){
+  $("#aboutModal").classList.add("on");
+  const box = $("#aboutBody");
+  box.innerHTML = '<span class="spinner"></span>读取中…';
+  try{
+    const a = await api("/api/about");
+    const row = function(k, v){ return '<div class="about-row"><div class="k">' + esc(k) + '</div><div class="v">' + v + "</div></div>"; };
+    const views = (a.views || []).map(function(v){
+      return row(v.label, '<a href="' + esc(v.url) + '" target="_blank" rel="noopener">' + esc(v.url) + '</a> <span class="tag">' + v.sites + ' 源</span><div class="hint">' + esc(v.desc || "") + "</div>");
+    }).join("");
+    const ev = a.evidence || {};
+    const sv = a.services || {};
+    box.className = "";
+    box.innerHTML = row("版本", esc(a.version)) +
+      row("仓库", '<a href="' + esc(a.repo) + '" target="_blank" rel="noopener">' + esc(a.repo) + "</a>") +
+      row("许可", esc(a.license)) +
+      views +
+      row("证据", "L4 媒体响应 <b>" + (ev.l4 || 0) + "</b> 个 · 服务端探测 ok <b>" + (ev.probe_ok || 0) + "</b> / 总源 " + (ev.sites || 0)) +
+      row("服务", "试播 " + (sv.player ? "✓" : "✗") + " · 解析桥 " + esc(sv.parse_bridge || "unknown")) +
+      row("文档", (a.docs || []).map(function(d){ return esc(d.path); }).join(" · "));
+    $("#aboutVer").textContent = "v" + a.version;
+  }catch(e){
+    box.innerHTML = '<span class="tag bad">读取失败</span> ' + esc(e.message);
+  }
+}
+function closeAbout(){ $("#aboutModal").classList.remove("on"); }
 function toast(msg, err){
   const t = $("#toast");
   t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
@@ -1049,25 +1109,33 @@ function splitTag(x){
 
 function renderPublish(){
   const p = S.publish || {};
-  const mode = p.mode === "healthy" ? "healthy" : "all";
+  const mode = ["healthy", "playable"].indexOf(p.mode) >= 0 ? p.mode : "all";
   document.querySelectorAll('input[name=pubMode]').forEach(function(el){ el.checked = el.value === mode; });
-  const d = $("#pubDead"), f = $("#pubFail");
+  const d = $("#pubDead"), f = $("#pubFail"), w = $("#pubWeak"), r = $("#pubRisky");
   if(d) d.checked = p.dropDead !== false;
   if(f) f.checked = p.dropUnplayable !== false;
+  if(w) w.checked = !!p.dropWeak;
+  if(r) r.checked = !!p.dropRisky;
   const box = $("#pubState");
   if(!box) return;
   const pub = (p.published === undefined) ? "-" : p.published;
   const tot = (p.total === undefined) ? "-" : p.total;
-  box.innerHTML = (mode === "healthy"
-    ? '<span class="tag ok">只发健康源</span> '
-    : '<span class="tag">全部源</span> ')
+  box.innerHTML = (mode === "playable"
+    ? '<span class="tag ok">只发实测可播</span> '
+    : (mode === "healthy" ? '<span class="tag ok">只发健康源</span> ' : '<span class="tag">全部源</span> '))
     + "当前发布 <b>" + pub + "</b> / " + tot + " 个源到客户端";
 }
 
 async function savePublish(force){
   const mode = (document.querySelector('input[name=pubMode]:checked') || {}).value || "all";
   try{
-    const r = await api("/api/publish", {mode: mode, dropDead: $("#pubDead").checked, dropUnplayable: $("#pubFail").checked});
+    const r = await api("/api/publish", {
+      mode: mode,
+      dropDead: $("#pubDead").checked,
+      dropUnplayable: $("#pubFail").checked,
+      dropWeak: $("#pubWeak") ? $("#pubWeak").checked : false,
+      dropRisky: $("#pubRisky") ? $("#pubRisky").checked : false
+    });
     S.publish = r.publish; renderPublish(); renderCards(); toast("已重新发布：" + r.publish.published + " 个源");
     await refresh();
   }catch(e){ toast(e.message, true); }
@@ -1995,10 +2063,15 @@ document.querySelectorAll("nav button").forEach(function(b){
   b.addEventListener("click", function(){ go(b.dataset.tab); });
 });
 window.addEventListener("popstate", function(){ activate(routeOf()); });
+const INITIAL_HASH = location.hash;
 activate(routeOf(), {replace:true});
+if(INITIAL_HASH === "#about") setTimeout(openAbout, 300);
 
 document.addEventListener("keydown", e=>{
-  if(e.key === "Escape" && $("#playModal").classList.contains("on")) closePlayer();
+  if(e.key === "Escape"){
+    if($("#playModal").classList.contains("on")) closePlayer();
+    if($("#aboutModal").classList.contains("on")) closeAbout();
+  }
 });
 
 refresh();

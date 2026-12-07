@@ -105,12 +105,8 @@ class Spider(object):
         if not isinstance(headers, dict):
             headers = {}
         h = dict(headers or {})
-        if CRED_UA:
-            # 后台明确填了 UA 就以它为准
-            h = {k: v for k, v in h.items() if str(k).lower() != "user-agent"}
-            h["User-Agent"] = CRED_UA
-        elif not any(str(k).lower() == "user-agent" for k in h):
-            h["User-Agent"] = getattr(self, "ua", None) or DEFAULT_UA
+        if not any(str(k).lower() == "user-agent" for k in h):
+            h["User-Agent"] = CRED_UA or getattr(self, "ua", None) or DEFAULT_UA
         if CRED_COOKIE and not any(str(k).lower() == "cookie" for k in h):
             h["Cookie"] = CRED_COOKIE
         return h
@@ -189,11 +185,70 @@ class Spider(object):
     def getProxyUrl(self, local=True):
         return PLAYER_BASE + "/proxy?do=py"
 
+    def _proxy_params(self, param):
+        """把 localProxy 的 param 规范化成 dict，兼容 URL / base64 / dict。"""
+        import base64 as _b64
+        import urllib.parse as _up
+        if isinstance(param, dict):
+            return dict(param)
+        s = str(param or "")
+        if not s:
+            return {}
+        if "://" in s:
+            q = _up.urlparse(s).query
+            if q:
+                return {k: v[-1] for k, v in _up.parse_qs(q, keep_blank_values=True).items()}
+            return {"url": s}
+        if "=" in s and any(k in s for k in ("url", "type", "do", "siteKey")):
+            return {k: v[-1] for k, v in _up.parse_qs(s, keep_blank_values=True).items()}
+        try:
+            pad = "=" * (-len(s) % 4)
+            dec = _b64.urlsafe_b64decode(s + pad).decode("utf-8", "ignore")
+            if "://" in dec:
+                return {"url": dec}
+            if "=" in dec:
+                return {k: v[-1] for k, v in _up.parse_qs(dec, keep_blank_values=True).items()}
+        except Exception:
+            pass
+        return {"url": s}
+
+    def _proxy_fetch(self, url, typ="media"):
+        u = self._proxy_params(url).get("url") or str(url or "")
+        if not u.startswith(("http://", "https://")):
+            return [404, "text/plain", b"bad proxy url"]
+        try:
+            r = requests.get(u, headers={"User-Agent": DEFAULT_UA},
+                             timeout=25, verify=False, allow_redirects=True)
+            ctype = r.headers.get("Content-Type") or ""
+            if typ == "m3u8" or "mpegurl" in ctype.lower() or ".m3u8" in u.lower():
+                body = self._rewrite_m3u8_content(r.text, r.url or u)
+                return [200, "application/vnd.apple.mpegurl", body.encode("utf-8")]
+            return [r.status_code, ctype or "application/octet-stream", r.content]
+        except Exception as e:
+            self.log("proxy fetch fail %s :: %s" % (u[:120], e))
+            return [502, "text/plain", str(e).encode("utf-8")]
+
+    def _rewrite_m3u8_content(self, text, base_url):
+        out = []
+        for line in (text or "").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                out.append(line)
+                continue
+            try:
+                target = requests.compat.urljoin(base_url, s)
+            except Exception:
+                out.append(line)
+                continue
+            out.append(PLAYER_BASE + "/p?u=" + requests.utils.quote(target, safe="")
+                       if target.startswith(("http://", "https://")) else line)
+        return "\n".join(out) + "\n"
+
     def proxyM3u8(self, param):
-        return [404, "text/plain", b"proxy not supported"]
+        return self._proxy_fetch(param, "m3u8")
 
     def proxyMedia(self, param):
-        return [404, "text/plain", b"proxy not supported"]
+        return self._proxy_fetch(param, "media")
 
     def proxyTs(self, param):
-        return [404, "text/plain", b"proxy not supported"]
+        return self._proxy_fetch(param, "ts")

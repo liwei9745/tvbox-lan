@@ -386,7 +386,7 @@ def probe_source(src):
            "error": "", "vod": "", "ms": 0}
     t0 = time.time()
     try:
-        h = call_source(key, "home", [], 22, base)
+        h = call_source(key, "home", [], 45, base)
         if not h.get("ok"):
             err = friendly_error(h.get("error"))
             if _looks_network(err):
@@ -402,7 +402,7 @@ def probe_source(src):
         items = video.get("list") or home.get("list") or []
         if not items and classes:
             tid = (classes[0] or {}).get("type_id", "")
-            c = call_source(key, "categoryContent", [tid, "1", False, {}], 20, base)
+            c = call_source(key, "categoryContent", [tid, "1", False, {}], 40, base)
             if c.get("ok"):
                 items = _as_dict(c.get("data")).get("list") or []
             if not items:
@@ -414,7 +414,7 @@ def probe_source(src):
 
         vod = items[0] or {}
         res["vod"] = str(vod.get("vod_name") or "")
-        d = call_source(key, "detailContent", [vod.get("vod_id", "")], 20, base)
+        d = call_source(key, "detailContent", [vod.get("vod_id", "")], 40, base)
         if not d.get("ok"):
             res.update(step="详情", error=friendly_error(d.get("error")))
             return key, res
@@ -429,7 +429,7 @@ def probe_source(src):
             return key, res
         line = lines[0]
         ep = line["episodes"][0]
-        p = call_source(key, "playerContent", [line.get("name", ""), ep.get("url", ""), []], 20, base)
+        p = call_source(key, "playerContent", [line.get("name", ""), ep.get("url", ""), []], 40, base)
         if not p.get("ok"):
             res.update(step="播放", error=friendly_error(p.get("error")))
             return key, res
@@ -453,19 +453,22 @@ def probe_source(src):
     return key, res
 
 
-def start_probe():
+def start_probe(keys=None):
+    keys = {str(k) for k in (keys or []) if str(k)}
     with PROBE_LOCK:
         if PROBE["running"]:
             return False, PROBE["total"]
         sources = sorted(load_sources().values(), key=lambda x: (x["group"], x["name"]))
+        if keys:
+            sources = [s for s in sources if s["key"] in keys]
         PROBE.update(running=True, done=0, total=len(sources), started=time.strftime("%Y%m%d-%H%M%S"),
-                     finished=None, results={})
+                     finished=None, results=dict(PROBE["results"]) if keys else {})
     save_probe()
 
     def worker():
         try:
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            with ThreadPoolExecutor(max_workers=8) as ex:
+            with ThreadPoolExecutor(max_workers=3) as ex:
                 futs = [ex.submit(probe_source, s) for s in sources]
                 for fut in as_completed(futs):
                     try:
@@ -795,6 +798,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.handle_cms(u)
             if u.path == "/r":
                 return self.handle_redirect(u)
+            if u.path in ("/parse", "/parse/"):
+                return self.handle_parse(u)
             if u.path == "/p":
                 return self.handle_proxy(u)
             if u.path == "/proxy":
@@ -811,8 +816,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "请求体解析失败: %s" % e}, 400)
         try:
             if u.path in ("/api/probe/start", "/api/probe/run"):
-                started, total = start_probe()
-                return self.send_json({"ok": True, "started": started, "total": total})
+                keys = body.get("keys") or ([body.get("key")] if body.get("key") else [])
+                started, total = start_probe(keys)
+                return self.send_json({"ok": True, "started": started, "total": total,
+                                       "on_demand": bool(keys)})
             key = str(body.get("key") or "")
             method = u.path.rsplit("/", 1)[-1]
             if method == "home":
@@ -960,6 +967,52 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.cors()
         self.end_headers()
+
+    def handle_parse(self, u):
+        """FongMi/OK影视 parses.type=1 的 JSON 解析桥。
+
+        官方常见格式是把待解析 URL 拼到 parses.url 后面；这里兼容：
+          /parse?url=<url>
+          /parse?url=<prefix><suffix>
+          /parse/<url 或后缀>
+        返回 {"url": ...}。媒体直链原样回，网页地址优先通用嗅探，
+        嗅探失败则给 /r?u=... 重定向兜底。
+        """
+        qs = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+        target = (qs.get("url") or qs.get("u") or "").strip()
+        suffix = u.path[len("/parse"):].lstrip("/")
+        if suffix:
+            # 若 path 本身是完整 URL，则还原 http(s):// 前缀
+            if suffix.startswith(("http:/", "https:/")) and "://" not in suffix:
+                suffix = suffix.replace("http:/", "http://", 1).replace("https:/", "https://", 1)
+            if suffix.startswith(("http://", "https://")):
+                target = suffix
+            else:
+                target = target + suffix
+        elif target and qs.get("id") and target.endswith("="):
+            target = target + qs.get("id")
+        if not target:
+            return self.send_json({"url": "", "error": "missing url"}, 400)
+        if target.startswith("//"):
+            target = "https:" + target
+        if not target.startswith(("http://", "https://")):
+            return self.send_json({"url": "", "error": "bad url"}, 400)
+        # 纯媒体直链无需再解析，直接返回给客户端
+        low = target.split("?")[0].lower()
+        if re.search(r"\.(m3u8|m3u|mp4|flv|ts|mkv|mov|m4a|mp3|aac|mpd)$", low):
+            return self.send_json({"url": target, "parse": 0})
+        # 网页地址：优先用本服务通用嗅探，再失败则交给 /r 兜底
+        headers = {"User-Agent": UA}
+        found = sniff_play_url(target, headers)
+        if found:
+            return self.send_json({"url": found[0], "parse": 0,
+                                  "header": found[1], "mode": "sniff"})
+        return self.send_json({
+            "url": self.base() + "/r?u=" + quote(target, safe=""),
+            "parse": 0,
+            "mode": "redirect",
+            "note": "交给 TVBox-LAN /r 二次解析",
+        })
 
     def handle_redirect(self, u):
         qs = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}

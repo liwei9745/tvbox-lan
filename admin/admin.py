@@ -52,6 +52,9 @@ SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
 UIFILE = os.path.join(ROOT, "admin", "ui.html")
+APP_VERSION = os.environ.get("APP_VERSION", "2026.12.07")
+REPO_URL = "https://github.com/liwei9745/tvbox-lan"
+PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
 UPSTREAM = os.environ.get("UPSTREAM", "http://tvbox-lan").rstrip("/")
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 PORT = int(os.environ.get("PORT", "8000"))
@@ -136,9 +139,14 @@ def load_publish():
             d = json.load(f)
     except Exception:
         d = {}
-    return {"mode": str(d.get("mode") or "all"),
+    mode = str(d.get("mode") or "all")
+    if mode not in ("all", "healthy", "playable"):
+        mode = "all"
+    return {"mode": mode,
             "dropDead": bool(d.get("dropDead", True)),
-            "dropUnplayable": bool(d.get("dropUnplayable", False))}
+            "dropUnplayable": bool(d.get("dropUnplayable", False)),
+            "dropWeak": bool(d.get("dropWeak", False)),
+            "dropRisky": bool(d.get("dropRisky", False))}
 
 
 def save_publish(d):
@@ -154,18 +162,35 @@ def load_usability():
 
 
 def published_cfg(cfg):
-    """按发布策略过滤：只把「健康」的源放进给客户端的配置"""
+    """按发布策略过滤：只把「健康 / 可播」的源放进给客户端的配置。
+
+    mode=playable 时以 data/playback_verified.json 的逐源媒体响应白名单为准；
+    不能仅凭首页有数据或静态 parse/java 风险标签判可播/不可播。
+    """
     st = load_publish()
-    if st["mode"] != "healthy":
+    if st["mode"] not in ("healthy", "playable"):
         return cfg
     live = (load_liveness() or {}).get("results") or {}
     probe = load_usability()
+    verified = set()
+    try:
+        vp = os.path.join(DATA, "playback_verified.json")
+        verified = set((json.load(open(vp, "r", encoding="utf-8")) or {}).get("keys") or [])
+    except Exception:
+        verified = set()
     keep = []
     for s in cfg["sites"]:
         k = s.get("key")
         if st["dropDead"] and (live.get(k) or {}).get("status") == "dead":
             continue
-        if st["dropUnplayable"] and (probe.get(k) or {}).get("status") == "fail":
+        ust = (probe.get(k) or {}).get("status")
+        if st["mode"] == "playable" and k not in verified:
+            continue
+        if st["dropUnplayable"] and ust == "fail":
+            continue
+        if st["dropWeak"] and ust in ("weak", "warn"):
+            continue
+        if st["dropRisky"] and any(shells.source_risk(s.get("api")).values()):
             continue
         keep.append(s)
     out = dict(cfg)
@@ -1131,6 +1156,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "domains": split.get("domains") or {}})
             if path == "/api/proxy":
                 return self.send_json(load_proxy())
+            if path == "/api/about":
+                try:
+                    return self.send_json(about_info(self))
+                except Exception as e:
+                    return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
             if path == "/api/qrlogin/qr":
@@ -1266,7 +1296,11 @@ class Handler(BaseHTTPRequestHandler):
             {"id": "tvbox", "label": "TVBox / 影视仓", "kind": "点播+直播", "fmt": "json",
              "desc": "通用 TVBox json（nginx 自动改写成绝对地址）", "url": base + "/tvbox.json"},
             {"id": "ok", "label": "OK影视", "kind": "点播+直播", "fmt": "json",
-             "desc": "OK影视 / FongMi，同构且不含空 parses", "url": base + "/ok.json"},
+             "desc": "实测媒体响应平衡版（当前 19 个源）", "url": base + "/ok.json"},
+            {"id": "ok-safe", "label": "OK影视安全版", "kind": "点播+直播", "fmt": "json",
+             "desc": "最保守的低风险视图", "url": base + "/ok-safe.json"},
+            {"id": "ok-lab", "label": "OK影视全量实验版", "kind": "点播+直播", "fmt": "json",
+             "desc": "全量 200 源，含未验证/需特定运行时源", "url": self.admin_base() + "/api/cfg/ok-lab"},
             {"id": "tgyy", "label": "天光云影", "kind": "点播+直播", "fmt": "json",
              "desc": "TVBox 系字段，py 绝对地址", "url": base + "/tgyy.json"},
             {"id": "catvod", "label": "猫影视 CatVod", "kind": "点播+直播", "fmt": "json",
@@ -1294,11 +1328,16 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_cfg()
         base = self.client_base()
         pb = self.player_public()
-        cfg = published_cfg(cfg)
+        published = published_cfg(cfg)
+        if kind == "ok-lab":
+            return self.send_json(shells.build_ok(cfg, base=base, player_base=pb))
+        cfg = published
         if kind in ("tvbox", "ok", "tgyy", "catvod"):
             fn = shells.BUILDERS[kind]
-            obj = fn(cfg, base, pb) if kind == "catvod" else fn(cfg, base)
+            obj = fn(cfg, base, pb)
             return self.send_json(obj)
+        if kind == "ok-safe":
+            return self.send_json(shells.build_ok_safe(cfg, base=base, player_base=pb))
         if kind in ("live.m3u", "live", "live.m3u8"):
             return self.send_text(shells.build_live_m3u(cfg, base), "application/vnd.apple.mpegurl")
         if kind == "live.txt":
@@ -1321,7 +1360,11 @@ class Handler(BaseHTTPRequestHandler):
         base = self.client_base()
         pb = self.player_public()
         with LOCK:
-            cfg = published_cfg(load_cfg())
+            cfg_full = load_cfg()
+        base = self.client_base()
+        pb = self.player_public()
+        with LOCK:
+            cfg = published_cfg(cfg_full)
         stamp = now()
         if fmt == "zip":
             readme = ("TVBox-LAN 导出包 %s\n\n"
@@ -1341,8 +1384,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(data, "tvbox-lan-%s.zip" % stamp)
         if fmt in ("tvbox", "ok", "tgyy", "catvod"):
             fn = shells.BUILDERS[fmt]
-            obj = fn(cfg, base, pb) if fmt == "catvod" else fn(cfg, base)
+            obj = fn(cfg, base, pb)
             return self.send_file(shells.dumps(obj).encode("utf-8"), "%s.json" % fmt,
+                                  "application/json; charset=utf-8")
+        if fmt == "ok-safe":
+            obj = shells.build_ok_safe(cfg, base=base, player_base=pb)
+            return self.send_file(shells.dumps(obj).encode("utf-8"), "ok-safe.json",
+                                  "application/json; charset=utf-8")
+        if fmt == "ok-lab":
+            obj = shells.build_ok(cfg, base=base, player_base=pb)
+            return self.send_file(shells.dumps(obj).encode("utf-8"), "ok-lab.json",
                                   "application/json; charset=utf-8")
         if fmt in ("m3u", "m3u8"):
             return self.send_file(shells.build_live_m3u(cfg, base).encode("utf-8"), "live.m3u",
@@ -1427,13 +1478,17 @@ class Handler(BaseHTTPRequestHandler):
         st = load_publish()
         if "mode" in body:
             mode = str(body.get("mode") or "all")
-            if mode not in ("all", "healthy"):
-                return self.send_json({"error": "mode 只能是 all / healthy"}, 400)
+            if mode not in ("all", "healthy", "playable"):
+                return self.send_json({"error": "mode 只能是 all / healthy / playable"}, 400)
             st["mode"] = mode
         if "dropDead" in body:
             st["dropDead"] = bool(body.get("dropDead"))
         if "dropUnplayable" in body:
             st["dropUnplayable"] = bool(body.get("dropUnplayable"))
+        if "dropWeak" in body:
+            st["dropWeak"] = bool(body.get("dropWeak"))
+        if "dropRisky" in body:
+            st["dropRisky"] = bool(body.get("dropRisky"))
         with LOCK:
             save_publish(st)
             cfg = load_cfg()
@@ -1465,19 +1520,24 @@ class Handler(BaseHTTPRequestHandler):
                     item["issues"].append("%d 个源仍是相对路径 ./py/（壳解析不了）" % len(rel))
                 if cid == "ok" and any(not str(p.get("url") or "").strip() for p in (d.get("parses") or [])):
                     item["issues"].append("parses 里有空 url（OK影视 会整份判无效）")
+                # 全量检查所有 py 文件是否静态可达，避免只抽样 3 个漏掉坏点
                 bad = 0
-                for s in sites[:3]:
+                checked = 0
+                rel_py = [s for s in sites if "/py/" in str(s.get("api") or "")]
+                for s in rel_py:
                     api = str(s.get("api") or "")
                     if not api.startswith("http"):
                         continue
+                    checked += 1
                     try:
                         with urlopen(Request(api, headers={"User-Agent": "tvbox-selfcheck"}), timeout=8) as r2:
                             if r2.status != 200:
                                 bad += 1
                     except Exception:
                         bad += 1
+                item["py_checked"] = checked
                 if bad:
-                    item["issues"].append("抽样 %d 个 py 打不开" % bad)
+                    item["issues"].append("全量 %d/%d 个 py 打不开" % (bad, checked))
                 item["ok"] = not item["issues"]
             except Exception as e:
                 item["issues"].append("拉取失败：%s" % str(e)[:90])
@@ -1487,14 +1547,14 @@ class Handler(BaseHTTPRequestHandler):
             cfg = published_cfg(load_cfg())
         try:
             cv = shells.build_catvod(cfg, base, pb)
-            item = {"id": "catvod", "label": "猫影视 CatVod", "url": base + "/api/cfg/catvod",
+            item = {"id": "catvod", "label": "猫影视 CatVod", "url": self.admin_base() + "/api/cfg/catvod",
                     "ok": bool(cv["sites"]), "sites": len(cv["sites"]), "issues": []}
             if cv["sites"] and not str(cv["sites"][0].get("api") or "").startswith("http"):
                 item["issues"].append("sites 的 api 不是绝对地址")
                 item["ok"] = False
             out.append(item)
         except Exception as e:
-            out.append({"id": "catvod", "label": "猫影视 CatVod", "url": base + "/api/cfg/catvod",
+            out.append({"id": "catvod", "label": "猫影视 CatVod", "url": self.admin_base() + "/api/cfg/catvod",
                         "ok": False, "issues": ["构建失败：%s" % str(e)[:80]]})
 
         try:
@@ -1570,14 +1630,20 @@ class Handler(BaseHTTPRequestHandler):
                + quote(qrcode_key, safe=""))
         req = Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
         with urlopen(req, timeout=12) as r:
-            return json.loads(r.read())
+            raw = r.read()
+            setc = []
+            try:
+                setc = r.headers.get_all("Set-Cookie") or []
+            except Exception:
+                setc = []
+        return json.loads(raw), setc
 
     def bili_status(self, key):
         s = BILI_SESS.get(key)
         if not s:
             return {"running": False, "state": "idle", "message": ""}
         try:
-            d = self.bili_poll(s["qrcode_key"])
+            d, setc = self.bili_poll(s["qrcode_key"])
         except Exception as e:
             return {"running": True, "state": "waiting", "message": "轮询失败：%s" % str(e)[:60]}
         data = d.get("data") or {}
@@ -1585,12 +1651,26 @@ class Handler(BaseHTTPRequestHandler):
         if d.get("code") != 0:
             return {"running": True, "state": "error", "message": str(d.get("message") or "")[:80]}
         if code == 0:
+            jar = {}
+            # 1) 有的版本只在 Set-Cookie 里下发
+            for line in (setc or []):
+                head = line.split(";")[0]
+                if "=" in head:
+                    k, v = head.split("=", 1)
+                    jar[k.strip()] = v.strip()
+            # 2) 也有版本把 Cookie 拼在 data.url 的查询串里
             q = parse_qs(urlparse(data.get("url") or "").query)
+            for k, v in q.items():
+                jar.setdefault(k, v[0])
             parts = []
             for n in ("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"):
-                if q.get(n):
-                    parts.append("%s=%s" % (n, q[n][0]))
+                if jar.get(n):
+                    parts.append("%s=%s" % (n, jar[n]))
             cookie = "; ".join(parts)
+            if not cookie:
+                keys = ",".join(sorted(jar.keys()))[:120]
+                return {"running": False, "state": "error",
+                        "message": "登录成功但没解析到 Cookie（拿到: %s）" % (keys or "空")}
             if cookie:
                 with LOCK:
                     creds = load_creds()
@@ -1633,6 +1713,69 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "mode": "bili", "url": data.get("url")})
         except Exception as e:
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
+
+def _count_sites(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            return len(json.load(fh).get("sites") or [])
+    except Exception:
+        return 0
+
+
+def about_info(self):
+    with LOCK:
+        cfg = load_cfg()
+        pub = published_cfg(cfg)
+    ok_n = _count_sites(os.path.join(WWW, "ok.json"))
+    safe_n = _count_sites(os.path.join(WWW, "ok-safe.json"))
+    lab_n = len(cfg["sites"])
+    try:
+        with open(os.path.join(DATA, "playback_verified.json"), "r", encoding="utf-8") as fh:
+            verified = json.load(fh)
+        l4 = int(verified.get("count") or len(verified.get("items") or verified.get("results") or []))
+    except Exception:
+        l4 = 0
+    try:
+        with open(os.path.join(DATA, "usability.json"), "r", encoding="utf-8") as fh:
+            probe = json.load(fh).get("results") or {}
+    except Exception:
+        probe = {}
+    probe_ok = sum(1 for v in probe.values() if v.get("status") == "ok")
+    base = self.client_base()
+    pb = self.player_public()
+    bridge = ""
+    try:
+        with urlopen(Request(PARSE_BRIDGE + "/health", headers={"User-Agent": "tvbox-about"}), timeout=3) as r:
+            bridge = "up" if r.status == 200 else "err"
+    except Exception:
+        bridge = "unknown"
+    return {
+        "name": "TVBox-LAN",
+        "version": APP_VERSION,
+        "repo": REPO_URL,
+        "license": "MIT",
+        "base": base,
+        "player": pb,
+        "views": [
+            {"id": "ok", "label": "平衡版 ok.json", "url": base + "/ok.json", "sites": ok_n,
+             "desc": "NAS 侧媒体响应（L4）已确认 + 未判 dead"},
+            {"id": "ok-safe", "label": "保守版 ok-safe.json", "url": base + "/ok-safe.json", "sites": safe_n,
+             "desc": "L4 中再排除 parse/本地服务等风险"},
+            {"id": "ok-lab", "label": "全量实验版", "url": self.admin_base() + "/api/cfg/ok-lab", "sites": lab_n,
+             "desc": "全部源，含未验证与 Android 运行时依赖"},
+        ],
+        "evidence": {
+            "l4": l4,
+            "probe_ok": probe_ok,
+            "sites": len(cfg["sites"]),
+        },
+        "services": {"player": bool(pb), "parse_bridge": bridge},
+        "docs": [
+            {"label": "交接文档 TRAE", "path": "TRAE_交接文档.md"},
+            {"label": "部署说明", "path": "部署说明.md"},
+        ],
+    }
+
 
     # ---- APIs
     def api_import(self, body):
