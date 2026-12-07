@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import shutil
 import ssl
@@ -1818,7 +1819,7 @@ class Handler(BaseHTTPRequestHandler):
                 cur = load_rollout()
                 if "auto" in body:
                     cur["auto"] = bool(body.get("auto"))
-                for k in ("days", "per_day", "interval"):
+                for k in ("days", "per_day", "interval", "min_gap", "jitter"):
                     if body.get(k):
                         cur[k] = max(1, int(body.get(k)))
                 cur["min_samples"] = cur["days"] * cur["per_day"]
@@ -1828,7 +1829,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/deepscan":
                 keys = body.get("keys")
                 keys = [str(k) for k in keys] if isinstance(keys, list) else None
-                started = start_deepscan(keys)
+                started = start_deepscan(keys, force=bool(body.get("force")))
+                if started == "cooldown":
+                    return self.send_json({"ok": False,
+                                           "error": "10 分钟内刚扫过，避免限流；确需重扫请带 force=true"}, 429)
                 with DEEP_LOCK:
                     total = DEEP["total"]
                 return self.send_json({"ok": True, "started": started, "total": total})
@@ -2948,6 +2952,7 @@ def load_rollout():
     d = _read_json(ROLLOUT, {}) or {}
     out = {"auto": bool(d.get("auto")), "days": int(d.get("days") or 7),
            "per_day": int(d.get("per_day") or 3), "interval": int(d.get("interval") or 1800),
+           "min_gap": int(d.get("min_gap") or 1800), "jitter": int(d.get("jitter") or 300),
            "last_run": int(d.get("last_run") or 0), "min_samples": int(d.get("min_samples") or 0)}
     if not out["min_samples"]:
         out["min_samples"] = out["days"] * out["per_day"]
@@ -3020,13 +3025,33 @@ def streak_of(key, days, per_day, samples=None):
             "qualified": ok_days >= days and fails == 0, "today": days_map[today.isoformat()]}
 
 
+def last_sample_ts(samples=None):
+    out = {}
+    for rec in (samples if samples is not None else read_samples()):
+        k = rec.get("key")
+        ts = int(rec.get("ts") or 0)
+        if k and ts > out.get(k, 0):
+            out[k] = ts
+    return out
+
+
 def monitor_once(limit=30):
     """采样一轮：已转正的 + 候选区的，写 samples.jsonl，并按规则自动升降。"""
     ro = load_rollout()
     with LOCK:
         cfg = load_cfg()
-    targets = [x for x in cfg["sites"] if (x.get("stage") or "") in ("promoted", "candidate")]
-    targets = targets[:limit]
+    all_targets = [x for x in cfg["sites"] if (x.get("stage") or "") in ("promoted", "candidate")]
+    # 限速：同一源两次采样间隔 >= min_gap（带 ±jitter 抖动），避免集体踩同一个 CDN
+    last = last_sample_ts()
+    now_ts = int(time.time())
+    due = []
+    for x in all_targets:
+        k = x.get("key")
+        gap = ro["min_gap"] + random.randint(0, max(0, ro["jitter"]))
+        if now_ts - int(last.get(k, 0)) >= gap:
+            due.append(x)
+    random.shuffle(due)
+    targets = due[:limit]
     rows = []
     for site in targets:
         res = _stage_check_one(site.get("key"))
@@ -3231,7 +3256,10 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
     return out
 
 
-def start_deepscan(keys=None, workers=4):
+def start_deepscan(keys=None, workers=4, force=False):
+    d0 = load_deep()
+    if not force and not keys and d0.get("updated") and time.time() - int(d0["updated"]) < 600:
+        return "cooldown"
     with LOCK:
         cfg = load_cfg()
     allkeys = [x.get("key") for x in cfg["sites"] if x.get("key")]
