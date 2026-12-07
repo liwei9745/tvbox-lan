@@ -421,6 +421,7 @@
         <select id="stageView" style="min-width:190px">
           <option value="ok">转入 ok.json（平衡版）</option>
           <option value="ok-safe">转入 ok-safe.json（保守版）</option>
+          <option value="ok-engine">转入 KO引擎验证版（ok-engine）</option>
           <option value="ok-android">转入 ok-android（需 L5）</option>
         </select>
         <button class="btn" onclick="checkStageAll()">检测全部候选</button>
@@ -971,7 +972,7 @@ async function loadDeep(){
         box.innerHTML = keys.slice(0, 120).map(function(k){
           const v = items[k] || {};
           return "<tr>" +
-            "<td>" + esc(names[k] || k) + '</td>' +
+            "<td>" + esc(v.name || names[k] || k) + '<div class="hint mono">' + esc(k) + "</div></td>" +
             "<td>" + deepTierTag(v.tier) + "</td>" +
             '<td class="mono">' + (v.score || 0) + "</td>" +
             "<td>" + stageCell(v.server_ok) + "</td>" +

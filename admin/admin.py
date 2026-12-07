@@ -1722,7 +1722,10 @@ class Handler(BaseHTTPRequestHandler):
                 d = load_deep()
                 eng = load_engine().get("items") or {}
                 items = d.get("items") or {}
+                nm = name_map()
                 for k, v in items.items():
+                    if not v.get("name"):
+                        v["name"] = nm.get(k) or ""
                     e = eng.get(k)
                     if e:
                         v["engine_ok"] = e["engine_ok"]
@@ -1755,6 +1758,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(gh_public())
             if path == "/api/stage":
                 d = load_stage()
+                _nm = name_map()
+                for _k, _v in (d.get("items") or {}).items():
+                    if isinstance(_v, dict) and not _v.get("name"):
+                        _v["name"] = _nm.get(_k) or ""
                 with STAGE_LOCK:
                     job = dict(STAGE)
                 return self.send_json({"items": d.get("items") or {}, "updated": d.get("updated"),
@@ -3361,6 +3368,34 @@ def _deep_count():
     return sum(1 for v in d.values()
                if (v or {}).get("tier") in ("direct", "client")
                and int((v or {}).get("score") or 0) >= 50)
+
+
+def name_map():
+    m = {}
+    try:
+        with LOCK:
+            cfg = load_cfg()
+        for x in cfg.get("sites") or []:
+            if x.get("key"):
+                m[x["key"]] = x.get("name") or x["key"]
+    except Exception:
+        pass
+    try:
+        for fn in sorted(os.listdir(BACKUPS), reverse=True)[:40]:
+            if not fn.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(BACKUPS, fn), "r", encoding="utf-8-sig") as fh:
+                    d = json.load(fh)
+                for x in (d.get("sites") or []):
+                    k = x.get("key")
+                    if k and k not in m:
+                        m[k] = x.get("name") or k
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return m
 
 
 def load_engine():
