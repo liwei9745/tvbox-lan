@@ -401,6 +401,22 @@
         <tbody id="stageBody"></tbody>
       </table>
     </div>
+    <div class="panel" style="margin-top:16px">
+      <div class="row">
+        <b style="font-size:13px">深度扫描</b>
+        <span class="hint" id="deepSummary">未扫描</span>
+        <span style="margin-left:auto"></span>
+        <button class="btn" onclick="startDeep()">深度扫描全部源</button>
+        <button class="btn ghost" onclick="loadDeep()">刷新</button>
+      </div>
+      <div class="hint">每个源最多试 2 条线路 × 2 集，分别用「带源声明头」和「裸请求」拉流，HLS 再取首个分片；比单次检测更能反映真实可播性。</div>
+      <div class="scroll" style="max-height:46vh;margin-top:10px">
+        <table>
+          <thead><tr><th>源</th><th>分级</th><th>分</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>尝试</th><th>说明</th></tr></thead>
+          <tbody id="deepBody"><tr><td colspan="9" class="hint" style="padding:16px">还没有扫描结果</td></tr></tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- 在线源 -->
@@ -745,6 +761,72 @@ let POLLING = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
+
+/* ---------- 深度扫描 ---------- */
+const TIER_LABEL = {
+  direct: ["ok", "直链可播"], client: ["ok", "仅客户端 302"], proxy: ["warn", "仅服务端"],
+  weak: ["warn", "不稳定"], parse: ["warn", "需解析"], local: ["bad", "内网"], dead: ["bad", "失效"],
+};
+let DEEP_TIMER = null;
+function deepTierTag(t){
+  const m = TIER_LABEL[t] || ["", t || "?"];
+  return '<span class="tag ' + m[0] + '">' + esc(m[1]) + "</span>";
+}
+async function startDeep(){
+  try{
+    const r = await api("/api/deepscan", {});
+    toast("已开始深度扫描：" + (r.total || 0) + " 个源");
+    loadDeep();
+  }catch(e){ toast(e.message, true); }
+}
+async function loadDeep(){
+  try{
+    const d = await api("/api/deepscan");
+    const job = d.job || {};
+    const items = d.items || {};
+    const summ = d.summary || {};
+    const keys = Object.keys(items);
+    if($("#deepSummary")){
+      $("#deepSummary").innerHTML = job.running
+        ? '<span class="spinner"></span>扫描中 ' + job.done + "/" + job.total
+        : (keys.length
+            ? ('共 ' + keys.length + " 个 · 直链 " + (summ.direct||0) + " · 仅302 " + (summ.client||0) +
+               " · 仅服务端 " + (summ.proxy||0) + " · 需解析 " + (summ.parse||0) +
+               " · 失效 " + (summ.dead||0))
+            : "未扫描");
+    }
+    const box = $("#deepBody");
+    if(box){
+      if(!keys.length){ box.innerHTML = '<tr><td colspan="9" class="hint" style="padding:16px">还没有扫描结果</td></tr>'; }
+      else{
+        const names = {};
+        (S.sites || []).forEach(function(x){ names[x.key] = x.name; });
+        const order = { direct: 0, client: 1, proxy: 2, weak: 3, parse: 4, local: 5, dead: 6 };
+        keys.sort(function(a, b){
+          const va = items[a] || {}, vb = items[b] || {};
+          const oa = order[va.tier] === undefined ? 9 : order[va.tier];
+          const ob = order[vb.tier] === undefined ? 9 : order[vb.tier];
+          if(oa !== ob) return oa - ob;
+          return (vb.score || 0) - (va.score || 0);
+        });
+        box.innerHTML = keys.slice(0, 120).map(function(k){
+          const v = items[k] || {};
+          return "<tr>" +
+            "<td>" + esc(names[k] || k) + '</td>' +
+            "<td>" + deepTierTag(v.tier) + "</td>" +
+            '<td class="mono">' + (v.score || 0) + "</td>" +
+            "<td>" + stageCell(v.server_ok) + "</td>" +
+            "<td>" + stageCell(v.direct_ok) + "</td>" +
+            "<td>" + stageCell(v.seg_ok) + "</td>" +
+            '<td class="mono">' + esc(v.codec || "-") + "</td>" +
+            '<td class="mono">' + (v.tried || 0) + "</td>" +
+            '<td class="hint">' + esc(v.fail || "") + "</td></tr>";
+        }).join("");
+      }
+    }
+    if(job.running){ clearTimeout(DEEP_TIMER); DEEP_TIMER = setTimeout(loadDeep, 4000); }
+  }catch(e){}
+}
 
 /* ---------- 发布版本 / 回滚 / 自动转正 ---------- */
 let STREAK = {}, ROLLOUT = null;
@@ -2583,7 +2665,7 @@ function activate(tab, opts){
   if(tab === "backup") loadBackups();
   if(tab === "dedupe") previewDedupe();
   if(tab === "shell") renderShells();
-  if(tab === "stage") loadStage();
+  if(tab === "stage"){ loadStage(); loadDeep(); }
   if(tab === "shell") loadVersions();
   if(tab === "web") renderWeb();
   if(tab === "sites"){ loadProbeOnce(); renderSites(); }

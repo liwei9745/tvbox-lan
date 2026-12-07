@@ -60,6 +60,7 @@ CURRENT_V = os.path.join(ROOT, "data", "current_version.json")
 SAMPLES = os.path.join(ROOT, "data", "samples.jsonl")
 ROLLOUT = os.path.join(ROOT, "data", "rollout.json")
 PUB_FILES = ("tvbox.json", "ok.json", "ok-safe.json", "tgyy.json", "catvod.json")
+DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -1677,6 +1678,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/deepscan":
+                d = load_deep()
+                with DEEP_LOCK:
+                    job = dict(DEEP)
+                return self.send_json({"job": job, "summary": d.get("summary") or {},
+                                       "items": d.get("items") or {}, "updated": d.get("updated")})
             if path == "/api/versions":
                 return self.send_json({"current": current_version(), "items": list_versions(20)})
             if path == "/api/rollout":
@@ -1809,6 +1816,13 @@ class Handler(BaseHTTPRequestHandler):
                 save_rollout(cur)
                 audit("rollout", "auto=%s days=%s perDay=%s" % (cur["auto"], cur["days"], cur["per_day"]))
                 return self.send_json({"ok": True, "config": cur})
+            if path == "/api/deepscan":
+                keys = body.get("keys")
+                keys = [str(k) for k in keys] if isinstance(keys, list) else None
+                started = start_deepscan(keys)
+                with DEEP_LOCK:
+                    total = DEEP["total"]
+                return self.send_json({"ok": True, "started": started, "total": total})
             if path == "/api/monitor":
                 n, changed = monitor_once()
                 return self.send_json({"ok": True, "checked": n, "changed": bool(changed)})
@@ -1880,6 +1894,9 @@ class Handler(BaseHTTPRequestHandler):
              "desc": "实测媒体响应平衡版（当前 19 个源）", "url": base + "/ok.json"},
             {"id": "ok-safe", "label": "OK影视安全版", "kind": "点播+直播", "fmt": "json",
              "desc": "最保守的低风险视图", "url": base + "/ok-safe.json"},
+            {"id": "ok-deep", "label": "深度扫描版", "kind": "点播+直播", "fmt": "json",
+             "desc": "多线路/多集/双策略拉流通过（直链或客户端 302）",
+             "url": base + "/api/cfg/ok-deep"},
             {"id": "ok-android", "label": "Android 实机版", "kind": "点播+直播", "fmt": "json",
              "desc": "只放 L5 实机验证通过（结果为 ok）的源",
              "url": base + "/api/cfg/ok-android"},
@@ -1922,6 +1939,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(obj)
         if kind == "ok-safe":
             return self.send_json(shells.build_ok_safe(cfg, base=base, player_base=pb))
+        if kind == "ok-deep":
+            deep = load_deep().get("items") or {}
+            keep = {k for k, v in deep.items()
+                    if (v or {}).get("tier") in ("direct", "client")
+                    and int((v or {}).get("score") or 0) >= 50}
+            with LOCK:
+                full = load_cfg()
+            sub = dict(full)
+            sub["sites"] = [x for x in full["sites"] if x.get("key") in keep
+                            and (x.get("stage") or "") not in ("rejected",)]
+            return self.send_json(shells.build_ok(sub, base=base, player_base=pb))
         if kind == "ok-android":
             l5 = load_l5().get("items") or {}
             keep = {k for k, v in l5.items() if (v or {}).get("status") == "ok"}
@@ -3041,6 +3069,186 @@ def start_monitor():
     return t
 
 
+# ---------------------------------------------------------------- 深度扫描（多线路/多集/多策略）
+DEEP = {"running": False, "done": 0, "total": 0, "started": None, "finished": None, "summary": {}}
+DEEP_LOCK = threading.Lock()
+
+
+def load_deep():
+    d = _read_json(DEEP_FILE, {})
+    if not isinstance(d, dict) or "items" not in d:
+        return {"items": {}, "updated": None, "summary": {}}
+    return d
+
+
+def save_deep(d):
+    d["updated"] = int(time.time())
+    atomic_write(DEEP_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def _tier_of(res):
+    if res.get("local"):
+        return "local"
+    if res.get("parse"):
+        return "parse"
+    srv, cli, hls, seg = res.get("server_ok"), res.get("direct_ok"), res.get("hls"), res.get("seg_ok")
+    if srv and cli and (seg or not hls):
+        return "direct"
+    if srv and not cli:
+        return "proxy"
+    if cli and not srv:
+        return "client"
+    if srv or cli:
+        return "weak"
+    return "dead"
+
+
+def _deep_check_one(key, max_lines=2, max_eps=2):
+    out = {"key": key, "tier": "dead", "score": 0, "l1": False, "l2": False, "l3": False,
+           "server_ok": False, "direct_ok": False, "seg_ok": False, "hls": False,
+           "codec": "", "url": "", "fail": "", "tried": 0, "checked": int(time.time()),
+           "attempts": []}
+    try:
+        h = _pj(PLAYER_INTERNAL + "/api/home", {"key": key}, 60)
+        lst = h.get("list") or []
+        if not lst:
+            c = _pj(PLAYER_INTERNAL + "/api/category", {"key": key, "tid": "", "pg": "1"}, 60)
+            lst = c.get("list") or []
+        if not lst:
+            out["fail"] = "L1 首页/分类无内容"
+            return out
+        out["l1"] = True
+        d = _pj(PLAYER_INTERNAL + "/api/detail", {"key": key, "id": str(lst[0].get("vod_id") or "")}, 60)
+        lines = ((d.get("vod") or {}).get("lines") or [])
+        if not lines:
+            out["fail"] = "L2 无线路"
+            return out
+        out["l2"] = True
+        best = None
+        for line in lines[:max_lines]:
+            eps = (line.get("episodes") or [])[:max_eps]
+            for ep in eps:
+                out["tried"] += 1
+                p = _pj(PLAYER_INTERNAL + "/api/play",
+                        {"key": key, "flag": line.get("name") or "", "id": ep.get("url") or ""}, 90)
+                url = str(p.get("url") or "")
+                mode = str(p.get("mode") or "")
+                at = {"line": line.get("name") or "", "url": url, "mode": mode,
+                      "server": False, "client": False, "seg": False, "hls": False,
+                      "codec": "", "ct": "", "err": ""}
+                if not url:
+                    at["err"] = "播放地址为空"
+                    out["attempts"].append(at)
+                    continue
+                if _is_private_host(url):
+                    out["local"] = True
+                    at["err"] = "内网地址"
+                    out["attempts"].append(at)
+                    continue
+                if mode == "parse":
+                    out["parse"] = True
+                    at["err"] = "需解析"
+                    out["attempts"].append(at)
+                    continue
+                hdr = p.get("header") or {}
+                if isinstance(hdr, str):
+                    try:
+                        hdr = json.loads(hdr)
+                    except Exception:
+                        hdr = {}
+                srv = _fetch_head(url, hdr if isinstance(hdr, dict) else {})
+                cli = _fetch_head(url, {})
+                at["server"] = bool(srv["ok"] and _media_like(srv))
+                at["client"] = bool(cli["ok"] and _media_like(cli))
+                at["ct"] = cli["ct"] or srv["ct"]
+                body = cli["body"] or srv["body"] or b""
+                at["hls"] = ("mpegurl" in (at["ct"] or "").lower()) or (".m3u8" in url.lower()) \
+                            or body[:7].upper() == b"#EXTM3U"
+                if at["hls"]:
+                    at["codec"] = _hls_codec(body)
+                    seg = _hls_first_seg(cli["final"] or url, body, hdr if isinstance(hdr, dict) else {})
+                    if seg:
+                        sg = _fetch_head(seg, {}, rng="bytes=0-2047")
+                        at["seg"] = bool(sg["ok"] and len(sg["body"] or b"") > 0)
+                at["score"] = (20 if at["server"] else 0) + (30 if at["client"] else 0) + \
+                              (20 if (at["seg"] or not at["hls"]) else 0) + \
+                              (10 if at["codec"] in ("", "h264") else 0)
+                out["attempts"].append(at)
+                if best is None or at["score"] > best["score"]:
+                    best = at
+                if best and best["score"] >= 70:
+                    break
+            if best and best["score"] >= 70:
+                break
+        if best:
+            out["l3"] = True
+            out.update(server_ok=best["server"], direct_ok=best["client"],
+                       seg_ok=best["seg"], hls=best["hls"], codec=best["codec"],
+                       url=best["url"], score=best["score"])
+            out["tier"] = _tier_of(out)
+            if out["tier"] in ("dead", "weak"):
+                out["fail"] = "拉不到媒体（%d 次尝试）" % out["tried"]
+        else:
+            out["tier"] = "parse" if out.get("parse") else ("local" if out.get("local") else "dead")
+            out["fail"] = out["fail"] or "所有线路都没拿到可播地址"
+    except Exception as e:
+        out["fail"] = "%s: %s" % (type(e).__name__, str(e)[:90])
+    return out
+
+
+def start_deepscan(keys=None, workers=4):
+    with LOCK:
+        cfg = load_cfg()
+    allkeys = [x.get("key") for x in cfg["sites"] if x.get("key")]
+    if keys:
+        targets = [k for k in keys if k in allkeys]
+    else:
+        targets = allkeys
+    with DEEP_LOCK:
+        if DEEP["running"]:
+            return False
+        DEEP.update(running=True, done=0, total=len(targets), started=now(), finished=None, summary={})
+    audit("deepscan", "%d 个源" % len(targets))
+
+    def worker():
+        from concurrent.futures import ThreadPoolExecutor
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = {ex.submit(_deep_check_one, k): k for k in targets}
+                for fut in as_completed(futs):
+                    k = futs[fut]
+                    try:
+                        res = fut.result()
+                    except Exception as e:
+                        res = {"key": k, "tier": "dead", "fail": str(e)[:80], "checked": int(time.time())}
+                    with LOCK:
+                        d = load_deep()
+                        items = d.get("items") or {}
+                        items[k] = res
+                        d["items"] = items
+                        summ = {}
+                        for v in items.values():
+                            summ[v.get("tier") or "dead"] = summ.get(v.get("tier") or "dead", 0) + 1
+                        d["summary"] = summ
+                        save_deep(d)
+                    with DEEP_LOCK:
+                        DEEP["done"] += 1
+                        DEEP["summary"] = summ
+        finally:
+            with DEEP_LOCK:
+                DEEP["running"] = False
+                DEEP["finished"] = now()
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
+def _deep_count():
+    d = load_deep().get("items") or {}
+    return sum(1 for v in d.values()
+               if (v or {}).get("tier") in ("direct", "client")
+               and int((v or {}).get("score") or 0) >= 50)
+
+
 def guide_info(self):
     base = self.client_base()
     admin = self.admin_base()
@@ -3061,6 +3269,8 @@ def guide_info(self):
         {"app": "OK影视 · 保守版", "url": base + "/ok-safe.json",
          "sites": _count_sites(os.path.join(WWW, "ok-safe.json")),
          "note": "再排掉 parse/本地服务/Java 风险"},
+        {"app": "OK影视 · 深度扫描版", "url": admin + "/api/cfg/ok-deep", "sites": _deep_count(),
+         "note": "多线路/多集/双策略拉流通过，比 ok.json 宽"},
         {"app": "OK影视 · 实机版", "url": admin + "/api/cfg/ok-android", "sites": l5_ok,
          "note": "只放 L5 实机验证通过的源，可能为空"},
         {"app": "天光云影", "url": base + "/tgyy.json",
