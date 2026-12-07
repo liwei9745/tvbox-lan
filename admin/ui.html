@@ -260,6 +260,16 @@
   .guide-table .url{font-family:var(--mono);font-size:12px;word-break:break-all}
   .guide-table .tag{margin-left:6px}
   .guide-note{color:var(--muted);font-size:11.5px;margin-top:2px}
+
+  .adb-pill{display:inline-flex;align-items:center;gap:7px;padding:3px 10px;border-radius:999px;
+    border:1px solid var(--line);background:var(--surface-2);font-size:12px;color:var(--muted)}
+  .adb-pill .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:none}
+  .adb-pill.ok{color:#8ff0bf;border-color:#1d5a41;background:#0f2a20}
+  .adb-pill.ok .dot{background:#3ecf8e;box-shadow:0 0 6px #3ecf8e}
+  .adb-pill.bad{color:#ffb3ae;border-color:#5c2a2c;background:#2a1618}
+  .adb-pill.bad .dot{background:#f0716a;box-shadow:0 0 6px #f0716a}
+  .adb-pill.warn{color:#ffd79a;border-color:#5a4a1f;background:#2a2213}
+  .adb-pill.warn .dot{background:#e6b455;box-shadow:0 0 6px #e6b455}
 </style>
 </head>
 <body>
@@ -378,12 +388,24 @@
     <div class="panel" style="margin-bottom:14px">
       <div class="row">
         <b style="font-size:13px">电视端 ADB</b>
-        <input type="text" id="adbHost" placeholder="电视 IP，如 192.168.100.6" style="min-width:220px">
+        <span class="adb-pill" id="adbPill"><span class="dot" id="adbDot"></span><span id="adbState">未连接</span></span>
+        <input type="text" id="adbHost" value="192.168.100.158" placeholder="电视 IP，如 192.168.100.158" style="min-width:200px">
         <button class="btn" onclick="adbConnect()">连接</button>
         <button class="btn ghost" onclick="adbStatus()">设备状态</button>
         <button class="btn ghost" onclick="adbShot()">截图</button>
         <button class="btn ghost" onclick="adbLog()">日志</button>
         <button class="btn ghost" onclick="adbInstall()">装 APK</button>
+        <button class="btn ghost" onclick="adbLaunch()">启动 OK影视</button>
+        <button class="btn ghost" onclick="adbL5()">L5 取证</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <span class="hint">遥控：</span>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(19)">↑</button>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(20)">↓</button>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(21)">←</button>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(22)">→</button>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(23)">确定</button>
+        <button class="btn ghost" style="padding:4px 10px" onclick="adbKey(4)">返回</button>
         <span class="hint" id="adbMsg"></span>
       </div>
       <div class="hint">电视需打开「ADB 调试 / 网络调试」，首次连接会在电视上弹「允许调试」，点允许即可。</div>
@@ -779,7 +801,28 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
 
 /* ---------- 电视端 ADB ---------- */
-function adbHost(){ return ($("#adbHost").value || "").trim(); }
+function adbHost(){
+  const el = $("#adbHost");
+  const v = (el && el.value || "").trim();
+  if(v){ try{ localStorage.setItem("adbHost", v); }catch(e){} return v; }
+  try{ return (localStorage.getItem("adbHost") || "").trim(); }catch(e){ return ""; }
+}
+async function adbAuto(){
+  const el = $("#adbHost");
+  let saved = "";
+  try{ saved = localStorage.getItem("adbHost") || ""; }catch(e){}
+  if(el && !el.value && saved) el.value = saved;
+  if(!adbHost()) return;
+  const r = await adbCall("devices");
+  if(!r) return;
+  const devs = r.devices || [];
+  const online = devs.filter(function(d){ return d.serial === adbHost() + ":5555" || d.serial === adbHost(); });
+  const st = online[0] && online[0].state;
+  if(st === "device") adbStateOk("设备在线");
+  else if(st === "unauthorized") adbStateWarn("未授权");
+  else if(st === "offline") adbStateBad("离线");
+  else adbStateIdle("未连接");
+}
 async function adbCall(action, extra){
   const host = adbHost();
   if(!host && action !== "devices"){ toast("先填电视 IP", true); return null; }
@@ -788,12 +831,21 @@ async function adbCall(action, extra){
 }
 async function adbConnect(){
   $("#adbMsg").textContent = "连接中…";
+  adbStateWarn("连接中…");
   const r = await adbCall("connect");
   if(!r) return;
-  $("#adbMsg").textContent = r.raw || r.error || "";
-  if(!r.ok) toast(r.error || "连接失败", true);
-  else toast("已连接 " + (r.host || ""));
-  adbStatus();
+  const raw = (r.raw || r.error || "");
+  $("#adbMsg").textContent = raw.slice(0, 160);
+  if(r.ok){
+    adbStateOk("已连接 " + (r.host || ""));
+    toast("连接成功：" + (r.host || ""));
+    adbStatus();
+  }else{
+    const why = adbExplain(raw);
+    adbStateBad(why ? "连接失败" : "连接失败");
+    $("#adbMsg").textContent = why || raw.slice(0, 160);
+    toast(why || "连接失败", true);
+  }
 }
 async function adbStatus(){
   const r = await adbCall("devices");
@@ -801,6 +853,13 @@ async function adbStatus(){
   const box = $("#adbOut");
   box.style.display = "block";
   box.textContent = r.raw || r.error || "";
+  const devs = r.devices || [];
+  const online = devs.filter(function(d){ return d.state === "device"; });
+  const unauth = devs.filter(function(d){ return d.state === "unauthorized"; });
+  if(online.length){ adbStateOk("设备在线 " + online[0].serial); }
+  else if(unauth.length){ adbStateWarn("未授权 " + unauth[0].serial); }
+  else if(devs.length){ adbStateBad("离线 " + devs[0].serial); }
+  else { adbStateIdle("未连接"); }
 }
 async function adbShot(){
   const host = adbHost();
@@ -826,6 +885,40 @@ async function adbInstall(){
   if(!r) return;
   $("#adbMsg").textContent = (r.out || r.error || "").slice(0, 120);
   toast(r.ok ? "安装成功" : "安装失败", !r.ok);
+}
+
+/* ---------- 电视端 ADB 状态 ---------- */
+function adbStateOk(text){ const p=$("#adbPill"); p.className="adb-pill ok"; $("#adbDot").style.background=""; $("#adbState").textContent=text||"已连接"; }
+function adbStateBad(text){ const p=$("#adbPill"); p.className="adb-pill bad"; $("#adbState").textContent=text||"连接失败"; }
+function adbStateWarn(text){ const p=$("#adbPill"); p.className="adb-pill warn"; $("#adbState").textContent=text||"未授权"; }
+function adbStateIdle(text){ const p=$("#adbPill"); p.className="adb-pill"; $("#adbState").textContent=text||"未连接"; }
+function adbExplain(msg){
+  const s = (msg||"").toLowerCase();
+  if(s.includes("failed to resolve") || s.includes("name or service")) return "地址不对：只填 IP 或 IP:端口，不要带 http:// 或路径";
+  if(s.includes("connection refused")) return "端口没开：电视的 ADB 网络调试未启用，或端口不是 5555";
+  if(s.includes("unauthorized")) return "电视未授权：请在电视弹窗点「允许调试」";
+  if(s.includes("offline")) return "设备离线：重新插拔/重启 ADB，或先 adb disconnect 再连";
+  if(s.includes("timeout")) return "连接超时：电视没开机、不在同一网段，或被防火墙拦了";
+  return "";
+}
+async function adbKey(code){
+  const r = await adbCall("key", "&code=" + code);
+  if(r && r.ok) toast("已发送按键 " + code);
+}
+async function adbLaunch(){
+  const r = await adbCall("launch");
+  if(!r) return;
+  const box = $("#adbOut"); box.style.display="block"; box.textContent = (r.out || r.error || "").slice(0, 800);
+  toast(r.ok ? "已尝试启动 OK影视" : "启动失败", !r.ok);
+}
+async function adbL5(){
+  $("#adbMsg").textContent = "抓播放日志…";
+  const r = await adbCall("l5");
+  if(!r) return;
+  const box = $("#adbOut"); box.style.display="block";
+  box.textContent = r.count ? ("命中 " + r.count + " 条：\n" + (r.hits||[]).join("\n")) : "没有发现 ExoPlayer/错误关键字（可能还没开始播放）";
+  $("#adbMsg").textContent = "";
+  toast(r.count ? ("抓到 " + r.count + " 条线索") : "暂无异常线索");
 }
 
 /* ---------- 深度扫描 ---------- */
@@ -1708,6 +1801,7 @@ async function loadStage(){
       (job.running ? ' · <span class="spinner"></span>检测中 ' + job.done + "/" + job.total : "");
   }
   renderStage();
+  adbAuto();
   if(job.running){
     clearTimeout(STAGE_TIMER);
     STAGE_TIMER = setTimeout(loadStage, 3000);

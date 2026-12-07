@@ -1696,9 +1696,10 @@ class Handler(BaseHTTPRequestHandler):
                 host = qs.get("host") or ""
                 sub = {"devices": "/devices", "connect": "/connect", "disconnect": "/disconnect",
                        "shell": "/shell", "logcat": "/logcat", "screencap": "/screencap",
-                       "install": "/install"}.get(act, "/devices")
+                       "install": "/install", "launch": "/launch", "key": "/key",
+                       "l5": "/l5"}.get(act, "/devices")
                 url = ADB_AGENT + sub + "?host=" + quote(host, safe="")
-                for k in ("cmd", "lines"):
+                for k in ("cmd", "lines", "pkg", "code"):
                     if qs.get(k):
                         url += "&" + k + "=" + quote(qs[k], safe="")
                 try:
