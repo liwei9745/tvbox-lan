@@ -664,7 +664,7 @@ async function openAbout(){
       row("证据", "L4 媒体响应 <b>" + (ev.l4 || 0) + "</b> 个 · 服务端探测 ok <b>" + (ev.probe_ok || 0) + "</b> / 总源 " + (ev.sites || 0)) +
       row("L5 实机", "可播 <b>" + (ev.l5_ok || 0) + "</b> / 已记录 " + (ev.l5_total || 0) + " · 在线源 " + (ev.web || 0) + " 个") +
       row("服务", "试播 " + (sv.player ? "✓" : "✗") + " · 解析桥 " + esc(sv.parse_bridge || "unknown")) +
-      row("文档", (a.docs || []).map(function(d){ return esc(d.path); }).join(" · "));
+      row("接口说明", '<a href="javascript:void(0)" onclick="closeAbout(); go(\'shell\')">接口使用说明</a>');
     $("#aboutVer").textContent = "v" + a.version;
   }catch(e){
     box.innerHTML = '<span class="tag bad">读取失败</span> ' + esc(e.message);

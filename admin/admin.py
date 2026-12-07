@@ -2408,10 +2408,7 @@ def about_info(self):
             "web": len(load_web()),
         },
         "services": {"player": bool(pb), "parse_bridge": bridge},
-        "docs": [
-            {"label": "交接文档 TRAE", "path": "TRAE_交接文档.md"},
-            {"label": "部署说明", "path": "部署说明.md"},
-        ],
+        "docs": [],
     }
 
 
