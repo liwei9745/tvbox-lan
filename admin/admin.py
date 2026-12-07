@@ -55,6 +55,11 @@ L5_FILE = os.path.join(ROOT, "data", "android_playback_verified.json")
 PARSECHECK_FILE = os.path.join(ROOT, "data", "parsecheck.json")
 STAGE_FILE = os.path.join(ROOT, "data", "staging.json")
 GH_FILE = os.path.join(ROOT, "data", "github.json")
+VERSIONS = os.path.join(ROOT, "data", "versions")
+CURRENT_V = os.path.join(ROOT, "data", "current_version.json")
+SAMPLES = os.path.join(ROOT, "data", "samples.jsonl")
+ROLLOUT = os.path.join(ROOT, "data", "rollout.json")
+PUB_FILES = ("tvbox.json", "ok.json", "ok-safe.json", "tgyy.json", "catvod.json")
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
@@ -223,6 +228,7 @@ def publish(cfg):
         shells.write_static(WWW, pub, base="", player_base=PUBLIC_PLAYER or "")
     except Exception:
         pass
+    snapshot_publish("publish")
     return pub
 
 
@@ -1671,6 +1677,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": str(e)[:120]}, 500)
             if path == "/api/websrc":
                 return self.send_json({"items": load_web()})
+            if path == "/api/versions":
+                return self.send_json({"current": current_version(), "items": list_versions(20)})
+            if path == "/api/rollout":
+                ro = load_rollout()
+                samples = read_samples()
+                with LOCK:
+                    cfg = load_cfg()
+                items = []
+                for x in cfg["sites"]:
+                    st = (x.get("stage") or "")
+                    if st in ("candidate", "promoted"):
+                        items.append({"key": x.get("key"), "name": x.get("name"), "stage": st,
+                                      "auto": bool(x.get("auto")),
+                                      "streak": streak_of(x.get("key"), ro["days"], ro["per_day"], samples)})
+                return self.send_json({"config": ro, "items": items,
+                                       "samples": len(samples)})
             if path == "/api/guide":
                 return self.send_json(guide_info(self))
             if path == "/api/star":
@@ -1766,6 +1788,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_qr(body)
             if path == "/api/websrc":
                 return api_websrc(self, body)
+            if path == "/api/versions":
+                act = str(body.get("action") or "")
+                if act == "rollback":
+                    try:
+                        files = rollback_version(body.get("id"))
+                    except Exception as e:
+                        return self.send_json({"ok": False, "error": str(e)}, 400)
+                    audit("rollback", str(body.get("id")))
+                    return self.send_json({"ok": True, "restored": files, "current": current_version()})
+                return self.send_json({"error": "未知动作"}, 400)
+            if path == "/api/rollout":
+                cur = load_rollout()
+                if "auto" in body:
+                    cur["auto"] = bool(body.get("auto"))
+                for k in ("days", "per_day", "interval"):
+                    if body.get(k):
+                        cur[k] = max(1, int(body.get(k)))
+                cur["min_samples"] = cur["days"] * cur["per_day"]
+                save_rollout(cur)
+                audit("rollout", "auto=%s days=%s perDay=%s" % (cur["auto"], cur["days"], cur["per_day"]))
+                return self.send_json({"ok": True, "config": cur})
+            if path == "/api/monitor":
+                n, changed = monitor_once()
+                return self.send_json({"ok": True, "checked": n, "changed": bool(changed)})
             if path == "/api/star":
                 return api_star(self, body)
             if path == "/api/stage":
@@ -2764,6 +2810,237 @@ def api_star(self, body):
     return self.send_json(gh_public())
 
 
+# ---------------------------------------------------------------- 发布快照 / 回滚
+def _read_json(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            return json.load(fh)
+    except Exception:
+        return default if default is not None else {}
+
+
+def _write_bytes(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+
+
+def current_version():
+    return _read_json(CURRENT_V, {}) or {}
+
+
+def list_versions(limit=20):
+    out = []
+    if not os.path.isdir(VERSIONS):
+        return out
+    for name in sorted(os.listdir(VERSIONS), reverse=True)[:limit]:
+        d = os.path.join(VERSIONS, name)
+        if not os.path.isdir(d):
+            continue
+        meta = _read_json(os.path.join(d, "manifest.json"), {}) or {}
+        out.append({"id": name, "tag": meta.get("tag") or "", "ts": meta.get("ts") or 0,
+                    "counts": meta.get("counts") or {}, "size": sum((meta.get("files") or {}).values())})
+    return out
+
+
+def snapshot_publish(tag="edit"):
+    """把当前 www/ 里的发布文件冻结成一个不可变版本（Capistrano 式 release + 指针）。"""
+    try:
+        os.makedirs(VERSIONS, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        vid, n = stamp, 1
+        while os.path.exists(os.path.join(VERSIONS, vid)):
+            vid = "%s-%d" % (stamp, n)
+            n += 1
+        d = os.path.join(VERSIONS, vid)
+        os.makedirs(d)
+        meta = {"id": vid, "tag": tag, "ts": int(time.time()), "files": {}, "counts": {}, "sha": ""}
+        for fn in PUB_FILES:
+            src = os.path.join(WWW, fn)
+            if not os.path.exists(src):
+                continue
+            data = open(src, "rb").read()
+            _write_bytes(os.path.join(d, fn), data)
+            meta["files"][fn] = len(data)
+            try:
+                meta["counts"][fn] = len((json.loads(data.decode("utf-8-sig")) or {}).get("sites") or [])
+            except Exception:
+                pass
+        h = hashlib.sha256()
+        for fn in PUB_FILES:
+            p = os.path.join(d, fn)
+            if os.path.exists(p):
+                h.update(open(p, "rb").read())
+        meta["sha"] = h.hexdigest()[:16]
+        cur = current_version()
+        if cur.get("sha") == meta["sha"]:
+            shutil.rmtree(d, ignore_errors=True)
+            return None
+        atomic_write(os.path.join(d, "manifest.json"), json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+        atomic_write(CURRENT_V, json.dumps({"id": vid, "ts": meta["ts"], "tag": tag, "sha": meta["sha"]}, ensure_ascii=False) + "\n")
+        # 只留最近 60 个版本
+        vers = sorted(os.listdir(VERSIONS))
+        for old in vers[:-60]:
+            shutil.rmtree(os.path.join(VERSIONS, old), ignore_errors=True)
+        return meta
+    except Exception:
+        return None
+
+
+def rollback_version(vid):
+    d = os.path.join(VERSIONS, str(vid))
+    if not os.path.isdir(d):
+        raise RuntimeError("版本不存在")
+    restored = []
+    for fn in PUB_FILES:
+        src = os.path.join(d, fn)
+        if os.path.exists(src):
+            _write_bytes(os.path.join(WWW, fn), open(src, "rb").read())
+            restored.append(fn)
+    meta = _read_json(os.path.join(d, "manifest.json"), {}) or {}
+    atomic_write(CURRENT_V, json.dumps({"id": vid, "ts": int(time.time()),
+                                        "tag": "rollback:" + str(meta.get("tag") or "")},
+                                       ensure_ascii=False) + "\n")
+    return restored
+
+
+# ---------------------------------------------------------------- 连续采样 / 自动转正
+def load_rollout():
+    d = _read_json(ROLLOUT, {}) or {}
+    out = {"auto": bool(d.get("auto")), "days": int(d.get("days") or 7),
+           "per_day": int(d.get("per_day") or 3), "interval": int(d.get("interval") or 1800),
+           "last_run": int(d.get("last_run") or 0), "min_samples": int(d.get("min_samples") or 0)}
+    if not out["min_samples"]:
+        out["min_samples"] = out["days"] * out["per_day"]
+    return out
+
+
+def save_rollout(d):
+    atomic_write(ROLLOUT, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def append_samples(rows):
+    try:
+        os.makedirs(os.path.dirname(SAMPLES), exist_ok=True)
+        with open(SAMPLES, "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def read_samples(limit=6000):
+    out = []
+    try:
+        with open(SAMPLES, "r", encoding="utf-8") as fh:
+            for line in fh.readlines()[-limit:]:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    out.append(json.loads(line))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return out
+
+
+def streak_of(key, days, per_day, samples=None):
+    """返回最近 N 天里"每天至少 per_day 次且全通过"的达标情况。"""
+    samples = samples if samples is not None else read_samples()
+    import datetime as _dt
+    today = _dt.date.today()
+    want = [(today - _dt.timedelta(days=i)).isoformat() for i in range(days)]
+    days_map = {d: {"n": 0, "ok": 0, "fail": 0} for d in want}
+    for rec in samples:
+        if rec.get("key") != key:
+            continue
+        try:
+            d = _dt.date.fromtimestamp(int(rec.get("ts") or 0)).isoformat()
+        except Exception:
+            continue
+        if d not in days_map:
+            continue
+        days_map[d]["n"] += 1
+        if rec.get("ok"):
+            days_map[d]["ok"] += 1
+        else:
+            days_map[d]["fail"] += 1
+    ok_days = 0
+    for d in want:
+        st = days_map[d]
+        if st["n"] >= per_day and st["fail"] == 0:
+            ok_days += 1
+        else:
+            break
+    total = sum(v["n"] for v in days_map.values())
+    fails = sum(v["fail"] for v in days_map.values())
+    return {"days_ok": ok_days, "days_need": days, "samples": total,
+            "min_samples": days * per_day, "fails": fails,
+            "qualified": ok_days >= days and fails == 0, "today": days_map[today.isoformat()]}
+
+
+def monitor_once(limit=30):
+    """采样一轮：已转正的 + 候选区的，写 samples.jsonl，并按规则自动升降。"""
+    ro = load_rollout()
+    with LOCK:
+        cfg = load_cfg()
+    targets = [x for x in cfg["sites"] if (x.get("stage") or "") in ("promoted", "candidate")]
+    targets = targets[:limit]
+    rows = []
+    for site in targets:
+        res = _stage_check_one(site.get("key"))
+        rows.append({"ts": int(time.time()), "key": site.get("key"), "verdict": res.get("verdict"),
+                     "server_ok": res.get("server_ok"), "direct_ok": res.get("direct_ok"),
+                     "seg_ok": res.get("seg_ok"),
+                     "ok": res.get("verdict") in ("dual", "client302", "server")})
+    append_samples(rows)
+    changed = False
+    if ro["auto"]:
+        samples = read_samples()
+        now = int(time.time())
+        for site in targets:
+            k = site.get("key")
+            st = streak_of(k, ro["days"], ro["per_day"], samples)
+            stage = (site.get("stage") or "")
+            if stage == "candidate" and st["qualified"]:
+                site["stage"] = "promoted"
+                site["stage_view"] = "ok"
+                site["promoted_at"] = now
+                site["auto"] = True
+                changed = True
+                audit("auto-promote", k)
+            elif stage == "promoted" and st["fails"] > 0 and site.get("auto"):
+                site["stage"] = "candidate"
+                site["auto"] = False
+                changed = True
+                audit("auto-demote", k)
+    ro["last_run"] = int(time.time())
+    save_rollout(ro)
+    if changed:
+        with LOCK:
+            save_cfg(cfg, "auto-rollout")
+    return len(rows), changed
+
+
+def monitor_loop():
+    while True:
+        try:
+            interval = max(300, load_rollout()["interval"])
+            time.sleep(interval)
+            monitor_once()
+        except Exception:
+            time.sleep(300)
+
+
+def start_monitor():
+    t = threading.Thread(target=monitor_loop, daemon=True)
+    t.start()
+    return t
+
+
 def guide_info(self):
     base = self.client_base()
     admin = self.admin_base()
@@ -2997,6 +3274,7 @@ def api_parsecheck(self, body):
 
 
 def main():
+    start_monitor()
     ensure_dirs()
     try:
         regen_configs(load_cfg())

@@ -350,6 +350,19 @@
     </div>
 
     <div class="panel">
+      <h3>发布版本与回滚</h3>
+      <div class="row">
+        <span class="hint" id="verCurrent">读取中…</span>
+        <span style="margin-left:auto"></span>
+        <button class="btn ghost" onclick="loadVersions()">刷新</button>
+        <button class="btn" onclick="sampleNow()">立即采样</button>
+        <label class="hint"><input type="checkbox" id="autoRollout" onchange="toggleAuto(this.checked)"> 自动转正（连续达标才放行）</label>
+      </div>
+      <div class="list" id="verList"></div>
+      <div class="hint">每次发布都会冻结一个不可变版本；回滚只是把文件换回旧版本，不动源配置。默认自动转正是关闭的。</div>
+    </div>
+
+    <div class="panel">
       <h3>接口自检（按客户端视角）</h3>
       <div class="row">
         <button class="btn" onclick="checkCfgs()">检查全部接口</button>
@@ -383,7 +396,7 @@
       <table>
         <thead><tr>
           <th style="width:34px"><input type="checkbox" id="stageAll" onchange="stageToggleAll(this.checked)"></th>
-          <th>源</th><th>状态</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
+          <th>源</th><th>状态</th><th>达标</th><th>结论</th><th>L1-L3</th><th>服务端</th><th>302</th><th>分片</th><th>编码</th><th>失败原因</th><th>检测时间</th><th style="width:190px">操作</th>
         </tr></thead>
         <tbody id="stageBody"></tbody>
       </table>
@@ -732,6 +745,75 @@ let POLLING = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const kb = n => n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1, Math.round(n/1024))+" KB";
+
+/* ---------- 发布版本 / 回滚 / 自动转正 ---------- */
+let STREAK = {}, ROLLOUT = null;
+async function loadRollout(){
+  try{
+    const d = await api("/api/rollout");
+    ROLLOUT = d.config || {};
+    STREAK = {};
+    (d.items || []).forEach(function(i){ if(i.key) STREAK[i.key] = i.streak; });
+    const cb = $("#autoRollout");
+    if(cb) cb.checked = !!ROLLOUT.auto;
+  }catch(e){}
+}
+function stageStreakTag(key){
+  const st = STREAK[key];
+  if(!st) return '<span class="hint">-</span>';
+  const cls = st.qualified ? "ok" : (st.fails ? "bad" : "warn");
+  return '<span class="tag ' + cls + '" title="样本 ' + st.samples + ' / 需要 ' + st.min_samples + '，失败 ' + st.fails + '">' +
+    st.days_ok + "/" + st.days_need + " 天</span>";
+}
+async function loadVersions(){
+  const box = $("#verList");
+  if(!box) return;
+  box.innerHTML = '<div class="hint">读取中…</div>';
+  try{
+    const d = await api("/api/versions");
+    const cur = d.current || {};
+    $("#verCurrent").innerHTML = cur.id
+      ? ("当前版本 <b class=\"mono\">" + esc(cur.id) + "</b> · " + esc(cur.tag || ""))
+      : "还没有版本快照";
+    const items = d.items || [];
+    if(!items.length){ box.innerHTML = '<div class="hint">暂无</div>'; return; }
+    box.innerHTML = items.map(function(v){
+      const c = v.counts || {};
+      const parts = ["ok", "ok-safe", "tvbox", "catvod"].filter(function(k){ return c[k + ".json"] !== undefined; })
+        .map(function(k){ return k + " " + c[k + ".json"]; }).join(" · ");
+      const isCur = cur.id === v.id;
+      return '<div class="row" style="justify-content:space-between;border-bottom:1px dashed var(--line);padding:7px 0">' +
+        '<div><span class="mono">' + esc(v.id) + '</span> ' +
+        (isCur ? '<span class="tag ok">当前</span>' : '') +
+        ' <span class="hint">' + esc(v.tag || "") + "</span>" +
+        '<div class="hint">' + esc(parts) + " · " + kb(v.size || 0) + "</div></div>" +
+        '<button class="btn ghost" style="padding:4px 10px" onclick="rollbackVersion(\'' + esc(v.id) + '\')">回滚到此版本</button>' +
+        "</div>";
+    }).join("");
+  }catch(e){ box.innerHTML = '<span class="tag bad">读取失败</span> ' + esc(e.message); }
+}
+async function rollbackVersion(id){
+  if(!confirm("确认回滚到 " + id + "？\n只会替换发布文件，不改源配置。")) return;
+  try{
+    const r = await api("/api/versions", {action: "rollback", id: id});
+    toast("已回滚，恢复 " + (r.restored || []).length + " 个文件");
+    await loadVersions();
+  }catch(e){ toast(e.message, true); }
+}
+async function toggleAuto(on){
+  try{
+    const r = await api("/api/rollout", {auto: on});
+    toast(on ? "已开启自动转正（连续达标才放行）" : "已关闭自动转正");
+    ROLLOUT = r.config;
+  }catch(e){ toast(e.message, true); }
+}
+async function sampleNow(){
+  try{
+    const r = await api("/api/monitor", {});
+    toast("已采样 " + (r.checked || 0) + " 个" + (r.changed ? "，有状态变化" : ""));
+    await loadRollout(); await refresh(); loadStage();
+  }catch(e){ toast(e.message, true); }
+}
 
 /* ---------- 接口使用说明 ---------- */
 async function openGuide(){
@@ -1468,6 +1550,7 @@ async function loadStage(){
   if(!(S.sites || []).length){ try{ await refresh(); }catch(e){} }
   const r = await api("/api/stage");
   STAGE_ITEMS = r.items || {};
+  await loadRollout();
   const counts = r.counts || {};
   const job = r.job || {};
   if($("#stageCount")){
@@ -1494,7 +1577,7 @@ function renderStage(){
     return sa - sb;
   });
   if(!rows.length){
-    box.innerHTML = '<tr><td colspan="12" class="hint" style="padding:22px">候选区是空的。到「导入」页勾选「先入候选区」导入，或对已有源点「退回候选」。</td></tr>';
+    box.innerHTML = '<tr><td colspan="13" class="hint" style="padding:22px">候选区是空的。到「导入」页勾选「先入候选区」导入，或对已有源点「退回候选」。</td></tr>';
     return;
   }
   box.innerHTML = rows.map(function(x){
@@ -1505,6 +1588,7 @@ function renderStage(){
       '<td><input type="checkbox" class="stage-cb" value="' + esc(x.key) + '"></td>' +
       "<td>" + esc(x.name) + '<div class="mono hint">' + esc(x.key) + "</div></td>" +
       "<td>" + stageStatusTag(it, x) + "</td>" +
+      "<td>" + stageStreakTag(x.key) + "</td>" +
       "<td>" + stageVerdict(it) + "</td>" +
       '<td class="mono">' + l3 + "</td>" +
       "<td>" + stageCell(v.server_ok) + "</td>" +
@@ -2500,6 +2584,7 @@ function activate(tab, opts){
   if(tab === "dedupe") previewDedupe();
   if(tab === "shell") renderShells();
   if(tab === "stage") loadStage();
+  if(tab === "shell") loadVersions();
   if(tab === "web") renderWeb();
   if(tab === "sites"){ loadProbeOnce(); renderSites(); }
   if(tab === "settings"){ renderProxy(); renderSplitMeta(); }
