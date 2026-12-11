@@ -24,6 +24,19 @@ def call(path, payload=None, timeout=30):
         return json.loads(r.read())
 
 
+MEDIA_PROBE = "http://127.0.0.1:18098/probe"
+
+
+def ffprobe_ok(url, timeout=40):
+    try:
+        q = urllib.parse.urlencode({"url": url})
+        with urllib.request.urlopen(MEDIA_PROBE + "?" + q, timeout=timeout) as r:
+            d = json.loads(r.read())
+        return bool(d.get("ok")), str(d.get("codec") or d.get("error") or "")[:40]
+    except Exception as e:
+        return False, "ERR:" + str(e)[:40]
+
+
 def load_proxy():
     try:
         with open(NETPROBE, encoding="utf-8") as fh:
@@ -42,10 +55,15 @@ def load_proxy():
     return base
 
 
-def head_media(url, timeout=15, proxy=""):
+def head_media(url, timeout=15, proxy="", headers=None):
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy})) if proxy else urllib.request.build_opener()
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-2047"})
+        hdrs = {"User-Agent": "Mozilla/5.0", "Range": "bytes=0-2047"}
+        if isinstance(headers, dict):
+            for k, v in headers.items():
+                if isinstance(k, str) and isinstance(v, str):
+                    hdrs[k] = v
+        req = urllib.request.Request(url, headers=hdrs)
         with opener.open(req, timeout=timeout) as r:
             ct = (r.headers.get("Content-Type") or "").lower()
             body = r.read(2048)
@@ -58,11 +76,14 @@ def head_media(url, timeout=15, proxy=""):
 
 
 def probe(key):
+    started = time.time()
+    def overtime():
+        return time.time() - started > 75
     out = {"key": key, "engine_ok": False, "media_ok": False, "media_ct": "", "direct": "",
            "plays": 0, "source": "", "error": ""}
     try:
-        call("/sites", {"home": key})
-        h = call("/home")
+        call("/sites", {"home": key}, timeout=20)
+        h = call("/home", timeout=20)
         lst = h.get("list") or []
         src = "home"
         if not lst:
@@ -70,7 +91,7 @@ def probe(key):
                 for flt in cl.get("filters") or []:
                     if flt.get("key") == "class" and flt.get("value"):
                         try:
-                            c = call("/category?tid=" + urllib.parse.quote(flt["value"][0].get("v", "")) + "&pg=1")
+                            c = call("/category?tid=" + urllib.parse.quote(flt["value"][0].get("v", "")) + "&pg=1", timeout=15)
                         except Exception:
                             continue
                         if c.get("list"):
@@ -80,37 +101,95 @@ def probe(key):
                     break
         out["source"] = src
         if not lst:
-            out["error"] = "无首页/分类内容"
+            # 兜底：很多源首页/分类为空但仍能搜索
+            for wd in ("电影",):
+                try:
+                    if overtime():
+                        break
+                    h2 = call("/search?wd=" + urllib.parse.quote(wd) + "&pg=1", timeout=15)
+                except Exception:
+                    continue
+                if h2.get("list"):
+                    lst, src = h2["list"], "search:" + wd
+                    break
+        out["source"] = src
+        if not lst:
+            out["error"] = "无首页/分类/搜索结果"
             return out
-        vid = str(lst[0].get("vod_id") or "")
-        d = call("/detail?id=" + urllib.parse.quote(vid, safe=""))
-        flags = (d.get("vod") or {}).get("flags") or []
-        out["plays"] = sum(len(f.get("episodes") or []) for f in flags)
-        if not flags:
-            out["error"] = "详情无线路"
-            return out
-        flag = str(flags[0].get("flag") or flags[0].get("name") or "")
-        p = call("/play?vodId=%s&flag=%s&index=0" % (urllib.parse.quote(vid, safe=""),
-                                                      urllib.parse.quote(flag, safe="")), timeout=45)
-        direct = str(p.get("direct") or p.get("media") or "")
-        out["direct"] = direct
-        if not direct:
-            out["error"] = str(p.get("error") or "无播放地址")[:80]
-            return out
-        out["engine_ok"] = True
-        media, ct = head_media(direct)
-        via = "direct"
-        if not media:
-            proxy = load_proxy()
-            if proxy:
-                media2, ct2 = head_media(direct, proxy=proxy)
-                if media2:
-                    media, ct, via = True, ct2, "proxy"
-        out["media_ok"] = media
-        out["media_ct"] = ct[:40]
-        out["via"] = via
-        if not media:
-            out["error"] = "direct 非媒体: " + (ct or "?")[:40]
+        last_err = ""
+        for item in lst[:2]:
+            if overtime():
+                break
+            vid = str(item.get("vod_id") or "")
+            try:
+                d = call("/detail?id=" + urllib.parse.quote(vid, safe=""), timeout=20)
+            except Exception:
+                continue
+            flags = (d.get("vod") or {}).get("flags") or []
+            out["plays"] = sum(len(f.get("episodes") or []) for f in flags)
+            for fl in flags[:3]:
+                flag = str(fl.get("flag") or fl.get("name") or "")
+                if not flag:
+                    continue
+                p = None
+                for _idx in (0, 1):
+                    try:
+                        p = call("/play?vodId=%s&flag=%s&index=%d" % (urllib.parse.quote(vid, safe=""),
+                                                                      urllib.parse.quote(flag, safe=""), _idx), timeout=45)
+                    except Exception as e:
+                        last_err = "%s" % str(e)[:60]
+                        p = None
+                        continue
+                    if p and str(p.get("direct") or p.get("media") or ""):
+                        break
+                if not p:
+                    continue
+                direct = str(p.get("direct") or p.get("media") or "")
+                if not direct:
+                    last_err = str(p.get("error") or "无播放地址")[:80]
+                    continue
+                out["direct"] = direct
+                out["engine_ok"] = True
+                hdr = p.get("headers") if isinstance(p, dict) else None
+                if isinstance(hdr, str):
+                    try:
+                        import ast as _ast
+                        hdr = _ast.literal_eval(hdr)
+                    except Exception:
+                        hdr = None
+                if not isinstance(hdr, dict):
+                    hdr = None
+                media, ct = head_media(direct, headers=hdr)
+                via = "direct"
+                if not media:
+                    try:
+                        proxy_url = str(p.get("media") or p.get("url") or "")
+                        if proxy_url.startswith("http://127.0.0.1"):
+                            m2, c2 = head_media(proxy_url, timeout=25)
+                            if m2:
+                                media, ct, via = True, c2, "engine-proxy"
+                    except Exception:
+                        pass
+                if not media:
+                    fok, fct = ffprobe_ok(direct)
+                    if fok:
+                        media, ct, via = True, fct, "ffprobe"
+                if not media:
+                    proxy = load_proxy()
+                    if proxy:
+                        media2, ct2 = head_media(direct, proxy=proxy, headers=hdr)
+                        if media2:
+                            media, ct, via = True, ct2, "proxy"
+                out["media_ok"] = media
+                out["media_ct"] = (ct or "")[:40]
+                out["via"] = via
+                if media:
+                    return out
+                last_err = "direct 非媒体: " + (ct or "?")[:40]
+        if not out["engine_ok"]:
+            out["error"] = last_err or "无首页/分类内容"
+        else:
+            out["error"] = last_err or "direct 非媒体"
     except Exception as e:
         out["error"] = "%s: %s" % (type(e).__name__, str(e)[:80])
     return out

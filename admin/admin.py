@@ -67,10 +67,13 @@ MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
+HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
+VIEWS_FILE = os.path.join(ROOT, "data", "views.json")
+BUNDLES_FILE = os.path.join(ROOT, "data", "bundles.json")
 ENGINE_BASE = os.environ.get("ENGINE_BASE", "http://172.17.0.1:18101").rstrip("/")
 ENGINE_AUTO_HOURS = float(os.environ.get("ENGINE_AUTO_HOURS", "6"))
 TVVERIFY = {"running": False, "done": 0, "total": 0, "host": "", "started": None, "current": ""}
-ENGSCAN = {"running": False, "done": 0, "total": 0, "started": None, "current": ""}
+ENGSCAN = {"running": False, "done": 0, "total": 0, "started": None, "current": "", "stop": False}
 ENGSCAN_LOCK = threading.Lock()
 TVVERIFY_LOCK = threading.Lock()
 SPLIT_FILE = os.path.join(DATA, "split.json")
@@ -656,7 +659,7 @@ def scan_py(path):
 
 
 # ---------------------------------------------------------------- 候选区（staging）
-STAGE = {"running": False, "done": 0, "total": 0, "started": None, "finished": None, "keys": []}
+STAGE = {"running": False, "done": 0, "total": 0, "started": None, "finished": None, "keys": [], "stop": False, "current": ""}
 STAGE_LOCK = threading.Lock()
 _SSL = ssl.create_default_context()
 _SSL.check_hostname = False
@@ -678,6 +681,294 @@ def load_stage():
 def save_stage(d):
     d["updated"] = int(time.time())
     atomic_write(STAGE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def _fetch_json(url, timeout=20):
+    req = Request(url, headers={"User-Agent": BARE_UA})
+    with urlopen(req, timeout=timeout) as r:
+        raw = r.read(5 * 1024 * 1024)
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
+def _media_check(url, timeout=15):
+    """HTTP Range（带 Referer/UA）→ ffprobe → 代理 三重探测，返回 (ok, ct)。"""
+    u0 = urlparse(url)
+    hdr = {"User-Agent": BARE_UA, "Referer": "%s://%s/" % (u0.scheme, u0.netloc)}
+    try:
+        r = _fetch_head(url, hdr, timeout=timeout)
+        ct = (r.get("ct") or "").lower()
+        b = r.get("body") or b""
+        if r.get("ok") and (_is_media_ct(ct) or b[:7].upper() == b"#EXTM3U"):
+            return True, ct
+    except Exception:
+        pass
+    try:
+        pr = Request("http://172.17.0.1:18098/probe?url=" + quote(url, safe=""), headers={"User-Agent": "tvbox-admin"})
+        with urlopen(pr, timeout=40) as rr:
+            pj = json.loads(rr.read())
+        if pj.get("ok"):
+            return True, (pj.get("codec") or "ffprobe")
+    except Exception:
+        pass
+    try:
+        p = net_proxy_url()
+        if p and url.startswith("http"):
+            u = urlparse(p)
+            hostport = "%s://%s:%s" % (u.scheme, u.hostname, u.port)
+            opener = build_opener(ProxyHandler({"http": hostport, "https": hostport}),
+                                  HTTPSHandler(context=_SSL))
+            req = Request(url, headers={"User-Agent": BARE_UA, "Range": "bytes=0-2047"})
+            with opener.open(req, timeout=timeout) as r2:
+                ct = (r2.headers.get("Content-Type") or "").lower()
+                body = r2.read(2048)
+            if _is_media_ct(ct) or body[:7].upper() == b"#EXTM3U":
+                return True, ct + "(proxy)"
+    except Exception:
+        pass
+    return False, ""
+
+
+def cms_probe(api, timeout=15):
+    """直接验证苹果CMS 接口：ac=list → ac=detail → 多播放地址 → 媒体探测。"""
+    out = {"engine_ok": False, "media_ok": False, "media_ct": "", "direct": "",
+           "plays": 0, "source": "cms", "error": ""}
+    base = str(api or "").rstrip("/")
+    if not base.startswith("http"):
+        out["error"] = "非绝对地址"
+        return out
+    sep = "&" if "?" in base else "?"
+    try:
+        doc = _fetch_json(base + sep + "ac=list", timeout=timeout)
+    except Exception as e:
+        out["error"] = "ac=list 失败: %s" % str(e)[:60]
+        return out
+    lst = [x for x in (doc.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
+    if not lst:
+        out["error"] = "列表为空"
+        return out
+    for item in lst[:2]:
+        vid = item.get("vod_id")
+        try:
+            doc2 = _fetch_json(base + sep + "ac=detail&ids=" + quote(str(vid), safe=""), timeout=timeout + 15)
+        except Exception as e:
+            out["error"] = "ac=detail 失败: %s" % str(e)[:50]
+            continue
+        vod = (doc2.get("list") or [{}])[0] if (doc2.get("list") or []) else {}
+        play = str(vod.get("vod_play_url") or "")
+        parts = []
+        for line in play.split("$$"):
+            for seg in line.split("#"):
+                if "$" in seg:
+                    parts.append(seg.rsplit("$", 1)[1].strip())
+                elif seg.startswith("http"):
+                    parts.append(seg.strip())
+        out["plays"] = len(parts)
+        for url in parts[:4]:
+            url = str(url).strip()
+            if not url.startswith("http"):
+                continue
+            ok, ct = _media_check(url)
+            out["engine_ok"] = True
+            out["direct"] = url
+            if ok:
+                out["media_ok"] = True
+                out["media_ct"] = (ct or "")[:40]
+                return out
+        out["error"] = out["error"] or "播放地址非媒体"
+    return out
+
+
+def start_cms_scan(keys=None):
+    with LOCK:
+        cfg = load_cfg()
+    targets = [x for x in cfg["sites"]
+               if str(x.get("type") or 3) == "1" or str(x.get("key", "")).startswith("cms_")]
+    if keys:
+        want = set(keys)
+        targets = [x for x in targets if x.get("key") in want]
+    if not targets:
+        return False
+    with ENGSCAN_LOCK:
+        if ENGSCAN["running"]:
+            return False
+        ENGSCAN.update(running=True, done=0, total=len(targets), started=now(), current="", stop=False)
+    audit("cmsscan", "%d 个 CMS 源" % len(targets))
+
+    def worker():
+        try:
+            for x in targets:
+                if ENGSCAN.get("stop"):
+                    break
+                k = x.get("key")
+                name = x.get("name") or k
+                with ENGSCAN_LOCK:
+                    ENGSCAN["current"] = name
+                res = cms_probe(x.get("api"))
+                res.update({"key": k, "name": name, "ts": int(time.time())})
+                with LOCK:
+                    d = load_engine_raw()
+                    items = {i.get("key"): i for i in d.get("results") or [] if i.get("key")}
+                    items[k] = res
+                    d["results"] = list(items.values())
+                    d["ts"] = int(time.time())
+                    atomic_write(ENGINE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+                    cfg2 = load_cfg()
+                    site = next((s for s in cfg2["sites"] if s.get("key") == k), None)
+                    if site is not None:
+                        if res["media_ok"]:
+                            health_update(k, True)
+                            site["engine_fails"] = 0
+                            if (site.get("stage") or "") != "promoted":
+                                site["stage"] = "promoted"
+                                site["stage_view"] = "ok-engine"
+                                site["promoted_at"] = int(time.time())
+                                save_cfg(cfg2, "cms-ok")
+                        else:
+                            health_update(k, False)
+                            site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
+                            save_cfg(cfg2, "cms-fail")
+                with ENGSCAN_LOCK:
+                    ENGSCAN["done"] += 1
+        finally:
+            with ENGSCAN_LOCK:
+                ENGSCAN["running"] = False
+                ENGSCAN["current"] = ""
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+
+def governance_stats():
+    with LOCK:
+        cfg = load_cfg()
+    eng = load_engine().get("items") or {}
+    deep = load_deep().get("items") or {}
+    hl = load_health().get("items") or {}
+    tv = load_tvverify().get("items") or {}
+    total = len(cfg["sites"])
+    ok = dead = pan = client = untested = 0
+    dead_list = []
+    for x in cfg["sites"]:
+        k = x.get("key") or ""
+        name = str(x.get("name") or k)
+        e = eng.get(k) or {}
+        d = deep.get(k) or {}
+        t = tv.get(k) or {}
+        h = hl.get(k) or {}
+        if e.get("pan") or is_pan_source(name):
+            pan += 1
+            continue
+        engine_ok = bool(e.get("media_ok"))
+        deep_ok = bool(d.get("direct_ok") or d.get("seg_ok")) or d.get("tier") in ("direct", "client")
+        tv_ok = (t.get("verdict") == "ok")
+        tested = bool(e) or bool(d) or bool(t)
+        if engine_ok or deep_ok or tv_ok:
+            ok += 1
+        elif e.get("engine_ok") or d.get("tier") in ("proxy", "parse", "weak"):
+            client += 1
+        elif not tested:
+            untested += 1
+            continue
+        else:
+            dead += 1
+            fails = int(x.get("engine_fails") or 0)
+            rate = None
+            if int(h.get("ok") or 0) + int(h.get("fail") or 0):
+                rate = round(int(h["ok"]) * 100.0 / (int(h["ok"]) + int(h["fail"])))
+            dead_list.append({"key": k, "name": name, "fails": fails, "rate": rate,
+                              "error": (e.get("error") or d.get("fail") or "")[:80]})
+    dead_list.sort(key=lambda r: (-r["fails"], r["name"]))
+    tested = max(0, total - untested)
+    pct = round(dead * 100.0 / tested) if tested else 0
+    return {"total": total, "ok": ok, "client": client, "pan": pan, "dead": dead,
+            "untested": untested, "tested": tested,
+            "engine_ok": sum(1 for x in cfg["sites"]
+                             if (eng.get(x.get("key")) or {}).get("media_ok")),
+            "dead_pct": pct, "target_ok": 60, "target_dead_pct": 40,
+            "on_track_ok": ok >= 60, "on_track_dead": pct <= 40,
+            "dead_preview": dead_list[:40], "dead_items": dead_list, "ts": int(time.time())}
+
+
+def api_library(qs):
+    q = str(qs.get("q") or "").strip().lower()
+    flt = str(qs.get("f") or "all")
+    sort = str(qs.get("sort") or "score")
+    try:
+        page = max(1, int(qs.get("page") or 1))
+    except Exception:
+        page = 1
+    try:
+        size = min(120, max(6, int(qs.get("size") or 24)))
+    except Exception:
+        size = 24
+    with LOCK:
+        cfg = load_cfg()
+    eng = load_engine().get("items") or {}
+    deep = load_deep().get("items") or {}
+    hl = load_health().get("items") or {}
+    tv = load_tvverify().get("items") or {}
+    rows = []
+    for x in cfg["sites"]:
+        k = x.get("key") or ""
+        name = str(x.get("name") or k)
+        if q and q not in name.lower() and q not in k.lower():
+            continue
+        e = eng.get(k) or {}
+        d = deep.get(k) or {}
+        h = hl.get(k) or {}
+        t = tv.get(k) or {}
+        pan = bool(e.get("pan")) or is_pan_source(name)
+        media = bool(e.get("media_ok")) or (t.get("verdict") == "ok")
+        stage = x.get("stage") or "plain"
+        if pan:
+            status = "pan"
+        elif media:
+            status = "ok"
+        elif e.get("engine_ok") or d.get("tier") in ("proxy", "parse", "client", "weak"):
+            status = "client"
+        else:
+            status = "dead"
+        if flt != "all":
+            if flt == "ok" and status != "ok":
+                continue
+            if flt == "pan" and status != "pan":
+                continue
+            if flt == "dead" and status != "dead":
+                continue
+            if flt == "client" and status != "client":
+                continue
+            if flt == "candidate" and stage != "candidate":
+                continue
+            if flt == "promoted" and stage != "promoted":
+                continue
+        rate = None
+        ok_n = int(h.get("ok") or 0)
+        fail_n = int(h.get("fail") or 0)
+        if ok_n + fail_n:
+            rate = round(ok_n * 100.0 / (ok_n + fail_n))
+        rows.append({"key": k, "name": name, "stage": stage, "status": status,
+                     "engine_ok": bool(e.get("engine_ok")), "media_ok": bool(e.get("media_ok")),
+                     "pan": pan, "rate": rate, "tier": d.get("tier") or "",
+                     "error": (e.get("error") or d.get("fail") or "")[:120],
+                     "url": "/api/cfg/one?key=" + k})
+    if sort == "name":
+        rows.sort(key=lambda r: r["name"])
+    elif sort == "rate":
+        rows.sort(key=lambda r: (-(r["rate"] if r["rate"] is not None else -1), r["name"]))
+    else:
+        order = {"ok": 0, "client": 1, "pan": 2, "dead": 3}
+        rows.sort(key=lambda r: (order.get(r["status"], 9), -(r["rate"] or 0), r["name"]))
+    total = len(rows)
+    start = (page - 1) * size
+    items = rows[start:start + size]
+    counts = {"total": total}
+    for k2, st in (("ok", "ok"), ("pan", "pan"), ("client", "client"), ("dead", "dead")):
+        counts[k2] = sum(1 for r in rows if r["status"] == st)
+    counts["candidate"] = sum(1 for r in rows if r["stage"] == "candidate")
+    counts["promoted"] = sum(1 for r in rows if r["stage"] == "promoted")
+    return {"items": items, "total": total, "page": page, "size": size,
+            "pageCount": (total + size - 1) // size if total else 0, "counts": counts}
+
+
 
 
 class _RedirectCounter(HTTPRedirectHandler):
@@ -883,12 +1174,16 @@ def start_stage_check(keys):
     with STAGE_LOCK:
         if STAGE["running"]:
             return False
-        STAGE.update(running=True, done=0, total=len(keys), started=now(), finished=None, keys=keys)
+        STAGE.update(running=True, done=0, total=len(keys), started=now(), finished=None, keys=keys, stop=False, current="")
     audit("stage", "检测 %d 个候选" % len(keys))
 
     def worker():
         try:
             for k in keys:
+                if STAGE.get("stop"):
+                    break
+                with STAGE_LOCK:
+                    STAGE["current"] = (by_key.get(k) or {}).get("name") or k
                 res = _stage_check_one(k)
                 with LOCK:
                     d = load_stage()
@@ -1628,7 +1923,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
-            if path.strip("/") in ("dash", "shell", "stage", "web", "sites", "play", "import",
+            if path.strip("/") in ("dash", "shell", "stage", "library", "clients", "web", "sites", "play", "import",
                                     "dedupe", "live", "backup", "settings"):
                 # 每个标签页一个地址：/sites /play?src=xxx …
                 with open(UIFILE, "r", encoding="utf-8") as f:
@@ -1730,6 +2025,35 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return self.wfile.write(png)
                 return self.send_json(data)
+            if path == "/api/events":
+                return self.stream_events()
+            if path == "/api/governance":
+                return self.send_json(governance_stats())
+            if path == "/api/library":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(api_library(qs))
+            if path == "/api/bundles/list.json":
+                items = list((load_bundles().get("items") or {}).values())
+                return self.send_json({"generated": int(time.time()),
+                                       "bundles": [{"name": b.get("name"), "url": b.get("url"),
+                                                    "js_url": b.get("js_url"), "md5": b.get("md5"),
+                                                    "size": b.get("size")} for b in items]})
+            if path == "/api/bundles":
+                return self.send_json({"items": list((load_bundles().get("items") or {}).values()),
+                                       "total": len(load_bundles().get("items") or {})})
+            if path == "/api/views":
+                vs = load_views().get("items") or {}
+                return self.send_json({"builtin": builtin_views(), "custom": list(vs.values())})
+            if path == "/api/health":
+                h = load_health().get("items") or {}
+                out = {}
+                for k, it in h.items():
+                    ok = int(it.get("ok") or 0)
+                    bad = int(it.get("fail") or 0)
+                    out[k] = {"ok": ok, "fail": bad,
+                              "rate": (round(ok * 100.0 / (ok + bad)) if (ok + bad) else None),
+                              "last_ok": it.get("last_ok"), "last_fail": it.get("last_fail")}
+                return self.send_json({"items": out})
             if path == "/api/engine/scan":
                 with ENGSCAN_LOCK:
                     job = dict(ENGSCAN)
@@ -1950,6 +2274,60 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"started": started, "total": total})
             if path == "/api/sites/bulk":
                 return self.api_bulk(body)
+            if path == "/api/prune":
+                keys = body.get("keys")
+                with LOCK:
+                    cfg = load_cfg()
+                    eng = load_engine().get("items") or {}
+                    tv = load_tvverify().get("items") or {}
+                    deep = load_deep().get("items") or {}
+                if not isinstance(keys, list) or not keys:
+                    dead = []
+                    for x in cfg["sites"]:
+                        k = x.get("key")
+                        if is_pan_source(x.get("name")):
+                            continue
+                        e = eng.get(k) or {}
+                        t = tv.get(k) or {}
+                        d = deep.get(k) or {}
+                        if (e.get("media_ok") or (t.get("verdict") == "ok")
+                                or d.get("server_ok") or d.get("seg_ok") or d.get("direct_ok")):
+                            continue
+                        if int(x.get("engine_fails") or 0) < 2 and not e:
+                            continue
+                        dead.append({"key": k, "name": x.get("name")})
+                    keys = [d["key"] for d in dead]
+                else:
+                    dead = [{"key": k, "name": ""} for k in keys]
+                if not keys:
+                    return self.send_json({"ok": True, "deleted": 0, "items": []})
+                if not body.get("confirm"):
+                    return self.send_json({"ok": True, "preview": True, "count": len(keys),
+                                           "items": dead[:50]})
+                before = len(cfg["sites"])
+                deadset = set(keys)
+                cfg["sites"] = [x for x in cfg["sites"] if x.get("key") not in deadset]
+                save_cfg(cfg, "prune-dead")
+                for path, field in ((os.path.join(ROOT, "data", "deepscan.json"), "items"),
+                                    (ENGINE_FILE, "results"),
+                                    (os.path.join(ROOT, "data", "l5.json"), "items")):
+                    try:
+                        d = _read_json(path, {}) or {}
+                        if field == "results":
+                            d["results"] = [x for x in (d.get("results") or []) if x.get("key") not in deadset]
+                        else:
+                            for k in list((d.get(field) or {}).keys()):
+                                if k in deadset:
+                                    (d.get(field) or {}).pop(k, None)
+                        atomic_write(path, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+                    except Exception:
+                        pass
+                audit("prune", "删除 %d 个彻底失效源" % (before - len(cfg["sites"])))
+                return self.send_json({"ok": True, "deleted": before - len(cfg["sites"]), "items": dead})
+            if path == "/api/engine/scan/stop":
+                with ENGSCAN_LOCK:
+                    ENGSCAN["stop"] = True
+                return self.send_json({"ok": True})
             if path == "/api/engine/scan":
                 keys = body.get("keys")
                 if not isinstance(keys, list):
@@ -2006,19 +2384,105 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "started": started, "total": len(keys)})
             if path == "/api/netprobe":
                 cur = load_netprobe()
+                if body.get("mode"):
+                    cur["mode"] = str(body["mode"])
+                if "proxy" in body:
+                    cur["proxy"] = str(body.get("proxy") or "")
+                if "auth" in body:
+                    cur["auth"] = bool(body.get("auth"))
+                if "user" in body:
+                    cur["user"] = str(body.get("user") or "")
+                if "pass" in body:
+                    cur["pass"] = str(body.get("pass") or "")
                 if str(body.get("action")) == "check":
                     direct = _egress_ip("")
                     proxy = _egress_ip(net_proxy_url(cur)) if cur.get("proxy") else ""
                     cur["last"] = {"ts": int(time.time()), "direct": direct, "proxy": proxy,
                                    "same": bool(direct and proxy and direct == proxy)}
-                    save_netprobe(cur)
-                    return self.send_json({"ok": True, "config": cur})
-                if body.get("mode"):
-                    cur["mode"] = str(body["mode"])
-                if body.get("proxy"):
-                    cur["proxy"] = str(body["proxy"])
                 save_netprobe(cur)
                 return self.send_json({"ok": True, "config": cur})
+            if path == "/api/views":
+                act = str(body.get("action") or "create")
+                d = load_views()
+                items = d.get("items") or {}
+                if act == "create":
+                    name = str(body.get("name") or "").strip() or "自定义接口"
+                    keys = [str(k) for k in (body.get("keys") or [])]
+                    vid = "v_%d" % int(time.time())
+                    items[vid] = {"id": vid, "name": name, "keys": keys,
+                                  "created": int(time.time()), "base": str(body.get("base") or "ok")}
+                    d["items"] = items
+                    save_views(d)
+                    return self.send_json({"ok": True, "id": vid, "item": items[vid]})
+                if act == "rename":
+                    vid = str(body.get("id") or "")
+                    if vid not in items:
+                        return self.send_json({"error": "不存在"}, 404)
+                    items[vid]["name"] = str(body.get("name") or items[vid]["name"])
+                    d["items"] = items
+                    save_views(d)
+                    return self.send_json({"ok": True, "item": items[vid]})
+                if act == "delete":
+                    vid = str(body.get("id") or "")
+                    items.pop(vid, None)
+                    d["items"] = items
+                    save_views(d)
+                    return self.send_json({"ok": True})
+                return self.send_json({"error": "未知动作"}, 400)
+            if path == "/api/cms-scan":
+                keys = body.get("keys")
+                if not isinstance(keys, list):
+                    keys = None
+                started = start_cms_scan(keys)
+                return self.send_json({"ok": True, "started": started})
+            if path == "/api/import-cms":
+                return self.api_import_cms(body)
+            if path == "/api/bundles":
+                act = str(body.get("action") or "add")
+                d = load_bundles()
+                items = d.get("items") or {}
+                if act == "add":
+                    url = str(body.get("url") or "").strip()
+                    if not url.startswith("http"):
+                        return self.send_json({"error": "地址必须是 http(s)"}, 400)
+                    bid = "b_%d" % int(time.time())
+                    name = str(body.get("name") or "").strip() or url.rsplit("/", 1)[-1][:40]
+                    res = bundle_harvest(bid, name, url)
+                    if res.get("error"):
+                        return self.send_json(res, 400)
+                    items[bid] = res
+                    d["items"] = items
+                    save_bundles(d)
+                    audit("bundle-add", name)
+                    return self.send_json({"ok": True, "item": res})
+                if act == "refresh":
+                    bid = str(body.get("id") or "")
+                    old = items.get(bid)
+                    if not old:
+                        return self.send_json({"error": "不存在"}, 404)
+                    res = bundle_harvest(bid, old.get("name") or bid, old.get("url") or "")
+                    if res.get("error"):
+                        return self.send_json(res, 400)
+                    items[bid] = res
+                    d["items"] = items
+                    save_bundles(d)
+                    return self.send_json({"ok": True, "item": res})
+                if act == "delete":
+                    items.pop(str(body.get("id") or ""), None)
+                    d["items"] = items
+                    save_bundles(d)
+                    return self.send_json({"ok": True})
+                if act == "import_cms":
+                    bid = str(body.get("id") or "")
+                    it = items.get(bid) or {}
+                    cms = it.get("cms") or []
+                    if not cms:
+                        return self.send_json({"error": "这个包里没有可导入的 CMS 接口"}, 400)
+                    payload = {"items": [{"name": (it.get("name") or "bundle") + " #" + str(i + 1),
+                                          "url": u, "type": 1} for i, u in enumerate(cms)]}
+                    payload["scan"] = True
+                    return self.api_import_cms(payload)
+                return self.send_json({"error": "未知动作"}, 400)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -2081,6 +2545,109 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def stream_events(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        deadline = time.time() + 1800
+        last_beat = 0
+        try:
+            while time.time() < deadline:
+                with ENGSCAN_LOCK:
+                    engine = dict(ENGSCAN)
+                with DEEP_LOCK:
+                    deep = dict(DEEP)
+                with STAGE_LOCK:
+                    stage = dict(STAGE)
+                with TVVERIFY_LOCK:
+                    tv = dict(TVVERIFY)
+                payload = {"engine": {k: engine.get(k) for k in ("running", "done", "total", "current")},
+                           "deep": {k: deep.get(k) for k in ("running", "done", "total")},
+                           "stage": {k: stage.get(k) for k in ("running", "done", "total", "current")},
+                           "tv": {k: tv.get(k) for k in ("running", "done", "total", "current")},
+                           "ts": int(time.time())}
+                self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                self.wfile.flush()
+                last_beat += 1
+                if last_beat >= 15:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    last_beat = 0
+                time.sleep(1)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            return
+
+    def api_import_cms(self, body):
+        url = str(body.get("url") or "").strip()
+        items = body.get("items")
+        if not isinstance(items, list):
+            items = []
+        if url:
+            try:
+                req = Request(url, headers={"User-Agent": "tvbox-admin"})
+                with urlopen(req, timeout=40) as r:
+                    raw = r.read()
+                doc = json.loads(raw.decode("utf-8", "replace"))
+            except Exception as e:
+                return self.send_json({"error": "抓取失败: %s" % str(e)[:120]}, 502)
+            if isinstance(doc, dict) and isinstance(doc.get("sources"), list):
+                for it in doc["sources"]:
+                    if isinstance(it, dict) and it.get("url"):
+                        items.append({"name": it.get("name") or "", "url": it.get("url"),
+                                      "type": 1})
+            elif isinstance(doc, dict) and isinstance(doc.get("sites"), list):
+                for it in doc["sites"]:
+                    api = str(it.get("api") or "")
+                    if api.startswith("http") and str(it.get("type") or "") in ("1", "0", ""):
+                        items.append({"name": it.get("name") or "", "url": api,
+                                      "type": int(it.get("type") or 1)})
+        if not items:
+            return self.send_json({"error": "没有可导入的源"}, 400)
+        with LOCK:
+            cfg = load_cfg()
+            existing = set()
+            for x in cfg["sites"]:
+                existing.add(str(x.get("api") or "").rstrip("/"))
+            added, skipped = [], []
+            for it in items[:300]:
+                api = str(it.get("url") or "").strip()
+                if not api.startswith("http"):
+                    skipped.append({"name": it.get("name"), "reason": "非绝对地址"})
+                    continue
+                if api.rstrip("/") in existing:
+                    skipped.append({"name": it.get("name"), "reason": "已存在"})
+                    continue
+                typ = int(it.get("type") or 1)
+                digest = hashlib.sha1(api.encode("utf-8")).hexdigest()[:10]
+                prefix = "js_" if api.endswith(".js") else ("cms_" if typ == 1 else "api_")
+                key = (prefix + digest)[:16]
+                if any(x.get("key") == key for x in cfg["sites"]):
+                    skipped.append({"name": it.get("name"), "reason": "key 重复"})
+                    continue
+                name = unique_name(cfg, str(it.get("name") or ("CMS " + digest[:6])))
+                cfg["sites"].append({"key": key, "name": name, "type": typ,
+                                     "api": api, "searchable": 1,
+                                     "group": "JS" if api.endswith(".js") else "CMS",
+                                     "stage": "plain"})
+                existing.add(api.rstrip("/"))
+                added.append({"key": key, "name": name})
+            if added:
+                save_cfg(cfg, "import-cms")
+                audit("import-cms", "导入 %d 个 CMS 源" % len(added))
+        scanned = False
+        if added and body.get("scan"):
+            try:
+                scanned = start_cms_scan([a.get("key") for a in added if a.get("key")])
+            except Exception:
+                scanned = False
+        return self.send_json({"ok": True, "added": added, "skipped": skipped,
+                               "scan": scanned, "total": len(cfg["sites"])})
+
     def api_cfg(self, kind):
         kind = (kind or "").split("?")[0].strip("/")
         with LOCK:
@@ -2088,6 +2655,17 @@ class Handler(BaseHTTPRequestHandler):
         base = self.client_base()
         pb = self.player_public()
         published = published_cfg(cfg)
+        if kind.startswith("view/"):
+            vid = kind.split("/", 1)[1]
+            v = (load_views().get("items") or {}).get(vid)
+            if not v:
+                return self.send_json({"error": "接口不存在: " + vid}, 404)
+            want = set(v.get("keys") or [])
+            sub = dict(cfg)
+            sub["sites"] = [x for x in cfg["sites"] if x.get("key") in want]
+            obj = shells.build_ok(sub, base=base, player_base=pb)
+            obj["name"] = str(v.get("name") or vid)
+            return self.send_json(obj)
         if kind == "ok-lab":
             return self.send_json(shells.build_ok(cfg, base=base, player_base=pb))
         cfg = published
@@ -2705,6 +3283,21 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             cfg = load_cfg()
             site = next((s for s in cfg["sites"] if s.get("key") == key), None)
+
+            if action == "update" and site:
+                new_name = str(body.get("name") or "").strip()
+                if new_name and new_name != site.get("name"):
+                    site["name"] = unique_name({**cfg, "sites": [s for s in cfg["sites"] if s.get("key") != key]}, new_name)
+                if "group" in body:
+                    site["group"] = str(body.get("group") or "")
+                if "searchable" in body:
+                    try:
+                        site["searchable"] = 1 if int(body.get("searchable")) else 0
+                    except Exception:
+                        pass
+                save_cfg(cfg, "update")
+                audit("update", "%s -> %s" % (key, site.get("name")))
+                return self.send_json({"ok": True, "site": site_view(site)})
 
             if action == "rename" and site:
                 new_name = str(body.get("name") or "").strip()
@@ -3582,6 +4175,7 @@ def start_tvverify(host, keys):
                     site = next((x for x in cfg2["sites"] if x.get("key") == k), None)
                     if site is not None:
                         v = items[k]["verdict"]
+                        health_update(k, v == "ok")
                         if v == "ok" and (site.get("stage") or "") != "promoted":
                             site["stage"] = "promoted"
                             site["stage_view"] = "ok-engine"
@@ -3643,6 +4237,138 @@ def _engine_json(path, payload=None, timeout=25):
         return json.loads(r.read())
 
 
+PAN_HINTS = ("夸克", "阿里云盘", "阿里", "UC", "115", "天翼", "百度网盘", "迅雷", "网盘", "玩偶")
+
+
+URL_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+")
+PAN_RE = re.compile(r"(quark|115|baidu|aliyundrive|alipan|guangyapan|drive\.uc|cloud\.189|pan\.)", re.I)
+CMS_RE = re.compile(r"(provide/vod|/api\.php)", re.I)
+
+
+def load_bundles():
+    d = _read_json(BUNDLES_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}}
+
+
+def save_bundles(d):
+    atomic_write(BUNDLES_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def _bundle_fetch(url, timeout=60, limit=40 * 1024 * 1024):
+    req = Request(url, headers={"User-Agent": BARE_UA})
+    with urlopen(req, timeout=timeout) as r:
+        raw = r.read(limit)
+    return raw
+
+
+def bundle_harvest(bid, name, url):
+    """下载 WebHome/CatVod JS 包 → 校验 md5 → 提取 URL 分类 → 返回统计。"""
+    url = str(url or "").strip()
+    if not url.startswith("http"):
+        return {"error": "地址必须是 http(s)"}
+    md5_expect = ""
+    js_url = url
+    if url.lower().endswith(".md5"):
+        js_url = url[:-4]
+        try:
+            md5_expect = _bundle_fetch(url, timeout=30, limit=4096).decode("utf-8", "replace").strip().split()[0].lower()
+        except Exception as e:
+            return {"error": "md5 下载失败: %s" % str(e)[:60]}
+    try:
+        raw = _bundle_fetch(js_url)
+    except Exception as e:
+        return {"error": "JS 下载失败: %s" % str(e)[:60]}
+    md5_real = hashlib.md5(raw).hexdigest()
+    text = raw.decode("utf-8", "replace").replace("\\/", "/").replace('\\"', '"')
+    urls = sorted(set(m.group(0).rstrip(".,;)}]") for m in URL_RE.finditer(text)))
+    stats = {"pan": 0, "cms": 0, "api": 0, "video": 0, "other": 0}
+    cms, pan = [], []
+    for u in urls:
+        host = ""
+        try:
+            host = urlparse(u).hostname or ""
+        except Exception:
+            pass
+        if CMS_RE.search(u):
+            stats["cms"] += 1
+            cms.append(u)
+        elif PAN_RE.search(host) or PAN_RE.search(u[:120]):
+            stats["pan"] += 1
+            pan.append(u)
+        elif host.startswith("api.") or host.startswith("webapi.") or host.startswith("v3-"):
+            stats["api"] += 1
+        elif re.search(r"(miguvideo|iqiyi|qq\.com|bilibili|ixigua|youku|mgtv|360kan|douyu)", host):
+            stats["video"] += 1
+        else:
+            stats["other"] += 1
+    return {"ok": True, "id": bid, "name": name, "url": url, "js_url": js_url,
+            "size": len(raw), "md5": md5_real, "md5_expect": md5_expect,
+            "md5_ok": (md5_real == md5_expect) if md5_expect else None,
+            "urls": len(urls), "stats": stats,
+            "cms": cms[:80], "pan": pan[:40], "ts": int(time.time())}
+
+
+def load_views():
+    d = _read_json(VIEWS_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}}
+
+
+def save_views(d):
+    atomic_write(VIEWS_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def builtin_views():
+    with LOCK:
+        cfg = load_cfg()
+    pub = published_cfg(cfg)
+    eng = load_engine().get("items") or {}
+    deep = load_deep().get("items") or {}
+    l5 = load_l5().get("items") or {}
+    ok_eng = [x for x in cfg["sites"] if (eng.get(x.get("key")) or {}).get("media_ok")]
+    ok_deep = [x for x in cfg["sites"] if (deep.get(x.get("key")) or {}).get("tier") in ("direct", "client")
+               and (x.get("stage") or "") != "rejected"]
+    ok_and = [x for x in cfg["sites"] if (l5.get(x.get("key")) or {}).get("status") == "ok"]
+    return [
+        {"id": "ok", "name": "平衡版", "count": len(pub["sites"]), "desc": "当前对外正式源"},
+        {"id": "ok-safe", "name": "保守版", "count": len([x for x in cfg["sites"] if (x.get("stage") or "") == "promoted"]), "desc": "只放已转正"},
+        {"id": "ok-engine", "name": "引擎验证版", "count": len(ok_eng), "desc": "引擎实跑通过"},
+        {"id": "ok-deep", "name": "深度扫描版", "count": len(ok_deep), "desc": "深度扫描直连/客户端"},
+        {"id": "ok-android", "name": "真机验证版", "count": len(ok_and), "desc": "电视实测通过"},
+        {"id": "ok-lab", "name": "全量实验版", "count": len(cfg["sites"]), "desc": "全部源，含未验证"},
+    ]
+
+
+def load_health():
+    d = _read_json(HEALTH_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}}
+
+
+def health_update(key, ok):
+    d = load_health()
+    it = d["items"].get(key) or {"ok": 0, "fail": 0, "last_ok": 0, "last_fail": 0}
+    if ok:
+        it["ok"] = int(it.get("ok") or 0) + 1
+        it["last_ok"] = int(time.time())
+    else:
+        it["fail"] = int(it.get("fail") or 0) + 1
+        it["last_fail"] = int(time.time())
+    d["items"][key] = it
+    atomic_write(HEALTH_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def health_rate(key):
+    it = (load_health().get("items") or {}).get(key) or {}
+    ok = int(it.get("ok") or 0)
+    bad = int(it.get("fail") or 0)
+    total = ok + bad
+    return (round(ok * 100.0 / total) if total else None), it
+
+
+def is_pan_source(name):
+    n = str(name or "")
+    return any(h in n for h in PAN_HINTS)
+
+
 def engine_probe_one(key):
     try:
         d = _engine_json("/probe?key=" + quote(key, safe=""), timeout=120)
@@ -3666,16 +4392,20 @@ def start_engine_scan(keys=None):
     with ENGSCAN_LOCK:
         if ENGSCAN["running"]:
             return False
-        ENGSCAN.update(running=True, done=0, total=len(targets), started=now(), current="")
+        ENGSCAN.update(running=True, done=0, total=len(targets), started=now(), current="", stop=False)
     audit("enginescan", "%d 站" % len(targets))
 
     def worker():
         results = []
         try:
             for k in targets:
+                if ENGSCAN.get("stop"):
+                    break
                 with ENGSCAN_LOCK:
                     ENGSCAN["current"] = names.get(k) or k
                 res = engine_probe_one(k)
+                if is_pan_source(names.get(k) or ""):
+                    res["pan"] = True
                 if not res.get("media_ok"):
                     time.sleep(2)
                     res2 = engine_probe_one(k)
@@ -3684,6 +4414,8 @@ def start_engine_scan(keys=None):
                         res = res2
                 time.sleep(1.2)
                 res["name"] = names.get(k) or k
+                if is_pan_source(res["name"]):
+                    res["pan"] = True
                 res["ts"] = int(time.time())
                 results.append(res)
                 with LOCK:
@@ -3698,6 +4430,7 @@ def start_engine_scan(keys=None):
                     if site is not None:
                         if res["media_ok"]:
                             site["engine_fails"] = 0
+                            health_update(k, True)
                             if (site.get("stage") or "") != "promoted":
                                 site["stage"] = "promoted"
                                 site["stage_view"] = "ok-engine"
@@ -3705,8 +4438,11 @@ def start_engine_scan(keys=None):
                                 save_cfg(cfg2, "engine-ok")
                         elif res["engine_ok"]:
                             pass
+                        elif res.get("pan"):
+                            save_cfg(cfg2, "engine-pan")
                         else:
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
+                            health_update(k, False)
                             save_cfg(cfg2, "engine-fail")
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
@@ -3742,7 +4478,9 @@ def load_engine():
             items[k] = {"engine_ok": bool(r.get("engine_ok")), "media_ok": bool(r.get("media_ok")),
                         "media_ct": r.get("media_ct") or "", "direct": r.get("direct") or "",
                         "plays": r.get("plays") or 0, "error": r.get("error") or "",
-                        "source": r.get("source") or ""}
+                        "source": r.get("source") or "", "name": r.get("name") or "",
+                        "pan": bool(r.get("pan")), "via": r.get("via") or "",
+                        "retried": bool(r.get("retried"))}
     ok = sum(1 for v in items.values() if v.get("engine_ok"))
     media = sum(1 for v in items.values() if v.get("media_ok"))
     return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}
@@ -3824,6 +4562,10 @@ def api_stage(self, body):
         with STAGE_LOCK:
             total = STAGE["total"]
         return self.send_json({"ok": True, "started": started, "total": total})
+    if act == "stop":
+        with STAGE_LOCK:
+            STAGE["stop"] = True
+        return self.send_json({"ok": True})
     if act in ("promote", "reject", "reset", "candidate"):
         changed = 0
         for k in keys:
