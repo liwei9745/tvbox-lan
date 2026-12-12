@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TVBox 源管理 · 新版</title>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/components.css">
+<link rel="stylesheet" href="/assets/layout.css">
+<link rel="stylesheet" href="/assets/pages.css">
+</head>
+<body>
+<div class="topload" id="topload"><i id="toploadFill"></i></div>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">TV</div>
+      <div><b>TVBox LAN</b><small>源管理台 · v2</small></div>
+    </div>
+
+    <div class="nav-group">
+      <div class="lbl">概览</div>
+      <nav class="nav">
+        <a href="#/dashboard" data-route="dashboard">看板</a>
+      </nav>
+    </div>
+
+    <div class="nav-group">
+      <div class="lbl">源管理</div>
+      <nav class="nav">
+        <a href="#/stage" data-route="stage">候选区</a>
+        <a href="#/library" data-route="library">资源库</a>
+        <a href="/stage" title="旧版">旧版候选区 ↗</a>
+      </nav>
+    </div>
+
+    <div class="nav-group">
+      <div class="lbl">系统</div>
+      <nav class="nav">
+        <a href="/shell" title="旧版">接口（旧版）↗</a>
+        <a href="/clients" title="旧版">空壳（旧版）↗</a>
+        <a href="/settings" title="旧版">设置（旧版）↗</a>
+      </nav>
+    </div>
+
+    <div class="sidebar-foot">
+      <div class="row" style="gap:6px;margin-bottom:6px"><span class="led" id="sseLed"></span><span id="sseText">连接中…</span></div>
+      <a href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">概览</h1>
+        <div class="sub" id="pageSub">源质量、任务与系统状态</div>
+      </div>
+      <div class="meta">
+        <span id="metaSites">… 源</span>
+        <button class="btn ghost sm" id="btnLegacy">旧版界面</button>
+      </div>
+    </header>
+    <main class="content" id="page"></main>
+  </div>
+</div>
+
+<script type="module">
+import { render, route, connectEvents, $, toast } from "/assets/core.js";
+import dashboard from "/assets/pages/dashboard.js";
+
+route("dashboard", dashboard);
+route("stage", async (root) => {
+  root.innerHTML = '<div class="card"><h3 class="card-title">候选区（迁移中）</h3>' +
+    '<div class="hint">新组件正在迁移，先使用旧版页面。</div>' +
+    '<div class="row" style="margin-top:12px"><a class="btn primary" href="/stage">打开旧版候选区</a></div></div>';
+});
+route("library", async (root) => {
+  root.innerHTML = '<div class="card"><h3 class="card-title">资源库（迁移中）</h3>' +
+    '<div class="hint">新组件正在迁移，先使用旧版页面。</div>' +
+    '<div class="row" style="margin-top:12px"><a class="btn primary" href="/library">打开旧版资源库</a></div></div>';
+});
+
+$("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
+
+const TITLES = {
+  dashboard: ["概览", "源质量、任务与系统状态"],
+  stage: ["候选区", "检测与转正"],
+  library: ["资源库", "搜索、筛选、批量操作"]
+};
+function syncTitle(){
+  const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
+  const [t, s] = TITLES[n] || TITLES.dashboard;
+  $("#pageTitle").textContent = t;
+  $("#pageSub").textContent = s;
+}
+window.addEventListener("hashchange", () => { syncTitle(); render(); });
+syncTitle();
+render();
+
+/* SSE：底部状态灯（?nosse=1 用于截图/无长连接场景） */
+if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) => {
+  const led = $("#sseLed"), txt = $("#sseText");
+  const running = (d.engine && d.engine.running) || (d.stage && d.stage.running) || (d.deep && d.deep.running);
+  if(led) led.className = "led " + (running ? "busy" : "on");
+  if(txt) txt.textContent = running ? "任务进行中" : "已连接";
+});
+</script>
+</body>
+</html>

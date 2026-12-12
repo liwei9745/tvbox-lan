@@ -1,0 +1,78 @@
+/* ============ pages/dashboard.js：看板 ============ */
+import { api, esc, fmtTime, toast, state, $ } from "../core.js";
+import { kpi, card, tag, led, skeletonRows, empty } from "../ui.js";
+
+export default async function dashboard(root){
+  root.innerHTML =
+    '<div class="kpi-strip" id="kpis">' +
+      Array.from({ length: 5 }).map(() => '<div class="kpi"><div class="k">…</div><div class="v">-</div></div>').join("") +
+    "</div>" +
+    '<div class="dash-split">' +
+      card("最近扫描", '<div id="jobBox"><div class="hint">读取中…</div></div>') +
+      card("系统状态", '<div id="healthBox"><div class="hint">读取中…</div></div>') +
+    "</div>" +
+    card("待处理", '<div id="todoBox"><div class="hint">读取中…</div></div>');
+
+  let gov = null, st = null, job = null;
+  try{
+    const [g, s, j] = await Promise.all([api("/api/governance"), api("/api/state"), api("/api/engine/scan")]);
+    gov = g; st = s; job = j;
+    state.gov = g; state.job = j;
+  }catch(e){
+    $("#jobBox").innerHTML = empty("读取失败", e.message);
+  }
+
+  const sites = (st && st.sites) || [];
+  const counts = (st && st.stage) || {};
+  const kpis = [
+    kpi("源总数", sites.length, "info", "含 py / CMS / JS"),
+    kpi("可播源", gov ? gov.ok : "-", "ok", gov ? "失效占比 " + gov.dead_pct + "%" : ""),
+    kpi("引擎可播", gov ? gov.engine_ok : "-", "", "KO 引擎实测"),
+    kpi("网盘源", gov ? gov.pan : "-", "warn", "需客户端解析"),
+    kpi("已转正", counts.promoted || 0, "", "进入对外接口")
+  ];
+  $("#kpis").innerHTML = kpis.join("");
+  const meta = document.getElementById("metaSites");
+  if(meta) meta.textContent = sites.length + " 源 · 可播 " + (gov ? gov.ok : "-");
+
+  /* 最近扫描 */
+  const jb = $("#jobBox");
+  if(job && job.job){
+    const j2 = job.job, sum = job.summary || {};
+    jb.innerHTML =
+      '<div class="row" style="margin-bottom:8px">' + led(j2.running ? "busy" : "") +
+        '<b>' + (j2.running ? "扫描中" : "空闲") + "</b>" +
+        '<span class="hint">' + (j2.done || 0) + "/" + (j2.total || 0) + (j2.current ? " · " + esc(j2.current) : "") + "</span></div>" +
+      '<div class="pbar"><i style="width:' + (j2.total ? Math.min(100, Math.round((j2.done || 0) * 100 / j2.total)) : 0) + '%"></i></div>' +
+      '<div class="row" style="margin-top:10px;gap:8px">' +
+        tag("引擎通过 " + (sum.engine_ok || 0), "ok") + tag("可播 " + (sum.media_ok || 0), "ok") +
+        tag("总数 " + (sum.total || 0)) + "</div>";
+  } else jb.innerHTML = empty("还没有扫描记录", "到「候选区」点击开始扫描");
+
+  /* 系统状态 */
+  const hb = $("#healthBox");
+  const tests = [
+    ["管理服务", true, location.host],
+    ["引擎配置", (st && st.stats && st.stats.sites) ? true : false, (st && st.stats && st.stats.sites) + " 个站"],
+    ["发布视图", !!(st && st.publish), (st && st.publish && st.publish.published) + " 个已发布"],
+    ["分流数据", !!(st && st.split && st.split.ts), st && st.split && st.split.ts ? fmtTime(st.split.ts) : "未同步"]
+  ];
+  hb.innerHTML = tests.map(([name, ok, desc]) =>
+    '<div class="row" style="justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)">' +
+      '<span class="row" style="gap:8px">' + led(ok ? "on" : "bad") + esc(name) + "</span>" +
+      '<span class="hint">' + esc(desc || "") + "</span></div>").join("");
+
+  /* 待处理 */
+  const tb = $("#todoBox");
+  const items = [];
+  if(gov){
+    if(gov.untested) items.push({ t:"未检测源 " + gov.untested + " 个", d:"去候选区批量检测", href:"#/library" });
+    if(gov.dead) items.push({ t:"失效源 " + gov.dead + " 个", d:"占比 " + gov.dead_pct + "%", href:"#/library" });
+    if(gov.engine_ok < 60) items.push({ t:"引擎可播不足 60", d:"当前 " + gov.engine_ok + " 个", href:"#/stage" });
+  }
+  tb.innerHTML = items.length ? items.map(it =>
+    '<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)">' +
+      '<div><b>' + esc(it.t) + '</b><div class="hint">' + esc(it.d) + "</div></div>" +
+      '<a class="btn ghost sm" href="' + it.href + '">去处理</a></div>').join("")
+    : empty("没有待处理项", "当前状态良好");
+}

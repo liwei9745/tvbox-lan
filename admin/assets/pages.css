@@ -1,0 +1,4 @@
+/* 页面级布局 */
+.dash-split{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--sp-4)}
+@media (max-width:900px){ .dash-split{grid-template-columns:1fr} }
+body{overflow-x:hidden}

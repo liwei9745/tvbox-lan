@@ -1,0 +1,86 @@
+/* ============ core.js：API / 路由 / 状态 / Toast ============ */
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+export const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString("zh-CN", { hour12:false }) : "-";
+export const pct = (a, b) => (b ? Math.round(a * 100 / b) : 0);
+
+/* ---- 顶部加载条 ---- */
+let loadN = 0, loadTimer = null;
+function loadStart(){
+  loadN++;
+  const box = $("#topload"), fill = $("#toploadFill");
+  if(!box || !fill) return;
+  box.classList.add("on");
+  if(!fill.style.width || parseFloat(fill.style.width) >= 90) fill.style.width = "12%";
+  if(loadTimer) return;
+  loadTimer = setInterval(() => {
+    const w = parseFloat(fill.style.width || "12");
+    if(w < 90) fill.style.width = Math.min(90, w + (w < 45 ? 6 : w < 72 ? 3 : 1.2)) + "%";
+  }, 90);
+}
+function loadEnd(){
+  loadN = Math.max(0, loadN - 1);
+  if(loadN) return;
+  const box = $("#topload"), fill = $("#toploadFill");
+  if(!box || !fill) return;
+  if(loadTimer){ clearInterval(loadTimer); loadTimer = null; }
+  fill.style.width = "100%";
+  setTimeout(() => box.classList.remove("on"), 180);
+  setTimeout(() => { fill.style.width = "0"; }, 380);
+}
+
+/* ---- API ---- */
+export async function api(path, body){
+  loadStart();
+  try{
+    const opt = body === undefined ? {} : {
+      method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body)
+    };
+    const r = await fetch(path, opt);
+    const j = await r.json().catch(() => ({ error:"响应不是 JSON" }));
+    if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  } finally { loadEnd(); }
+}
+
+/* ---- Toast ---- */
+export function toast(msg, isErr){
+  let box = $(".toast-wrap");
+  if(!box){ box = document.createElement("div"); box.className = "toast-wrap"; document.body.appendChild(box); }
+  const d = document.createElement("div");
+  d.className = "toast" + (isErr ? " err" : "");
+  d.textContent = msg;
+  box.appendChild(d);
+  setTimeout(() => d.remove(), 2600);
+}
+
+/* ---- 全局状态 ---- */
+export const state = { nav:null, gov:null, job:null, shells:[] };
+
+/* ---- Hash 路由 ---- */
+const routes = new Map();
+export function route(name, handler){ routes.set(name, handler); }
+export function go(name){
+  if(location.hash !== "#/" + name) location.hash = "#/" + name;
+  else render();
+}
+export async function render(){
+  const name = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
+  const handler = routes.get(name);
+  const page = handler || routes.get("dashboard");
+  $$(".nav a").forEach(a => a.classList.toggle("on", a.dataset.route === name));
+  const box = $("#page");
+  if(box) box.classList.remove("anim-in");
+  await page(box);
+  if(box){ void box.offsetWidth; box.classList.add("anim-in"); }
+  window.scrollTo({ top:0, behavior:"smooth" });
+}
+
+/* ---- 事件总线：SSE 任务进度 ---- */
+export function connectEvents(onMsg){
+  if(typeof EventSource === "undefined") return null;
+  const es = new EventSource("/api/events");
+  es.onmessage = (ev) => { try{ onMsg(JSON.parse(ev.data)); }catch(e){} };
+  return es;
+}

@@ -1,0 +1,31 @@
+:root{
+  /* ---- 设计令牌（EcoHub: Dark OLED / App Shell） ---- */
+  --bg:#0F172A; --bg-deep:#0B1220;
+  --surface:#16203A; --surface-2:#1B2740; --surface-3:#22304D;
+  --line:#2B3A56; --line-2:#3A4C6E;
+  --text:#E6EDF9; --text-2:#C3D0E4; --muted:#93A2BC;
+  --accent:#5AA2FF; --accent-2:#3D8BFD; --accent-ink:#07101D;
+  --ok:#22C55E; --ok-bg:#0D2A1B; --ok-line:#1E6B41;
+  --warn:#F59E0B; --warn-bg:#2A2109; --warn-line:#6B551A;
+  --bad:#EF4444; --bad-bg:#2A1214; --bad-line:#6E2A2D;
+  --ring:#FFFFFF;
+
+  /* 间距 8pt */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px; --sp-8:48px;
+  /* 圆角 */
+  --r-sm:8px; --r:12px; --r-lg:16px; --r-xl:22px;
+  /* 动效 */
+  --dur-1:120ms; --dur-2:180ms; --dur-3:260ms;
+  --ease:cubic-bezier(.2,.7,.3,1);
+  /* 字体 */
+  --font:"Fira Sans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Fira Code",ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sidebar:236px;
+}
+html[data-theme="light"]{
+  --bg:#F5F7FB; --bg-deep:#EDF1F7; --surface:#FFFFFF; --surface-2:#F3F6FB; --surface-3:#E9EFF8;
+  --line:#DCE3EE; --line-2:#C6D1E2; --text:#16203A; --text-2:#3A4A66; --muted:#6B7C96;
+  --accent:#2563EB; --accent-2:#1D4ED8; --accent-ink:#FFFFFF;
+  --ok-bg:#E8F7EF; --ok-line:#9FDCC0; --warn-bg:#FDF4E3; --warn-line:#EFD59B;
+  --bad-bg:#FCEBEA; --bad-line:#F2B8B5; --ring:#16203A;
+}

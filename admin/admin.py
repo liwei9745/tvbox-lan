@@ -1920,6 +1920,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.need_auth()
         path = urlparse(self.path).path
         try:
+            if path.startswith("/assets/"):
+                rel = path[len("/assets/"):]
+                assets_root = os.path.join(ROOT, "admin", "assets")
+                target = os.path.normpath(os.path.join(assets_root, rel))
+                if not target.startswith(assets_root) or not os.path.isfile(target):
+                    return self.send_json({"error": "not found"}, 404)
+                ext = os.path.splitext(target)[1].lower()
+                ctype = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+                         ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
+                         ".png": "image/png", ".html": "text/html; charset=utf-8"}.get(ext, "application/octet-stream")
+                with open(target, "rb") as fh:
+                    data = fh.read()
+                return self.send_text(data, ctype)
+            if path == "/app" or path.startswith("/app/"):
+                p = os.path.join(ROOT, "admin", "app.html")
+                with open(p, "r", encoding="utf-8") as fh:
+                    return self.send_text(fh.read())
             if path in ("/", "/index.html"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
