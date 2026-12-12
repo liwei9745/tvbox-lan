@@ -138,6 +138,7 @@ def now():
 
 
 TASKS_FILE = os.path.join(ROOT, "data", "tasks.json")
+SETTINGS_FILE = os.path.join(ROOT, "data", "settings.json")
 RECORDS_FILE = os.path.join(ROOT, "data", "records.jsonl")
 RECORD_MAX = 400
 
@@ -318,6 +319,58 @@ def audit_tail_stream(handler, seconds=900):
                 last_beat = time.time()
     except (BrokenPipeError, ConnectionResetError):
         return
+
+
+def load_settings():
+    d = _read_json(SETTINGS_FILE, {}) or {}
+    if not isinstance(d, dict):
+        d = {}
+    d.setdefault("net", {})
+    d.setdefault("scan", {})
+    return d
+
+
+def save_settings(d):
+    atomic_write(SETTINGS_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def settings_view():
+    st = load_settings()
+    scan = st.get("scan") or {}
+    auto_hours = scan.get("auto_hours")
+    try:
+        auto_hours = float(auto_hours) if auto_hours not in (None, "", 0) else ENGINE_AUTO_HOURS
+    except Exception:
+        auto_hours = ENGINE_AUTO_HOURS
+    backups = []
+    try:
+        if os.path.isdir(BACKUPS):
+            backups = sorted(os.listdir(BACKUPS), reverse=True)[:6]
+    except Exception:
+        backups = []
+    disabled_n = 0
+    try:
+        if os.path.exists(DISABLED):
+            disabled_n = len(json.load(open(DISABLED, "r", encoding="utf-8")) or {})
+    except Exception:
+        disabled_n = 0
+    net = st.get("net") or {}
+    if "proxy_url" in net:
+        cur_proxy = net.get("proxy_url") or ""
+    else:
+        try:
+            npd = _read_json(NETPROBE_FILE, {}) or {}
+            cur_proxy = str(npd.get("proxy") or ((npd.get("config") or {}).get("proxy")) or "")
+            if not cur_proxy:
+                with LOCK:
+                    cur_proxy = str(load_cfg().get("proxy") or "")
+        except Exception:
+            cur_proxy = ""
+    return {"net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
+            "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
+                     "engine_timeout": 120, "deep_workers": 4},
+            "maintenance": {"backups": backups, "disabled": disabled_n,
+                            "records": len(records_list("", 400))}}
 
 
 def audit(action, detail=""):
@@ -2125,8 +2178,16 @@ class Handler(BaseHTTPRequestHandler):
                 with open(target, "rb") as fh:
                     data = fh.read()
                 return self.send_text(data, ctype)
+            if path == "/api/settings":
+                return self.send_json(settings_view())
             if path == "/api/tasks":
                 return self.send_json({"items": tasks_view(), "ts": int(time.time())})
+            if path == "/arcane.json":
+                p = os.path.join(WWW, "ok.json")
+                if not os.path.exists(p):
+                    p = os.path.join(WWW, "tvbox.json")
+                with open(p, "r", encoding="utf-8") as fh:
+                    return self.send_text(fh.read(), "application/json; charset=utf-8")
             if path == "/api/records":
                 from urllib.parse import parse_qs as _pq
                 qs = _pq(urlparse(self.path).query)
@@ -2733,6 +2794,29 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"ok": True, "started": True})
                     return self.send_json({"error": "未知任务"}, 400)
                 return self.send_json({"error": "未知动作"}, 400)
+            if path == "/api/settings":
+                sec = str(body.get("section") or "")
+                vals = body.get("values") or {}
+                st = load_settings()
+                if sec == "net":
+                    st.setdefault("net", {})
+                    v = str(vals.get("proxy_url") or "").strip()
+                    if v:
+                        st["net"]["proxy_url"] = v
+                    else:
+                        st["net"].pop("proxy_url", None)
+                elif sec == "scan":
+                    st.setdefault("scan", {})
+                    try:
+                        h = float(vals.get("auto_hours") or 0)
+                    except Exception:
+                        h = 0
+                    st["scan"]["auto_hours"] = h if 0 < h <= 168 else None
+                else:
+                    return self.send_json({"error": "未知设置分区"}, 400)
+                save_settings(st)
+                audit("settings", "%s 已保存" % sec)
+                return self.send_json({"ok": True, "settings": settings_view()})
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -4355,8 +4439,21 @@ def load_netprobe():
             "last": d.get("last") or {}}
 
 
+def _settings_proxy():
+    try:
+        v = (load_settings().get("net") or {}).get("proxy_url")
+        return str(v).strip() if v is not None else None
+    except Exception:
+        return None
+
+
 def net_proxy_url(cfg=None):
     cfg = cfg or load_netprobe()
+    ov = _settings_proxy()
+    if ov is not None and ov != "":
+        return ov
+    if ov == "":
+        return ""
     base = cfg.get("proxy") or ""
     if not base:
         return ""
@@ -4728,7 +4825,11 @@ def engine_loop():
     """定时引擎扫描（默认每 6 小时），失败不影响主流程"""
     while True:
         try:
-            time.sleep(max(1800, int(ENGINE_AUTO_HOURS * 3600)))
+            try:
+                hrs = float((load_settings().get("scan") or {}).get("auto_hours") or ENGINE_AUTO_HOURS)
+            except Exception:
+                hrs = ENGINE_AUTO_HOURS
+            time.sleep(max(1800, int(hrs * 3600)))
             if not task_enabled("engine"):
                 continue
             if not ENGSCAN["running"]:
@@ -4785,6 +4886,8 @@ def guide_info(self):
         {"app": "天光云影", "url": base + "/tgyy.json",
          "sites": _count_sites(os.path.join(WWW, "tgyy.json")),
          "note": "抖音/网页嗅探更宽容，优先试高危源"},
+        {"app": "ArcaneTV", "url": admin + "/arcane.json", "sites": _count_sites(os.path.join(WWW, "ok.json")),
+         "note": "插件接口填这个；内置 Python 运行库，py/CMS 源可直接用"},
         {"app": "猫影视 / CatVod", "url": base + "/catvod.json",
          "sites": _count_sites(os.path.join(WWW, "catvod.json")),
          "note": "CMS 桥 + py 混合结构"},
