@@ -97,7 +97,7 @@ export default async function stagePage(root){
       refresh();
     }catch(e){ toast(e.message, true); }
   });
-  $("#btnSelClear")?.addEventListener("click", () => { SEL = new Set(); renderSel(root); });
+  $("#btnSelClear")?.addEventListener("click", () => { SEL = new Set(); renderSel(); });
   $("#btnSelCand")?.addEventListener("click", async () => {
     if(!SEL.size) return toast("先勾选", true);
     await api("/api/stage", { action:"candidate", keys:[...SEL] });
@@ -221,7 +221,7 @@ async function refresh(){
     }));
     body.querySelectorAll("[data-prom]").forEach(b => b.addEventListener("click", () => promoteDialog([b.dataset.prom])));
   }
-  renderSel(root);
+  renderSel();
 
 }
 
@@ -242,7 +242,7 @@ async function renderProgress(){
   }catch(e){}
 }
 
-function renderSel(root){
+function renderSel(){
   const bar = $("#batchBar");
   if(bar) bar.style.display = SEL.size ? "" : "none";
   const c = $("#selCount"); if(c) c.textContent = "已选 " + SEL.size;
