@@ -47,3 +47,12 @@ body{overflow-x:hidden}
 /* 设置卡片 */
 .settings-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:var(--sp-3);align-items:start}
 @media (max-width:520px){ .settings-grid{grid-template-columns:1fr} }
+
+/* 小屏：卡片内文字与按钮不再溢出 */
+@media (max-width:520px){
+  .card{padding:13px}
+  .settings-grid{grid-template-columns:1fr}
+  .row{min-width:0}
+  .hint,.mono{word-break:break-word;overflow-wrap:anywhere}
+  .card .row .btn{margin-left:0!important}
+}
