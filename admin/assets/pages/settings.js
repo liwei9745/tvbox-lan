@@ -18,11 +18,12 @@ export default async function settingsPage(root){
   await load();
 
   async function load(){
-    let st = {}, state = {}, pub = {}, creds = [];
+    let st = {}, state = {}, pub = {}, creds = [], ro = {};
     try{ st = await api("/api/settings"); }catch(e){}
     try{ state = await api("/api/state"); }catch(e){}
     try{ pub = await api("/api/publish"); }catch(e){}
     try{ creds = (await api("/api/creds")).items || []; }catch(e){}
+    try{ ro = (await api("/api/rollout")).config || {}; }catch(e){}
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
     const sites = state.sites || [];
@@ -56,7 +57,10 @@ export default async function settingsPage(root){
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubWeak"' + (pst.dropWeak ? " checked" : "") + ">丢弃弱源</label>" +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubRisk"' + (pst.dropRisky ? " checked" : "") + ">丢弃高风险</label></div>" +
       '<div class="row" style="margin-top:10px">' + tag("发布 " + (pub.published || 0) + " / 总 " + (pub.total || 0)) +
-        '<button class="btn primary sm" id="btnSavePub" style="margin-left:auto">保存并发布</button></div>');
+        '<button class="btn primary sm" id="btnSavePub" style="margin-left:auto">保存并发布</button></div>' +
+      '<div class="row" style="margin-top:10px;gap:8px;border-top:1px solid var(--line);padding-top:10px">' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="rollAuto"' + (ro.auto ? " checked" : "") + ">自动转正</label>" +
+        '<span class="hint">连续 ' + (ro.days || 7) + ' 天 × ' + (ro.per_day || 3) + ' 次稳定后自动转正</span></div>');
 
     $("#cSplit").innerHTML = card("分流",
       '<div class="row" style="gap:6px">' + tag("直连 " + (split.direct || 0)) +
@@ -127,6 +131,12 @@ export default async function settingsPage(root){
           dropWeak: $("#pubWeak").checked, dropRisky: $("#pubRisk").checked });
         toast("已发布：" + ((r.publish || {}).published || 0) + " 站");
         load();
+      }catch(e){ toast(e.message, true); }
+    });
+    $("#rollAuto").addEventListener("change", async () => {
+      try{
+        await api("/api/rollout", { auto: $("#rollAuto").checked });
+        toast($("#rollAuto").checked ? "已开启自动转正" : "已关闭自动转正"); load();
       }catch(e){ toast(e.message, true); }
     });
     $("#btnSplit").addEventListener("click", async () => {

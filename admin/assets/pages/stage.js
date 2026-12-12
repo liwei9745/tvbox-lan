@@ -41,6 +41,9 @@ export default async function stagePage(root){
         '<span class="hint" id="engMsg">读取中…</span><span style="margin-left:auto"></span>' +
         '<button class="btn primary" id="btnScan">开始扫描</button>' +
         '<button class="btn ghost" id="btnStop" style="display:none">停止</button>' +
+        '<button class="btn ghost" id="btnCheckSel">单源检测</button>' +
+        '<button class="btn ghost" id="btnDeep">深度扫描</button>' +
+        '<button class="btn ghost" id="btnLive">一键测活</button>' +
         '<button class="btn ghost" id="btnPromoteOk">把通过源放进候选</button>' +
       "</div>" +
       '<div class="row" style="margin-top:10px;gap:12px;align-items:center">' +
@@ -86,6 +89,26 @@ export default async function stagePage(root){
   $("#btnStop")?.addEventListener("click", async () => {
     try{ await api("/api/engine/scan/stop", {}); toast("已请求停止"); }catch(e){ toast(e.message, true); }
   });
+  $("#btnCheckSel")?.addEventListener("click", async () => {
+    if(!SEL.size) return toast("先在表格里勾选源", true);
+    try{
+      const r = await api("/api/stage", { action:"check", keys:[...SEL] });
+      toast(r.started ? "已开始检测 " + SEL.size + " 个" : "检测未启动（可能已有任务）", !r.started);
+    }catch(e){ toast(e.message, true); }
+  });
+  $("#btnDeep")?.addEventListener("click", async () => {
+    try{
+      const r = await api("/api/deepscan", { keys: SEL.size ? [...SEL] : undefined, force: true });
+      toast(r.started ? "深度扫描已开始" : (r.error || "未启动"), !r.started);
+    }catch(e){ toast(e.message, true); }
+  });
+  $("#btnLive")?.addEventListener("click", async () => {
+    try{
+      const r = await api("/api/liveness/start", {});
+      toast(r.started ? ("测活已开始 " + (r.total || 0) + " 个") : "测活未启动", !r.started);
+    }catch(e){ toast(e.message, true); }
+  });
+
   $("#btnPromoteOk")?.addEventListener("click", async () => {
     try{
       const d = await api("/api/engine");
@@ -206,6 +229,7 @@ async function refresh(){
         "<td>" + tag(tier, ok ? "ok" : "warn") + "</td>" +
         '<td class="hint" style="max-width:260px">' + esc(e.error || "") + "</td>" +
         '<td><div class="row" style="gap:4px">' +
+          '<button class="btn ghost sm" data-chk1="' + esc(k) + '">检测</button>' +
           '<button class="btn ghost sm" data-cand="' + esc(k) + '">入候选</button>' +
           '<button class="btn sm" data-prom="' + esc(k) + '">转正</button>' +
         "</div></td></tr>";
@@ -214,6 +238,12 @@ async function refresh(){
     body.querySelectorAll(".sel-cb").forEach(cb => cb.addEventListener("change", () => {
       if(cb.checked) SEL.add(cb.dataset.k); else SEL.delete(cb.dataset.k);
       renderSel(null);
+    }));
+    body.querySelectorAll("[data-chk1]").forEach(b => b.addEventListener("click", async () => {
+      try{
+        const r = await api("/api/stage", { action:"check", keys:[b.dataset.chk1] });
+        toast(r.started ? "已开始检测 1 个" : "检测未启动", !r.started);
+      }catch(e){ toast(e.message, true); }
     }));
     body.querySelectorAll("[data-cand]").forEach(b => b.addEventListener("click", async () => {
       await api("/api/stage", { action:"candidate", keys:[b.dataset.cand] });

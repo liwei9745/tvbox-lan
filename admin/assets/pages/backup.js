@@ -15,6 +15,15 @@ export default async function backupPage(root){
       '<div class="row" style="gap:6px">' + tag("共 " + versions.length + " 个快照") +
         '<span style="margin-left:auto"></span>' +
         '<a class="btn ghost sm" href="/api/export?fmt=zip">导出 zip</a></div>' +
+      '<div class="row" style="margin-top:10px;gap:6px">' +
+        '<span class="hint">单格式导出：</span>' +
+        '<select id="expFmt" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          '<option value="tvbox">tvbox.json</option><option value="ok">ok.json</option>' +
+          '<option value="ok-safe">ok-safe.json</option><option value="ok-lab">ok-lab.json</option>' +
+          '<option value="tgyy">tgyy.json</option><option value="catvod">catvod.json</option>' +
+          '<option value="m3u">live.m3u</option><option value="txt">live.txt</option>' +
+        '</select>' +
+        '<button class="btn ghost sm" id="btnExp">下载</button></div>' +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>版本</th><th>标签</th><th>时间</th><th>站数</th><th>大小</th><th>操作</th></tr></thead><tbody id="vBody"></tbody></table></div>' +
       '<div class="hint" style="margin-top:8px">回滚会把 www 发布文件切到该快照（不动机库数据），可随时再回滚。</div>');
@@ -51,6 +60,9 @@ export default async function backupPage(root){
       try{ await api("/api/restore", { name }); toast("已恢复"); load(); }
       catch(e){ toast(e.message, true); }
     }));
+    $("#btnExp").addEventListener("click", () => {
+      location.href = "/api/export?fmt=" + $("#expFmt").value;
+    });
     $("#bkNow").addEventListener("click", async () => {
       try{ const r = await api("/api/backup", {}); toast("已备份 " + (r.name || "")); load(); }
       catch(e){ toast(e.message, true); }
