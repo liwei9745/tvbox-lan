@@ -13,7 +13,7 @@ export default async function settingsPage(root){
     '<div id="cNet"></div><div id="cScan"></div>' +
     '<div id="cPublish"></div><div id="cSplit"></div>' +
     '<div id="cCreds"></div><div id="cQr"></div>' +
-    '<div id="cL5"></div><div id="cMaint"></div>' +
+    '<div id="cL5"></div><div id="cNotify"></div><div id="cMaint"></div>' +
   "</div>";
   await load();
 
@@ -24,7 +24,7 @@ export default async function settingsPage(root){
     try{ pub = await api("/api/publish"); }catch(e){}
     try{ creds = (await api("/api/creds")).items || []; }catch(e){}
 
-    const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {};
+    const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
     const sites = state.sites || [];
     const split = (state.stats || {}).splits || {};
     const pst = pub.publish || {};
@@ -88,6 +88,14 @@ export default async function settingsPage(root){
       '<div class="hint" style="margin-top:8px">电视端实测记录，会进入「实机版」接口。</div>' +
       '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>');
 
+    $("#cNotify").innerHTML = card("通知（Telegram）",
+      '<div class="row" style="gap:10px"><label class="row hint" style="gap:6px"><input type="checkbox" id="tgOn"' + (tg.enabled ? " checked" : "") + ">启用扫描结果通知</label></div>" +
+      '<label class="field" style="margin-top:10px"><span>Bot Token</span><input id="tgToken" value="' + esc(tg.bot_token || "") + '" placeholder="123456:ABC-DEF…"></label>' +
+      '<label class="field"><span>Chat ID</span><input id="tgChat" value="' + esc(tg.chat_id || "") + '" placeholder="-1001234567890 或 私聊 id"></label>' +
+      '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="tgTest">发送测试</button>' +
+        '<button class="btn primary sm" id="tgSave" style="margin-left:auto">保存</button></div>' +
+      '<div class="hint" id="tgMsg" style="margin-top:8px">扫描（引擎/CMS/深度）完成后会推送一条汇总。</div>');
+
     $("#cMaint").innerHTML = card("维护",
       '<div class="row" style="gap:6px">' + tag("停用源 " + (maint.disabled || 0)) + tag("记录 " + (maint.records || 0)) + "</div>" +
       '<div class="hint" style="margin-top:8px">最近备份：<br>' +
@@ -150,6 +158,20 @@ export default async function settingsPage(root){
         out.innerHTML = '二维码链接：<a href="' + esc(r.url || "") + '" target="_blank" rel="noopener">打开扫码页</a>' +
           '<br><span class="hint">扫码确认后请到旧版设置完成轮询保存（新版待补）。</span>';
       }catch(e){ out.textContent = "失败：" + e.message; }
+    });
+    $("#tgSave").addEventListener("click", async () => {
+      try{
+        await api("/api/settings", { section:"tg", values:{ enabled: $("#tgOn").checked,
+          bot_token: $("#tgToken").value.trim(), chat_id: $("#tgChat").value.trim() } });
+        toast("通知设置已保存"); load();
+      }catch(e){ toast(e.message, true); }
+    });
+    $("#tgTest").addEventListener("click", async () => {
+      const m = $("#tgMsg"); m.textContent = "发送中…";
+      try{
+        const r = await api("/api/notify/test", {});
+        m.textContent = r.ok ? "发送成功" : ("失败：" + (r.error || "未知") + (r.proxy ? "（已尝试代理）" : ""));
+      }catch(e){ m.textContent = "失败：" + e.message; }
     });
     $("#btnPrune").addEventListener("click", async () => {
       try{

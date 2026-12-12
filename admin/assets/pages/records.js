@@ -22,6 +22,12 @@ function writeState(){
 export default async function recordsPage(root){
   readState();
   root.innerHTML =
+    card("失败重试队列",
+      '<div class="row"><span class="hint" id="rtHint">读取中…</span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<button class="btn ghost sm" id="rtRun">重试队列</button>' +
+        '<button class="btn ghost sm" id="rtClear">清空</button></div>' +
+      '<div id="rtList" style="margin-top:10px"><div class="hint">读取中…</div></div>') +
     card("历史任务",
       '<div class="row" style="margin-bottom:10px"><span class="hint" id="recHint">读取中…</span>' +
         '<span style="margin-left:auto"></span><button class="btn ghost sm" id="recRefresh">刷新</button></div>' +
@@ -32,7 +38,29 @@ export default async function recordsPage(root){
 
   renderChips();
   $("#recRefresh").addEventListener("click", () => load());
+  loadRetry();
+  $("#rtRun").addEventListener("click", async () => {
+    try{ const r = await api("/api/retry", { action:"run" }); toast(r.started ? "已开始重试 " + (r.keys || []).length + " 个" : (r.error || "未启动"), !r.started); loadRetry(); }
+    catch(e){ toast(e.message, true); }
+  });
+  $("#rtClear").addEventListener("click", async () => {
+    if(!confirm("清空重试队列？")) return;
+    await api("/api/retry", { action:"clear" }); toast("已清空"); loadRetry();
+  });
   await load();
+
+  async function loadRetry(){
+    try{
+      const d = await api("/api/retry");
+      const items = d.items || [];
+      $("#rtHint").textContent = "共 " + items.length + " 个失败源待重试";
+      $("#rtList").innerHTML = items.length ? items.slice(0, 12).map(x =>
+        '<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">' +
+          '<span><b>' + esc(x.name) + '</b> <span class="hint mono">' + esc(x.key) + "</span></span>" +
+          '<span class="hint">失败 ' + x.fails + " 次 · " + esc(x.checker) + " · " + fmtTime(x.last) + "</span></div>").join("")
+        : '<div class="hint">队列为空，状态良好</div>';
+    }catch(e){ $("#rtList").innerHTML = '<div class="hint">读取失败：' + esc(e.message) + "</div>"; }
+  }
 
   function renderChips(){
     $("#recChips").innerHTML = chips(KINDS.map(k => ({ id: k.id, label: k.label })), P.kind, null);

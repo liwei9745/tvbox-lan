@@ -153,6 +153,11 @@ def record_add(kind, title, total, ok, fail, note="", extra=None):
             row.update({k: v for k, v in list(extra.items())[:6]})
         with open(RECORDS_FILE, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:
+            tg_async("【TVBox-LAN】%s：总数 %d / 通过 %d / 失败 %d" %
+                     (title, int(total or 0), int(ok or 0), int(fail or 0)))
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -367,7 +372,10 @@ def settings_view():
                     cur_proxy = str(load_cfg().get("proxy") or "")
         except Exception:
             cur_proxy = ""
-    return {"net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
+    tg = st.get("tg") or {}
+    return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
+                   "chat_id": str(tg.get("chat_id") or "")},
+            "net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
             "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
                      "engine_timeout": 120, "deep_workers": 4},
             "maintenance": {"backups": backups, "disabled": disabled_n,
@@ -589,6 +597,100 @@ def subscribe_detect(url):
     if any("api.php" in ln or "provide/vod" in ln for ln in text.splitlines()[:5]):
         return {"ok": True, "format": "cms_api", "meta": {"lines": len(text.splitlines())}, "items": []}
     return {"ok": True, "format": "unknown", "meta": {"bytes": len(raw)}, "items": []}
+
+
+RETRY_FILE = os.path.join(ROOT, "data", "retry_queue.json")
+
+
+def load_retry():
+    d = _read_json(RETRY_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}}
+
+
+def save_retry(d):
+    atomic_write(RETRY_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def retry_add(key, checker="engine", reason=""):
+    if not key:
+        return
+    d = load_retry()
+    items = d.get("items") or {}
+    it = items.get(key) or {"fails": 0}
+    it["fails"] = int(it.get("fails") or 0) + 1
+    it["last"] = int(time.time())
+    it["checker"] = checker
+    it["reason"] = str(reason or "")[:120]
+    items[key] = it
+    d["items"] = items
+    save_retry(d)
+
+
+def retry_remove(key):
+    d = load_retry()
+    items = d.get("items") or {}
+    if items.pop(key, None) is not None:
+        d["items"] = items
+        save_retry(d)
+
+
+def retry_view(limit=200):
+    d = load_retry()
+    items = d.get("items") or {}
+    try:
+        with LOCK:
+            names = {x.get("key"): x.get("name") for x in load_cfg().get("sites") or []}
+    except Exception:
+        names = {}
+    rows = []
+    for k, v in items.items():
+        rows.append({"key": k, "name": names.get(k) or k, "fails": int(v.get("fails") or 0),
+                     "last": v.get("last"), "checker": v.get("checker") or "engine",
+                     "reason": v.get("reason") or ""})
+    rows.sort(key=lambda x: -(x.get("last") or 0))
+    return rows[:limit]
+
+
+def tg_settings():
+    try:
+        tg = (load_settings().get("tg") or {})
+    except Exception:
+        tg = {}
+    return {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
+            "chat_id": str(tg.get("chat_id") or "")}
+
+
+def tg_send(text):
+    tg = tg_settings()
+    if not tg["enabled"] or not tg["bot_token"] or not tg["chat_id"]:
+        return {"ok": False, "error": "未启用或缺少 token/chat_id"}
+    url = "https://api.telegram.org/bot%s/sendMessage" % tg["bot_token"]
+    payload = json.dumps({"chat_id": tg["chat_id"], "text": text[:3500],
+                          "disable_web_page_preview": True}).encode()
+    proxy = ""
+    try:
+        proxy = net_proxy_url() or ""
+    except Exception:
+        proxy = ""
+    try:
+        handlers = []
+        if proxy:
+            u = urlparse(proxy)
+            hostport = "%s://%s:%s" % (u.scheme, u.hostname, u.port)
+            handlers.append(ProxyHandler({"http": hostport, "https": hostport}))
+        opener = build_opener(*(handlers + [HTTPSHandler(context=_SSL)]))
+        req = Request(url, data=payload, headers={"Content-Type": "application/json"})
+        with opener.open(req, timeout=20) as r:
+            return {"ok": bool(json.loads(r.read()).get("ok")), "proxy": bool(proxy)}
+    except Exception as e:
+        return {"ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:120]), "proxy": bool(proxy)}
+
+
+def tg_async(text):
+    try:
+        threading.Thread(target=tg_send, args=(text,), daemon=True).start()
+    except Exception:
+        pass
 
 
 def audit(action, detail=""):
@@ -1293,6 +1395,7 @@ def start_cms_scan(keys=None):
                     site = next((s for s in cfg2["sites"] if s.get("key") == k), None)
                     if site is not None:
                         if res["media_ok"]:
+                            retry_remove(k)
                             health_update(k, True)
                             site["engine_fails"] = 0
                             if (site.get("stage") or "") != "promoted":
@@ -1301,6 +1404,7 @@ def start_cms_scan(keys=None):
                                 site["promoted_at"] = int(time.time())
                                 save_cfg(cfg2, "cms-ok")
                         else:
+                            retry_add(k, "cms", res.get("error") or "")
                             health_update(k, False)
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
                             save_cfg(cfg2, "cms-fail")
@@ -2650,6 +2754,14 @@ class Handler(BaseHTTPRequestHandler):
                                       "streak": streak_of(x.get("key"), ro["days"], ro["per_day"], samples)})
                 return self.send_json({"config": ro, "items": items,
                                        "samples": len(samples)})
+            if path == "/api/retry":
+                return self.send_json({"items": retry_view(), "total": len(retry_view())})
+            if path == "/api/checkers":
+                return self.send_json({"items": [
+                    {"id": "engine", "name": "引擎检测", "desc": "走 KO 引擎跑首页/详情/播放，产出直链"},
+                    {"id": "cms", "name": "CMS 检测", "desc": "直接验证苹果CMS ac=list/detail 与播放地址"},
+                    {"id": "deep", "name": "深度扫描", "desc": "多线路/多集/双策略拉流"},
+                ]})
             if path == "/api/extensions":
                 items = list((load_extensions().get("items") or {}).values())
                 return self.send_json({"items": items, "total": len(items)})
@@ -3115,6 +3227,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         h = 0
                     st["scan"]["auto_hours"] = h if 0 < h <= 168 else None
+                elif sec == "tg":
+                    st.setdefault("tg", {})
+                    st["tg"]["enabled"] = bool(vals.get("enabled"))
+                    st["tg"]["bot_token"] = str(vals.get("bot_token") or "").strip()
+                    st["tg"]["chat_id"] = str(vals.get("chat_id") or "").strip()
                 else:
                     return self.send_json({"error": "未知设置分区"}, 400)
                 save_settings(st)
@@ -3146,6 +3263,37 @@ class Handler(BaseHTTPRequestHandler):
                     save_extensions(d)
                     return self.send_json({"ok": True})
                 return self.send_json({"items": list(items.values()), "total": len(items)})
+            if path == "/api/retry":
+                act = str(body.get("action") or "")
+                if act == "run":
+                    rows = retry_view(20)
+                    keys = [r["key"] for r in rows]
+                    if not keys:
+                        return self.send_json({"ok": False, "error": "重试队列为空"})
+                    started = start_engine_scan(keys)
+                    return self.send_json({"ok": True, "started": bool(started), "keys": keys})
+                if act == "clear":
+                    save_retry({"items": {}})
+                    return self.send_json({"ok": True})
+                if act == "remove":
+                    for k in (body.get("keys") or []):
+                        retry_remove(str(k))
+                    return self.send_json({"ok": True})
+                return self.send_json({"error": "未知动作"}, 400)
+            if path == "/api/check":
+                checker = str(body.get("checker") or "engine")
+                keys = body.get("keys")
+                keys = [str(k) for k in keys] if isinstance(keys, list) else None
+                if checker == "cms":
+                    started = start_cms_scan(keys)
+                elif checker == "deep":
+                    started = start_deepscan(keys)
+                else:
+                    started = start_engine_scan(keys)
+                return self.send_json({"ok": True, "started": bool(started), "checker": checker})
+            if path == "/api/notify/test":
+                r = tg_send("【TVBox-LAN】测试消息：Telegram 通知已连通 ✅")
+                return self.send_json(r)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -5116,6 +5264,7 @@ def start_engine_scan(keys=None):
                     if site is not None:
                         if res["media_ok"]:
                             site["engine_fails"] = 0
+                            retry_remove(k)
                             health_update(k, True)
                             if (site.get("stage") or "") != "promoted":
                                 site["stage"] = "promoted"
@@ -5128,6 +5277,8 @@ def start_engine_scan(keys=None):
                             save_cfg(cfg2, "engine-pan")
                         else:
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
+                            if not res.get("pan"):
+                                retry_add(k, "engine", res.get("error") or "")
                             health_update(k, False)
                             save_cfg(cfg2, "engine-fail")
                 with ENGSCAN_LOCK:
