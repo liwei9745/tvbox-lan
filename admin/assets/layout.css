@@ -98,3 +98,55 @@
   .nav a{padding:8px 10px;white-space:nowrap}
   .nav a .ico{width:15px;height:15px}
 }
+
+/* ===== 侧栏折叠（rail）与移动端抽屉 ===== */
+.nav-toggle{display:grid;place-items:center;width:32px;height:32px;margin-left:auto;
+  background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+.nav-toggle:hover{color:var(--text);border-color:var(--line-2)}
+.nav-open{display:none;place-items:center;width:44px;height:44px;margin-right:6px;
+  background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text-2)}
+.sidebar.rail{width:64px;flex:0 0 64px;padding-left:8px;padding-right:8px}
+.sidebar.rail .brand-text{display:none}
+.sidebar.rail .nav-group .lbl{display:none}
+.sidebar.rail .nav a .nav-text,
+.sidebar.rail .nav a span:not(.ico){display:none}
+.sidebar.rail .nav a{justify-content:center;padding:8px 0;min-height:40px}
+.sidebar.rail .nav a.on::before{left:-8px}
+.sidebar.rail .nav-toggle{margin:0 auto}
+.sidebar.rail .sidebar-foot{display:none}
+
+.navdrawer-mask{display:none}
+
+@media (max-width:768px){
+  .sidebar{position:fixed;top:0;left:0;bottom:0;z-index:81;width:min(84vw,320px);
+    flex-direction:column;align-items:stretch;height:100dvh;overflow-y:auto;
+    transform:translateX(-102%);transition:transform var(--dur-3) var(--ease);
+    border-right:1px solid var(--line);box-shadow:0 0 40px rgba(0,0,0,.5);padding:14px 12px}
+  .sidebar.open{transform:translateX(0)}
+  .sidebar .brand{padding:0 4px 14px}
+  .sidebar .nav-root{flex-direction:column;align-items:stretch;overflow:visible}
+  .sidebar .nav-group{display:block;margin-top:6px}
+  .sidebar .nav-group .lbl{display:block}
+  .sidebar .nav{flex-direction:column;gap:4px}
+  .sidebar .nav a{min-height:44px;padding:10px 12px}
+  .sidebar .nav a .ico{width:18px;height:18px}
+  .nav-toggle{display:none}
+  .nav-open{display:grid}
+  .navdrawer-mask{display:block;position:fixed;inset:0;z-index:80;background:rgba(4,8,16,.55)}
+  .navdrawer-mask[hidden]{display:none}
+  body.nav-open{overflow:hidden}
+}
+
+/* 全局图标（导航按钮/菜单共用） */
+.ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
+  stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:32px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--surface-2);color:var(--text-2);font-size:12.5px}
+.icon-btn:hover{color:var(--text);border-color:var(--line-2)}
+.nav-toggle .ico{width:16px;height:16px}
+
+/* 移动端隐藏折叠按钮（覆盖 .icon-btn 的 display） */
+@media (max-width:768px){
+  .sidebar .nav-toggle{display:none!important}
+}

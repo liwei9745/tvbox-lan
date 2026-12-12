@@ -28,6 +28,8 @@
   <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
   <symbol id="i-archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></symbol>
 </svg>
 
@@ -36,6 +38,9 @@
     <div class="brand">
       <div class="logo" aria-hidden="true">TV</div>
       <div class="brand-text"><b>TVBox LAN</b><small>源管理台 · v2</small></div>
+      <button class="icon-btn nav-toggle" id="navToggle" aria-label="收起侧栏" aria-expanded="true">
+        <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg>
+      </button>
     </div>
 
     <nav class="nav-root" aria-label="主导航">
@@ -98,8 +103,13 @@
     </div>
   </aside>
 
+  <div class="navdrawer-mask" id="navMask" hidden></div>
+
   <div class="main">
     <header class="topbar">
+      <button class="icon-btn nav-open" id="navOpen" aria-label="打开菜单" aria-expanded="false" aria-controls="sideNav">
+        <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg>
+      </button>
       <div>
         <div class="eyebrow" id="pageGroup">概览</div>
         <h1 id="pageTitle">概览</h1>
@@ -209,6 +219,51 @@ api("/api/state").then(st => {
   const m = $("#metaSites");
   if(m) m.textContent = ((st.sites || []).length) + " 源";
 }).catch(() => {});
+
+/* ---- 侧栏折叠（桌面）与抽屉（移动端） ---- */
+const sideNav = $("#sideNav"), navMask = $("#navMask"), navToggle = $("#navToggle"), navOpen = $("#navOpen");
+const mqMobile = window.matchMedia("(max-width: 768px)");
+const NAV_KEY = "tvbox.nav";
+function applyRail(mode){
+  if(!sideNav) return;
+  sideNav.classList.toggle("rail", mode === "rail");
+  if(navToggle) navToggle.setAttribute("aria-expanded", mode === "rail" ? "false" : "true");
+  try{ localStorage.setItem(NAV_KEY, mode); }catch(e){}
+}
+if(sideNav){
+  let saved = "expanded";
+  try{ saved = localStorage.getItem(NAV_KEY) || "expanded"; }catch(e){}
+  if(saved === "rail") sideNav.classList.add("rail");
+  if(navToggle) navToggle.addEventListener("click", () => {
+    applyRail(sideNav.classList.contains("rail") ? "expanded" : "rail");
+  });
+}
+function openNav(){
+  if(!sideNav) return;
+  sideNav.classList.add("open");
+  if(navMask) navMask.hidden = false;
+  if(navOpen) navOpen.setAttribute("aria-expanded", "true");
+  document.body.classList.add("nav-open");
+  const first = sideNav.querySelector(".nav a");
+  if(first) setTimeout(() => first.focus(), 260);
+}
+function closeNav(){
+  if(!sideNav) return;
+  sideNav.classList.remove("open");
+  if(navMask) navMask.hidden = true;
+  if(navOpen) navOpen.setAttribute("aria-expanded", "false");
+  document.body.classList.remove("nav-open");
+}
+if(navOpen) navOpen.addEventListener("click", openNav);
+if(navMask) navMask.addEventListener("click", closeNav);
+document.addEventListener("keydown", e => { if(e.key === "Escape" && sideNav && sideNav.classList.contains("open")) closeNav(); });
+document.addEventListener("click", e => {
+  if(!sideNav || !mqMobile.matches || !sideNav.classList.contains("open")) return;
+  if(e.target.closest(".nav a")) closeNav();
+});
+const navPref = new URLSearchParams(location.search).get("nav");
+if(navPref === "open") openNav();
+if(navPref === "rail" && sideNav){ sideNav.classList.add("rail"); if(navToggle) navToggle.setAttribute("aria-expanded", "false"); }
 
 /* SSE：底部状态灯（?nosse=1 用于截图/无长连接场景） */
 if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) => {
