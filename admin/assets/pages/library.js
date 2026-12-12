@@ -1,0 +1,244 @@
+/* ============ pages/library.js：资源库 ============ */
+import { api, esc, fmtTime, toast, state, $ } from "../core.js";
+import { card, tag, chips, skeletonRows, empty, drawer } from "../ui.js";
+
+const FILTERS = [
+  { id:"all", label:"全部" }, { id:"ok", label:"可播" }, { id:"client", label:"需客户端" },
+  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"promoted", label:"已转正" }
+];
+const SORTS = [
+  { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
+];
+const P = { q:"", f:"all", sort:"name", page:1, size:24 };
+let SEL = new Set();
+
+function readState(){
+  const p = new URLSearchParams(location.hash.split("?")[1] || "");
+  P.q = p.get("q") || "";
+  P.f = FILTERS.some(x => x.id === p.get("f")) ? p.get("f") : "all";
+  P.sort = SORTS.some(x => x.id === p.get("sort")) ? p.get("sort") : "name";
+  P.page = Math.max(1, parseInt(p.get("page") || "1", 10) || 1);
+}
+function writeState(){
+  const p = new URLSearchParams();
+  if(P.q) p.set("q", P.q);
+  if(P.f !== "all") p.set("f", P.f);
+  if(P.sort !== "name") p.set("sort", P.sort);
+  if(P.page > 1) p.set("page", String(P.page));
+  history.replaceState({}, "", "#/library" + (p.toString() ? "?" + p.toString() : ""));
+}
+
+export default async function libraryPage(root){
+  readState(); SEL = new Set();
+  root.innerHTML =
+    '<div class="card">' +
+      '<div class="row" style="gap:8px">' +
+        '<input type="search" id="libQ" placeholder="搜索名称或 key…" style="flex:1;min-width:200px;max-width:380px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<select id="libSort" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          SORTS.map(s => '<option value="' + s.id + '">' + s.label + "</option>").join("") +
+        "</select>" +
+        '<span class="hint" id="libCount"></span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<button class="btn ghost" id="libRefresh">刷新</button>' +
+      "</div>" +
+      '<div id="libChips" style="margin-top:10px"></div>' +
+    "</div>" +
+    '<div id="libGrid" class="lib-grid"></div>' +
+    '<div class="row" id="libPager" style="justify-content:center"></div>' +
+    '<div class="row" id="libBatch" style="display:none;position:sticky;bottom:12px;background:var(--surface-3);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px">' +
+      '<span class="hint" id="libSelCount">已选 0</span><span style="margin-left:auto"></span>' +
+      '<button class="btn ghost sm" id="libSelClear">清空</button>' +
+      '<button class="btn ghost sm" id="libSelCand">加入候选</button>' +
+      '<button class="btn primary sm" id="libSelProm">转正</button>' +
+    "</div>";
+
+  const q = $("#libQ"); q.value = P.q;
+  $("#libSort").value = P.sort;
+  let t = null;
+  q.addEventListener("input", () => {
+    clearTimeout(t);
+    t = setTimeout(() => { P.q = q.value.trim(); P.page = 1; writeState(); load(); }, 300);
+  });
+  q.addEventListener("keydown", (e) => { if(e.key === "Enter"){ P.q = q.value.trim(); P.page = 1; writeState(); load(); } });
+  $("#libSort").addEventListener("change", (e) => { P.sort = e.target.value; P.page = 1; writeState(); load(); });
+  $("#libRefresh").addEventListener("click", () => load());
+  $("#libSelClear").addEventListener("click", () => { SEL = new Set(); renderSel(); });
+  $("#libSelCand").addEventListener("click", async () => {
+    if(!SEL.size) return toast("先勾选", true);
+    await api("/api/stage", { action:"candidate", keys:[...SEL] });
+    toast("已加入候选 " + SEL.size); SEL = new Set(); load();
+  });
+  $("#libSelProm").addEventListener("click", async () => {
+    if(!SEL.size) return toast("先勾选", true);
+    if(!confirm("把选中的 " + SEL.size + " 个源转正到平衡版？")) return;
+    await api("/api/stage", { action:"promote", keys:[...SEL], view:"ok" });
+    toast("已转正 " + SEL.size); SEL = new Set(); load();
+  });
+
+  await load();
+
+  async function load(){
+    const grid = $("#libGrid");
+    grid.innerHTML = '<div class="card" style="grid-column:1/-1">' +
+      '<table class="tbl"><tbody>' + skeletonRows(3, 4) + "</tbody></table></div>";
+    try{
+      const qs = "?q=" + encodeURIComponent(P.q) + "&f=" + P.f + "&sort=" + P.sort +
+                 "&page=" + P.page + "&size=" + P.size;
+      const d = await api("/api/library" + qs);
+      const counts = d.counts || {};
+      $("#libChips").innerHTML = chips(FILTERS.map(f => ({
+        id:f.id, label:f.label,
+        count: f.id === "all" ? counts.total : (counts[f.id] === undefined ? 0 : counts[f.id])
+      })), P.f, null);
+      $("#libChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
+        P.f = b.dataset.chip; P.page = 1; writeState(); load();
+      }));
+      $("#libCount").textContent = "共 " + (d.total || 0) + " 个 · 第 " + (d.page || 1) + "/" + (d.pageCount || 1) + " 页";
+      const items = d.items || [];
+      grid.innerHTML = items.length ? items.map(cardHtml).join("")
+        : '<div class="card" style="grid-column:1/-1">' + empty("没有匹配的源", "试试换个关键词或筛选条件") + "</div>";
+      wire(items);
+      pager(d);
+    }catch(e){
+      grid.innerHTML = '<div class="card" style="grid-column:1/-1">' + empty("加载失败", e.message) + "</div>";
+    }
+    renderSel();
+  }
+
+  function cardHtml(it){
+    const st = it.status || "dead";
+    const tone = st === "ok" ? "ok" : st === "pan" ? "warn" : st === "client" ? "warn" : "bad";
+    const stageTxt = it.stage === "promoted" ? "已转正" : it.stage === "candidate" ? "候选" : it.stage === "rejected" ? "已拒绝" : "普通";
+    return '<article class="lib-card" data-k="' + esc(it.key) + '">' +
+      '<label class="lib-check"><input type="checkbox" class="lib-cb" data-k="' + esc(it.key) + '"' + (SEL.has(it.key) ? " checked" : "") + "></label>" +
+      '<div class="lib-head"><span class="led ' + (st === "ok" ? "on" : st === "dead" ? "bad" : "busy") + '"></span>' +
+        '<b title="' + esc(it.name) + '">' + esc(it.name) + "</b>" +
+        '<span class="tag ' + tone + '" style="margin-left:auto">' + esc(statusText(st)) + "</span></div>" +
+      '<div class="hint mono lib-key">' + esc(it.key) + "</div>" +
+      '<div class="row" style="gap:6px;margin-top:8px">' +
+        '<span class="tag">' + esc(stageTxt) + "</span>" +
+        '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
+        (it.pan ? '<span class="tag warn">网盘</span>' : "") +
+      "</div>" +
+      (it.error ? '<div class="hint lib-err" title="' + esc(it.error) + '">' + esc(it.error) + "</div>" : "") +
+      '<div class="row lib-acts" style="gap:4px;margin-top:10px">' +
+        '<button class="btn ghost sm" data-detail="' + esc(it.key) + '">详情</button>' +
+        '<button class="btn ghost sm" data-edit="' + esc(it.key) + '">编辑</button>' +
+        '<button class="btn ghost sm" data-copy="' + esc(it.url || "") + '">复制接口</button>' +
+        '<button class="btn sm" data-promo="' + esc(it.key) + '" style="margin-left:auto">' + (it.stage === "promoted" ? "已转正" : "转正") + "</button>" +
+      "</div></article>";
+  }
+
+  function statusText(st){
+    return { ok:"可播", client:"需客户端", pan:"网盘", dead:"失效" }[st] || st;
+  }
+
+  function wire(items){
+    const byKey = {};
+    items.forEach(it => byKey[it.key] = it);
+    $("#libGrid").querySelectorAll("[data-detail]").forEach(b => b.addEventListener("click", () => openDetail(byKey[b.dataset.detail])));
+    $("#libGrid").querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openEdit(byKey[b.dataset.edit])));
+    $("#libGrid").querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
+      copyText(location.origin + b.dataset.copy); toast("已复制单源接口");
+    }));
+    $("#libGrid").querySelectorAll("[data-promo]").forEach(b => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const k = b.dataset.promo;
+      await api("/api/stage", { action:"promote", keys:[k], view:"ok" });
+      toast("已转正"); load();
+    }));
+    $("#libGrid").querySelectorAll(".lib-cb").forEach(cb => cb.addEventListener("change", () => {
+      if(cb.checked) SEL.add(cb.dataset.k); else SEL.delete(cb.dataset.k);
+      renderSel();
+    }));
+    $("#libGrid").querySelectorAll(".lib-card").forEach(c => c.addEventListener("click", (e) => {
+      if(e.target.closest("button,label,input")) return;
+      openDetail(byKey[c.dataset.k]);
+    }));
+  }
+
+  function pager(d){
+    const box = $("#libPager");
+    const n = d.pageCount || 1, cur = d.page || 1;
+    if(n <= 1){ box.innerHTML = ""; return; }
+    const btn = (label, page, dis, on) =>
+      '<button class="btn' + (on ? " primary" : " ghost") + ' sm" ' + (dis ? "disabled" : "") +
+      ' data-page="' + page + '">' + label + "</button>";
+    let html = btn("上一页", cur - 1, cur <= 1) ;
+    const from = Math.max(1, cur - 2), to = Math.min(n, cur + 2);
+    for(let i = from; i <= to; i++) html += btn(String(i), i, false, i === cur);
+    html += btn("下一页", cur + 1, cur >= n);
+    box.innerHTML = html;
+    box.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => {
+      P.page = parseInt(b.dataset.page, 10); writeState(); load();
+      window.scrollTo({ top:0, behavior:"smooth" });
+    }));
+  }
+
+  function renderSel(){
+    $("#libBatch").style.display = SEL.size ? "" : "none";
+    $("#libSelCount").textContent = "已选 " + SEL.size;
+  }
+}
+
+async function openDetail(it){
+  const d = drawer({ title: it.name || it.key, body: '<div class="hint">读取中…</div>' });
+  try{
+    const [eng, st] = await Promise.all([api("/api/engine"), api("/api/state")]);
+    const e = (eng.items || {})[it.key] || {};
+    const site = (st.sites || []).find(x => x.key === it.key) || {};
+    d.body.innerHTML =
+      '<div class="row" style="gap:8px">' +
+        '<span class="tag ' + (it.status === "ok" ? "ok" : it.status === "dead" ? "bad" : "warn") + '">' + esc(it.status) + "</span>" +
+        '<span class="tag">' + esc(it.stage || "plain") + "</span>" +
+        '<span class="tag">可用率 ' + (it.rate || 0) + "%</span></div>" +
+      '<div class="field"><span>key</span><div class="mono">' + esc(it.key) + "</div></div>" +
+      '<div class="field"><span>分组</span><div>' + esc(site.group || "-") + "</div></div>" +
+      '<div class="field"><span>接口</span><div class="mono" style="word-break:break-all">' + esc(site.api || "-") + "</div></div>" +
+      (e.direct ? '<div class="field"><span>播放地址</span><div class="mono" style="word-break:break-all">' + esc(e.direct) + "</div></div>" : "") +
+      (e.error ? '<div class="field"><span>最近失败原因</span><div style="color:var(--warn)">' + esc(e.error) + "</div></div>" : "") +
+      '<div class="field"><span>可用率</span><div>' + (e.rate || 0) + "% · 引擎 " + (e.engine_ok ? "通过" : "未通过") + "</div></div>" +
+      '<div class="row"><button class="btn ghost" data-copy2>复制单源接口</button></div>';
+    d.body.querySelector("[data-copy2]").addEventListener("click", () => {
+      copyText(location.origin + (it.url || "")); toast("已复制");
+    });
+  }catch(e){ d.body.innerHTML = empty("读取失败", e.message); }
+}
+
+async function openEdit(it){
+  const st = await api("/api/state").catch(() => ({ sites:[] }));
+  const site = (st.sites || []).find(x => x.key === it.key) || {};
+  let dirty = false;
+  const d = drawer({
+    title: "编辑 · " + (it.name || it.key),
+    body:
+      '<label class="field"><span>名称</span><input id="edName" value="' + esc(site.name || it.name || "") + '"></label>' +
+      '<label class="field"><span>分组</span><input id="edGroup" value="' + esc(site.group || "") + '" placeholder="例如 影视 / 短剧 / CMS"></label>' +
+      '<label class="row" style="gap:8px"><input type="checkbox" id="edSearch"' + (site.searchable ? " checked" : "") + "><span>参与搜索</span></label>",
+    foot: '<button class="btn ghost" data-x>取消</button><button class="btn primary" data-save>保存</button>'
+  });
+  d.el.querySelectorAll("input").forEach(i => i.addEventListener("input", () => dirty = true));
+  d.el.querySelector("[data-x]").addEventListener("click", () => {
+    if(dirty && !confirm("有未保存的修改，确定关闭？")) return;
+    d.close();
+  });
+  d.el.querySelector("[data-save]").addEventListener("click", async () => {
+    try{
+      await api("/api/sites", { action:"update", key: it.key,
+        name: d.el.querySelector("#edName").value.trim(),
+        group: d.el.querySelector("#edGroup").value.trim(),
+        searchable: d.el.querySelector("#edSearch").checked ? 1 : 0 });
+      toast("已保存"); d.close(); loadLibraryAfterEdit();
+    }catch(e){ toast(e.message, true); }
+  });
+}
+
+function loadLibraryAfterEdit(){
+  const m = document.querySelector("#libRefresh");
+  if(m) m.click();
+}
+
+function copyText(text){
+  if(navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+  else { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+}

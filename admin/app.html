@@ -70,14 +70,11 @@
 import { render, route, connectEvents, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js";
+import libraryPage from "/assets/pages/library.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
-route("library", async (root) => {
-  root.innerHTML = '<div class="card"><h3 class="card-title">资源库（迁移中）</h3>' +
-    '<div class="hint">新组件正在迁移，先使用旧版页面。</div>' +
-    '<div class="row" style="margin-top:12px"><a class="btn primary" href="/library">打开旧版资源库</a></div></div>';
-});
+route("library", libraryPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
