@@ -51,6 +51,7 @@
       <nav class="nav">
         <a href="#/shell" data-route="shell">接口</a>
         <a href="#/clients" data-route="clients">空壳</a>
+        <a href="#/tools" data-route="tools">工具</a>
         <a href="#/settings" data-route="settings">设置</a>
         <a href="/settings" title="旧版">设置（旧版）↗</a>
       </nav>
@@ -89,6 +90,7 @@ import tasksPage from "/assets/pages/tasks.js";
 import logsPage from "/assets/pages/logs.js";
 import settingsPage from "/assets/pages/settings.js";
 import sitesPage from "/assets/pages/sites.js";
+import toolsPage from "/assets/pages/tools.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -100,6 +102,7 @@ route("tasks", tasksPage);
 route("logs", logsPage);
 route("settings", settingsPage);
 route("sites", sitesPage);
+route("tools", toolsPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
@@ -113,7 +116,8 @@ const TITLES = {
   tasks: ["定时任务", "自动扫描与监控"],
   logs: ["运行日志", "实时 SSE 日志流"],
   settings: ["设置", "网络 / 扫描 / 发布 / 维护"],
-  sites: ["源管理", "表格视图、批量启用停用删除"]
+  sites: ["源管理", "表格视图、批量启用停用删除"],
+  tools: ["工具", "导入 / 直播 / 备份 / 去重 / 试播诊断"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";

@@ -397,10 +397,32 @@ def _norm_site(site):
     return it
 
 
-def pack_config(client):
+def _cached_base():
+    try:
+        return str((_read_json(BASES_FILE, {}) or {}).get("base") or "").rstrip("/")
+    except Exception:
+        return ""
+
+
+def pack_config(client, mode="published"):
     meta = PACK_CLIENTS.get(client)
     if not meta:
         return None
+    if mode == "lab":
+        try:
+            cfg = load_cfg()
+        except Exception:
+            cfg = {}
+        base = _cached_base()
+        sites = []
+        for it in cfg.get("sites") or []:
+            n = _norm_site(it)
+            api = str(n.get("api") or "")
+            if api.startswith("./") and base:
+                n["api"] = base + api[1:]
+            sites.append(n)
+        return {"sites": sites, "parses": [], "lives": _clean_lives(cfg) if "_clean_lives" in globals() else [],
+                "flags": [], "_client": client, "_label": meta["label"], "_mode": "lab"}
     path = os.path.join(WWW, meta["file"])
     doc = {}
     for cand in (path, os.path.join(WWW, "ok.json"), os.path.join(WWW, "tvbox.json")):
@@ -2304,9 +2326,11 @@ class Handler(BaseHTTPRequestHandler):
                 client = (qs.get("client") or "ok").strip()
                 if client == "multi":
                     return self.send_json(pack_multi())
-                doc = pack_config(client)
+                mode = (qs.get("mode") or "published").strip()
+                doc = pack_config(client, mode)
                 if doc is None:
                     return self.send_json({"error": "未知客户端"}, 400)
+                doc["_mode"] = mode
                 return self.send_json(doc)
             if path == "/api/cfg/check":
                 return self.send_json(pack_check())
