@@ -54,3 +54,8 @@
   .btn{min-height:44px}
   .chip{min-height:40px}
 }
+
+/* 可访问性：跳过导航 */
+.skip-link{position:absolute;left:12px;top:-48px;z-index:300;background:var(--surface-3);
+  border:1px solid var(--line-2);border-radius:8px;padding:8px 14px;color:var(--text);text-decoration:none}
+.skip-link:focus{top:12px}

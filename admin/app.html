@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/assets/pages.css">
 </head>
 <body>
+<a class="skip-link" href="#page">跳到内容</a>
 <div class="topload" id="topload"><i id="toploadFill"></i></div>
 
 <div class="app">
@@ -40,6 +41,7 @@
       <div class="lbl">运行</div>
       <nav class="nav">
         <a href="#/records" data-route="records">采集记录</a>
+        <a href="#/play" data-route="play">试播</a>
         <a href="#/tasks" data-route="tasks">定时任务</a>
         <a href="#/logs" data-route="logs">运行日志</a>
         <a href="/stage" title="旧版">旧版候选区 ↗</a>
@@ -91,6 +93,7 @@ import logsPage from "/assets/pages/logs.js";
 import settingsPage from "/assets/pages/settings.js";
 import sitesPage from "/assets/pages/sites.js";
 import toolsPage from "/assets/pages/tools.js";
+import playPage from "/assets/pages/play.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -103,6 +106,7 @@ route("logs", logsPage);
 route("settings", settingsPage);
 route("sites", sitesPage);
 route("tools", toolsPage);
+route("play", playPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
@@ -117,7 +121,8 @@ const TITLES = {
   logs: ["运行日志", "实时 SSE 日志流"],
   settings: ["设置", "网络 / 扫描 / 发布 / 维护"],
   sites: ["源管理", "表格视图、批量启用停用删除"],
-  tools: ["工具", "导入 / 直播 / 备份 / 去重 / 试播诊断"]
+  tools: ["工具", "导入 / 直播 / 备份 / 去重"],
+  play: ["试播", "单源诊断与播放地址"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";

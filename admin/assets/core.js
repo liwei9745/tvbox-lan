@@ -69,7 +69,12 @@ export async function render(){
   const name = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
   const handler = routes.get(name);
   const page = handler || routes.get("dashboard");
-  $$(".nav a").forEach(a => a.classList.toggle("on", a.dataset.route === name));
+  $$(".nav a").forEach(a => {
+    const on = a.dataset.route === name;
+    a.classList.toggle("on", on);
+    if(on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
   const box = $("#page");
   if(box) box.classList.remove("anim-in");
   await page(box);
