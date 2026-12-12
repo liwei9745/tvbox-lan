@@ -139,6 +139,7 @@ def now():
 
 TASKS_FILE = os.path.join(ROOT, "data", "tasks.json")
 SETTINGS_FILE = os.path.join(ROOT, "data", "settings.json")
+BASES_FILE = os.path.join(ROOT, "data", "bases.json")
 RECORDS_FILE = os.path.join(ROOT, "data", "records.jsonl")
 RECORD_MAX = 400
 
@@ -373,6 +374,95 @@ def settings_view():
                             "records": len(records_list("", 400))}}
 
 
+PACK_CLIENTS = {
+    "arcane": {"label": "ArcaneTV", "file": "ok.json", "note": "插件接口；内置 Python 运行库"},
+    "ok": {"label": "OK影视", "file": "ok.json", "note": "补了 parses/flags"},
+    "tvbox": {"label": "TVBox / FongMi", "file": "tvbox.json", "note": "通用 TVBox 配置"},
+    "tgyy": {"label": "天光云影", "file": "tgyy.json", "note": "嗅探更宽容"},
+    "catvod": {"label": "猫影视 / CatVod", "file": "catvod.json", "note": "CMS 桥 + py 混合"},
+}
+
+
+def _norm_site(site):
+    it = dict(site or {})
+    api = str(it.get("api") or "")
+    if "type" not in it:
+        if api.startswith("cms") or "/api.php" in api:
+            it["type"] = 1
+        elif api.endswith(".js"):
+            it["type"] = 3
+        else:
+            it["type"] = 3
+    it.setdefault("searchable", 1)
+    return it
+
+
+def pack_config(client):
+    meta = PACK_CLIENTS.get(client)
+    if not meta:
+        return None
+    path = os.path.join(WWW, meta["file"])
+    doc = {}
+    for cand in (path, os.path.join(WWW, "ok.json"), os.path.join(WWW, "tvbox.json")):
+        if os.path.exists(cand):
+            try:
+                doc = json.load(open(cand, "r", encoding="utf-8")) or {}
+                break
+            except Exception:
+                doc = {}
+    out = {"sites": [_norm_site(x) for x in (doc.get("sites") or [])]}
+    for k in ("parses", "lives", "flags", "wallpaper", "logo", "spider"):
+        if k in doc:
+            out[k] = doc[k]
+    out.setdefault("parses", [])
+    out.setdefault("lives", [])
+    out.setdefault("flags", [])
+    out["_client"] = client
+    out["_label"] = meta["label"]
+    return out
+
+
+def pack_check():
+    rows = []
+    for cid, meta in PACK_CLIENTS.items():
+        row = {"id": cid, "label": meta["label"], "note": meta["note"], "ok": False, "errors": [], "warnings": []}
+        try:
+            doc = pack_config(cid) or {}
+            sites = doc.get("sites") or []
+            row["sites"] = len(sites)
+            row["py"] = sum(1 for s in sites if str(s.get("api") or "").endswith(".py"))
+            row["cms"] = sum(1 for s in sites if int(s.get("type") or 0) == 1)
+            row["parses"] = len(doc.get("parses") or [])
+            if not sites:
+                row["errors"].append("没有任何站点")
+            for s in sites[:200]:
+                if not s.get("key") or not s.get("name") or not s.get("api"):
+                    row["errors"].append("存在缺少 key/name/api 的站点")
+                    break
+            if not doc.get("spider") and cid in ("tvbox",):
+                row["warnings"].append("未配置 spider（依赖客户端自带运行库）")
+            if cid == "arcane" and row["py"] == 0:
+                row["warnings"].append("没有 py 源，ArcaneTV 的 Python 运行库用不上")
+            row["ok"] = not row["errors"]
+        except Exception as e:
+            row["errors"].append(str(e)[:120])
+        rows.append(row)
+    return {"clients": rows, "ts": int(time.time())}
+
+
+def pack_multi():
+    base = ""
+    try:
+        cfg = load_cfg()
+        base = str(cfg.get("base") or "").rstrip("/")
+    except Exception:
+        base = ""
+    rows = []
+    for cid, meta in PACK_CLIENTS.items():
+        rows.append({"name": meta["label"], "url": "/api/cfg/pack?client=" + cid})
+    return {"urls": rows, "name": "TVBox-LAN 多仓", "note": "客户端可直接填多仓地址"}
+
+
 def audit(action, detail=""):
     try:
         line = json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -469,6 +559,29 @@ def published_cfg(cfg):
     return out
 
 
+def _cache_bases(base="", player=""):
+    try:
+        old = _read_json(BASES_FILE, {}) or {}
+        if base:
+            old["base"] = base
+        if player:
+            old["player"] = player
+        old["ts"] = int(time.time())
+        atomic_write(BASES_FILE, json.dumps(old, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def cached_player_base():
+    if PUBLIC_PLAYER:
+        return PUBLIC_PLAYER.rstrip("/")
+    try:
+        d = _read_json(BASES_FILE, {}) or {}
+        return str(d.get("player") or "").rstrip("/")
+    except Exception:
+        return ""
+
+
 def publish(cfg):
     """把发布视图写到 www/tvbox.json，并同步生成其它空壳配置"""
     pub = published_cfg(cfg)
@@ -477,7 +590,7 @@ def publish(cfg):
     except Exception:
         pass
     try:
-        shells.write_static(WWW, pub, base="", player_base=PUBLIC_PLAYER or "")
+        shells.write_static(WWW, pub, base="", player_base=cached_player_base())
     except Exception:
         pass
     snapshot_publish("publish")
@@ -2146,7 +2259,9 @@ class Handler(BaseHTTPRequestHandler):
         elif ":" in host:
             host = host.rsplit(":", 1)[0]
         port = os.environ.get("LAN_PORT", "18080")
-        return f"http://{host}:{port}"
+        url = f"http://{host}:{port}"
+        _cache_bases(base=url)
+        return url
 
     def player_base(self):
         env = os.environ.get("PLAYER_BASE", "").strip()
@@ -2157,7 +2272,9 @@ class Handler(BaseHTTPRequestHandler):
             host = host.split("]")[0] + "]"
         elif ":" in host:
             host = host.rsplit(":", 1)[0]
-        return f"http://{host}:{PLAYER_PORT}"
+        url = f"http://{host}:{PLAYER_PORT}"
+        _cache_bases(player=url)
+        return url
 
     # ---- GET
     def do_GET(self):
@@ -2182,6 +2299,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(settings_view())
             if path == "/api/tasks":
                 return self.send_json({"items": tasks_view(), "ts": int(time.time())})
+            if path == "/api/cfg/pack":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                client = (qs.get("client") or "ok").strip()
+                if client == "multi":
+                    return self.send_json(pack_multi())
+                doc = pack_config(client)
+                if doc is None:
+                    return self.send_json({"error": "未知客户端"}, 400)
+                return self.send_json(doc)
+            if path == "/api/cfg/check":
+                return self.send_json(pack_check())
             if path == "/arcane.json":
                 p = os.path.join(WWW, "ok.json")
                 if not os.path.exists(p):

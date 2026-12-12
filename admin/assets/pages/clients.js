@@ -6,6 +6,14 @@ export default async function clientsPage(root){
   root.innerHTML =
     card("客户端配置地址", '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">点地址可直接复制</span>') +
+    card("客户端兼容矩阵",
+      '<div class="row" style="margin-bottom:10px"><span class="hint">每个客户端一个专用地址，按需选择；点「检查」重新校验</span>' +
+        '<span style="margin-left:auto"></span><button class="btn ghost sm" id="compatReload">检查</button></div>' +
+      '<div id="compatRows"><div class="hint">读取中…</div></div>' +
+      '<div class="row" style="margin-top:8px"><span class="hint">多仓地址：</span>' +
+        '<span class="mono hint" id="multiUrl"></span>' +
+        '<button class="btn ghost sm" id="copyMulti">复制</button></div>',
+      '<span class="hint">/api/cfg/check</span>') +
     card("WebHome 首页包",
       '<div class="row" style="gap:8px">' +
         '<input id="bUrl" placeholder="粘贴 index.js.md5 或 index.js 地址" style="flex:1;min-width:220px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
@@ -18,6 +26,9 @@ export default async function clientsPage(root){
       '<div id="bList" style="margin-top:12px"><div class="hint">读取中…</div></div>');
 
   $("#bListUrl").textContent = location.origin + "/api/bundles/list.json";
+  $("#multiUrl").textContent = location.origin + "/api/cfg/pack?client=multi";
+  $("#copyMulti").addEventListener("click", () => { copyText(location.origin + "/api/cfg/pack?client=multi"); toast("已复制多仓地址"); });
+  $("#compatReload").addEventListener("click", () => loadCompat());
   $("#bCopyList").addEventListener("click", () => { copyText(location.origin + "/api/bundles/list.json"); toast("已复制清单地址"); });
   $("#bRefreshAll").addEventListener("click", () => loadAll());
   $("#bAdd").addEventListener("click", async () => {
@@ -33,7 +44,29 @@ export default async function clientsPage(root){
   loadAll();
 
   async function loadAll(){
-    await Promise.all([loadGuide(), loadBundles()]);
+    await Promise.all([loadGuide(), loadBundles(), loadCompat()]);
+  }
+
+  async function loadCompat(){
+    const box = $("#compatRows");
+    try{
+      const d = await api("/api/cfg/check");
+      const rows = d.clients || [];
+      box.innerHTML = rows.map(r => {
+        const tone = r.ok ? (r.warnings.length ? "warn" : "ok") : "bad";
+        const state = r.ok ? (r.warnings.length ? "可用（有提示）" : "可用") : "有问题";
+        return '<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line);gap:10px">' +
+          '<b style="min-width:150px">' + esc(r.label) + "</b>" +
+          '<span class="mono hint" style="flex:1;word-break:break-all">' + esc(location.origin + "/api/cfg/pack?client=" + r.id) + "</span>" +
+          tag("站 " + (r.sites || 0)) + tag("py " + (r.py || 0)) + tag("CMS " + (r.cms || 0)) + tag("解析 " + (r.parses || 0)) +
+          '<span class="tag ' + tone + '">' + state + "</span>" +
+          '<button class="btn ghost sm" data-copy="' + esc(location.origin + "/api/cfg/pack?client=" + r.id) + '">复制</button>' +
+          "</div>" +
+          ((r.errors || []).length ? '<div class="hint" style="color:var(--bad)">' + (r.errors || []).map(esc).join("；") + "</div>" : "") +
+          ((r.warnings || []).length ? '<div class="hint" style="color:var(--warn)">' + (r.warnings || []).map(esc).join("；") + "</div>" : "");
+      }).join("");
+      box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => { copyText(b.dataset.copy); toast("已复制"); }));
+    }catch(e){ box.innerHTML = empty("检查失败", e.message); }
   }
 
   async function loadGuide(){
