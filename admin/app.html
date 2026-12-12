@@ -39,6 +39,7 @@
       <div class="lbl">运行</div>
       <nav class="nav">
         <a href="#/records" data-route="records">采集记录</a>
+        <a href="#/tasks" data-route="tasks">定时任务</a>
         <a href="/stage" title="旧版">旧版候选区 ↗</a>
       </nav>
     </div>
@@ -81,6 +82,7 @@ import libraryPage from "/assets/pages/library.js";
 import clientsPage from "/assets/pages/clients.js";
 import shellPage from "/assets/pages/shell.js";
 import recordsPage from "/assets/pages/records.js";
+import tasksPage from "/assets/pages/tasks.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -88,6 +90,7 @@ route("library", libraryPage);
 route("clients", clientsPage);
 route("shell", shellPage);
 route("records", recordsPage);
+route("tasks", tasksPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
@@ -97,7 +100,8 @@ const TITLES = {
   library: ["资源库", "搜索、筛选、批量操作"],
   clients: ["空壳", "客户端配置地址 + WebHome 首页包"],
   shell: ["接口", "发布地址与站点预览"],
-  records: ["采集记录", "扫描与检测历史"]
+  records: ["采集记录", "扫描与检测历史"],
+  tasks: ["定时任务", "自动扫描与监控"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";

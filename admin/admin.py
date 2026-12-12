@@ -137,6 +137,7 @@ def now():
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+TASKS_FILE = os.path.join(ROOT, "data", "tasks.json")
 RECORDS_FILE = os.path.join(ROOT, "data", "records.jsonl")
 RECORD_MAX = 400
 
@@ -173,6 +174,67 @@ def records_list(kind="", limit=100):
         rows.append(r)
     rows.reverse()
     return rows[:max(1, min(int(limit or 100), 300))]
+
+
+def load_tasks():
+    d = _read_json(TASKS_FILE, {}) or {}
+    if not isinstance(d, dict):
+        d = {}
+    for k in ("engine", "monitor"):
+        d.setdefault(k, {})
+        d[k].setdefault("enabled", True)
+    return d
+
+
+def save_tasks(d):
+    atomic_write(TASKS_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def task_enabled(name):
+    try:
+        return bool(load_tasks().get(name, {}).get("enabled", True))
+    except Exception:
+        return True
+
+
+def _fmt_interval(sec):
+    sec = int(sec or 0)
+    if sec % 3600 == 0:
+        return "%d 小时" % (sec // 3600)
+    if sec % 60 == 0:
+        return "%d 分钟" % (sec // 60)
+    return "%d 秒" % sec
+
+
+def tasks_view():
+    t = load_tasks()
+    eng_sec = max(1800, int(ENGINE_AUTO_HOURS * 3600))
+    try:
+        ro = load_rollout()
+        mon_sec = max(300, int(ro.get("interval") or 3600))
+        mon_last = ro.get("last_run")
+    except Exception:
+        mon_sec, mon_last = 3600, None
+    eng_last = None
+    for r in records_list("engine", 1):
+        eng_last = r.get("ts")
+        break
+    out = []
+    out.append({"id": "engine", "name": "引擎自动扫描",
+                "desc": "按间隔全量跑一遍引擎检测，失败的源累计失败次数",
+                "interval": eng_sec, "interval_text": _fmt_interval(eng_sec),
+                "enabled": bool(t["engine"].get("enabled", True)),
+                "last_run": eng_last, "running": bool(ENGSCAN.get("running")),
+                "action": "engine-scan"})
+    out.append({"id": "monitor", "name": "分流监控",
+                "desc": "定期刷新直连/代理分流结果，影响发布接口里的线路选择",
+                "interval": mon_sec, "interval_text": _fmt_interval(mon_sec),
+                "enabled": bool(t["monitor"].get("enabled", True)),
+                "last_run": mon_last, "running": False,
+                "action": "monitor-once"})
+    for x in out:
+        x["next_run"] = (int(x["last_run"]) + x["interval"]) if x.get("last_run") else None
+    return out
 
 
 def audit(action, detail=""):
@@ -1980,6 +2042,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(target, "rb") as fh:
                     data = fh.read()
                 return self.send_text(data, ctype)
+            if path == "/api/tasks":
+                return self.send_json({"items": tasks_view(), "ts": int(time.time())})
             if path == "/api/records":
                 from urllib.parse import parse_qs as _pq
                 qs = _pq(urlparse(self.path).query)
@@ -2556,6 +2620,29 @@ class Handler(BaseHTTPRequestHandler):
                                           "url": u, "type": 1} for i, u in enumerate(cms)]}
                     payload["scan"] = True
                     return self.api_import_cms(payload)
+                return self.send_json({"error": "未知动作"}, 400)
+            if path == "/api/tasks":
+                act = str(body.get("action") or "")
+                if act == "toggle":
+                    tid = str(body.get("id") or "")
+                    if tid not in ("engine", "monitor"):
+                        return self.send_json({"error": "未知任务"}, 400)
+                    d = load_tasks()
+                    d[tid]["enabled"] = bool(body.get("enabled"))
+                    save_tasks(d)
+                    audit("task-toggle", "%s=%s" % (tid, d[tid]["enabled"]))
+                    return self.send_json({"ok": True, "items": tasks_view()})
+                if act == "run":
+                    tid = str(body.get("id") or "")
+                    if tid == "engine":
+                        if ENGSCAN.get("running"):
+                            return self.send_json({"error": "扫描已在运行"}, 409)
+                        started = start_engine_scan()
+                        return self.send_json({"ok": True, "started": bool(started)})
+                    if tid == "monitor":
+                        threading.Thread(target=monitor_once, daemon=True).start()
+                        return self.send_json({"ok": True, "started": True})
+                    return self.send_json({"error": "未知任务"}, 400)
                 return self.send_json({"error": "未知动作"}, 400)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
@@ -3930,6 +4017,8 @@ def monitor_loop():
         try:
             interval = max(300, load_rollout()["interval"])
             time.sleep(interval)
+            if not task_enabled("monitor"):
+                continue
             monitor_once()
         except Exception:
             time.sleep(300)
@@ -4551,6 +4640,8 @@ def engine_loop():
     while True:
         try:
             time.sleep(max(1800, int(ENGINE_AUTO_HOURS * 3600)))
+            if not task_enabled("engine"):
+                continue
             if not ENGSCAN["running"]:
                 start_engine_scan()
         except Exception:
