@@ -78,3 +78,8 @@ body{overflow-x:hidden}
 .subtab.on{color:var(--text);font-weight:600}
 .subtab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;
   border-radius:2px;background:var(--accent)}
+
+/* 设置页分组（Tab） */
+.set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:var(--sp-3);align-items:start}
+.set-group.on{display:grid}
+@media (max-width:520px){ .set-group.on{grid-template-columns:1fr} }

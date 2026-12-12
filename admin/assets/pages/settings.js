@@ -8,13 +8,44 @@ const MODES = [
   { id:"all", label:"全部（不过滤）" }
 ];
 
+const SET_TABS = [
+  { id:"net", label:"网络与分流" },
+  { id:"scan", label:"扫描与实机" },
+  { id:"publish", label:"发布与通知" },
+  { id:"source", label:"源登录" },
+  { id:"maint", label:"维护" }
+];
+function setTab(){
+  const q = new URLSearchParams((location.hash.split("?")[1] || ""));
+  const t = q.get("tab");
+  return SET_TABS.some(x => x.id === t) ? t : "net";
+}
 export default async function settingsPage(root){
-  root.innerHTML = '<div class="settings-grid">' +
-    '<div id="cNet"></div><div id="cScan"></div>' +
-    '<div id="cPublish"></div><div id="cSplit"></div>' +
-    '<div id="cCreds"></div><div id="cQr"></div>' +
-    '<div id="cL5"></div><div id="cNotify"></div><div id="cMaint"></div>' +
-  "</div>";
+  const curTab = setTab();
+  root.innerHTML =
+    '<div class="subtabs" id="setTabs" role="tablist">' +
+      SET_TABS.map(t => '<button class="subtab' + (t.id === curTab ? " on" : "") + '" role="tab" aria-selected="' + (t.id === curTab) + '" data-set="' + t.id + '">' + t.label + "</button>").join("") +
+    "</div>" +
+    '<div class="settings-grid" id="setGrid">' +
+      '<div class="set-group" data-g="net"><div id="cNet"></div><div id="cSplit"></div></div>' +
+      '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div></div>' +
+      '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
+      '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
+      '<div class="set-group" data-g="maint"><div id="cMaint"></div></div>' +
+    "</div>";
+  function applySetTab(id){
+    const q = new URLSearchParams((location.hash.split("?")[1] || ""));
+    q.set("tab", id);
+    history.replaceState({}, "", "#/settings?" + q.toString());
+    root.querySelectorAll("#setTabs .subtab").forEach(b => {
+      const on = b.dataset.set === id;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    root.querySelectorAll(".set-group").forEach(g => g.classList.toggle("on", g.dataset.g === id));
+  }
+  root.querySelectorAll("#setTabs .subtab").forEach(b => b.addEventListener("click", () => applySetTab(b.dataset.set)));
+  applySetTab(curTab);
   await load();
 
   async function load(){

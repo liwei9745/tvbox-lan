@@ -79,7 +79,6 @@
         <div class="lbl" id="g-run">运行</div>
         <nav class="nav">
           <a href="#/ops" data-route="ops"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>运行</span></a>
-          <a href="#/play" data-route="play"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>单源诊断</span></a>
           
         </nav>
       </div>
@@ -135,7 +134,6 @@ import tasksPage from "/assets/pages/tasks.js";
 import logsPage from "/assets/pages/logs.js";
 import settingsPage from "/assets/pages/settings.js";
 import sitesPage from "/assets/pages/sites.js";
-import toolsPage from "/assets/pages/tools.js";
 import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js";
@@ -150,8 +148,8 @@ route("stage", stagePage);
 route("clients", clientsPage);
 route("shell", shellPage);
 route("settings", settingsPage);
-route("tools", toolsPage);
-route("play", playPage);
+route("tools", () => { location.replace("#/dashboard"); });
+route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
 route("backup", backupPage);
 const hostImport = makeHost({ defaultTab: "file", tabs: [
@@ -166,7 +164,8 @@ const hostLibrary = makeHost({ defaultTab: "card", tabs: [
 const hostOps = makeHost({ defaultTab: "records", tabs: [
   { id:"records", label:"检测记录", load: () => import("/assets/pages/records.js") },
   { id:"tasks", label:"定时任务", load: () => import("/assets/pages/tasks.js") },
-  { id:"logs", label:"运行日志", load: () => import("/assets/pages/logs.js") }
+  { id:"logs", label:"运行日志", load: () => import("/assets/pages/logs.js") },
+  { id:"play", label:"单源诊断", load: () => import("/assets/pages/play.js") }
 ]});
 
 route("import", (root) => hostImport(root));
