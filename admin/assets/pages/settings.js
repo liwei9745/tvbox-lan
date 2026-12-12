@@ -162,11 +162,28 @@ export default async function settingsPage(root){
     });
     $("#btnQr").addEventListener("click", async () => {
       const out = $("#qrOut");
+      const key = ($("#credKey") || {}).value || "";
+      if(!key){ out.textContent = "先在「凭据」卡选一个源"; return; }
       out.textContent = "生成中…";
       try{
-        const r = await api("/api/qrlogin", { mode:"bili" });
+        const r = await api("/api/qrlogin", { key, action:"start" });
         out.innerHTML = '二维码链接：<a href="' + esc(r.url || "") + '" target="_blank" rel="noopener">打开扫码页</a>' +
-          '<br><span class="hint">扫码确认后请到旧版设置完成轮询保存（新版待补）。</span>';
+          '<br><span class="hint" id="qrState">等待扫码…</span>';
+        let n = 0;
+        const timer = setInterval(async () => {
+          n++;
+          if(n > 60){ clearInterval(timer); return; }
+          try{
+            const s = await api("/api/qrlogin/status?key=" + encodeURIComponent(key));
+            const el = $("#qrState");
+            if(el) el.textContent = (s.message || s.state || "") + "（" + n + "s）";
+            if(s.state === "ok" || s.state === "expired" || s.state === "error" || !s.running){
+              clearInterval(timer);
+              if(s.state === "ok"){ toast("扫码登录成功，已保存凭据"); load(); }
+              else if(s.state === "expired") toast("二维码已过期，请重新生成", true);
+            }
+          }catch(e){}
+        }, 2000);
       }catch(e){ out.textContent = "失败：" + e.message; }
     });
     $("#tgSave").addEventListener("click", async () => {

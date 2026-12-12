@@ -68,6 +68,28 @@ export default async function stagePage(root){
       "</div>" +
     "</div>";
 
+  wireAdb();
+  root.insertAdjacentHTML("beforeend",
+    '<div class="card" id="adbPanel" style="display:none">' +
+      '<div class="row"><b>ADB 真机控制</b><span class="led" id="adbLed" aria-hidden="true"></span><span class="hint" id="adbState">未连接</span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<input id="adbHost" placeholder="电视 IP，如 192.168.100.158" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);width:190px">' +
+        '<button class="btn primary sm" id="adbConn">连接</button>' +
+        '<button class="btn ghost sm" id="adbDev">刷新状态</button>' +
+        '<button class="btn ghost sm" id="adbLaunch">打开 OK影视</button>' +
+        '<button class="btn ghost sm" id="adbShot">截屏</button></div>' +
+      '<div class="row" style="margin-top:10px;gap:4px"><span class="hint">遥控：</span>' +
+        '<button class="btn ghost sm" data-adbkey="19">↑</button>' +
+        '<button class="btn ghost sm" data-adbkey="20">↓</button>' +
+        '<button class="btn ghost sm" data-adbkey="21">←</button>' +
+        '<button class="btn ghost sm" data-adbkey="22">→</button>' +
+        '<button class="btn ghost sm" data-adbkey="23">确定</button>' +
+        '<button class="btn ghost sm" data-adbkey="4">返回</button>' +
+        '<button class="btn ghost sm" id="adbLog">读日志</button></div>' +
+      '<div class="hint" style="margin-top:6px">电视需打开「ADB 网络调试」，首次连接会在电视上弹「允许调试」。</div>' +
+      '<pre id="adbOut" class="mono" style="display:none;max-height:180px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px"></pre>' +
+      '<img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">' +
+    "</div>");
   /* 模式切换 */
   root.querySelectorAll(".seg-btn").forEach(b => {
     b.classList.toggle("on", b.dataset.mode === MODE);
@@ -252,6 +274,8 @@ async function refresh(){
     body.querySelectorAll("[data-prom]").forEach(b => b.addEventListener("click", () => promoteDialog([b.dataset.prom])));
   }
   renderSel();
+  const adbPanel = $("#adbPanel");
+  if(adbPanel) adbPanel.style.display = MODE === "adb" ? "" : "none";
 
 }
 
@@ -284,4 +308,57 @@ function poll(root){
     try{ await refresh(); }catch(e){}
     poll(root);
   }, 4000);
+}
+
+/* ---------- ADB 真机控制 ---------- */
+function adbHostVal(){
+  const el = $("#adbHost");
+  const v = el ? el.value.trim() : "";
+  if(v){ try{ localStorage.setItem("adbHost", v); }catch(e){} return v; }
+  try{ return (localStorage.getItem("adbHost") || "").trim(); }catch(e){ return ""; }
+}
+async function adbCall(action, extra){
+  const host = adbHostVal();
+  if(!host){ toast("先填电视 IP", true); return null; }
+  const r = await fetch("/api/adb?action=" + action + "&host=" + encodeURIComponent(host) + (extra || ""));
+  try{ return await r.json(); }catch(e){ return { ok:false, error:"响应不是 JSON" }; }
+}
+function adbSet(state, cls){
+  const s = $("#adbState"), l = $("#adbLed");
+  if(s) s.textContent = state;
+  if(l) l.className = "led " + (cls || "");
+}
+function wireAdb(){
+  const el = $("#adbHost");
+  if(el){ try{ el.value = localStorage.getItem("adbHost") || ""; }catch(e){} }
+  const on = (id, fn) => { const b = $(id); if(b) b.addEventListener("click", fn); };
+  on("#adbConn", async () => {
+    const r = await adbCall("connect"); if(!r) return;
+    adbSet(r.ok ? "已连接" : "连接失败", r.ok ? "on" : "bad");
+    const out = $("#adbOut"); if(out){ out.style.display = "block"; out.textContent = (r.raw || r.error || "").slice(0, 400); }
+    toast(r.ok ? "连接成功" : "连接失败", !r.ok);
+  });
+  on("#adbDev", async () => {
+    const r = await adbCall("devices"); if(!r) return;
+    const devs = r.devices || [];
+    const online = devs.filter(d => d.state === "device");
+    adbSet(online.length ? ("在线 " + online[0].serial) : "未连接", online.length ? "on" : "bad");
+    const out = $("#adbOut"); if(out){ out.style.display = "block"; out.textContent = r.raw || r.error || ""; }
+  });
+  on("#adbLaunch", async () => { const r = await adbCall("launch"); if(r) toast(r.ok ? "已打开" : (r.error || "打开失败"), !r.ok); });
+  on("#adbShot", () => {
+    const host = adbHostVal(); if(!host) return toast("先填电视 IP", true);
+    const img = $("#adbImg"); if(!img) return;
+    img.src = "/api/adb?action=screencap&host=" + encodeURIComponent(host) + "&t=" + Date.now();
+    img.style.display = "block";
+    img.onerror = () => toast("截图失败（可能未授权/黑屏）", true);
+  });
+  on("#adbLog", async () => {
+    const r = await adbCall("logcat", "&lines=200"); if(!r) return;
+    const out = $("#adbOut"); if(out){ out.style.display = "block"; out.textContent = r.out || r.error || ""; }
+  });
+  document.querySelectorAll("[data-adbkey]").forEach(b => b.addEventListener("click", async () => {
+    const r = await adbCall("key", "&code=" + b.dataset.adbkey);
+    if(r && !r.ok) toast(r.error || "按键失败", true);
+  }));
 }
