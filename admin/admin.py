@@ -408,7 +408,33 @@ def pack_config(client, mode="published"):
     meta = PACK_CLIENTS.get(client)
     if not meta:
         return None
-    if mode == "lab":
+    if mode in ("lab", "deep"):
+        if mode == "deep":
+            try:
+                deep = load_deep().get("items") or {}
+                keep = {k for k, v in deep.items()
+                        if (v or {}).get("tier") in ("direct", "client")
+                        and int((v or {}).get("score") or 0) >= 50
+                        and (v or {}).get("probe_ok") is not False}
+            except Exception:
+                keep = set()
+            try:
+                cfg = load_cfg()
+            except Exception:
+                cfg = {}
+            base = _cached_base()
+            sites = []
+            for it in cfg.get("sites") or []:
+                if it.get("key") not in keep or (it.get("stage") or "") == "rejected":
+                    continue
+                n = _norm_site(it)
+                api = str(n.get("api") or "")
+                if api.startswith("./") and base:
+                    n["api"] = base + api[1:]
+                sites.append(n)
+            return {"sites": sites, "parses": [],
+                    "lives": _clean_lives(cfg) if "_clean_lives" in globals() else [],
+                    "flags": [], "_client": client, "_label": meta["label"], "_mode": "deep"}
         try:
             cfg = load_cfg()
         except Exception:
@@ -421,7 +447,8 @@ def pack_config(client, mode="published"):
             if api.startswith("./") and base:
                 n["api"] = base + api[1:]
             sites.append(n)
-        return {"sites": sites, "parses": [], "lives": _clean_lives(cfg) if "_clean_lives" in globals() else [],
+        return {"sites": sites, "parses": [],
+                "lives": _clean_lives(cfg) if "_clean_lives" in globals() else [],
                 "flags": [], "_client": client, "_label": meta["label"], "_mode": "lab"}
     path = os.path.join(WWW, meta["file"])
     doc = {}
@@ -432,7 +459,17 @@ def pack_config(client, mode="published"):
                 break
             except Exception:
                 doc = {}
-    out = {"sites": [_norm_site(x) for x in (doc.get("sites") or [])]}
+    sites = doc.get("sites") or []
+    try:
+        pub_doc = json.load(open(os.path.join(WWW, "tvbox.json"), "r", encoding="utf-8")) or {}
+        pub_keys = {x.get("key") for x in (pub_doc.get("sites") or []) if x.get("key")}
+        if pub_keys:
+            filtered = [x for x in sites if x.get("key") in pub_keys]
+            if filtered:
+                sites = filtered
+    except Exception:
+        pass
+    out = {"sites": [_norm_site(x) for x in sites]}
     for k in ("parses", "lives", "flags", "wallpaper", "logo", "spider"):
         if k in doc:
             out[k] = doc[k]
@@ -466,6 +503,13 @@ def pack_check():
             if cid == "arcane" and row["py"] == 0:
                 row["warnings"].append("没有 py 源，ArcaneTV 的 Python 运行库用不上")
             row["ok"] = not row["errors"]
+            modes = {}
+            for m in ("published", "deep", "lab"):
+                try:
+                    modes[m] = len((pack_config(cid, m) or {}).get("sites") or [])
+                except Exception:
+                    modes[m] = None
+            row["modes"] = modes
         except Exception as e:
             row["errors"].append(str(e)[:120])
         rows.append(row)

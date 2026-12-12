@@ -2,12 +2,29 @@
 import { api, esc, fmtTime, toast, $ } from "../core.js";
 import { card, tag, empty, drawer } from "../ui.js";
 
+let PACK_MODE = "published";
+const PACK_HINT = {
+  published: "精选：已转正、未判失效（推荐）",
+  deep: "深度：多线路/多集扫描通过（更严格，站更少）",
+  lab: "全量：库里所有站点（含未验证，可能卡顿）"
+};
+function packUrl(client){
+  const base = location.origin + "/api/cfg/pack?client=" + client;
+  return PACK_MODE === "published" ? base : base + "&mode=" + PACK_MODE;
+}
+
 export default async function clientsPage(root){
   root.innerHTML =
     card("客户端配置地址", '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">点地址可直接复制</span>') +
     card("客户端兼容矩阵",
-      '<div class="row" style="margin-bottom:10px"><span class="hint">每个客户端一个专用地址，按需选择；点「检查」重新校验</span>' +
+      '<div class="row" style="margin-bottom:10px;gap:10px">' +
+        '<div class="seg" id="packSeg">' +
+          '<button class="seg-btn on" data-pm="published">精选</button>' +
+          '<button class="seg-btn" data-pm="deep">深度</button>' +
+          '<button class="seg-btn" data-pm="lab">全量</button>' +
+        '</div>' +
+        '<span class="hint" id="packHint">精选：服务端实测能播（最稳）</span>' +
         '<span style="margin-left:auto"></span><button class="btn ghost sm" id="compatReload">检查</button></div>' +
       '<div id="compatRows"><div class="hint">读取中…</div></div>' +
       '<div class="row" style="margin-top:8px"><span class="hint">多仓地址：</span>' +
@@ -29,6 +46,12 @@ export default async function clientsPage(root){
   $("#multiUrl").textContent = location.origin + "/api/cfg/pack?client=multi";
   $("#copyMulti").addEventListener("click", () => { copyText(location.origin + "/api/cfg/pack?client=multi"); toast("已复制多仓地址"); });
   $("#compatReload").addEventListener("click", () => loadCompat());
+  $("#packSeg").querySelectorAll("[data-pm]").forEach(b => b.addEventListener("click", () => {
+    PACK_MODE = b.dataset.pm;
+    $("#packSeg").querySelectorAll("[data-pm]").forEach(x => x.classList.toggle("on", x === b));
+    $("#packHint").textContent = PACK_HINT[PACK_MODE];
+    loadCompat();
+  }));
   $("#bCopyList").addEventListener("click", () => { copyText(location.origin + "/api/bundles/list.json"); toast("已复制清单地址"); });
   $("#bRefreshAll").addEventListener("click", () => loadAll());
   $("#bAdd").addEventListener("click", async () => {
@@ -55,17 +78,24 @@ export default async function clientsPage(root){
       box.innerHTML = rows.map(r => {
         const tone = r.ok ? (r.warnings.length ? "warn" : "ok") : "bad";
         const state = r.ok ? (r.warnings.length ? "可用（有提示）" : "可用") : "有问题";
+        const u = packUrl(r.id);
         return '<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line);gap:10px">' +
           '<b style="min-width:150px">' + esc(r.label) + "</b>" +
-          '<span class="mono hint" style="flex:1;word-break:break-all">' + esc(location.origin + "/api/cfg/pack?client=" + r.id) + "</span>" +
-          tag("站 " + (r.sites || 0)) + tag("py " + (r.py || 0)) + tag("CMS " + (r.cms || 0)) + tag("解析 " + (r.parses || 0)) +
+          '<span class="mono hint" style="flex:1;word-break:break-all">' + esc(u) + "</span>" +
+          tag("站 " + (((r.modes || {})[PACK_MODE]) !== undefined ? r.modes[PACK_MODE] : (r.sites || 0))) +
+          tag("py " + (r.py || 0)) + tag("CMS " + (r.cms || 0)) + tag("解析 " + (r.parses || 0)) +
           '<span class="tag ' + tone + '">' + state + "</span>" +
-          '<button class="btn ghost sm" data-copy="' + esc(location.origin + "/api/cfg/pack?client=" + r.id) + '">复制</button>' +
+          '<button class="btn ghost sm" data-copy="' + esc(u) + '">复制</button>' +
           "</div>" +
           ((r.errors || []).length ? '<div class="hint" style="color:var(--bad)">' + (r.errors || []).map(esc).join("；") + "</div>" : "") +
           ((r.warnings || []).length ? '<div class="hint" style="color:var(--warn)">' + (r.warnings || []).map(esc).join("；") + "</div>" : "");
       }).join("");
       box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => { copyText(b.dataset.copy); toast("已复制"); }));
+      const arc = rows.find(x => x.id === "arcane");
+      if(arc && arc.modes){
+        const m = arc.modes;
+        $("#packHint").textContent = PACK_HINT[PACK_MODE] + "（当前 " + (m[PACK_MODE] || 0) + " 站：精选 " + (m.published || 0) + " / 深度 " + (m.deep || 0) + " / 全量 " + (m.lab || 0) + "）";
+      }
     }catch(e){ box.innerHTML = empty("检查失败", e.message); }
   }
 
