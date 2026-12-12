@@ -47,9 +47,9 @@
       <div class="nav-group" role="group" aria-labelledby="g-ingest">
         <div class="lbl" id="g-ingest">采集与检测</div>
         <nav class="nav">
-          <a href="#/import" data-route="import"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
+<a href="#/import" data-route="import"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
           <a href="#/stage" data-route="stage"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span>检测中心</span></a>
-          <a href="#/records" data-route="records"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clipboard"/></svg><span>检测记录</span></a>
+          
         </nav>
       </div>
 
@@ -73,9 +73,9 @@
       <div class="nav-group" role="group" aria-labelledby="g-run">
         <div class="lbl" id="g-run">运行</div>
         <nav class="nav">
-          <a href="#/tasks" data-route="tasks"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>定时任务</span></a>
+          <a href="#/ops" data-route="ops"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>运行</span></a>
           <a href="#/play" data-route="play"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>单源诊断</span></a>
-          <a href="#/logs" data-route="logs"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-terminal"/></svg><span>运行日志</span></a>
+          
         </nav>
       </div>
 
@@ -133,25 +133,42 @@ import importPage from "/assets/pages/import.js";
 import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
+import { makeHost } from "/assets/pages/host.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
-route("library", libraryPage);
 route("clients", clientsPage);
 route("shell", shellPage);
-route("records", recordsPage);
-route("tasks", tasksPage);
-route("logs", logsPage);
 route("settings", settingsPage);
-route("sites", sitesPage);
 route("tools", toolsPage);
 route("play", playPage);
 route("live", livePage);
 route("backup", backupPage);
-route("import", importPage);
+const hostImport = makeHost({ defaultTab: "file", tabs: [
+  { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js") },
+  { id:"subscribe", label:"订阅识别", load: () => import("/assets/pages/subscribe.js") },
+  { id:"web", label:"在线源", load: () => import("/assets/pages/web.js") }
+]});
+const hostLibrary = makeHost({ defaultTab: "card", tabs: [
+  { id:"card", label:"卡片视图", load: () => import("/assets/pages/library.js") },
+  { id:"table", label:"表格视图", load: () => import("/assets/pages/sites.js") }
+]});
+const hostOps = makeHost({ defaultTab: "records", tabs: [
+  { id:"records", label:"检测记录", load: () => import("/assets/pages/records.js") },
+  { id:"tasks", label:"定时任务", load: () => import("/assets/pages/tasks.js") },
+  { id:"logs", label:"运行日志", load: () => import("/assets/pages/logs.js") }
+]});
+
+route("import", (root) => hostImport(root));
+route("subscribe", (root) => hostImport(root, "subscribe"));
+route("web", (root) => hostImport(root, "web"));
+route("library", (root) => hostLibrary(root));
+route("sites", (root) => hostLibrary(root, "table"));
+route("ops", (root) => hostOps(root));
+route("records", (root) => hostOps(root, "records"));
+route("tasks", (root) => hostOps(root, "tasks"));
+route("logs", (root) => hostOps(root, "logs"));
 route("dedupe", dedupePage);
-route("web", webPage);
-route("subscribe", subscribePage);
 
 const TITLES = {
   dashboard: ["概览", "源质量、任务与系统状态", "概览"],
@@ -169,6 +186,7 @@ const TITLES = {
   settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
   sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
+  ops:       ["运行", "检测记录 / 定时任务 / 运行日志", "运行"],
   tools:     ["工具", "兼容页（已并入各功能页）", "系统"],
   web:       ["导入源 · 在线源", "外部地址识别与检查", "采集与检测"],
   subscribe: ["导入源 · 订阅识别", "多格式订阅识别与导入", "采集与检测"]
