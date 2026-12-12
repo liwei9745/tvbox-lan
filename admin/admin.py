@@ -237,6 +237,89 @@ def tasks_view():
     return out
 
 
+LOG_LEVELS = {"fail": "bad", "error": "bad", "timeout": "bad", "warn": "warn", "skip": "warn"}
+
+
+def audit_read(limit=200, q="", kind=""):
+    if not os.path.exists(AUDIT):
+        return []
+    try:
+        with open(AUDIT, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()[-2000:]
+    except Exception:
+        return []
+    out = []
+    for line in reversed(lines):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        action = str(r.get("action") or "")
+        detail = str(r.get("detail") or "")
+        if q and q.lower() not in (action + " " + detail).lower():
+            continue
+        if kind and not action.startswith(kind):
+            continue
+        r["level"] = "bad" if any(w in (action + detail).lower() for w in ("fail", "error", "失败", "超时")) else \
+                     "warn" if any(w in (action + detail).lower() for w in ("skip", "warn", "停用", "跳过")) else "ok"
+        out.append(r)
+        if len(out) >= max(1, min(int(limit or 200), 500)):
+            break
+    return out
+
+
+def audit_tail_stream(handler, seconds=900):
+    """SSE：从当前 audit.log 末尾开始增量推送。"""
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Connection", "keep-alive")
+    handler.send_header("X-Accel-Buffering", "no")
+    handler.end_headers()
+    try:
+        offset = os.path.getsize(AUDIT) if os.path.exists(AUDIT) else 0
+    except Exception:
+        offset = 0
+    deadline = time.time() + seconds
+    last_beat = time.time()
+    try:
+        while time.time() < deadline:
+            time.sleep(1.0)
+            try:
+                size = os.path.getsize(AUDIT)
+            except Exception:
+                size = offset
+            if size < offset:
+                offset = 0
+            if size > offset:
+                try:
+                    with open(AUDIT, "r", encoding="utf-8", errors="replace") as fh:
+                        fh.seek(offset)
+                        chunk = fh.read()
+                        offset = fh.tell()
+                except Exception:
+                    chunk = ""
+                for line in chunk.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except Exception:
+                        row = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "action": "raw", "detail": line[:300]}
+                    handler.wfile.write(("data: " + json.dumps(row, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                handler.wfile.flush()
+            if time.time() - last_beat > 15:
+                handler.wfile.write(b": ping\n\n")
+                handler.wfile.flush()
+                last_beat = time.time()
+    except (BrokenPipeError, ConnectionResetError):
+        return
+
+
 def audit(action, detail=""):
     try:
         line = json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -2163,6 +2246,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return self.wfile.write(png)
                 return self.send_json(data)
+            if path == "/api/logs":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                items = audit_read(qs.get("limit", 200), qs.get("q", ""), qs.get("kind", ""))
+                return self.send_json({"items": items, "total": len(items)})
+            if path == "/api/logs/stream":
+                return audit_tail_stream(self)
             if path == "/api/events":
                 return self.stream_events()
             if path == "/api/governance":

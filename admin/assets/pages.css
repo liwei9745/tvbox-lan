@@ -31,3 +31,15 @@ body{overflow-x:hidden}
 .switch input:checked + i::after{transform:translateX(18px);background:var(--ok)}
 .switch input:focus-visible + i{outline:2px solid var(--ring);outline-offset:2px}
 @media (max-width:520px){ .task-grid{grid-template-columns:1fr} }
+
+/* 日志流 */
+.log-box{max-height:58vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r);
+  background:var(--bg-deep);padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.log-line{display:flex;gap:10px;padding:4px 6px;border-radius:6px;font-size:12px;line-height:1.6}
+.log-line:hover{background:var(--surface-2)}
+.log-line.new{animation:log-in var(--dur-3) var(--ease) both}
+@keyframes log-in{from{background:rgba(90,162,255,.16)}}
+.log-time{color:var(--muted);flex:0 0 74px}
+.log-act{flex:0 0 120px;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log-act.bad{color:var(--bad)} .log-act.warn{color:var(--warn)}
+.log-detail{flex:1;min-width:0;word-break:break-word;color:var(--text-2)}
