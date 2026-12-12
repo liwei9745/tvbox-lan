@@ -60,3 +60,11 @@ body{overflow-x:hidden}
 /* 备份/版本表：窄屏也保持一行 */
 #vBody td, #bBody td{white-space:nowrap}
 #bBody td{white-space:normal;word-break:break-all}
+
+/* 导入拖拽区 */
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  min-height:150px;border:1.5px dashed var(--line-2);border-radius:var(--r-lg);
+  background:var(--surface-2);cursor:pointer;transition:border-color var(--dur-2) var(--ease),background var(--dur-2) var(--ease)}
+.drop:hover,.drop.on{border-color:var(--accent);background:var(--surface-3)}
+.drop-ico{font-size:22px;color:var(--accent)}
+.link{color:var(--accent);cursor:pointer;text-decoration:underline}

@@ -34,6 +34,9 @@
         <a href="#/stage" data-route="stage">候选区</a>
         <a href="#/library" data-route="library">资源库</a>
         <a href="#/sites" data-route="sites">源管理</a>
+        <a href="#/web" data-route="web">在线源</a>
+        <a href="#/import" data-route="import">导入</a>
+        <a href="#/dedupe" data-route="dedupe">去重</a>
       </nav>
     </div>
 
@@ -98,6 +101,9 @@ import toolsPage from "/assets/pages/tools.js";
 import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js";
+import importPage from "/assets/pages/import.js";
+import dedupePage from "/assets/pages/dedupe.js";
+import webPage from "/assets/pages/web.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -113,6 +119,9 @@ route("tools", toolsPage);
 route("play", playPage);
 route("live", livePage);
 route("backup", backupPage);
+route("import", importPage);
+route("dedupe", dedupePage);
+route("web", webPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
@@ -130,7 +139,10 @@ const TITLES = {
   tools: ["工具", "导入 / 直播 / 备份 / 去重"],
   play: ["试播", "单源诊断与播放地址"],
   live: ["直播", "直播源增删改与测速"],
-  backup: ["备份", "发布版本回滚与数据恢复"]
+  backup: ["备份", "发布版本回滚与数据恢复"],
+  import: ["导入", "拖拽 / 地址 / 收件箱批量导入"],
+  dedupe: ["去重", "内容/名称重复检查与清理"],
+  web: ["在线源", "外部地址识别、检查与导站点"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";

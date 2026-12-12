@@ -1,0 +1,89 @@
+/* ============ pages/import.js：导入中心 ============ */
+import { api, esc, toast, $ } from "../core.js";
+import { card, tag, empty } from "../ui.js";
+
+export default async function importPage(root){
+  let files = [];
+  root.innerHTML =
+    card("上传导入",
+      '<div id="drop" class="drop">' +
+        '<div class="drop-ico">⇪</div>' +
+        '<div><b>拖文件到这里</b>，或 <label class="link">点击选择<input type="file" id="fileInput" multiple hidden></label></div>' +
+        '<div class="hint">支持 .py / .zip / .json / .m3u / .txt（单文件 ≤ 20MB）</div>' +
+      "</div>" +
+      '<div class="row" style="margin-top:10px">' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="impReplace">同名替换</label>' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="impCand">进候选区</label>' +
+        '<span style="margin-left:auto"></span>' +
+        '<button class="btn ghost" id="impClear">清空</button>' +
+        '<button class="btn primary" id="impGo">开始导入</button>' +
+      "</div>" +
+      '<div id="fileList" class="hint" style="margin-top:8px">还没有选择文件</div>') +
+    card("从地址导入",
+      '<div class="row" style="gap:8px">' +
+        '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn primary" id="impUrlGo">导入</button>' +
+        '<button class="btn ghost" id="impInbox">导入收件箱</button></div>' +
+      '<div class="hint" style="margin-top:8px">收件箱目录：NAS 上 data/inbox（可 sftp 上传后一键导入）</div>') +
+    '<div id="impResult"></div>';
+
+  const drop = $("#drop"), input = $("#fileInput");
+  function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
+  function pick(list){
+    files = Array.from(list || []).slice(0, 50);
+    $("#fileList").innerHTML = files.length
+      ? files.map(f => tag(f.name) + ' <span class="hint">' + human(f.size) + "</span>").join(" ")
+      : "还没有选择文件";
+  }
+  input.addEventListener("change", () => pick(input.files));
+  ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("on"); }));
+  ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("on"); }));
+  drop.addEventListener("drop", e => pick(e.dataTransfer.files));
+  drop.addEventListener("click", e => { if(e.target.tagName !== "INPUT" && e.target.tagName !== "LABEL") input.click(); });
+  $("#impClear").addEventListener("click", () => { files = []; input.value = ""; pick([]); });
+  $("#impGo").addEventListener("click", async () => {
+    if(!files.length) return toast("先选文件", true);
+    const list = [];
+    for(const f of files){
+      const b64 = await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(",")[1] || "");
+        fr.onerror = rej;
+        fr.readAsDataURL(f);
+      });
+      list.push({ name: f.name, b64 });
+    }
+    try{
+      const r = await api("/api/import", { files: list,
+        replaceSameName: $("#impReplace").checked, candidate: $("#impCand").checked });
+      show(r.results || []);
+      files = []; input.value = ""; pick([]);
+    }catch(e){ toast(e.message, true); }
+  });
+  $("#impUrlGo").addEventListener("click", async () => {
+    const urls = ($("#impUrl").value || "").split(/\s+/).filter(Boolean);
+    if(!urls.length) return toast("先填地址", true);
+    try{
+      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked });
+      show(r.results || []);
+    }catch(e){ toast(e.message, true); }
+  });
+  $("#impInbox").addEventListener("click", async () => {
+    try{ const r = await api("/api/import-inbox", {}); show(r.results || []); }
+    catch(e){ toast(e.message, true); }
+  });
+
+  function show(results){
+    const ok = results.filter(x => x.status === "imported" || x.status === "replaced").length;
+    $("#impResult").innerHTML = card("导入结果",
+      '<div class="row" style="gap:6px">' + tag("成功 " + ok, "ok") + tag("共 " + results.length + " 条") + "</div>" +
+      '<div class="scroll" style="overflow:auto;max-height:46vh;margin-top:10px">' +
+        '<table class="tbl"><thead><tr><th>文件/地址</th><th>结果</th><th>说明</th></tr></thead><tbody>' +
+        (results.length ? results.map(x =>
+          "<tr><td class='mono hint' style='word-break:break-all'>" + esc(x.file || "") + "</td>" +
+          "<td>" + tag(x.status || "?", x.status === "imported" ? "ok" : x.status === "replaced" ? "warn" : "bad") + "</td>" +
+          "<td class='hint'>" + esc(x.reason || x.key || "") + "</td></tr>").join("")
+          : '<tr><td colspan="3">' + empty("没有结果") + "</td></tr>") +
+        "</tbody></table></div>");
+  }
+}
