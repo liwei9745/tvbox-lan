@@ -137,6 +137,44 @@ def now():
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+RECORDS_FILE = os.path.join(ROOT, "data", "records.jsonl")
+RECORD_MAX = 400
+
+
+def record_add(kind, title, total, ok, fail, note="", extra=None):
+    try:
+        row = {"ts": int(time.time()), "kind": kind, "title": title,
+               "total": int(total or 0), "ok": int(ok or 0), "fail": int(fail or 0),
+               "note": str(note or "")[:160]}
+        if isinstance(extra, dict):
+            row.update({k: v for k, v in list(extra.items())[:6]})
+        with open(RECORDS_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def records_list(kind="", limit=100):
+    if not os.path.exists(RECORDS_FILE):
+        return []
+    try:
+        with open(RECORDS_FILE, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()[-RECORD_MAX:]
+    except Exception:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if kind and r.get("kind") != kind:
+            continue
+        rows.append(r)
+    rows.reverse()
+    return rows[:max(1, min(int(limit or 100), 300))]
+
+
 def audit(action, detail=""):
     try:
         line = json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -833,6 +871,15 @@ def start_cms_scan(keys=None):
             with ENGSCAN_LOCK:
                 ENGSCAN["running"] = False
                 ENGSCAN["current"] = ""
+            try:
+                with LOCK:
+                    d = load_engine_raw()
+                    rs = [r for r in (d.get("results") or []) if r.get("key") in
+                          {x.get("key") for x in targets}]
+                okn = sum(1 for r in rs if r.get("media_ok"))
+                record_add("cms", "CMS 检测", len(rs), okn, len(rs) - okn)
+            except Exception:
+                pass
     threading.Thread(target=worker, daemon=True).start()
     return True
 
@@ -1933,6 +1980,16 @@ class Handler(BaseHTTPRequestHandler):
                 with open(target, "rb") as fh:
                     data = fh.read()
                 return self.send_text(data, ctype)
+            if path == "/api/records":
+                from urllib.parse import parse_qs as _pq
+                qs = _pq(urlparse(self.path).query)
+                kind = (qs.get("kind") or [""])[0]
+                try:
+                    limit = int((qs.get("limit") or ["100"])[0])
+                except Exception:
+                    limit = 100
+                items = records_list(kind, limit)
+                return self.send_json({"items": items, "total": len(items)})
             if path == "/app" or path.startswith("/app/"):
                 p = os.path.join(ROOT, "admin", "app.html")
                 with open(p, "r", encoding="utf-8") as fh:
@@ -4081,6 +4138,14 @@ def start_deepscan(keys=None, workers=4, force=False):
             with DEEP_LOCK:
                 DEEP["running"] = False
                 DEEP["finished"] = now()
+            try:
+                with LOCK:
+                    d = load_deep()
+                    rs = [v for v in (d.get("items") or {}).values() if isinstance(v, dict)]
+                got = sum(1 for v in rs if v.get("tier") in ("direct", "client"))
+                record_add("deep", "深度扫描", len(rs), got, len(rs) - got)
+            except Exception:
+                pass
     threading.Thread(target=worker, daemon=True).start()
     return True
 
@@ -4467,6 +4532,16 @@ def start_engine_scan(keys=None):
             with ENGSCAN_LOCK:
                 ENGSCAN["running"] = False
                 ENGSCAN["current"] = ""
+            try:
+                with LOCK:
+                    d = load_engine_raw()
+                    rs = d.get("results") or []
+                    okn = sum(1 for r in rs if r.get("media_ok"))
+                    failn = sum(1 for r in rs if not r.get("media_ok") and not r.get("pan"))
+                record_add("engine", "引擎扫描", len(rs), okn, failn,
+                           note="共 %d 个源" % len(rs))
+            except Exception:
+                pass
     threading.Thread(target=worker, daemon=True).start()
     return True
 

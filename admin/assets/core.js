@@ -73,7 +73,8 @@ export async function render(){
   const box = $("#page");
   if(box) box.classList.remove("anim-in");
   await page(box);
-  if(box){ void box.offsetWidth; box.classList.add("anim-in"); }
+  const noAnim = new URLSearchParams(location.search).get("nosse") === "1";
+  if(box && !noAnim){ void box.offsetWidth; box.classList.add("anim-in"); }
   window.scrollTo({ top:0, behavior:"smooth" });
 }
 
