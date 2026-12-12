@@ -1,9 +1,0 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>T0</title></head>
-<body><div id="x"></div>
-<script type="module">
-document.title = "MOD-OK";
-import { api } from "/assets/core.js";
-document.title = "MOD-IMPORT-OK";
-const st = await api("/api/state");
-document.title = "STATE-" + (st.sites||[]).length;
-</script></body></html>
