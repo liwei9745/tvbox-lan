@@ -5,6 +5,11 @@ import { card, tag, empty } from "../ui.js";
 export default async function importPage(root){
   let files = [];
   root.innerHTML =
+    '<div class="row" style="gap:6px">' +
+      '<span class="tag ok">导入源</span>' +
+      '<a class="btn ghost sm" href="#/subscribe">订阅识别</a>' +
+      '<a class="btn ghost sm" href="#/web">在线源</a>' +
+    '</div>' +
     card("上传导入",
       '<div id="drop" class="drop">' +
         '<div class="drop-ico">⇪</div>' +

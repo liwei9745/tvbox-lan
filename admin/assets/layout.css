@@ -59,3 +59,42 @@
 .skip-link{position:absolute;left:12px;top:-48px;z-index:300;background:var(--surface-3);
   border:1px solid var(--line-2);border-radius:8px;padding:8px 14px;color:var(--text);text-decoration:none}
 .skip-link:focus{top:12px}
+
+/* ===== 导航重构（六域 IA + 图标） ===== */
+.brand .brand-text{min-width:0;flex:1}
+.nav-root{display:flex;flex-direction:column}
+.nav-group .lbl{font-size:11px;font-weight:600;letter-spacing:.08em;opacity:1;color:var(--muted)}
+.nav a{display:flex;align-items:center;gap:10px;min-height:36px}
+.nav a .ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
+  stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;color:var(--muted);
+  transition:color var(--dur-1) var(--ease)}
+.nav a:hover .ico{color:var(--text-2)}
+.nav a.on .ico{color:var(--accent)}
+.nav a.ext{color:var(--muted)}
+.nav a.ext:hover{color:var(--text-2)}
+.nav a.ext::after{content:"↗";margin-left:auto;font-size:11px;opacity:.7}
+
+.topbar .eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:3px}
+.sidebar-foot .foot-legacy{display:inline-block;margin-right:10px}
+
+@media (max-width:768px){
+  .nav a .ico{width:16px;height:16px}
+  .nav a{min-height:44px}
+  .nav a.ext::after{display:none}
+  .topbar .eyebrow{display:none}
+}
+
+/* 移动端：六域合并为单行横滚，避免多行堆叠 */
+@media (max-width:768px){
+  .nav-root{flex-direction:row;align-items:center;gap:4px;overflow-x:auto;flex:1;min-width:0;
+    scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .nav-root::-webkit-scrollbar{display:none}
+  .nav-group{display:flex;align-items:center;margin:0}
+  .nav-group .lbl{display:none}
+  .nav-group+.nav-group{margin-top:0}
+  .nav{flex-direction:row;gap:2px}
+  .sidebar{overflow-x:auto;overflow-y:hidden}
+  .nav a{padding:8px 10px;white-space:nowrap}
+  .nav a .ico{width:15px;height:15px}
+}

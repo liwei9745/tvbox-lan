@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TVBox 源管理 · 新版</title>
+<title>TVBox LAN · 源管理台</title>
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/components.css">
@@ -13,60 +13,87 @@
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
 <div class="topload" id="topload"><i id="toploadFill"></i></div>
+<svg class="sprite" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-broadcast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="15" rx="2"/><path d="m17 2-5 5-5-5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5.5 3.5L10 15.5V8.5Z"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></symbol>
+</svg>
 
 <div class="app">
-  <aside class="sidebar">
+  <aside class="sidebar" id="sideNav">
     <div class="brand">
-      <div class="logo">TV</div>
-      <div><b>TVBox LAN</b><small>源管理台 · v2</small></div>
+      <div class="logo" aria-hidden="true">TV</div>
+      <div class="brand-text"><b>TVBox LAN</b><small>源管理台 · v2</small></div>
     </div>
 
-    <div class="nav-group">
-      <div class="lbl">概览</div>
-      <nav class="nav">
-        <a href="#/dashboard" data-route="dashboard">看板</a>
-      </nav>
-    </div>
+    <nav class="nav-root" aria-label="主导航">
+      <div class="nav-group" role="group" aria-labelledby="g-overview">
+        <div class="lbl" id="g-overview">概览</div>
+        <nav class="nav"><a href="#/dashboard" data-route="dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-dashboard"/></svg><span>概览</span></a></nav>
+      </div>
 
-    <div class="nav-group">
-      <div class="lbl">源管理</div>
-      <nav class="nav">
-        <a href="#/stage" data-route="stage">候选区</a>
-        <a href="#/library" data-route="library">资源库</a>
-        <a href="#/sites" data-route="sites">源管理</a>
-        <a href="#/web" data-route="web">在线源</a>
-        <a href="#/subscribe" data-route="subscribe">订阅导入</a>
-        <a href="#/import" data-route="import">导入</a>
-        <a href="#/dedupe" data-route="dedupe">去重</a>
-      </nav>
-    </div>
+      <div class="nav-group" role="group" aria-labelledby="g-ingest">
+        <div class="lbl" id="g-ingest">采集与检测</div>
+        <nav class="nav">
+          <a href="#/import" data-route="import"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
+          <a href="#/stage" data-route="stage"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span>检测中心</span></a>
+          <a href="#/records" data-route="records"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clipboard"/></svg><span>检测记录</span></a>
+        </nav>
+      </div>
 
-    <div class="nav-group">
-      <div class="lbl">运行</div>
-      <nav class="nav">
-        <a href="#/records" data-route="records">采集记录</a>
-        <a href="#/play" data-route="play">试播</a>
-        <a href="#/tasks" data-route="tasks">定时任务</a>
-        <a href="#/logs" data-route="logs">运行日志</a>
-        <a href="/stage" title="旧版">旧版候选区 ↗</a>
-      </nav>
-    </div>
+      <div class="nav-group" role="group" aria-labelledby="g-govern">
+        <div class="lbl" id="g-govern">源治理</div>
+        <nav class="nav">
+          <a href="#/library" data-route="library"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-database"/></svg><span>资源库</span></a>
+          <a href="#/dedupe" data-route="dedupe"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg><span>重复清理</span></a>
+        </nav>
+      </div>
 
-    <div class="nav-group">
-      <div class="lbl">系统</div>
-      <nav class="nav">
-        <a href="#/shell" data-route="shell">接口</a>
-        <a href="#/clients" data-route="clients">空壳</a>
-        <a href="#/live" data-route="live">直播</a>
-        <a href="#/backup" data-route="backup">备份</a>
-        <a href="#/tools" data-route="tools">工具</a>
-        <a href="#/settings" data-route="settings">设置</a>
-        <a href="/settings" title="旧版">设置（旧版）↗</a>
-      </nav>
-    </div>
+      <div class="nav-group" role="group" aria-labelledby="g-deliver">
+        <div class="lbl" id="g-deliver">交付</div>
+        <nav class="nav">
+          <a href="#/shell" data-route="shell"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-broadcast"/></svg><span>接口地址</span></a>
+          <a href="#/clients" data-route="clients"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>客户端配置</span></a>
+          <a href="#/live" data-route="live"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tv"/></svg><span>直播源</span></a>
+        </nav>
+      </div>
+
+      <div class="nav-group" role="group" aria-labelledby="g-run">
+        <div class="lbl" id="g-run">运行</div>
+        <nav class="nav">
+          <a href="#/tasks" data-route="tasks"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>定时任务</span></a>
+          <a href="#/play" data-route="play"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>单源诊断</span></a>
+          <a href="#/logs" data-route="logs"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-terminal"/></svg><span>运行日志</span></a>
+        </nav>
+      </div>
+
+      <div class="nav-group" role="group" aria-labelledby="g-system">
+        <div class="lbl" id="g-system">系统</div>
+        <nav class="nav">
+          <a href="#/settings" data-route="settings"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>设置</span></a>
+          <a href="#/backup" data-route="backup"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg><span>备份与回滚</span></a>
+          <a href="/legacy" class="ext" target="_blank" rel="noopener" aria-label="兼容与回滚：旧版控制台（新窗口）">
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span>
+          </a>
+        </nav>
+      </div>
+    </nav>
 
     <div class="sidebar-foot">
-      <div class="row" style="gap:6px;margin-bottom:6px"><span class="led" id="sseLed"></span><span id="sseText">连接中…</span></div>
+      <div class="row" style="gap:6px;margin-bottom:6px"><span class="led" id="sseLed" aria-hidden="true"></span><span id="sseText" aria-live="polite">连接中…</span></div>
+      <a href="/legacy" target="_blank" rel="noopener" class="foot-legacy">旧版界面 ↗</a>
       <a href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener">GitHub</a>
     </div>
   </aside>
@@ -74,20 +101,20 @@
   <div class="main">
     <header class="topbar">
       <div>
+        <div class="eyebrow" id="pageGroup">概览</div>
         <h1 id="pageTitle">概览</h1>
         <div class="sub" id="pageSub">源质量、任务与系统状态</div>
       </div>
       <div class="meta">
         <span id="metaSites">… 源</span>
-        <button class="btn ghost sm" id="btnLegacy">旧版界面</button>
       </div>
     </header>
-    <main class="content" id="page"></main>
+    <main class="content" id="page" tabindex="-1"></main>
   </div>
 </div>
 
 <script type="module">
-import { render, route, connectEvents, $, toast } from "/assets/core.js";
+import { render, route, connectEvents, api, $ } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js";
 import libraryPage from "/assets/pages/library.js";
@@ -126,37 +153,44 @@ route("dedupe", dedupePage);
 route("web", webPage);
 route("subscribe", subscribePage);
 
-$("#btnLegacy").addEventListener("click", () => { location.href = "/legacy"; });
-
 const TITLES = {
-  dashboard: ["概览", "源质量、任务与系统状态"],
-  stage: ["候选区", "检测与转正"],
-  library: ["资源库", "搜索、筛选、批量操作"],
-  clients: ["空壳", "客户端配置地址 + WebHome 首页包"],
-  shell: ["接口", "发布地址与站点预览"],
-  records: ["采集记录", "扫描与检测历史"],
-  tasks: ["定时任务", "自动扫描与监控"],
-  logs: ["运行日志", "实时 SSE 日志流"],
-  settings: ["设置", "网络 / 扫描 / 发布 / 维护"],
-  sites: ["源管理", "表格视图、批量启用停用删除"],
-  tools: ["工具", "导入 / 直播 / 备份 / 去重"],
-  play: ["试播", "单源诊断与播放地址"],
-  live: ["直播", "直播源增删改与测速"],
-  backup: ["备份", "发布版本回滚与数据恢复"],
-  import: ["导入", "拖拽 / 地址 / 收件箱批量导入"],
-  dedupe: ["去重", "内容/名称重复检查与清理"],
-  web: ["在线源", "外部地址识别、检查与导站点"],
-  subscribe: ["订阅导入", "多格式订阅识别与导入"]
+  dashboard: ["概览", "源质量、任务与系统状态", "概览"],
+  import:    ["导入源", "文件 / 地址 / 收件箱 / 订阅 / 在线源", "采集与检测"],
+  stage:     ["检测中心", "引擎检测与电视实机验证", "采集与检测"],
+  records:   ["检测记录", "历史任务与失败重试队列", "采集与检测"],
+  library:   ["资源库", "浏览、筛选、编辑与批量转正", "源治理"],
+  dedupe:    ["重复清理", "内容 / 名称重复检查与清理", "源治理"],
+  shell:     ["接口地址", "发布地址清单与站点预览", "交付"],
+  clients:   ["客户端配置", "各客户端地址与 WebHome 首页包", "交付"],
+  live:      ["直播源", "直播列表增删改与测速", "交付"],
+  tasks:     ["定时任务", "自动扫描与监控", "运行"],
+  play:      ["单源诊断", "站点可达性与播放地址", "运行"],
+  logs:      ["运行日志", "实时 SSE 日志流", "运行"],
+  settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
+  backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
+  sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
+  tools:     ["工具", "兼容页（已并入各功能页）", "系统"],
+  web:       ["导入源 · 在线源", "外部地址识别与检查", "采集与检测"],
+  subscribe: ["导入源 · 订阅识别", "多格式订阅识别与导入", "采集与检测"]
 };
+
 function syncTitle(){
-  const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
-  const [t, s] = TITLES[n] || TITLES.dashboard;
+  const n = (location.hash || "").replace(/^#\/?/, "").split("?")[0] || "dashboard";
+  const [t, s, g] = TITLES[n] || TITLES.dashboard;
   $("#pageTitle").textContent = t;
   $("#pageSub").textContent = s;
+  const grp = $("#pageGroup"); if(grp) grp.textContent = g;
+  document.title = t + " · TVBox LAN";
 }
 window.addEventListener("hashchange", () => { syncTitle(); render(); });
 syncTitle();
 render();
+
+/* 顶栏源数 */
+api("/api/state").then(st => {
+  const m = $("#metaSites");
+  if(m) m.textContent = ((st.sites || []).length) + " 源";
+}).catch(() => {});
 
 /* SSE：底部状态灯（?nosse=1 用于截图/无长连接场景） */
 if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) => {

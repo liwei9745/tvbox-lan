@@ -16,6 +16,7 @@ export default async function sitesPage(root){
       '<div class="row" style="gap:8px">' +
         '<input id="siteQ" placeholder="搜索名称 / key / 分组…" style="flex:1;min-width:200px;max-width:340px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<span class="hint" id="siteCount"></span><span style="margin-left:auto"></span>' +
+        '<a class="btn ghost sm" href="#/library">卡片视图</a>' +
         '<button class="btn ghost sm" id="siteReload">刷新</button>' +
       "</div>" +
       '<div id="siteChips" style="margin-top:10px"></div>' +

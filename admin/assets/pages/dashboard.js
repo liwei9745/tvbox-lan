@@ -66,7 +66,7 @@ export default async function dashboard(root){
   const tb = $("#todoBox");
   const items = [];
   if(gov){
-    if(gov.untested) items.push({ t:"未检测源 " + gov.untested + " 个", d:"去候选区批量检测", href:"#/library" });
+    if(gov.untested) items.push({ t:"未检测源 " + gov.untested + " 个", d:"去检测中心批量检测", href:"#/stage" });
     if(gov.dead) items.push({ t:"失效源 " + gov.dead + " 个", d:"占比 " + gov.dead_pct + "%", href:"#/library" });
     if(gov.engine_ok < 60) items.push({ t:"引擎可播不足 60", d:"当前 " + gov.engine_ok + " 个", href:"#/stage" });
   }

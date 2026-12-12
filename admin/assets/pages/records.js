@@ -30,7 +30,9 @@ export default async function recordsPage(root){
       '<div id="rtList" style="margin-top:10px"><div class="hint">读取中…</div></div>') +
     card("历史任务",
       '<div class="row" style="margin-bottom:10px"><span class="hint" id="recHint">读取中…</span>' +
-        '<span style="margin-left:auto"></span><button class="btn ghost sm" id="recRefresh">刷新</button></div>' +
+        '<span style="margin-left:auto"></span>' +
+        '<a class="btn ghost sm" href="#/logs">运行日志</a>' +
+        '<button class="btn ghost sm" id="recRefresh">刷新</button></div>' +
       '<div id="recChips"></div>' +
       '<div class="scroll" style="overflow:auto;max-height:62vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>时间</th><th>类型</th><th>范围</th><th>总数</th><th>通过</th><th>失败</th><th>备注</th></tr></thead>' +

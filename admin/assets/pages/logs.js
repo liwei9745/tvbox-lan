@@ -23,6 +23,7 @@ export default async function logsPage(root){
       '<div class="row" style="gap:8px">' +
         '<input id="logQ" placeholder="搜索动作或详情…" value="' + esc(P.q) + '" style="flex:1;min-width:180px;padding:8px 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn ghost sm" id="logPause">暂停</button>' +
+        '<a class="btn ghost sm" href="#/records">检测记录</a>' +
         '<button class="btn ghost sm" id="logClear">清屏</button>' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="logAuto" checked>自动滚底</label>' +
       "</div>" +

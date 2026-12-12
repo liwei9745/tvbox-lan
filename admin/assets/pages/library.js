@@ -39,6 +39,7 @@ export default async function libraryPage(root){
         "</select>" +
         '<span class="hint" id="libCount"></span>' +
         '<span style="margin-left:auto"></span>' +
+        '<a class="btn ghost" href="#/sites" title="表格视图（批量启停/删除）">表格视图</a>' +
         '<button class="btn ghost" id="libRefresh">刷新</button>' +
       "</div>" +
       '<div id="libChips" style="margin-top:10px"></div>' +
