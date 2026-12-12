@@ -35,6 +35,7 @@
         <a href="#/library" data-route="library">资源库</a>
         <a href="#/sites" data-route="sites">源管理</a>
         <a href="#/web" data-route="web">在线源</a>
+        <a href="#/subscribe" data-route="subscribe">订阅导入</a>
         <a href="#/import" data-route="import">导入</a>
         <a href="#/dedupe" data-route="dedupe">去重</a>
       </nav>
@@ -104,6 +105,7 @@ import backupPage from "/assets/pages/backup.js";
 import importPage from "/assets/pages/import.js";
 import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
+import subscribePage from "/assets/pages/subscribe.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -122,6 +124,7 @@ route("backup", backupPage);
 route("import", importPage);
 route("dedupe", dedupePage);
 route("web", webPage);
+route("subscribe", subscribePage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/legacy"; });
 
@@ -142,7 +145,8 @@ const TITLES = {
   backup: ["备份", "发布版本回滚与数据恢复"],
   import: ["导入", "拖拽 / 地址 / 收件箱批量导入"],
   dedupe: ["去重", "内容/名称重复检查与清理"],
-  web: ["在线源", "外部地址识别、检查与导站点"]
+  web: ["在线源", "外部地址识别、检查与导站点"],
+  subscribe: ["订阅导入", "多格式订阅识别与导入"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";

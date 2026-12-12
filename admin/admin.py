@@ -529,6 +529,68 @@ def pack_multi():
     return {"urls": rows, "name": "TVBox-LAN 多仓", "note": "客户端可直接填多仓地址"}
 
 
+EXT_FILE = os.path.join(ROOT, "data", "extensions.json")
+
+
+def load_extensions():
+    d = _read_json(EXT_FILE, {}) or {}
+    return d if isinstance(d, dict) and "items" in d else {"items": {}}
+
+
+def save_extensions(d):
+    atomic_write(EXT_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def subscribe_detect(url):
+    """识别一个订阅地址的格式，返回 {format, meta, items}。"""
+    url = str(url or "").strip()
+    if not url.startswith("http"):
+        return {"ok": False, "error": "地址必须是 http(s)"}
+    try:
+        raw = fetch_url(url, timeout=30, limit=12 * 1024 * 1024)
+    except Exception as e:
+        return {"ok": False, "error": "下载失败: %s" % str(e)[:100]}
+    text = raw.decode("utf-8", "replace")
+    low = url.lower()
+    if low.endswith((".m3u", ".m3u8")) or text.lstrip().startswith("#EXTM3U"):
+        return {"ok": True, "format": "m3u", "meta": {"lines": text.count("\n") + 1}, "items": []}
+    doc = None
+    try:
+        doc = json.loads(text)
+    except Exception:
+        doc = None
+    if isinstance(doc, dict):
+        if isinstance(doc.get("sites"), list):
+            sites = doc.get("sites") or []
+            return {"ok": True, "format": "tvbox_json",
+                    "meta": {"sites": len(sites), "parses": len(doc.get("parses") or []),
+                             "lives": len(doc.get("lives") or [])},
+                    "items": [{"name": str(x.get("name") or x.get("key") or "")[:40]} for x in sites[:20]]}
+        if isinstance(doc.get("urls"), list):
+            return {"ok": True, "format": "multi_repo",
+                    "meta": {"urls": len(doc.get("urls") or [])},
+                    "items": [{"name": str((x or {}).get("name") or (x or {}).get("url") or "")[:60]}
+                              for x in (doc.get("urls") or [])[:10]]}
+        if isinstance(doc.get("sources"), list):
+            return {"ok": True, "format": "libretv",
+                    "meta": {"sources": len(doc.get("sources") or [])},
+                    "items": [{"name": str(x.get("name") or "")[:40], "url": str(x.get("url") or "")[:120]}
+                              for x in (doc.get("sources") or [])[:80]]}
+        if isinstance(doc.get("packages"), list):
+            return {"ok": True, "format": "conflux",
+                    "meta": {"packages": len(doc.get("packages") or [])},
+                    "items": [{"id": str(p.get("id") or ""), "name": str(p.get("title") or ""),
+                               "version": str(p.get("version") or ""), "url": str(p.get("url") or ""),
+                               "md5": str(p.get("md5") or "")} for p in (doc.get("packages") or [])
+                              if isinstance(p, dict)][:80]}
+        return {"ok": True, "format": "json_other", "meta": {"keys": list(doc.keys())[:8]}, "items": []}
+    if isinstance(doc, list):
+        return {"ok": True, "format": "json_other", "meta": {"array": len(doc)}, "items": []}
+    if any("api.php" in ln or "provide/vod" in ln for ln in text.splitlines()[:5]):
+        return {"ok": True, "format": "cms_api", "meta": {"lines": len(text.splitlines())}, "items": []}
+    return {"ok": True, "format": "unknown", "meta": {"bytes": len(raw)}, "items": []}
+
+
 def audit(action, detail=""):
     try:
         line = json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -2588,6 +2650,9 @@ class Handler(BaseHTTPRequestHandler):
                                       "streak": streak_of(x.get("key"), ro["days"], ro["per_day"], samples)})
                 return self.send_json({"config": ro, "items": items,
                                        "samples": len(samples)})
+            if path == "/api/extensions":
+                items = list((load_extensions().get("items") or {}).values())
+                return self.send_json({"items": items, "total": len(items)})
             if path == "/api/publish":
                 st = load_publish()
                 try:
@@ -3055,6 +3120,32 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(st)
                 audit("settings", "%s 已保存" % sec)
                 return self.send_json({"ok": True, "settings": settings_view()})
+            if path == "/api/subscribe":
+                return self.send_json(subscribe_detect(body.get("url")))
+            if path == "/api/extensions":
+                act = str(body.get("action") or "")
+                d = load_extensions()
+                items = d.get("items") or {}
+                if act == "save":
+                    pkgs = body.get("packages") or []
+                    src = str(body.get("source") or "")
+                    for p in pkgs[:200]:
+                        if not isinstance(p, dict) or not p.get("id"):
+                            continue
+                        items[p["id"]] = {"id": p["id"], "name": str(p.get("title") or p.get("name") or p["id"]),
+                                          "version": str(p.get("version") or ""), "url": str(p.get("url") or ""),
+                                          "md5": str(p.get("md5") or ""), "source": src,
+                                          "ts": int(time.time())}
+                    d["items"] = items
+                    save_extensions(d)
+                    audit("extensions", "%d 个扩展包" % len(items))
+                    return self.send_json({"ok": True, "items": list(items.values())})
+                if act == "delete":
+                    items.pop(str(body.get("id") or ""), None)
+                    d["items"] = items
+                    save_extensions(d)
+                    return self.send_json({"ok": True})
+                return self.send_json({"items": list(items.values()), "total": len(items)})
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
