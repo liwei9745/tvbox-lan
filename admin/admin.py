@@ -2736,6 +2736,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_dedupe(body)
             if path == "/api/sites":
                 return self.api_sites(body)
+            if path == "/api/live-check":
+                url = str(body.get("url") or "").strip()
+                if not url.startswith("http"):
+                    return self.send_json({"ok": False, "error": "地址必须是 http(s)"}, 400)
+                t0 = time.time()
+                try:
+                    r = _fetch_head(url, {}, timeout=15)
+                    ct = (r.get("ct") or "")[:60]
+                    body_txt = (r.get("body") or b"")[:400].decode("utf-8", "replace")
+                    return self.send_json({"ok": True, "status": r.get("status") or 0,
+                                           "ms": int((time.time() - t0) * 1000), "ct": ct,
+                                           "head": body_txt[:200]})
+                except Exception as e:
+                    return self.send_json({"ok": False, "ms": int((time.time() - t0) * 1000),
+                                           "error": str(e)[:120]})
             if path == "/api/lives":
                 return self.api_lives(body)
             if path == "/api/backup":

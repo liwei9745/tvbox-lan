@@ -53,6 +53,8 @@
       <nav class="nav">
         <a href="#/shell" data-route="shell">接口</a>
         <a href="#/clients" data-route="clients">空壳</a>
+        <a href="#/live" data-route="live">直播</a>
+        <a href="#/backup" data-route="backup">备份</a>
         <a href="#/tools" data-route="tools">工具</a>
         <a href="#/settings" data-route="settings">设置</a>
         <a href="/settings" title="旧版">设置（旧版）↗</a>
@@ -94,6 +96,8 @@ import settingsPage from "/assets/pages/settings.js";
 import sitesPage from "/assets/pages/sites.js";
 import toolsPage from "/assets/pages/tools.js";
 import playPage from "/assets/pages/play.js";
+import livePage from "/assets/pages/live.js";
+import backupPage from "/assets/pages/backup.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -107,6 +111,8 @@ route("settings", settingsPage);
 route("sites", sitesPage);
 route("tools", toolsPage);
 route("play", playPage);
+route("live", livePage);
+route("backup", backupPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
@@ -122,7 +128,9 @@ const TITLES = {
   settings: ["设置", "网络 / 扫描 / 发布 / 维护"],
   sites: ["源管理", "表格视图、批量启用停用删除"],
   tools: ["工具", "导入 / 直播 / 备份 / 去重"],
-  play: ["试播", "单源诊断与播放地址"]
+  play: ["试播", "单源诊断与播放地址"],
+  live: ["直播", "直播源增删改与测速"],
+  backup: ["备份", "发布版本回滚与数据恢复"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
