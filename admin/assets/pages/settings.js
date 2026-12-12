@@ -1,72 +1,155 @@
 /* ============ pages/settings.js：设置（卡片化） ============ */
-import { api, esc, toast, $ } from "../core.js";
-import { card, tag, empty, drawer } from "../ui.js";
+import { api, esc, fmtTime, toast, $ } from "../core.js";
+import { card, tag, empty } from "../ui.js";
+
+const MODES = [
+  { id:"playable", label:"可播（最严，实测媒体通过）" },
+  { id:"healthy", label:"健康（存活检测通过）" },
+  { id:"all", label:"全部（不过滤）" }
+];
 
 export default async function settingsPage(root){
   root.innerHTML = '<div class="settings-grid">' +
-    '<div id="cardNet"></div><div id="cardScan"></div><div id="cardPublish"></div><div id="cardMaint"></div>' +
+    '<div id="cNet"></div><div id="cScan"></div>' +
+    '<div id="cPublish"></div><div id="cSplit"></div>' +
+    '<div id="cCreds"></div><div id="cQr"></div>' +
+    '<div id="cL5"></div><div id="cMaint"></div>' +
   "</div>";
   await load();
 
   async function load(){
-    let st = {}, state = {};
-    try{ st = await api("/api/settings"); }catch(e){ toast(e.message, true); }
+    let st = {}, state = {}, pub = {}, creds = [];
+    try{ st = await api("/api/settings"); }catch(e){}
     try{ state = await api("/api/state"); }catch(e){}
+    try{ pub = await api("/api/publish"); }catch(e){}
+    try{ creds = (await api("/api/creds")).items || []; }catch(e){}
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {};
+    const sites = state.sites || [];
+    const split = (state.stats || {}).splits || {};
+    const pst = pub.publish || {};
+    const l5 = state.l5 || {};
 
-    $("#cardNet").innerHTML = card("网络",
-      '<div class="field"><span>代理地址（留空＝使用分流配置）</span>' +
+    $("#cNet").innerHTML = card("网络",
+      '<div class="field"><span>代理地址（留空＝用分流配置）</span>' +
         '<input id="setProxy" value="' + esc(net.proxy_url || "") + '" placeholder="http://user:pass@192.168.100.2:7890"></div>' +
       '<div class="row" style="margin-top:8px">' + tag(net.mode === "override" ? "当前：自定义覆盖" : "当前：默认配置") +
         '<span class="hint" id="netEgress"></span></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnTestNet">测试出网</button>' +
         '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>');
 
-    $("#cardScan").innerHTML = card("扫描",
+    $("#cScan").innerHTML = card("扫描",
       '<div class="field"><span>引擎自动扫描间隔（小时）</span>' +
         '<input id="setHours" type="number" min="0.5" max="168" step="0.5" value="' + esc(String(scan.auto_hours || 6)) + '"></div>' +
       '<div class="row" style="margin-top:8px">' + tag("默认 " + (scan.default_hours || 6) + " 小时") +
         tag("引擎超时 " + (scan.engine_timeout || 120) + "s") + tag("深度并发 " + (scan.deep_workers || 4)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">保存后下一轮定时扫描生效（不影响正在跑的任务）。</div>' +
       '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/tasks">定时任务</a>' +
         '<button class="btn primary sm" id="btnSaveScan" style="margin-left:auto">保存</button></div>');
 
-    const guideUrl = location.origin + "/api/guide";
-    $("#cardPublish").innerHTML = card("发布",
-      '<div class="row" style="gap:6px">' + tag("站点 " + ((state.stats || {}).sites || 0)) +
-        tag("已转正 " + ((state.stage || {}).promoted || 0)) + tag("停用 " + ((state.stats || {}).disabled || 0)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">接口地址统一在「接口」页查看与复制。</div>' +
-      '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/shell">去接口页</a>' +
-        '<a class="btn ghost sm" href="' + esc(guideUrl) + '" target="_blank" rel="noopener">接口清单 JSON</a></div>');
+    $("#cPublish").innerHTML = card("发布策略",
+      '<div class="field"><span>过滤模式</span><select id="pubMode">' +
+        MODES.map(m => '<option value="' + m.id + '"' + (pst.mode === m.id ? " selected" : "") + ">" + m.label + "</option>").join("") +
+      "</select></div>" +
+      '<div class="row" style="gap:10px;margin-top:10px">' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubDead"' + (pst.dropDead ? " checked" : "") + ">丢弃失效</label>" +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubUn"' + (pst.dropUnplayable ? " checked" : "") + ">丢弃不可播</label>" +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubWeak"' + (pst.dropWeak ? " checked" : "") + ">丢弃弱源</label>" +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="pubRisk"' + (pst.dropRisky ? " checked" : "") + ">丢弃高风险</label></div>" +
+      '<div class="row" style="margin-top:10px">' + tag("发布 " + (pub.published || 0) + " / 总 " + (pub.total || 0)) +
+        '<button class="btn primary sm" id="btnSavePub" style="margin-left:auto">保存并发布</button></div>');
 
-    $("#cardMaint").innerHTML = card("维护",
+    $("#cSplit").innerHTML = card("分流",
+      '<div class="row" style="gap:6px">' + tag("直连 " + (split.direct || 0)) +
+        tag("代理 " + (split.proxy || 0)) + tag("未知 " + (split.unknown || 0)) + "</div>" +
+      '<div class="hint" style="margin-top:8px">最近刷新：' + (state.stats && state.stats.splitTs ? fmtTime(state.stats.splitTs) : "未同步") + "</div>" +
+      '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnSplit">立即刷新</button>' +
+        '<a class="btn ghost sm" href="#/tasks" style="margin-left:auto">定时任务</a></div>');
+
+    $("#cCreds").innerHTML = card("凭据",
+      '<div class="field"><span>源</span><select id="credKey">' +
+        sites.map(s => '<option value="' + esc(s.key) + '">' + esc(s.name) + "</option>").join("") + "</select></div>" +
+      '<label class="field"><span>Cookie（整段粘贴）</span><textarea id="credCookie" rows="3" placeholder="a=1; b=2"></textarea></label>' +
+      '<div class="row" style="margin-top:10px">' +
+        '<button class="btn ghost sm" id="btnCredTest">测试</button>' +
+        '<button class="btn ghost sm" id="btnCredClear">清除</button>' +
+        '<button class="btn primary sm" id="btnCredSave" style="margin-left:auto">保存</button></div>' +
+      '<div class="hint" style="margin-top:8px">已保存：' +
+        (creds.length ? creds.map(c => esc(c.name) + (c.has_cookie ? " ✓" : "")).join("、") : "无") + "</div>");
+
+    $("#cQr").innerHTML = card("二维码登录",
+      '<div class="hint">B站 / 网盘类源需要在手机上扫码登录。</div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnQr">生成 B站二维码</button>' +
+        '<a class="btn ghost sm" href="/legacy" style="margin-left:auto">旧版扫码</a></div>' +
+      '<div id="qrOut" class="hint" style="margin-top:8px"></div>');
+
+    $("#cL5").innerHTML = card("L5 实机",
+      '<div class="row" style="gap:6px">' + tag("可播 " + (l5.ok || 0), "ok") +
+        tag("已记录 " + (l5.total || 0)) + "</div>" +
+      '<div class="hint" style="margin-top:8px">电视端实测记录，会进入「实机版」接口。</div>' +
+      '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>');
+
+    $("#cMaint").innerHTML = card("维护",
       '<div class="row" style="gap:6px">' + tag("停用源 " + (maint.disabled || 0)) + tag("记录 " + (maint.records || 0)) + "</div>" +
       '<div class="hint" style="margin-top:8px">最近备份：<br>' +
-        ((maint.backups || []).length ? (maint.backups || []).slice(0, 4).map(esc).join("<br>") : "暂无") + "</div>" +
+        ((maint.backups || []).length ? (maint.backups || []).slice(0, 3).map(esc).join("<br>") : "暂无") + "</div>" +
       '<div class="row" style="margin-top:12px"><button class="btn danger sm" id="btnPrune">清理失效源</button>' +
-        '<a class="btn ghost sm" href="/backup" style="margin-left:auto">旧版备份页</a></div>');
+        '<a class="btn ghost sm" href="#/backup" style="margin-left:auto">备份中心</a></div>');
 
+    /* 事件 */
     $("#btnSaveNet").addEventListener("click", async () => {
-      try{
-        await api("/api/settings", { section:"net", values:{ proxy_url: $("#setProxy").value.trim() } });
-        toast("网络设置已保存"); load();
-      }catch(e){ toast(e.message, true); }
-    });
-    $("#btnSaveScan").addEventListener("click", async () => {
-      try{
-        await api("/api/settings", { section:"scan", values:{ auto_hours: $("#setHours").value } });
-        toast("扫描设置已保存"); load();
-      }catch(e){ toast(e.message, true); }
+      try{ await api("/api/settings", { section:"net", values:{ proxy_url: $("#setProxy").value.trim() } }); toast("已保存"); load(); }
+      catch(e){ toast(e.message, true); }
     });
     $("#btnTestNet").addEventListener("click", async () => {
-      const el = $("#netEgress");
-      el.textContent = "测试中…";
+      const el = $("#netEgress"); el.textContent = "测试中…";
       try{
         const r = await api("/api/netprobe", {});
         const last = (r.config && r.config.last) || {};
-        el.textContent = "直连 " + (last.direct || "?") + " · 代理 " + (last.proxy || "?") + (last.same ? "（相同）" : "");
-      }catch(e){ el.textContent = "测试失败：" + e.message; }
+        el.textContent = "直连 " + (last.direct || "?") + " · 代理 " + (last.proxy || "?");
+      }catch(e){ el.textContent = "失败：" + e.message; }
+    });
+    $("#btnSaveScan").addEventListener("click", async () => {
+      try{ await api("/api/settings", { section:"scan", values:{ auto_hours: $("#setHours").value } }); toast("已保存"); load(); }
+      catch(e){ toast(e.message, true); }
+    });
+    $("#btnSavePub").addEventListener("click", async () => {
+      try{
+        const r = await api("/api/publish", { mode: $("#pubMode").value,
+          dropDead: $("#pubDead").checked, dropUnplayable: $("#pubUn").checked,
+          dropWeak: $("#pubWeak").checked, dropRisky: $("#pubRisk").checked });
+        toast("已发布：" + ((r.publish || {}).published || 0) + " 站");
+        load();
+      }catch(e){ toast(e.message, true); }
+    });
+    $("#btnSplit").addEventListener("click", async () => {
+      try{ const r = await api("/api/monitor", {}); toast("已刷新 " + (r.checked || 0) + " 个"); load(); }
+      catch(e){ toast(e.message, true); }
+    });
+    $("#btnCredSave").addEventListener("click", async () => {
+      try{
+        await api("/api/creds", { key: $("#credKey").value, cookie: $("#credCookie").value.trim() });
+        toast("已保存凭据"); load();
+      }catch(e){ toast(e.message, true); }
+    });
+    $("#btnCredClear").addEventListener("click", async () => {
+      if(!confirm("清除这个源的凭据？")) return;
+      try{ await api("/api/creds", { key: $("#credKey").value, action:"clear" }); toast("已清除"); load(); }
+      catch(e){ toast(e.message, true); }
+    });
+    $("#btnCredTest").addEventListener("click", async () => {
+      try{
+        const r = await api("/api/creds", { key: $("#credKey").value, action:"test" });
+        toast(r.ok ? "可用 · 分类 " + (r.classes || 0) + " · 列表 " + (r.list || 0) : "失败：" + (r.error || ""), !r.ok);
+      }catch(e){ toast(e.message, true); }
+    });
+    $("#btnQr").addEventListener("click", async () => {
+      const out = $("#qrOut");
+      out.textContent = "生成中…";
+      try{
+        const r = await api("/api/qrlogin", { mode:"bili" });
+        out.innerHTML = '二维码链接：<a href="' + esc(r.url || "") + '" target="_blank" rel="noopener">打开扫码页</a>' +
+          '<br><span class="hint">扫码确认后请到旧版设置完成轮询保存（新版待补）。</span>';
+      }catch(e){ out.textContent = "失败：" + e.message; }
     });
     $("#btnPrune").addEventListener("click", async () => {
       try{
@@ -75,8 +158,7 @@ export default async function settingsPage(root){
         if(!n) return toast("没有可清理的失效源");
         if(!confirm("将清理 " + n + " 个连续失败的失效源，确认？")) return;
         const r = await api("/api/prune", { confirm:true });
-        toast("已清理 " + (r.deleted || n) + " 个");
-        load();
+        toast("已清理 " + (r.deleted || n) + " 个"); load();
       }catch(e){ toast(e.message, true); }
     });
   }

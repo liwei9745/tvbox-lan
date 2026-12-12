@@ -2399,6 +2399,10 @@ class Handler(BaseHTTPRequestHandler):
                 with open(p, "r", encoding="utf-8") as fh:
                     return self.send_text(fh.read())
             if path in ("/", "/index.html"):
+                p = os.path.join(ROOT, "admin", "app.html")
+                with open(p, "r", encoding="utf-8") as fh:
+                    return self.send_text(fh.read())
+            if path in ("/legacy", "/legacy/"):
                 with open(UIFILE, "r", encoding="utf-8") as f:
                     return self.send_text(f.read())
             if path.strip("/") in ("dash", "shell", "stage", "library", "clients", "web", "sites", "play", "import",
@@ -2584,6 +2588,29 @@ class Handler(BaseHTTPRequestHandler):
                                       "streak": streak_of(x.get("key"), ro["days"], ro["per_day"], samples)})
                 return self.send_json({"config": ro, "items": items,
                                        "samples": len(samples)})
+            if path == "/api/publish":
+                st = load_publish()
+                try:
+                    with open(os.path.join(WWW, "tvbox.json"), "r", encoding="utf-8") as fh:
+                        pub_n = len((json.load(fh) or {}).get("sites") or [])
+                except Exception:
+                    pub_n = 0
+                with LOCK:
+                    total_n = len(load_cfg().get("sites") or [])
+                return self.send_json({"publish": st, "published": pub_n, "total": total_n})
+            if path == "/api/creds":
+                items = []
+                try:
+                    creds = load_creds()
+                    with LOCK:
+                        names = {x.get("key"): x.get("name") for x in load_cfg().get("sites") or []}
+                    for k, v in creds.items():
+                        items.append({"key": k, "name": names.get(k) or k,
+                                      "has_cookie": bool((v or {}).get("cookie")),
+                                      "updated": (v or {}).get("ts") or 0})
+                except Exception:
+                    items = []
+                return self.send_json({"items": items})
             if path == "/api/guide":
                 return self.send_json(guide_info(self))
             if path == "/api/star":
