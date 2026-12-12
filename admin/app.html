@@ -69,13 +69,10 @@
 <script type="module">
 import { render, route, connectEvents, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
+import stagePage from "/assets/pages/stage.js";
 
 route("dashboard", dashboard);
-route("stage", async (root) => {
-  root.innerHTML = '<div class="card"><h3 class="card-title">候选区（迁移中）</h3>' +
-    '<div class="hint">新组件正在迁移，先使用旧版页面。</div>' +
-    '<div class="row" style="margin-top:12px"><a class="btn primary" href="/stage">打开旧版候选区</a></div></div>';
-});
+route("stage", stagePage);
 route("library", async (root) => {
   root.innerHTML = '<div class="card"><h3 class="card-title">资源库（迁移中）</h3>' +
     '<div class="hint">新组件正在迁移，先使用旧版页面。</div>' +
