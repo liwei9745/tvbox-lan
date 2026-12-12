@@ -21,9 +21,9 @@ export default async function backupPage(root){
 
     $("#vBody").innerHTML = versions.length ? versions.map(v =>
       "<tr><td class='mono'>" + esc(v.id) + "</td><td>" + tag(v.tag || "-") + "</td>" +
-      "<td class='mono'>" + fmtTime(v.ts) + "</td>" +
+      "<td class='mono' style='white-space:nowrap'>" + fmtTime(v.ts) + "</td>" +
       "<td>" + (((v.counts || {})["tvbox.json"]) || 0) + "</td>" +
-      "<td class='mono'>" + Math.round((v.size || 0) / 1024) + " KB</td>" +
+      "<td class='mono' style='white-space:nowrap'>" + Math.round((v.size || 0) / 1024) + " KB</td>" +
       '<td><button class="btn ghost sm" data-rb="' + esc(v.id) + '">回滚</button></td></tr>').join("")
       : '<tr><td colspan="6">' + empty("还没有快照", "每次发布/编辑会自动生成") + "</td></tr>";
 

@@ -56,3 +56,7 @@ body{overflow-x:hidden}
   .hint,.mono{word-break:break-word;overflow-wrap:anywhere}
   .card .row .btn{margin-left:0!important}
 }
+
+/* 备份/版本表：窄屏也保持一行 */
+#vBody td, #bBody td{white-space:nowrap}
+#bBody td{white-space:normal;word-break:break-all}
