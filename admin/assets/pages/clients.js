@@ -1,0 +1,107 @@
+/* ============ pages/clients.js：空壳与 WebHome 首页包 ============ */
+import { api, esc, fmtTime, toast, $ } from "../core.js";
+import { card, tag, empty, drawer } from "../ui.js";
+
+export default async function clientsPage(root){
+  root.innerHTML =
+    card("客户端配置地址", '<div id="cliRows"><div class="hint">读取中…</div></div>',
+      '<span class="hint">点地址可直接复制</span>') +
+    card("WebHome 首页包",
+      '<div class="row" style="gap:8px">' +
+        '<input id="bUrl" placeholder="粘贴 index.js.md5 或 index.js 地址" style="flex:1;min-width:220px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn primary" id="bAdd">添加并解析</button>' +
+        '<button class="btn ghost" id="bRefreshAll">刷新列表</button>' +
+      "</div>" +
+      '<div class="row" style="margin-top:8px"><span class="hint">订阅清单：</span>' +
+        '<span class="mono hint" id="bListUrl"></span>' +
+        '<button class="btn ghost sm" id="bCopyList">复制清单地址</button></div>' +
+      '<div id="bList" style="margin-top:12px"><div class="hint">读取中…</div></div>');
+
+  $("#bListUrl").textContent = location.origin + "/api/bundles/list.json";
+  $("#bCopyList").addEventListener("click", () => { copyText(location.origin + "/api/bundles/list.json"); toast("已复制清单地址"); });
+  $("#bRefreshAll").addEventListener("click", () => loadAll());
+  $("#bAdd").addEventListener("click", async () => {
+    const url = ($("#bUrl").value || "").trim();
+    if(!url) return toast("先填地址", true);
+    try{
+      const r = await api("/api/bundles", { action:"add", url });
+      toast("解析完成：" + ((r.item && r.item.urls) || 0) + " 个链接");
+      $("#bUrl").value = ""; loadAll();
+    }catch(e){ toast(e.message, true); }
+  });
+
+  loadAll();
+
+  async function loadAll(){
+    await Promise.all([loadGuide(), loadBundles()]);
+  }
+
+  async function loadGuide(){
+    const box = $("#cliRows");
+    try{
+      const g = await api("/api/guide");
+      const rows = (g.rows || []);
+      box.innerHTML = rows.length ? rows.map(r =>
+        '<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line);gap:10px">' +
+          '<b style="min-width:168px">' + esc(r.app) + "</b>" +
+          '<a class="mono hint" href="' + esc(r.url) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.url) + "</a>" +
+          '<span class="tag">' + (r.sites || 0) + " 站</span>" +
+          '<button class="btn ghost sm" data-copy="' + esc(r.url) + '">复制</button>' +
+        "</div>").join("") : empty("没有接口地址");
+      box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
+        copyText(b.dataset.copy); toast("已复制");
+      }));
+    }catch(e){ box.innerHTML = empty("读取失败", e.message); }
+  }
+
+  async function loadBundles(){
+    const box = $("#bList");
+    try{
+      const d = await api("/api/bundles");
+      const items = d.items || [];
+      if(!items.length){ box.innerHTML = empty("还没有添加首页包", "把 index.js.md5 地址粘到上面"); return; }
+      box.innerHTML = items.map(b => {
+        const st = b.stats || {};
+        const md5 = b.md5_ok === true ? tag("MD5 校验通过", "ok") : b.md5_ok === false ? tag("MD5 不匹配", "bad") : tag("无 MD5");
+        return '<div class="card flat" style="margin-bottom:10px">' +
+          '<div class="row"><b>' + esc(b.name) + "</b>" + md5 +
+            '<span class="hint">' + (b.size ? (Math.round(b.size / 1048576 * 10) / 10) + " MB" : "") + " · " + (b.urls || 0) + " 个链接</span>" +
+            '<span style="margin-left:auto"></span>' +
+            '<button class="btn ghost sm" data-imp="' + esc(b.id) + '">导入包内 CMS</button>' +
+            '<button class="btn ghost sm" data-ref="' + esc(b.id) + '">刷新</button>' +
+            '<button class="btn ghost sm" data-del="' + esc(b.id) + '">删除</button></div>' +
+          '<div class="row" style="margin-top:6px">' +
+            '<button class="btn ghost sm" data-copy="' + esc(b.url) + '">复制 md5 地址</button>' +
+            '<button class="btn ghost sm" data-copy="' + esc(b.js_url) + '">复制 JS 地址</button>' +
+            '<span class="hint mono">' + esc((b.md5 || "").slice(0, 20)) + "</span></div>" +
+          '<div class="row" style="margin-top:8px;gap:6px">' +
+            tag("网盘 " + (st.pan || 0)) + tag("CMS " + (st.cms || 0)) + tag("API " + (st.api || 0)) +
+            tag("视频站 " + (st.video || 0)) + tag("其他 " + (st.other || 0)) + "</div>" +
+          ((b.cms || []).length ? '<div class="hint mono" style="margin-top:8px;word-break:break-all">' +
+            esc((b.cms || []).slice(0, 3).join("\n")) + "</div>" : "") +
+        "</div>";
+      }).join("");
+      box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => { copyText(b.dataset.copy); toast("已复制"); }));
+      box.querySelectorAll("[data-ref]").forEach(b => b.addEventListener("click", async () => {
+        try{ await api("/api/bundles", { action:"refresh", id:b.dataset.ref }); toast("已刷新"); loadBundles(); }
+        catch(e){ toast(e.message, true); }
+      }));
+      box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+        if(!confirm("删除这个首页包记录？")) return;
+        await api("/api/bundles", { action:"delete", id:b.dataset.del }); toast("已删除"); loadBundles();
+      }));
+      box.querySelectorAll("[data-imp]").forEach(b => b.addEventListener("click", async () => {
+        try{
+          const r = await api("/api/bundles", { action:"import_cms", id:b.dataset.imp });
+          toast("已导入 " + ((r.added || []).length) + " 个 CMS" + (r.scan ? "，检测中" : ""));
+          loadBundles();
+        }catch(e){ toast(e.message, true); }
+      }));
+    }catch(e){ box.innerHTML = empty("读取失败", e.message); }
+  }
+}
+
+function copyText(text){
+  if(navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+  else { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+}

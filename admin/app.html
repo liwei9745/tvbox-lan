@@ -39,8 +39,8 @@
     <div class="nav-group">
       <div class="lbl">系统</div>
       <nav class="nav">
-        <a href="/shell" title="旧版">接口（旧版）↗</a>
-        <a href="/clients" title="旧版">空壳（旧版）↗</a>
+        <a href="#/shell" data-route="shell">接口</a>
+        <a href="#/clients" data-route="clients">空壳</a>
         <a href="/settings" title="旧版">设置（旧版）↗</a>
       </nav>
     </div>
@@ -71,17 +71,23 @@ import { render, route, connectEvents, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js";
 import libraryPage from "/assets/pages/library.js";
+import clientsPage from "/assets/pages/clients.js";
+import shellPage from "/assets/pages/shell.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
 route("library", libraryPage);
+route("clients", clientsPage);
+route("shell", shellPage);
 
 $("#btnLegacy").addEventListener("click", () => { location.href = "/"; });
 
 const TITLES = {
   dashboard: ["概览", "源质量、任务与系统状态"],
   stage: ["候选区", "检测与转正"],
-  library: ["资源库", "搜索、筛选、批量操作"]
+  library: ["资源库", "搜索、筛选、批量操作"],
+  clients: ["空壳", "客户端配置地址 + WebHome 首页包"],
+  shell: ["接口", "发布地址与站点预览"]
 };
 function syncTitle(){
   const n = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
