@@ -622,8 +622,17 @@ def crawl_view():
 
 
 def run_crawl_task(task, scan=True):
-    stats = crawl_import(task.get("url") or "", depth=int(task.get("depth") or 2),
-                         max_urls=int(task.get("max") or 40), do_scan=bool(scan))
+    filt = task.get("filter") or "all"
+    filters = None if filt in ("", "all", None) else [filt]
+    stats = {}
+    try:
+        stats = crawl_import(task.get("url") or "", depth=int(task.get("depth") or 2),
+                             max_urls=int(task.get("max") or 40), do_scan=bool(scan),
+                             filters=filters)
+    except Exception as e:
+        stats = {"urls": 0, "added_keys": 0, "errors": [str(e)[:120]]}
+    errs = (stats.get("errors") or [])[:5]
+    ok_run = not errs
     with LOCK:
         d = load_crawls()
         items = d.get("items") or []
@@ -631,10 +640,23 @@ def run_crawl_task(task, scan=True):
             if it.get("id") == task.get("id"):
                 it["last_run"] = int(time.time())
                 it["last_stats"] = {k: v for k, v in (stats or {}).items() if k != "errors"}
-                it["last_errors"] = (stats.get("errors") or [])[:5]
+                it["last_errors"] = errs
                 it["added_total"] = int(it.get("added_total") or 0) + int(stats.get("added_keys") or 0)
+                if ok_run:
+                    it["fails"] = 0
+                    it["next_run"] = 0
+                else:
+                    fails = int(it.get("fails") or 0) + 1
+                    it["fails"] = fails
+                    backoff_min = min(720, 30 * (2 ** min(fails - 1, 4)))
+                    it["next_run"] = int(time.time()) + backoff_min * 60
+                    it["backoff_min"] = backoff_min
         d["items"] = items
         save_crawls(d)
+    if errs:
+        tg_async("【TVBox-LAN】爬取任务「%s」失败 %d 条，%d 分钟后重试：%s" %
+                 (str(task.get("name") or task.get("url"))[:40], len(errs),
+                  int(backoff_min), errs[0][:120]))
     try:
         record_add("crawl", "订阅爬取", stats.get("urls") or 0, stats.get("added_keys") or 0,
                    0, note=str(task.get("url") or "")[:80])
@@ -693,14 +715,22 @@ def crawl_loop():
             time.sleep(max(600, int(hrs * 3600)))
             if not task_enabled("crawl"):
                 continue
-            if crawl_view() and not CRAWL_JOB["running"]:
-                run_crawls(scan=True)
+            now_ts = int(time.time())
+            due = [t for t in crawl_view() if t.get("enabled", True)
+                   and (not t.get("next_run") or int(t.get("next_run") or 0) <= now_ts)]
+            if due and not CRAWL_JOB["running"]:
+                run_crawls(ids=[t["id"] for t in due], scan=True)
         except Exception:
             time.sleep(600)
 
 
-def crawl_import(seed, depth=2, max_urls=40, do_scan=True):
-    """像 EcoHub 一样递归爬取订阅：多仓/配置/libretv/CMS 行/扩展。"""
+def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
+    """像 EcoHub 一样递归爬取订阅：多仓/配置/libretv/CMS 行/扩展。
+    filters: None=全部；否则为允许的类型集合（cms/js/py/other）。
+    """
+    allow = set(filters or [])
+    def _allow(kind):
+        return (not allow) or (kind in allow)
     from collections import deque
     queue = deque([(str(seed).strip(), 0)])
     seen = set()
@@ -751,6 +781,9 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True):
                 if not api:
                     continue
                 if api.split("?")[0].endswith(".js"):
+                    if not _allow("js"):
+                        stats["skipped"] += 1
+                        continue
                     if probe_budget[0] <= 0:
                         stats["skipped"] += 1
                         continue
@@ -764,23 +797,32 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True):
                     else:
                         stats["skipped"] += 1
                 elif api.split("?")[0].endswith(".py"):
+                    if not _allow("py"):
+                        stats["skipped"] += 1
+                        continue
                     k = _crawl_add_generic(cfg, name, api, have)
                     if k:
                         stats["py"] += 1
                         added_keys.append(k)
                 elif cms_looks_real(api) or "/api.php" in api:
+                    if not _allow("cms"):
+                        stats["skipped"] += 1
+                        continue
                     k = _crawl_add_cms(cfg, name, api, have)
                     if k:
                         stats["cms"] += 1
                         added_keys.append(k)
                 else:
+                    if not _allow("other"):
+                        stats["skipped"] += 1
+                        continue
                     k = _crawl_add_generic(cfg, name, api, have)
                     if k:
                         stats["sites"] += 1
                         added_keys.append(k)
             # libretv
             for src in (doc.get("sources") or []):
-                if isinstance(src, dict):
+                if isinstance(src, dict) and _allow("cms"):
                     k = _crawl_add_cms(cfg, src.get("name"), src.get("url"), have)
                     if k:
                         stats["cms"] += 1
@@ -3646,7 +3688,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error": "该地址已在爬取任务里"}, 409)
                     items.append({"id": tid, "name": str(body.get("name") or url)[:60], "url": url,
                                   "depth": int(body.get("depth") or 2), "max": int(body.get("max") or 40),
-                                  "enabled": True, "added": int(time.time()), "added_total": 0})
+                                  "filter": str(body.get("filter") or "all"),
+                                  "enabled": True, "added": int(time.time()), "added_total": 0,
+                                  "fails": 0, "next_run": 0})
                     d["items"] = items
                     save_crawls(d)
                     audit("crawl-add", url[:80])
@@ -3654,6 +3698,14 @@ class Handler(BaseHTTPRequestHandler):
                 if act == "delete":
                     tid = str(body.get("id") or "")
                     d["items"] = [x for x in items if x.get("id") != tid]
+                    save_crawls(d)
+                    return self.send_json({"ok": True})
+                if act == "set_filter":
+                    tid = str(body.get("id") or "")
+                    for x in items:
+                        if x.get("id") == tid:
+                            x["filter"] = str(body.get("filter") or "all")
+                    d["items"] = items
                     save_crawls(d)
                     return self.send_json({"ok": True})
                 if act == "toggle":

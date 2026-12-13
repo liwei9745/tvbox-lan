@@ -24,6 +24,11 @@ export default async function subscribePage(root){
       '<div class="row" style="gap:8px;margin-top:10px">' +
         '<input id="cwName" placeholder="任务名（可空）" style="width:150px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<input id="cwUrl" placeholder="订阅地址（TVBox / 多仓 / libretv / config）" style="flex:1;min-width:220px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<select id="cwFilter" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          '<option value="all">全部类型</option><option value="cms">仅 CMS</option>' +
+          '<option value="js">仅 JS 爬虫</option><option value="py">仅 py</option>' +
+          '<option value="other">仅其他站点</option>' +
+        "</select>" +
         '<button class="btn primary sm" id="cwAdd">添加任务</button>' +
         '<button class="btn ghost sm" id="cwRun">立即全部爬取</button></div>' +
       '<div id="cwList" style="margin-top:12px"><div class="hint">读取中…</div></div>') +
@@ -60,7 +65,8 @@ export default async function subscribePage(root){
     const url = ($("#cwUrl").value || "").trim();
     if(!url) return toast("先填订阅地址", true);
     try{
-      await api("/api/crawls", { action:"add", url, name: ($("#cwName").value || "").trim() });
+      await api("/api/crawls", { action:"add", url, name: ($("#cwName").value || "").trim(),
+        filter: $("#cwFilter").value });
       toast("已添加爬取任务"); $("#cwUrl").value = ""; $("#cwName").value = ""; loadCrawls();
     }catch(e){ toast(e.message, true); }
   });
@@ -157,11 +163,20 @@ export default async function subscribePage(root){
             '<div style="min-width:0"><b>' + esc(x.name) + '</b><div class="hint mono" style="word-break:break-all">' + esc(x.url) + "</div>" +
             '<div class="hint">上次新增 ' + (st.added_keys || 0) + " · 累计 " + (x.added_total || 0) + " · " +
             (x.last_run ? fmtTime(x.last_run) : "未运行") +
-            ((x.last_errors || []).length ? " · 错误 " + (x.last_errors || []).length : "") + "</div></div>" +
-            '<div class="row" style="gap:4px"><label class="switch" title="启用"><input type="checkbox" data-cwtoggle="' + esc(x.id) + '"' + (x.enabled ? " checked" : "") + "><i></i></label>" +
+            ((x.last_errors || []).length ? " · 错误 " + (x.last_errors || []).length : "") +
+            (x.fails ? " · 连续失败 " + x.fails + " 次" + (x.next_run ? "，下次 " + fmtTime(x.next_run) : "") : "") + "</div></div>" +
+            '<div class="row" style="gap:4px">' +
+            '<select class="cwFilterSel" data-cwfilter="' + esc(x.id) + '" style="padding:5px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:11.5px">' +
+              ["all","cms","js","py","other"].map(f => '<option value="' + f + '"' + ((x.filter || "all") === f ? " selected" : "") + ">" + ({all:"全部",cms:"CMS",js:"JS",py:"py",other:"其他"})[f] + "</option>").join("") +
+            "</select>" +
+            '<label class="switch" title="启用"><input type="checkbox" data-cwtoggle="' + esc(x.id) + '"' + (x.enabled ? " checked" : "") + "><i></i></label>" +
             '<button class="btn ghost sm" data-cwrun="' + esc(x.id) + '">爬取</button>' +
             '<button class="btn danger sm" data-cwdel="' + esc(x.id) + '">删除</button></div></div>';
         }).join("") : '<div class="hint">还没有爬取任务</div>');
+      $("#cwList").querySelectorAll("[data-cwfilter]").forEach(sel => sel.addEventListener("change", async () => {
+        await api("/api/crawls", { action:"set_filter", id: sel.dataset.cwfilter, filter: sel.value });
+        toast("过滤已更新"); loadCrawls();
+      }));
       $("#cwList").querySelectorAll("[data-cwtoggle]").forEach(cb => cb.addEventListener("change", async () => {
         await api("/api/crawls", { action:"toggle", id: cb.dataset.cwtoggle, enabled: cb.checked }); loadCrawls();
       }));
