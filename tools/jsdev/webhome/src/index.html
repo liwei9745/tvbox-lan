@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>WebHome 演示</title>
+  <style> body{background:#0b1220;color:#e6edf9;font:15px/1.6 system-ui;margin:0;padding:18px}
+    h1{font-size:18px} .card{background:#121b2e;border:1px solid #22304b;border-radius:12px;padding:14px;margin-top:12px}
+    .row{display:flex;gap:10px;flex-wrap:wrap} .item{flex:1;min-width:140px;background:#0e1728;border:1px solid #1d2941;border-radius:10px;padding:10px}
+    .hint{color:#93a2bc;font-size:12px} button{background:#3b82f6;color:#fff;border:0;border-radius:8px;padding:8px 14px}
+  </style>
+</head>
+<body>
+  <h1 id="title">WebHome 演示首页</h1>
+  <div class="hint" id="bridge">bridge: 检测中…</div>
+  <div class="card"><div class="row" id="list"></div></div>
+  <div class="card"><button id="refresh">刷新（走宿主接口）</button> <span class="hint" id="msg"></span></div>
+  <script src="./index.js"></script>
+</body>
+</html>

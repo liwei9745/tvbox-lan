@@ -1,0 +1,11 @@
+{
+  "name": "tvbox-jsdev",
+  "private": true,
+  "type": "module",
+  "description": "CatVod/FongMi JS 源与 WebHome index.js.md5 本地开发/测试环境",
+  "scripts": {
+    "demo": "node run-spider.mjs samples/spider-demo.js --action home",
+    "webhome": "node webhome/build-webhome.mjs",
+    "serve": "node webhome/mock-host.mjs"
+  }
+}
