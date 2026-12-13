@@ -110,6 +110,7 @@ export default async function libraryPage(root){
       const ops = $("#libTagOps");
       if(ops){
         ops.innerHTML = P.tag ? (
+          '<button class="btn ghost sm" id="tagExport">导出该来源</button>' +
           '<button class="btn ghost sm" id="tagCheck">本来源全部检测</button>' +
           '<button class="btn ghost sm" id="tagPromote">全部转正</button>' +
           '<button class="btn danger sm" id="tagDelete">全部删除</button>') : "";
@@ -122,6 +123,7 @@ export default async function libraryPage(root){
             if(op !== "check") load();
           }catch(e){ toast(e.message, true); }
         };
+        $("#tagExport")?.addEventListener("click", () => { location.href = "/api/export?fmt=tvbox&tag=" + encodeURIComponent(tag); });
         $("#tagCheck")?.addEventListener("click", () => runOp("check"));
         $("#tagPromote")?.addEventListener("click", () => runOp("promote", "把这个来源的 " + (d.total || 0) + " 个源全部转正？"));
         $("#tagDelete")?.addEventListener("click", () => runOp("delete", "删除这个来源的 " + (d.total || 0) + " 个源？此操作不可撤销"));

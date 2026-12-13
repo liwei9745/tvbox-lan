@@ -186,6 +186,7 @@ export default async function subscribePage(root){
             '<label class="switch" title="启用"><input type="checkbox" data-cwtoggle="' + esc(x.id) + '"' + (x.enabled ? " checked" : "") + "><i></i></label>" +
             '<button class="btn ghost sm" data-cwrun="' + esc(x.id) + '">爬取</button>' +
             '<button class="btn ghost sm" data-cwhist="' + esc(x.id) + '">记录(' + ((x.history || []).length) + ')</button>' +
+            '<button class="btn ghost sm" data-cwclone="' + esc(x.id) + '">克隆</button>' +
             '<button class="btn danger sm" data-cwdel="' + esc(x.id) + '">删除</button></div></div>';
         }).join("") : '<div class="hint">还没有爬取任务</div>');
       $("#cwList").querySelectorAll("[data-cwwin]").forEach(inp => inp.addEventListener("change", async () => {
@@ -231,6 +232,13 @@ export default async function subscribePage(root){
       $("#cwList").querySelectorAll("[data-cwrun]").forEach(b => b.addEventListener("click", async () => {
         try{ const r = await api("/api/crawls", { action:"run", ids:[b.dataset.cwrun] }); toast(r.started ? "开始爬取" : (r.error || "未启动"), !r.started); setTimeout(loadCrawls, 1500); }
         catch(e){ toast(e.message, true); }
+      }));
+      $("#cwList").querySelectorAll("[data-cwclone]").forEach(b => b.addEventListener("click", async () => {
+        const src = (window.__cwItems || []).find(t => t.id === b.dataset.cwclone);
+        const name = prompt("副本任务名", (src ? src.name : "任务") + " 副本");
+        if(name === null) return;
+        await api("/api/crawls", { action:"clone", id:b.dataset.cwclone, name });
+        toast("已克隆任务"); loadCrawls();
       }));
       $("#cwList").querySelectorAll("[data-cwdel]").forEach(b => b.addEventListener("click", async () => {
         if(!confirm("删除这个爬取任务？")) return;

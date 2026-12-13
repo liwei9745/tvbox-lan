@@ -398,6 +398,7 @@ def settings_view():
             "legacy": {"mode": str(lg.get("mode") or "on")},
             "crawl": {"interval_hours": float(cw.get("interval_hours") or 12),
                       "max_fails": int(cw.get("max_fails") or 5),
+                      "auto_resume_hours": float(cw.get("auto_resume_hours") or 24),
                       "prune_every": int(cw.get("prune_every") or 0),
                       "runs_since_prune": int(cw.get("runs_since_prune") or 0),
                       "last_prune": cw.get("last_prune") or None},
@@ -818,6 +819,31 @@ def run_crawls(ids=None, scan=True):
     return {"started": True, "total": len(tasks)}
 
 
+def revive_paused():
+    """自动暂停到点后恢复（探活式）：返回恢复数量。"""
+    try:
+        resume_h = float((load_settings().get("crawl") or {}).get("auto_resume_hours") or 24)
+    except Exception:
+        resume_h = 24.0
+    if resume_h <= 0:
+        return 0
+    now_ts = int(time.time())
+    count = 0
+    with LOCK:
+        d = load_crawls()
+        for t in d.get("items") or []:
+            if (not t.get("enabled", True)) and t.get("paused_at"):
+                if int(t.get("paused_at") or 0) + int(resume_h * 3600) <= now_ts:
+                    t["enabled"] = True
+                    t["fails"] = 0
+                    t["next_run"] = 0
+                    t["last_auto_resume"] = now_ts
+                    t.pop("paused_reason", None)
+                    count += 1
+        if count:
+            save_crawls(d)
+    return count
+
 def task_in_window(task, now=None):
     ws = str(task.get("win_start") or "").strip()
     we = str(task.get("win_end") or "").strip()
@@ -851,6 +877,10 @@ def crawl_loop():
             if not task_enabled("crawl"):
                 continue
             now_ts = int(time.time())
+            try:
+                revive_paused()
+            except Exception:
+                pass
             due = [t for t in crawl_view() if t.get("enabled", True)
                    and (not t.get("next_run") or int(t.get("next_run") or 0) <= now_ts)
                    and task_in_window(t)]
@@ -3758,6 +3788,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         mf = 5
                     st["crawl"]["max_fails"] = max(0, min(20, mf))
+                    try:
+                        ar = float(vals.get("auto_resume_hours") or 24)
+                    except Exception:
+                        ar = 24
+                    st["crawl"]["auto_resume_hours"] = min(720, max(0, ar))
                 elif sec == "legacy":
                     st.setdefault("legacy", {})
                     m = str(vals.get("mode") or "on")
@@ -3870,6 +3905,26 @@ class Handler(BaseHTTPRequestHandler):
                     d["items"] = [x for x in items if x.get("id") != tid]
                     save_crawls(d)
                     return self.send_json({"ok": True})
+                if act == "revive_check":
+                    n = revive_paused()
+                    return self.send_json({"ok": True, "revived": n, "items": crawl_view()})
+                if act == "clone":
+                    tid = str(body.get("id") or "")
+                    src = next((x for x in items if x.get("id") == tid), None)
+                    if not src:
+                        return self.send_json({"error": "任务不存在"}, 404)
+                    nid = "c_" + hashlib.sha1((str(src.get("url")) + str(time.time())).encode()).hexdigest()[:8]
+                    cp = dict(src)
+                    cp.update({"id": nid, "name": str(body.get("name") or (src.get("name") + " 副本"))[:60],
+                               "enabled": True, "history": [], "added_total": 0, "fails": 0,
+                               "next_run": 0, "last_run": None, "last_stats": {}, "last_errors": [],
+                               "run_count": 0, "added": int(time.time())})
+                    cp.pop("paused_reason", None)
+                    cp.pop("paused_at", None)
+                    items.append(cp)
+                    d["items"] = items
+                    save_crawls(d)
+                    return self.send_json({"ok": True, "id": nid})
                 if act == "set_window":
                     tid = str(body.get("id") or "")
                     for x in items:
@@ -4155,6 +4210,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_export(self, query):
         qs = {k: v[0] for k, v in parse_qs(query).items()}
         fmt = (qs.get("fmt") or "zip").lower()
+        only_tag = str(qs.get("tag") or "").strip()
         base = self.client_base()
         pb = self.player_public()
         with LOCK:
@@ -4163,6 +4219,28 @@ class Handler(BaseHTTPRequestHandler):
         pb = self.player_public()
         with LOCK:
             cfg = published_cfg(cfg_full)
+        if only_tag:
+            sub = dict(cfg_full)
+            sub["sites"] = [x for x in cfg_full["sites"] if str(x.get("crawl_tag") or "") == only_tag]
+            if not sub["sites"]:
+                return self.send_json({"error": "该来源没有源"}, 404)
+            if fmt in ("zip",):
+                fmt = "tvbox"
+            if fmt in ("tvbox", "ok", "tgyy", "catvod"):
+                fn = shells.BUILDERS.get(fmt)
+                obj = fn(sub, base, pb)
+                return self.send_file(shells.dumps(obj).encode("utf-8"), "%s-%s.json" % (fmt, only_tag),
+                                      "application/json; charset=utf-8")
+            if fmt in ("arcane", "arcanev"):
+                obj = shells.build_ok(sub, base=base, player_base=pb)
+                return self.send_file(shells.dumps(obj).encode("utf-8"), "arcane-%s.json" % only_tag,
+                                      "application/json; charset=utf-8")
+            if fmt == "m3u":
+                return self.send_file(shells.build_live_m3u(sub, base).encode("utf-8"),
+                                      "live-%s.m3u" % only_tag, "application/vnd.apple.mpegurl")
+            if fmt in ("txt", "live"):
+                return self.send_file(shells.build_live_txt(sub, base).encode("utf-8"),
+                                      "live-%s.txt" % only_tag, "text/plain; charset=utf-8")
         stamp = now()
         if fmt == "zip":
             readme = ("TVBox-LAN 导出包 %s\n\n"
