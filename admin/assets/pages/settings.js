@@ -148,6 +148,7 @@ export default async function settingsPage(root){
         '<button class="btn ghost sm" id="emuStop">停止模拟器</button>' +
         '<button class="btn ghost sm" id="emuInstall">安装 TVBox</button>' +
         '<button class="btn ghost sm" id="emuArcane">安装 ArcaneTV</button>' +
+        '<button class="btn ghost sm" id="emuArcaneCfg">自动配置 ArcaneTV</button>' +
         '<button class="btn ghost sm" id="emuStatus">模拟器状态</button>' +
         '<button class="btn ghost sm" id="emuLand">横屏</button>' +
         '<button class="btn ghost sm" id="emuPort">竖屏</button>' +
@@ -230,6 +231,13 @@ export default async function settingsPage(root){
     $("#emuStop").addEventListener("click", () => emuCall("stop"));
     $("#emuInstall").addEventListener("click", () => emuCall("install"));
     $("#emuArcane").addEventListener("click", () => emuCall("install&apk=/vol1/1000/docker/tvbox-lan/data/apk/ArcaneTV-arm64.apk"));
+    $("#emuArcaneCfg").addEventListener("click", async () => {
+      $("#emuMsg").textContent = "写入 ArcaneTV 插件接口…";
+      try{
+        const r = await api("/api/emulator/ctl?act=arcane");
+        $("#emuMsg").textContent = r.ok ? ("ArcaneTV 已自动配置：" + r.url + " · 已加载站点 " + (r.sites || 0) + " 个（全程无需手动操作）") : ("失败：" + (r.error || "未知错误"));
+      }catch(e){ $("#emuMsg").textContent = "失败：" + e.message; }
+    });
     $("#emuStatus").addEventListener("click", () => emuCall("status"));
     $("#emuLand").addEventListener("click", () => emuCall("landscape").then(() => setTimeout(() => emuCall("status"), 800)));
     $("#emuPort").addEventListener("click", () => emuCall("portrait"));

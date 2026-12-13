@@ -74,6 +74,122 @@ def adb_has_device(host=None):
     return False
 
 
+def lan_ip():
+    try:
+        r = subprocess.run(["hostname", "-I"], capture_output=True, timeout=5)
+        ips = (r.stdout or b"").decode().split()
+        for ip in ips:
+            if ip and not ip.startswith("127.") and ":" not in ip:
+                return ip
+    except Exception:
+        pass
+    try:
+        import socket as _s
+        s = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+        s.connect(("223.5.5.5", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "192.168.100.5"
+
+
+ARCANE_PKG = "com.arcanetv.app"
+ARCANE_PREFS = "/data/data/com.arcanetv.app/shared_prefs/nexttgtv_settings.xml"
+
+
+def _ui_dump(host):
+    run(["-s", host, "shell", "uiautomator", "dump", "/sdcard/nt.xml"], 60)
+    rc, out, _ = run(["-s", host, "shell", "cat", "/sdcard/nt.xml"], 40)
+    return out or ""
+
+
+def _ui_tap_text(host, text):
+    xml = _ui_dump(host)
+    for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+        if m.group(1) == text:
+            x = (int(m.group(2)) + int(m.group(4))) // 2
+            y = (int(m.group(3)) + int(m.group(5))) // 2
+            run(["-s", host, "shell", "input", "tap", str(x), str(y)], 20)
+            return True
+    return False
+
+
+def _ui_wait_text(host, needles, timeout=70):
+    end = time.time() + timeout
+    while time.time() < end:
+        xml = _ui_dump(host)
+        if any(n in xml for n in needles):
+            return True
+        time.sleep(3)
+    return False
+
+
+def arcane_ui_activate(host, timeout=180):
+    """启动后自动：设置→插件接口→刷新，触发 ArcaneTV 拉取我们的配置；返回站点数。"""
+    time.sleep(14)
+    # 固定 dpad 序列进入设置页
+    for k in (19, 21, 21, 21, 20, 20, 20, 20, 20, 20, 23):
+        run(["-s", host, "shell", "input", "keyevent", str(k)], 20)
+        time.sleep(0.9)
+    time.sleep(4)
+    # 点插件接口行（横屏固定坐标），再点刷新
+    run(["-s", host, "shell", "input", "tap", "2144", "1032"], 20)
+    time.sleep(6)
+    run(["-s", host, "shell", "input", "tap", "1056", "1273"], 20)
+    sites, err = None, ""
+    end = time.time() + timeout
+    while time.time() < end:
+        rc, out, _ = run(["-s", host, "shell", "logcat", "-d", "-t", "800"], 25)
+        txt = out or ""
+        mp = re.search(r"PLUGIN_CONFIG\] PASS sites=(\d+)", txt)
+        mf = re.search(r"PLUGIN_CONFIG\] FAIL reason=(\S+)", txt)
+        if mp:
+            sites = int(mp.group(1))
+            break
+        if mf:
+            err = mf.group(1)
+            break
+        time.sleep(5)
+    return sites, err
+
+def arcane_setup(url, name="TVBox-LAN", start=True):
+    """免手动：把插件接口写进 ArcaneTV 的 SharedPreferences（fongmi_plugin_endpoints_json）。"""
+    host = EMU_HOST
+    if not adb_has_device(host):
+        wait_device(host, 60)
+    if not adb_has_device(host):
+        return {"ok": False, "error": "ADB 未连接，先启动模拟器"}
+    uid = run(["-s", host, "shell", "stat", "-c", "%u", "/data/data/%s/shared_prefs" % ARCANE_PKG], 20)[1].strip()
+    gid = run(["-s", host, "shell", "stat", "-c", "%g", "/data/data/%s/shared_prefs" % ARCANE_PKG], 20)[1].strip()
+    if not uid.isdigit():
+        return {"ok": False, "error": "找不到 ArcaneTV 应用数据（可能未安装）"}
+    js = json.dumps([{"name": name, "url": url}], ensure_ascii=False)
+    esc = js.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    xml = ('<?xml version=\'1.0\' encoding=\'utf-8\' standalone=\'yes\' ?>\n'
+           '<map>\n'
+           '    <string name="fongmi_plugin_endpoints_json">' + esc + '</string>\n'
+           '    <string name="tmdb_image_host">image.tmdb.org</string>\n'
+           '    <string name="tmdb_api_host">api.tmdb.org</string>\n'
+           '</map>\n')
+    b64 = base64.b64encode(xml.encode("utf-8")).decode()
+    run(["-s", host, "shell", "echo %s | base64 -d > /data/local/tmp/arcane-prefs.xml" % b64], 30)
+    run(["-s", host, "shell", "am force-stop %s" % ARCANE_PKG], 30)
+    code, out, err = run(["-s", host, "shell",
+                          "cp /data/local/tmp/arcane-prefs.xml %s && chown %s:%s %s && chmod 660 %s" %
+                          (ARCANE_PREFS, uid, gid, ARCANE_PREFS, ARCANE_PREFS)], 60)
+    if code != 0:
+        return {"ok": False, "error": (err or out or "写入失败")[:200]}
+    sites = None
+    err_msg = ""
+    if start:
+        run(["-s", host, "shell", "logcat", "-c"], 20)
+        run(["-s", host, "shell", "am start -n %s/com.nexttgtv.app.MainLauncherDefault" % ARCANE_PKG], 40)
+        sites, err_msg = arcane_ui_activate(host)
+    return {"ok": (sites is not None) or (not start), "url": url, "name": name,
+            "sites": sites or 0, "error": err_msg, "prefs": ARCANE_PREFS}
+
+
 def rotate_to(host=None, rotation=1):
     """rotation: 0=竖屏, 1=横屏(顺时针90), 3=横屏(逆时针90)"""
     host = host or EMU_HOST
@@ -310,6 +426,10 @@ class H(BaseHTTPRequestHandler):
             if ok:
                 rotate_landscape(EMU_HOST)
             return self._json(200, {"ok": ok, "host": EMU_HOST})
+        if p == "/emulator/arcane":
+            url = q.get("url") or ("http://%s:18090/arcane.json" % lan_ip())
+            name = q.get("name") or "TVBox-LAN"
+            return self._json(200, arcane_setup(url, name))
         if p in ("/emulator/landscape", "/emulator/portrait"):
             how = q.get("how") or ("portrait" if p.endswith("portrait") else "landscape")
             rot = 0 if how == "portrait" else 1

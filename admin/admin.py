@@ -3073,12 +3073,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/emulator/ctl":
                 qs2 = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 act = str(qs2.get("act") or "status")
-                if act not in ("status", "start", "stop", "connect", "install", "landscape", "portrait"):
+                if act not in ("status", "start", "stop", "connect", "install", "landscape", "portrait", "arcane"):
                     return self.send_json({"error": "未知动作"}, 400)
                 sub = ADB_AGENT + "/emulator/" + act
                 apk = str(qs2.get("apk") or "").strip()
                 if apk:
                     sub += "?apk=" + quote(apk, safe="")
+                if act == "arcane":
+                    _u = str(qs2.get("url") or "").strip()
+                    if _u:
+                        sub += "?url=" + quote(_u, safe="")
+                    sub += ("&" if _u else "?") + "name=" + quote(str(qs2.get("name") or "TVBox-LAN"), safe="")
                 try:
                     with urlopen(Request(sub,
                                          headers={"User-Agent": "tvbox-admin"}), timeout=620) as r:
