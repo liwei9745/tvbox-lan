@@ -11,6 +11,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "18099"))
+EMU_NAME = os.environ.get("EMU_NAME", "tvbox-android")
+EMU_IMAGE = os.environ.get("EMU_IMAGE", "budtmo/docker-android:emulator_11.0")
+EMU_HOST = os.environ.get("EMU_HOST", "127.0.0.1:5556")
+EMU_APK = os.environ.get("EMU_APK", "/vol1/1000/docker/tvbox-lan/data/apk/tvbox-leanback-arm64.apk")
+EMU_PKG = "com.fongmi.android.tv"
 ADB = "/usr/bin/adb"
 DATA = "/vol1/1000/docker/tvbox-lan/data/l5_adb"
 LAST_SITE = {}
@@ -41,6 +46,44 @@ def clean_host(raw):
     if ":" not in h:
         h += ":5555"
     return h
+
+
+def docker(args, timeout=120):
+    try:
+        r = subprocess.run(["docker"] + args, capture_output=True, timeout=timeout)
+        return r.returncode, (r.stdout or b"").decode("utf-8", "replace").strip(), (r.stderr or b"").decode("utf-8", "replace").strip()
+    except subprocess.TimeoutExpired:
+        return -1, "", "docker 超时"
+    except Exception as e:
+        return -1, "", "%s: %s" % (type(e).__name__, str(e)[:120])
+
+
+def emu_state():
+    code, out, err = docker(["inspect", "-f", "{{.State.Status}}", EMU_NAME], 20)
+    status = out if code == 0 else "missing"
+    return status
+
+
+def adb_has_device(host=None):
+    host = host or EMU_HOST
+    rc, out, _ = run(["devices"], 15)
+    for ln in (out or "").splitlines()[1:]:
+        parts = ln.split()
+        if len(parts) >= 2 and parts[1] == "device" and parts[0] == host:
+            return True
+    return False
+
+
+def wait_device(host=None, timeout=240):
+    host = host or EMU_HOST
+    run(["connect", host], 20)
+    end = time.time() + timeout
+    while time.time() < end:
+        if adb_has_device(host):
+            return True
+        run(["connect", host], 20)
+        time.sleep(5)
+    return False
 
 
 def run(args, timeout=40):
@@ -212,6 +255,56 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self._json(200, {"ok": rc == 0, "hits": rec["hits"], "count": len(rec["hits"])})
+        if p == "/emulator/status":
+            st = emu_state()
+            dev = adb_has_device()
+            pkg = False
+            if dev:
+                rc, out, _ = run(["-s", EMU_HOST, "shell", "pm", "list", "packages", EMU_PKG], 30)
+                pkg = EMU_PKG in (out or "")
+            code, out2, _ = docker(["ps", "--format", "{{.Ports}}", "-f", "name=" + EMU_NAME], 20)
+            return self._json(200, {"ok": st == "running" and dev, "container": st, "adb": dev,
+                                    "host": EMU_HOST, "pkg": pkg, "ports": out2, "image": EMU_IMAGE,
+                                    "novnc": "http://%s:6081/vnc.html" % (os.environ.get("LAN_IP") or "192.168.100.5")})
+        if p == "/emulator/start":
+            st = emu_state()
+            if st == "running":
+                ok = wait_device(EMU_HOST, 30)
+                return self._json(200, {"ok": ok, "container": "running", "adb": ok})
+            if st == "missing":
+                args = ["run", "-d", "--name", EMU_NAME, "--device", "/dev/kvm", "--privileged",
+                        "-p", "5556:5555", "-p", "6081:6080",
+                        "-e", "EMULATOR_DEVICE=Samsung Galaxy S10", "-e", "WEB_VNC=true",
+                        "-e", "TZ=Asia/Shanghai", EMU_IMAGE]
+                code, out, err = docker(args, 180)
+                if code != 0:
+                    return self._json(200, {"ok": False, "error": (err or out)[-300:]})
+            else:
+                code, out, err = docker(["start", EMU_NAME], 120)
+                if code != 0:
+                    return self._json(200, {"ok": False, "error": (err or out)[-300:]})
+            ok = wait_device(EMU_HOST, 300)
+            return self._json(200, {"ok": ok, "container": "running", "adb": ok,
+                                    "error": "" if ok else "容器已启动，但 ADB 还没连上（首次开机较慢，稍后重试）"})
+        if p == "/emulator/stop":
+            code, out, err = docker(["stop", EMU_NAME], 120)
+            run(["disconnect", EMU_HOST], 15)
+            return self._json(200, {"ok": code == 0, "error": "" if code == 0 else (err or out)[-200:]})
+        if p == "/emulator/connect":
+            ok = wait_device(EMU_HOST, 60)
+            return self._json(200, {"ok": ok, "host": EMU_HOST})
+        if p == "/emulator/install":
+            if not adb_has_device():
+                wait_device(EMU_HOST, 120)
+            if not adb_has_device():
+                return self._json(200, {"ok": False, "error": "ADB 未连接，先启动模拟器"})
+            apk = q.get("apk") or EMU_APK
+            if not os.path.exists(apk):
+                return self._json(200, {"ok": False, "error": "APK 不存在：" + apk})
+            rc, out, err = run(["-s", EMU_HOST, "install", "-r", "-g", apk], 600)
+            text = (out + err).strip()
+            return self._json(200, {"ok": "Success" in text, "out": text[-500:],
+                                    "error": "" if "Success" in text else text[-300:]})
         return self._json(404, {"error": "not found"})
 
 

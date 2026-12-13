@@ -391,11 +391,15 @@ def settings_view():
         except Exception:
             cur_proxy = ""
     lg = st.get("legacy") or {}
+    tvcfg = st.get("tv") or {}
     cw = st.get("crawl") or {}
     tg = st.get("tg") or {}
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
+            "tv": {"host": str(tvcfg.get("host") or ""),
+                   "auto_tv": bool(tvcfg.get("auto_tv")),
+                   "max_tv": int(tvcfg.get("max_tv") or 6)},
             "crawl": {"interval_hours": float(cw.get("interval_hours") or 12),
                       "max_fails": int(cw.get("max_fails") or 5),
                       "auto_resume_hours": float(cw.get("auto_resume_hours") or 24),
@@ -3065,6 +3069,43 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(pack_check())
             if path == "/api/health/summary":
                 return self.send_json(health_summary())
+            if path == "/api/emulator/ctl":
+                qs2 = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                act = str(qs2.get("act") or "status")
+                if act not in ("status", "start", "stop", "connect", "install"):
+                    return self.send_json({"error": "未知动作"}, 400)
+                try:
+                    with urlopen(Request(ADB_AGENT + "/emulator/" + act,
+                                         headers={"User-Agent": "tvbox-admin"}), timeout=620) as r:
+                        return self.send_json(json.loads(r.read()))
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": str(e)[:160]})
+            if path == "/api/emulator/status":
+                try:
+                    tvcfg2 = load_settings().get("tv") or {}
+                except Exception:
+                    tvcfg2 = {}
+                host2 = str(tvcfg2.get("host") or "")
+                if not host2:
+                    return self.send_json({"ok": False, "error": "还没有配置电视/模拟器地址"})
+                if ":" not in host2:
+                    host2 += ":5555"
+                out = {"ok": False, "host": host2}
+                try:
+                    with urlopen(Request(ADB_AGENT + "/connect?host=" + quote(host2, safe=""),
+                                         headers={"User-Agent": "tvbox-admin"}), timeout=40) as r:
+                        out["connect"] = json.loads(r.read())
+                except Exception as e:
+                    out["connect_error"] = str(e)[:120]
+                try:
+                    with urlopen(Request(ADB_AGENT + "/devices",
+                                         headers={"User-Agent": "tvbox-admin"}), timeout=20) as r:
+                        devs = json.loads(r.read())
+                    out["devices"] = devs.get("devices") or []
+                    out["ok"] = any(d.get("state") == "device" for d in out["devices"])
+                except Exception as e:
+                    out["devices_error"] = str(e)[:120]
+                return self.send_json(out)
             if path == "/api/check/quick":
                 return self.send_json({"state": dict(QUICK), "summary": health_summary()})
             if path == "/arcane.json":
@@ -3792,6 +3833,14 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         ar = 24
                     st["crawl"]["auto_resume_hours"] = min(720, max(0, ar))
+                elif sec == "tv":
+                    st.setdefault("tv", {})
+                    st["tv"]["host"] = str(vals.get("host") or "").strip()
+                    st["tv"]["auto_tv"] = bool(vals.get("auto_tv"))
+                    try:
+                        st["tv"]["max_tv"] = min(20, max(1, int(vals.get("max_tv") or 6)))
+                    except Exception:
+                        st["tv"]["max_tv"] = 6
                 elif sec == "legacy":
                     st.setdefault("legacy", {})
                     m = str(vals.get("mode") or "on")
@@ -3868,7 +3917,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/check/quick":
                 deep_scan = bool(body.get("deep", True))
                 auto_promote = bool(body.get("auto_promote", True))
-                ok = start_quick_check(deep_scan=deep_scan, auto_promote=auto_promote)
+                tv_check = bool(body.get("tv", False))
+                tv_host = str(body.get("tv_host") or "")
+                ok = start_quick_check(deep_scan=deep_scan, auto_promote=auto_promote,
+                                       tv_check=tv_check, tv_host=tv_host)
                 return self.send_json({"started": bool(ok), "state": dict(QUICK),
                                        **({"error": "已有检测任务在运行"} if not ok else {})})
             if path == "/api/crawl":
@@ -6257,12 +6309,20 @@ def health_summary():
             "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
 
 
-def start_quick_check(deep_scan=True, auto_promote=True):
+def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host=""):
     if QUICK.get("running"):
         return False
     with LOCK:
         cfg = load_cfg()
     total = len(cfg["sites"])
+    try:
+        tvcfg = load_settings().get("tv") or {}
+    except Exception:
+        tvcfg = {}
+    if not tv_host:
+        tv_host = str(tvcfg.get("host") or "")
+    if tv_check and tv_host and ":" not in tv_host:
+        tv_host += ":5555"
     QUICK.update(running=True, phase="engine", done=0, total=total, started=now(),
                  finished=None, result={}, stop=False)
 
@@ -6295,7 +6355,46 @@ def start_quick_check(deep_scan=True, auto_promote=True):
                         QUICK["done"] = int(DEEP.get("done") or 0)
                         QUICK["total"] = int(DEEP.get("total") or len(need))
                         time.sleep(1.5)
-            # 3) 自动转正可用源
+            # 3) 电视/模拟器实测（可选，仅测未转正且可用的源，数量受限）
+            tv_fail = set()
+            if tv_check and tv_host:
+                QUICK["phase"] = "tv"
+                try:
+                    max_tv = int(tvcfg.get("max_tv") or 6)
+                except Exception:
+                    max_tv = 6
+                with LOCK:
+                    cfg_tv = load_cfg()
+                eng_tv = load_engine().get("items") or {}
+                deep_tv = load_deep().get("items") or {}
+                tv_prev = load_tvverify().get("items") or {}
+                cand = []
+                for x in cfg_tv["sites"]:
+                    k = x.get("key")
+                    if (x.get("stage") or "plain") == "promoted":
+                        continue
+                    stv, _ = unified_status(x, eng_tv.get(k), deep_tv.get(k), tv_prev.get(k))
+                    if stv == "ok":
+                        cand.append(k)
+                cand = [k for k in cand if k][:max(1, max_tv)]
+                if cand:
+                    QUICK["done"] = 0
+                    QUICK["total"] = len(cand)
+                    try:
+                        start_tvverify(tv_host, cand)
+                    except Exception:
+                        pass
+                    while TVVERIFY.get("running"):
+                        QUICK["done"] = int(TVVERIFY.get("done") or 0)
+                        QUICK["total"] = int(TVVERIFY.get("total") or len(cand))
+                        time.sleep(1.5)
+                    tv_now = load_tvverify().get("items") or {}
+                    for k in cand:
+                        if str((tv_now.get(k) or {}).get("verdict") or "") == "fail":
+                            tv_fail.add(k)
+                summary["tv_checked"] = len(cand)
+                summary["tv_failed"] = len(tv_fail)
+            # 4) 自动转正可用源
             if auto_promote:
                 QUICK["phase"] = "promote"
                 promoted = 0
@@ -6307,7 +6406,7 @@ def start_quick_check(deep_scan=True, auto_promote=True):
                 for site in cfg3["sites"]:
                     k = site.get("key")
                     st, _ = unified_status(site, eng3.get(k), deep3.get(k), tv3.get(k))
-                    if st == "ok" and (site.get("stage") or "plain") not in ("promoted", "rejected"):
+                    if st == "ok" and (site.get("stage") or "plain") not in ("promoted", "rejected") and k not in tv_fail:
                         site["stage"] = "promoted"
                         site["stage_view"] = "ok-quick"
                         site["promoted_at"] = int(time.time())

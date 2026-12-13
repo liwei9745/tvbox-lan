@@ -53,9 +53,11 @@ def key(host, code):
 
 
 def logcat(host, pid, lines="800"):
-    if not pid:
-        return ""
-    rc, out, _ = adb(host, "shell", "logcat", "-d", "--pid=" + pid, "-t", lines, timeout=45)
+    if pid:
+        rc, out, _ = adb(host, "shell", "logcat", "-d", "--pid=" + pid, "-t", lines, timeout=45)
+        if out and out.strip():
+            return out
+    rc, out, _ = adb(host, "shell", "logcat", "-d", "-t", lines, timeout=45)
     return out or ""
 
 

@@ -58,6 +58,7 @@ export default async function stagePage(root){
         '<span style="margin-left:auto"></span>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" checked>深度复核</label>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
+        '<label class="row hint" style="gap:5px" title="需要先在设置里配置电视或模拟器地址"><input type="checkbox" id="optTv">电视实测</label>' +
         '<button class="btn primary" id="btnQuick">一键检测</button>' +
         '<button class="btn ghost" id="btnAdv">高级工具</button>' +
       "</div>" +
@@ -244,8 +245,10 @@ function showDetail(key){
 async function startQuick(){
   const deep = $("#optDeep").checked;
   const auto = $("#optAuto").checked;
+  const tv = $("#optTv").checked;
+  if(tv && !confirm("电视实测会用配置好的电视/模拟器逐个打开源验证，速度较慢，确定继续？")) return;
   try{
-    const r = await api("/api/check/quick", { deep, auto_promote: auto });
+    const r = await api("/api/check/quick", { deep, auto_promote: auto, tv });
     if(!r.started){ toast(r.error || "已有检测在运行", true); return; }
     $("#btnQuick").disabled = true;
     $("#quickBar").style.display = "";
@@ -254,7 +257,7 @@ async function startQuick(){
 }
 
 function quickPhaseText(phase){
-  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", promote:"自动转正", done:"完成" }[phase] || phase;
+  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", promote:"自动转正", done:"完成" }[phase] || phase;
 }
 
 async function pollQuick(){

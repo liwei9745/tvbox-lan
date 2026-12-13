@@ -28,7 +28,7 @@ export default async function settingsPage(root){
     "</div>" +
     '<div class="settings-grid" id="setGrid">' +
       '<div class="set-group" data-g="net"><div id="cNet"></div><div id="cSplit"></div></div>' +
-      '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div></div>' +
+      '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div><div id="cTv"></div></div>' +
       '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
       '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
       '<div class="set-group" data-g="maint"><div id="cMaint"></div></div>' +
@@ -123,9 +123,28 @@ export default async function settingsPage(root){
     $("#cQr").innerHTML = card("二维码登录",
       '<div class="hint">B站 / 网盘类源需要在手机上扫码登录。</div>' +
       '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnQr">生成 B站二维码</button>' +
-        '<a class="btn ghost sm" href="/legacy" style="margin-left:auto">旧版扫码</a></div>' +
+        '</div>' +
       '<div id="qrOut" class="hint" style="margin-top:8px"></div>');
 
+    const tv = st.tv || {};
+    $("#cTv").innerHTML = card("电视 / 模拟器实测",
+      '<div class="field"><span>电视或模拟器 ADB 地址</span>' +
+        '<input id="tvHost" placeholder="192.168.100.158 或 127.0.0.1:5556" value="' + esc(tv.host || "") + '"></div>' +
+      '<div class="row" style="margin-top:10px;gap:14px;flex-wrap:wrap">' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="tvAuto"' + (tv.auto_tv ? " checked" : "") + ">一键检测时自动做电视实测</label>" +
+        '<label class="row hint" style="gap:6px">每次最多 <input id="tvMax" type="number" min="1" max="20" value="' + esc(String(tv.max_tv || 6)) + '" style="width:64px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"> 个</label>' +
+      "</div>" +
+      '<div class="hint" style="margin-top:8px">没电视时，可以在 NAS 上跑一个安卓模拟器容器，把它当成「电视」：</div>' +
+      '<pre class="mono" style="margin-top:6px;background:var(--surface-2);padding:8px;border-radius:8px;font-size:11px;overflow:auto;white-space:pre-wrap">docker run -d --name tvbox-android --device /dev/kvm --privileged -p 5556:5555 -p 6081:6080 -e EMULATOR_DEVICE="Samsung Galaxy S10" -e WEB_VNC=true budtmo/docker-android:emulator_11.0</pre>' +
+      '<div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">' +
+        '<button class="btn ghost sm" id="tvTest">测试连接</button>' +
+        '<button class="btn ghost sm" id="emuStart">启动模拟器</button>' +
+        '<button class="btn ghost sm" id="emuStop">停止模拟器</button>' +
+        '<button class="btn ghost sm" id="emuInstall">安装 TVBox</button>' +
+        '<button class="btn ghost sm" id="emuStatus">模拟器状态</button>' +
+        '<span class="hint" id="tvMsg"></span>' +
+        '<button class="btn primary sm" id="tvSave" style="margin-left:auto">保存</button></div>' +
+      '<div class="hint" id="emuMsg" style="margin-top:8px"></div>');
     $("#cL5").innerHTML = card("L5 实机",
       '<div class="row" style="gap:6px">' + tag("可播 " + (l5.ok || 0), "ok") +
         tag("已记录 " + (l5.total || 0)) + "</div>" +
@@ -172,6 +191,42 @@ export default async function settingsPage(root){
         toast("已发布：" + ((r.publish || {}).published || 0) + " 站");
         load();
       }catch(e){ toast(e.message, true); }
+    });
+    $("#tvSave").addEventListener("click", async () => {
+      try{
+        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value } });
+        toast("已保存电视/模拟器设置"); load();
+      }catch(e){ toast(e.message, true); }
+    });
+    const emuCall = async (act) => {
+      $("#emuMsg").textContent = "处理中…";
+      try{
+        const r = await api("/api/emulator/ctl?act=" + act);
+        if(r.ok){
+          $("#emuMsg").textContent = act === "status" ? ("模拟器：" + (r.container || "?") + " · ADB " + (r.adb ? "已连接" : "未连接") + " · TVBox " + (r.pkg ? "已安装" : "未安装") + " · " + (r.novnc || "")) :
+            (act === "start" ? "模拟器已启动，ADB " + (r.adb ? "已连接" : "还在启动") : act === "install" ? "TVBox 安装完成" : "已停止");
+          if(r.novnc) $("#emuMsg").innerHTML += ' · <a href="' + r.novnc + '" target="_blank" rel="noopener">打开模拟器画面</a>';
+        }else{ $("#emuMsg").textContent = "失败：" + (r.error || "未知错误"); }
+      }catch(e){ $("#emuMsg").textContent = "失败：" + e.message; }
+    };
+    api("/api/emulator/ctl?act=status").then(r => {
+      const el = $("#emuMsg");
+      if(!el) return;
+      el.textContent = r.ok ? ("模拟器运行中 · ADB 已连接 · TVBox " + (r.pkg ? "已安装" : "未安装") + (r.novnc ? " · " + r.novnc : "")) :
+        ("模拟器未运行" + (r.container ? "（" + r.container + "）" : "（容器不存在）"));
+    }).catch(()=>{});
+    $("#emuStart").addEventListener("click", () => emuCall("start"));
+    $("#emuStop").addEventListener("click", () => emuCall("stop"));
+    $("#emuInstall").addEventListener("click", () => emuCall("install"));
+    $("#emuStatus").addEventListener("click", () => emuCall("status"));
+    $("#tvTest").addEventListener("click", async () => {
+      $("#tvMsg").textContent = "检测中…";
+      try{
+        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value } });
+        const r = await api("/api/emulator/status");
+        $("#tvMsg").textContent = r.ok ? ("已连接 · " + (r.devices || []).filter(d => d.state === "device").map(d => d.serial).join(", ")) :
+          ("未连接：" + (r.error || (r.connect && r.connect.error) || r.devices_error || "adb 没有发现设备"));
+      }catch(e){ $("#tvMsg").textContent = "失败：" + e.message; }
     });
     $("#rollAuto").addEventListener("change", async () => {
       try{
