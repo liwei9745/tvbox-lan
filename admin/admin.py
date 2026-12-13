@@ -240,6 +240,23 @@ def tasks_view():
                 "enabled": bool(t["monitor"].get("enabled", True)),
                 "last_run": mon_last, "running": False,
                 "action": "monitor-once"})
+    crawl_last = None
+    try:
+        for t in crawl_view():
+            if t.get("last_run"):
+                crawl_last = max(crawl_last or 0, int(t["last_run"]))
+    except Exception:
+        crawl_last = None
+    try:
+        cw = float((load_settings().get("crawl") or {}).get("interval_hours") or 12)
+    except Exception:
+        cw = 12.0
+    out.append({"id": "crawl", "name": "订阅爬取",
+                "desc": "按间隔递归爬取已保存的订阅地址，新增源自动入候选并检测",
+                "interval": int(cw * 3600), "interval_text": _fmt_interval(int(cw * 3600)),
+                "enabled": bool(t.get("crawl", {}).get("enabled", True)),
+                "last_run": crawl_last, "running": bool(CRAWL_JOB.get("running")),
+                "count": len(crawl_view()), "action": "crawl-run"})
     for x in out:
         x["next_run"] = (int(x["last_run"]) + x["interval"]) if x.get("last_run") else None
     return out
@@ -374,10 +391,12 @@ def settings_view():
         except Exception:
             cur_proxy = ""
     lg = st.get("legacy") or {}
+    cw = st.get("crawl") or {}
     tg = st.get("tg") or {}
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
+            "crawl": {"interval_hours": float(cw.get("interval_hours") or 12)},
             "net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
             "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
                      "engine_timeout": 120, "deep_workers": 4},
@@ -579,6 +598,105 @@ def _crawl_add_generic(cfg, name, api, have, typ=3):
     cfg["sites"].append(site)
     have.add(api)
     return key
+
+
+CRAWL_FILE = os.path.join(ROOT, "data", "crawls.json")
+CRAWL_LOCK = threading.Lock()
+CRAWL_JOB = {"running": False, "current": "", "done": 0, "total": 0, "started": None, "last": None}
+
+
+def load_crawls():
+    d = _read_json(CRAWL_FILE, {}) or {}
+    if not isinstance(d, dict) or "items" not in d:
+        return {"items": []}
+    return d
+
+
+def save_crawls(d):
+    atomic_write(CRAWL_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def crawl_view():
+    d = load_crawls()
+    return list(d.get("items") or [])
+
+
+def run_crawl_task(task, scan=True):
+    stats = crawl_import(task.get("url") or "", depth=int(task.get("depth") or 2),
+                         max_urls=int(task.get("max") or 40), do_scan=bool(scan))
+    with LOCK:
+        d = load_crawls()
+        items = d.get("items") or []
+        for it in items:
+            if it.get("id") == task.get("id"):
+                it["last_run"] = int(time.time())
+                it["last_stats"] = {k: v for k, v in (stats or {}).items() if k != "errors"}
+                it["last_errors"] = (stats.get("errors") or [])[:5]
+                it["added_total"] = int(it.get("added_total") or 0) + int(stats.get("added_keys") or 0)
+        d["items"] = items
+        save_crawls(d)
+    try:
+        record_add("crawl", "订阅爬取", stats.get("urls") or 0, stats.get("added_keys") or 0,
+                   0, note=str(task.get("url") or "")[:80])
+    except Exception:
+        pass
+    return stats
+
+
+def run_crawls(ids=None, scan=True):
+    tasks = [t for t in crawl_view() if t.get("enabled", True)]
+    if ids:
+        want = set(ids)
+        tasks = [t for t in tasks if t.get("id") in want]
+    if not tasks:
+        return {"started": False, "total": 0}
+    with CRAWL_LOCK:
+        if CRAWL_JOB["running"]:
+            return {"started": False, "total": 0, "error": "已有爬取任务在运行"}
+        CRAWL_JOB.update(running=True, done=0, total=len(tasks), started=int(time.time()), current="", last=None)
+
+    def worker():
+        try:
+            for t in tasks:
+                with CRAWL_LOCK:
+                    CRAWL_JOB["current"] = t.get("name") or t.get("url") or ""
+                try:
+                    run_crawl_task(t, scan=scan)
+                except Exception as e:
+                    with LOCK:
+                        d = load_crawls()
+                        for it in d.get("items") or []:
+                            if it.get("id") == t.get("id"):
+                                it["last_errors"] = [str(e)[:120]]
+                        save_crawls(d)
+                with CRAWL_LOCK:
+                    CRAWL_JOB["done"] += 1
+        finally:
+            with CRAWL_LOCK:
+                CRAWL_JOB["running"] = False
+                CRAWL_JOB["current"] = ""
+                CRAWL_JOB["last"] = int(time.time())
+    threading.Thread(target=worker, daemon=True).start()
+    return {"started": True, "total": len(tasks)}
+
+
+def crawl_loop():
+    while True:
+        try:
+            hrs = 12.0
+            try:
+                v = (load_settings().get("crawl") or {}).get("interval_hours")
+                if v:
+                    hrs = float(v)
+            except Exception:
+                pass
+            time.sleep(max(600, int(hrs * 3600)))
+            if not task_enabled("crawl"):
+                continue
+            if crawl_view() and not CRAWL_JOB["running"]:
+                run_crawls(scan=True)
+        except Exception:
+            time.sleep(600)
 
 
 def crawl_import(seed, depth=2, max_urls=40, do_scan=True):
@@ -2936,6 +3054,8 @@ class Handler(BaseHTTPRequestHandler):
                                       "streak": streak_of(x.get("key"), ro["days"], ro["per_day"], samples)})
                 return self.send_json({"config": ro, "items": items,
                                        "samples": len(samples)})
+            if path == "/api/crawls":
+                return self.send_json({"items": crawl_view(), "job": dict(CRAWL_JOB)})
             if path == "/api/retry":
                 return self.send_json({"items": retry_view(), "total": len(retry_view())})
             if path == "/api/checkers":
@@ -3380,7 +3500,7 @@ class Handler(BaseHTTPRequestHandler):
                 act = str(body.get("action") or "")
                 if act == "toggle":
                     tid = str(body.get("id") or "")
-                    if tid not in ("engine", "monitor"):
+                    if tid not in ("engine", "monitor", "crawl"):
                         return self.send_json({"error": "未知任务"}, 400)
                     d = load_tasks()
                     d[tid]["enabled"] = bool(body.get("enabled"))
@@ -3394,6 +3514,10 @@ class Handler(BaseHTTPRequestHandler):
                             return self.send_json({"error": "扫描已在运行"}, 409)
                         started = start_engine_scan()
                         return self.send_json({"ok": True, "started": bool(started)})
+                    if tid == "crawl":
+                        r = run_crawls(scan=True)
+                        return self.send_json({"ok": bool(r.get("started")), "started": bool(r.get("started")),
+                                               "total": r.get("total"), "error": r.get("error") or ""})
                     if tid == "monitor":
                         threading.Thread(target=monitor_once, daemon=True).start()
                         return self.send_json({"ok": True, "started": True})
@@ -3417,6 +3541,13 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         h = 0
                     st["scan"]["auto_hours"] = h if 0 < h <= 168 else None
+                elif sec == "crawl":
+                    st.setdefault("crawl", {})
+                    try:
+                        h = float(vals.get("interval_hours") or 12)
+                    except Exception:
+                        h = 12
+                    st["crawl"]["interval_hours"] = min(168, max(1, h))
                 elif sec == "legacy":
                     st.setdefault("legacy", {})
                     m = str(vals.get("mode") or "on")
@@ -3502,6 +3633,41 @@ class Handler(BaseHTTPRequestHandler):
                                      max_urls=max(1, min(int(body.get("max") or 40), 80)),
                                      do_scan=bool(body.get("scan", True)))
                 return self.send_json({"ok": True, "stats": stats})
+            if path == "/api/crawls":
+                act = str(body.get("action") or "list")
+                d = load_crawls()
+                items = d.get("items") or []
+                if act == "add":
+                    url = str(body.get("url") or "").strip()
+                    if not url.startswith("http"):
+                        return self.send_json({"error": "地址必须是 http(s)"}, 400)
+                    tid = "c_" + hashlib.sha1(url.encode()).hexdigest()[:8]
+                    if any(x.get("id") == tid for x in items):
+                        return self.send_json({"error": "该地址已在爬取任务里"}, 409)
+                    items.append({"id": tid, "name": str(body.get("name") or url)[:60], "url": url,
+                                  "depth": int(body.get("depth") or 2), "max": int(body.get("max") or 40),
+                                  "enabled": True, "added": int(time.time()), "added_total": 0})
+                    d["items"] = items
+                    save_crawls(d)
+                    audit("crawl-add", url[:80])
+                    return self.send_json({"ok": True, "items": items})
+                if act == "delete":
+                    tid = str(body.get("id") or "")
+                    d["items"] = [x for x in items if x.get("id") != tid]
+                    save_crawls(d)
+                    return self.send_json({"ok": True})
+                if act == "toggle":
+                    tid = str(body.get("id") or "")
+                    for x in items:
+                        if x.get("id") == tid:
+                            x["enabled"] = bool(body.get("enabled"))
+                    d["items"] = items
+                    save_crawls(d)
+                    return self.send_json({"ok": True})
+                if act == "run":
+                    ids = body.get("ids") if isinstance(body.get("ids"), list) else None
+                    return self.send_json(run_crawls(ids=ids, scan=True))
+                return self.send_json({"error": "未知动作"}, 400)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -5960,6 +6126,7 @@ def api_parsecheck(self, body):
 def main():
     start_monitor()
     threading.Thread(target=engine_loop, daemon=True).start()
+    threading.Thread(target=crawl_loop, daemon=True).start()
     ensure_dirs()
     try:
         regen_configs(load_cfg())

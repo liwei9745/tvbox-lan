@@ -75,6 +75,8 @@ export default async function settingsPage(root){
         '<input id="setHours" type="number" min="0.5" max="168" step="0.5" value="' + esc(String(scan.auto_hours || 6)) + '"></div>' +
       '<div class="row" style="margin-top:8px">' + tag("默认 " + (scan.default_hours || 6) + " 小时") +
         tag("引擎超时 " + (scan.engine_timeout || 120) + "s") + tag("深度并发 " + (scan.deep_workers || 4)) + "</div>" +
+      '<div class="field" style="margin-top:10px"><span>订阅爬取间隔（小时）</span>' +
+        '<input id="setCrawl" type="number" min="1" max="168" step="1" value="' + esc(String((st.crawl || {}).interval_hours || 12)) + '"></div>' +
       '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/tasks">定时任务</a>' +
         '<button class="btn primary sm" id="btnSaveScan" style="margin-left:auto">保存</button></div>');
 

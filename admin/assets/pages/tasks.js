@@ -48,6 +48,7 @@ export default async function tasksPage(root){
           "</div>" +
           '<div class="row" style="margin-top:12px">' +
             '<a class="btn ghost sm" href="#/records">看记录</a>' +
+            (t.id === "crawl" ? '<a class="btn ghost sm" href="#/import?tab=subscribe">管理订阅</a>' : "") +
             '<button class="btn primary sm" data-run="' + esc(t.id) + '" style="margin-left:auto"' + (t.running ? " disabled" : "") + ">立即执行</button>" +
           "</div>" +
         "</section>").join("") + "</div>";

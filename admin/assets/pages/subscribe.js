@@ -19,6 +19,14 @@ export default async function subscribePage(root){
         '<button class="btn primary" id="subCrawl" title="递归爬取多仓/配置/libretv/CMS 行">爬取并导入</button></div>' +
       '<div class="hint" style="margin-top:8px">支持：libretv-sources / tvbox-source（TVBox JSON）/ 多仓 / conflux-subscribe / CMS 接口 / 直播 m3u,txt</div>') +
     '<div id="subResult"></div>' +
+    card("定时爬取任务",
+      '<div class="hint">保存订阅地址后，可随「定时任务 → 订阅爬取」按间隔自动增量爬取。</div>' +
+      '<div class="row" style="gap:8px;margin-top:10px">' +
+        '<input id="cwName" placeholder="任务名（可空）" style="width:150px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<input id="cwUrl" placeholder="订阅地址（TVBox / 多仓 / libretv / config）" style="flex:1;min-width:220px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn primary sm" id="cwAdd">添加任务</button>' +
+        '<button class="btn ghost sm" id="cwRun">立即全部爬取</button></div>' +
+      '<div id="cwList" style="margin-top:12px"><div class="hint">读取中…</div></div>') +
     card("已保存的扩展包",
       '<div class="row"><span class="hint">来自 conflux 等扩展订阅</span><span style="margin-left:auto"></span>' +
         '<button class="btn ghost sm" id="extReload">刷新</button></div>' +
@@ -48,7 +56,19 @@ export default async function subscribePage(root){
     }catch(e){ $("#subResult").innerHTML = card("爬取结果", empty("爬取失败", e.message)); }
   });
   $("#extReload").addEventListener("click", loadExt);
-  await loadExt();
+  $("#cwAdd").addEventListener("click", async () => {
+    const url = ($("#cwUrl").value || "").trim();
+    if(!url) return toast("先填订阅地址", true);
+    try{
+      await api("/api/crawls", { action:"add", url, name: ($("#cwName").value || "").trim() });
+      toast("已添加爬取任务"); $("#cwUrl").value = ""; $("#cwName").value = ""; loadCrawls();
+    }catch(e){ toast(e.message, true); }
+  });
+  $("#cwRun").addEventListener("click", async () => {
+    try{ const r = await api("/api/crawls", { action:"run" }); toast(r.started ? ("开始爬取 " + r.total + " 个任务") : (r.error || "未启动"), !r.started); setTimeout(loadCrawls, 1500); }
+    catch(e){ toast(e.message, true); }
+  });
+  await Promise.all([loadExt(), loadCrawls()]);
 
   async function detect(){
     const url = ($("#subUrl").value || "").trim();
@@ -124,6 +144,37 @@ export default async function subscribePage(root){
   }
 
   function countOk(r){ return (r.results || []).filter(x => x.status === "imported" || x.status === "replaced").length; }
+
+  async function loadCrawls(){
+    try{
+      const d = await api("/api/crawls");
+      const items = d.items || [], job = d.job || {};
+      $("#cwList").innerHTML =
+        (job.running ? '<div class="hint" style="margin-bottom:8px">爬取中：' + esc(job.current || "") + "（" + (job.done||0) + "/" + (job.total||0) + "）</div>" : "") +
+        (items.length ? items.map(x => {
+          const st = x.last_stats || {};
+          return '<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);gap:8px">' +
+            '<div style="min-width:0"><b>' + esc(x.name) + '</b><div class="hint mono" style="word-break:break-all">' + esc(x.url) + "</div>" +
+            '<div class="hint">上次新增 ' + (st.added_keys || 0) + " · 累计 " + (x.added_total || 0) + " · " +
+            (x.last_run ? fmtTime(x.last_run) : "未运行") +
+            ((x.last_errors || []).length ? " · 错误 " + (x.last_errors || []).length : "") + "</div></div>" +
+            '<div class="row" style="gap:4px"><label class="switch" title="启用"><input type="checkbox" data-cwtoggle="' + esc(x.id) + '"' + (x.enabled ? " checked" : "") + "><i></i></label>" +
+            '<button class="btn ghost sm" data-cwrun="' + esc(x.id) + '">爬取</button>' +
+            '<button class="btn danger sm" data-cwdel="' + esc(x.id) + '">删除</button></div></div>';
+        }).join("") : '<div class="hint">还没有爬取任务</div>');
+      $("#cwList").querySelectorAll("[data-cwtoggle]").forEach(cb => cb.addEventListener("change", async () => {
+        await api("/api/crawls", { action:"toggle", id: cb.dataset.cwtoggle, enabled: cb.checked }); loadCrawls();
+      }));
+      $("#cwList").querySelectorAll("[data-cwrun]").forEach(b => b.addEventListener("click", async () => {
+        try{ const r = await api("/api/crawls", { action:"run", ids:[b.dataset.cwrun] }); toast(r.started ? "开始爬取" : (r.error || "未启动"), !r.started); setTimeout(loadCrawls, 1500); }
+        catch(e){ toast(e.message, true); }
+      }));
+      $("#cwList").querySelectorAll("[data-cwdel]").forEach(b => b.addEventListener("click", async () => {
+        if(!confirm("删除这个爬取任务？")) return;
+        await api("/api/crawls", { action:"delete", id: b.dataset.cwdel }); loadCrawls();
+      }));
+    }catch(e){ $("#cwList").innerHTML = '<div class="hint">读取失败：' + esc(e.message) + "</div>"; }
+  }
 
   async function loadExt(){
     try{
