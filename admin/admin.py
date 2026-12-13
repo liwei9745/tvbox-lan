@@ -372,9 +372,11 @@ def settings_view():
                     cur_proxy = str(load_cfg().get("proxy") or "")
         except Exception:
             cur_proxy = ""
+    lg = st.get("legacy") or {}
     tg = st.get("tg") or {}
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
+            "legacy": {"mode": str(lg.get("mode") or "on")},
             "net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
             "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
                      "engine_timeout": 120, "deep_workers": 4},
@@ -2569,8 +2571,38 @@ class Handler(BaseHTTPRequestHandler):
                 with open(p, "r", encoding="utf-8") as fh:
                     return self.send_text(fh.read())
             if path in ("/legacy", "/legacy/"):
-                with open(UIFILE, "r", encoding="utf-8") as f:
-                    return self.send_text(f.read())
+                try:
+                    mode = str((load_settings().get("legacy") or {}).get("mode") or "on")
+                except Exception:
+                    mode = "on"
+                if mode == "off":
+                    return self.send_text(
+                        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                        "<title>旧版已下线 · TVBox LAN</title></head><body style='font-family:sans-serif;"
+                        "background:#0B1220;color:#E6EDF9;padding:48px;line-height:1.8'>"
+                        "<h1 style='font-size:20px'>旧版控制台已下线</h1>"
+                        "<p>新版工作台已覆盖旧版全部能力，旧版入口已按计划关闭。</p>"
+                        "<p><a style='color:#5AA2FF' href='/app'>回到新版工作台</a> · "
+                        "<a style='color:#5AA2FF' href='/app#/compat'>查看能力对照</a></p>"
+                        "<p style='color:#93A2BC;font-size:13px'>如需临时恢复：设置 → 维护 → 旧版入口 → 开启。</p>"
+                        "</body></html>")
+                with open(UIFILE, "r", encoding="utf-8") as fh:
+                    html = fh.read()
+                if mode == "readonly":
+                    banner = ("<div id='legacyRo' style='position:sticky;top:0;z-index:9999;"
+                              "background:#2A2109;color:#FFD79A;border-bottom:1px solid #6B551A;"
+                              "padding:8px 14px;font:13px/1.5 sans-serif'>"
+                              "只读模式：旧版的修改操作已被禁用，请使用新版工作台。"
+                              " <a href='/app' style='color:#9FC3FF'>打开新版</a></div>")
+                    guard = ("<script>(function(){var w=window.fetch;window.fetch=function(u,o){"
+                             "try{var m=(o&&o.method||'GET').toUpperCase();"
+                             "if(m!=='GET'&&String(u).indexOf('/api/')===0){"
+                             "alert('旧版为只读模式，修改操作已禁用');"
+                             "return Promise.resolve(new Response('{\"error\":\"readonly\"}',{status:403,"
+                             "headers:{'Content-Type':'application/json'}}));}}catch(e){}"
+                             "return w.apply(this,arguments);};})();</script>")
+                    html = html.replace("</body>", banner + guard + "</body>")
+                return self.send_text(html)
             if path.strip("/") in ("dash", "shell", "stage", "library", "clients", "web", "sites", "play", "import",
                                     "dedupe", "live", "backup", "settings"):
                 # 每个标签页一个地址：/sites /play?src=xxx …
@@ -3227,6 +3259,10 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         h = 0
                     st["scan"]["auto_hours"] = h if 0 < h <= 168 else None
+                elif sec == "legacy":
+                    st.setdefault("legacy", {})
+                    m = str(vals.get("mode") or "on")
+                    st["legacy"]["mode"] = m if m in ("on", "readonly", "off") else "on"
                 elif sec == "tg":
                     st.setdefault("tg", {})
                     st["tg"]["enabled"] = bool(vals.get("enabled"))

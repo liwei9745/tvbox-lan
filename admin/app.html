@@ -100,6 +100,13 @@
     </div>
   </aside>
 
+  <nav class="bottomnav" aria-label="快捷导航">
+    <a href="#/dashboard" data-route="dashboard" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-dashboard"/></svg><span>概览</span></a>
+    <a href="#/import" data-route="import" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
+    <a href="#/stage" data-route="stage" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span>检测中心</span></a>
+    <button type="button" class="bn-item" id="bnMore" aria-label="更多页面"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg><span>更多</span></button>
+  </nav>
+
   <div class="navdrawer-mask" id="navMask" hidden></div>
 
   <div class="main">
@@ -113,6 +120,7 @@
         <div class="sub" id="pageSub">源质量、任务与系统状态</div>
       </div>
       <div class="meta">
+        <button class="icon-btn" id="btnSearch" type="button" aria-label="搜索（Ctrl+K）">搜索 ⌘K</button>
         <span id="metaSites">… 源</span>
       </div>
     </header>
@@ -141,6 +149,7 @@ import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
 import { makeHost } from "/assets/pages/host.js";
 import compatPage from "/assets/pages/compat.js";
+import { initSearch } from "/assets/global-search.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -213,6 +222,21 @@ function syncTitle(){
 window.addEventListener("hashchange", () => { syncTitle(); render(); });
 syncTitle();
 render();
+initSearch();
+const btnSearch = $("#btnSearch");
+if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });
+const bnMore = $("#bnMore");
+if(bnMore) bnMore.addEventListener("click", () => { try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){} });
+function syncBottomNav(){
+  const name = (location.hash || "").replace(/^#\/?/, "").split("?")[0] || "dashboard";
+  document.querySelectorAll(".bottomnav .bn-item[data-route]").forEach(el => {
+    el.classList.toggle("on", el.dataset.route === name);
+  });
+}
+window.addEventListener("hashchange", syncBottomNav);
+syncBottomNav();
+
+if(new URLSearchParams(location.search).get("gs") === "open" && window.__gsOpen) setTimeout(() => window.__gsOpen(), 400);
 
 /* 顶栏源数 */
 api("/api/state").then(st => {

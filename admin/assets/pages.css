@@ -83,3 +83,20 @@ body{overflow-x:hidden}
 .set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:var(--sp-3);align-items:start}
 .set-group.on{display:grid}
 @media (max-width:520px){ .set-group.on{grid-template-columns:1fr} }
+
+/* 全局搜索 */
+.gs-mask{position:fixed;inset:0;background:rgba(4,8,16,.55);z-index:120}
+.gs-modal{position:fixed;left:50%;top:14vh;transform:translateX(-50%);width:min(640px,92vw);
+  background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-lg);
+  box-shadow:0 30px 80px rgba(0,0,0,.6);z-index:121;overflow:hidden}
+.gs-modal[hidden],.gs-mask[hidden]{display:none}
+#gsInput{width:100%;padding:14px 16px;border:0;border-bottom:1px solid var(--line);
+  background:transparent;color:var(--text);font-size:15px;outline:none}
+.gs-list{max-height:46vh;overflow:auto}
+.gs-item{display:flex;align-items:center;gap:10px;padding:10px 16px;cursor:pointer}
+.gs-item:hover,.gs-item.on{background:var(--surface-2)}
+.gs-kind{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.gs-label{font-size:13.5px}
+.gs-sub{margin-left:auto;font-size:11.5px;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gs-foot{padding:8px 16px;border-top:1px solid var(--line)}
+body.gs-open{overflow:hidden}

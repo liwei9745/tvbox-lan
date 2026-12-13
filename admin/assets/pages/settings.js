@@ -31,7 +31,7 @@ export default async function settingsPage(root){
       '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div></div>' +
       '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
       '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
-      '<div class="set-group" data-g="maint"><div id="cMaint"></div></div>' +
+      '<div class="set-group" data-g="maint"><div id="cMaint"></div><div id="cLegacy"></div></div>' +
     "</div>";
   function applySetTab(id){
     const q = new URLSearchParams((location.hash.split("?")[1] || ""));
@@ -57,6 +57,7 @@ export default async function settingsPage(root){
     try{ ro = (await api("/api/rollout")).config || {}; }catch(e){}
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
+    const lg = st.legacy || {};
     const sites = state.sites || [];
     const split = (state.stats || {}).splits || {};
     const pst = pub.publish || {};
@@ -123,6 +124,16 @@ export default async function settingsPage(root){
       '<div class="hint" style="margin-top:8px">电视端实测记录，会进入「实机版」接口。</div>' +
       '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>');
 
+    $("#cLegacy").innerHTML = card("旧版入口",
+      '<div class="field"><span>旧版控制台（/legacy）</span><select id="lgMode">' +
+        '<option value="on"' + (lg.mode === "on" ? " selected" : "") + ">开启（可读写，过渡期）</option>" +
+        '<option value="readonly"' + (lg.mode === "readonly" ? " selected" : "") + ">只读（禁用修改）</option>" +
+        '<option value="off"' + (lg.mode === "off" ? " selected" : "") + ">已下线（返回说明页）</option>" +
+      "</select></div>" +
+      '<div class="hint" style="margin-top:8px">新版已覆盖旧版全部 13 个页面能力；确认无需回滚后可切到「已下线」。</div>' +
+      '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/compat">能力对照表</a>' +
+        '<button class="btn primary sm" id="lgSave" style="margin-left:auto">保存</button></div>');
+
     $("#cNotify").innerHTML = card("通知（Telegram）",
       '<div class="row" style="gap:10px"><label class="row hint" style="gap:6px"><input type="checkbox" id="tgOn"' + (tg.enabled ? " checked" : "") + ">启用扫描结果通知</label></div>" +
       '<label class="field" style="margin-top:10px"><span>Bot Token</span><input id="tgToken" value="' + esc(tg.bot_token || "") + '" placeholder="123456:ABC-DEF…"></label>' +
@@ -163,6 +174,10 @@ export default async function settingsPage(root){
         toast("已发布：" + ((r.publish || {}).published || 0) + " 站");
         load();
       }catch(e){ toast(e.message, true); }
+    });
+    $("#lgSave").addEventListener("click", async () => {
+      try{ await api("/api/settings", { section:"legacy", values:{ mode: $("#lgMode").value } }); toast("已保存旧版模式"); load(); }
+      catch(e){ toast(e.message, true); }
     });
     $("#rollAuto").addEventListener("change", async () => {
       try{
