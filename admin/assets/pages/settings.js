@@ -77,6 +77,8 @@ export default async function settingsPage(root){
         tag("引擎超时 " + (scan.engine_timeout || 120) + "s") + tag("深度并发 " + (scan.deep_workers || 4)) + "</div>" +
       '<div class="field" style="margin-top:10px"><span>订阅爬取间隔（小时）</span>' +
         '<input id="setCrawl" type="number" min="1" max="168" step="1" value="' + esc(String((st.crawl || {}).interval_hours || 12)) + '"></div>' +
+      '<div class="field" style="margin-top:10px"><span>连续失败多少次自动暂停任务（0=不暂停）</span>' +
+        '<input id="setMaxFails" type="number" min="0" max="20" step="1" value="' + esc(String((st.crawl || {}).max_fails || 5)) + '"></div>' +
       '<div class="field" style="margin-top:10px"><span>每 N 次爬取自动清理失效源（0=关闭）</span>' +
         '<input id="setPrune" type="number" min="0" max="50" step="1" value="' + esc(String((st.crawl || {}).prune_every || 0)) + '"></div>' +
       ((st.crawl || {}).last_prune ? '<div class="hint" style="margin-top:6px">上次自动清理：' + fmtTime(st.crawl.last_prune.ts) + '，删除 ' + (st.crawl.last_prune.deleted || 0) + ' 个</div>' : "") +

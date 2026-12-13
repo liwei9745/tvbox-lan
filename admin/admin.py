@@ -397,6 +397,7 @@ def settings_view():
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
             "crawl": {"interval_hours": float(cw.get("interval_hours") or 12),
+                      "max_fails": int(cw.get("max_fails") or 5),
                       "prune_every": int(cw.get("prune_every") or 0),
                       "runs_since_prune": int(cw.get("runs_since_prune") or 0),
                       "last_prune": cw.get("last_prune") or None},
@@ -688,6 +689,7 @@ def run_crawl_task(task, scan=True):
         stats = {"urls": 0, "added_keys": 0, "errors": [str(e)[:120]]}
     errs = (stats.get("errors") or [])[:5]
     ok_run = not errs
+    auto_paused = ""
     with LOCK:
         d = load_crawls()
         items = d.get("items") or []
@@ -697,9 +699,19 @@ def run_crawl_task(task, scan=True):
                 it["last_stats"] = {k: v for k, v in (stats or {}).items() if k != "errors"}
                 it["last_errors"] = errs
                 it["added_total"] = int(it.get("added_total") or 0) + int(stats.get("added_keys") or 0)
+                prev_added = {}
+                for h in (it.get("history") or [])[:1]:
+                    for a in (h.get("added") or []):
+                        prev_added[a.get("key")] = a
+                gone = []
+                if prev_added:
+                    with LOCK:
+                        cur_keys = {x.get("key") for x in load_cfg()["sites"]}
+                    gone = [a for k2, a in prev_added.items() if k2 not in cur_keys]
                 entry = {"ts": int(time.time()),
                          "added": (stats.get("added_sites") or [])[:60],
                          "added_keys": int(stats.get("added_keys") or 0),
+                         "gone": gone[:30], "gone_keys": len(gone),
                          "urls": int(stats.get("urls") or 0),
                          "errors": errs}
                 cutoff = int(time.time()) - 7 * 86400
@@ -709,14 +721,29 @@ def run_crawl_task(task, scan=True):
                 if ok_run:
                     it["fails"] = 0
                     it["next_run"] = 0
+                    it.pop("paused_reason", None)
+                    it.pop("paused_at", None)
                 else:
                     fails = int(it.get("fails") or 0) + 1
                     it["fails"] = fails
+                    try:
+                        max_f = int((load_settings().get("crawl") or {}).get("max_fails") or 5)
+                    except Exception:
+                        max_f = 5
+                    if max_f > 0 and fails >= max_f and it.get("enabled", True):
+                        it["enabled"] = False
+                        it["paused_reason"] = "连续失败 %d 次，已自动暂停" % fails
+                        it["paused_at"] = int(time.time())
+                        auto_paused = str(it.get("name") or "")
+                    else:
+                        auto_paused = ""
                     backoff_min = min(720, 30 * (2 ** min(fails - 1, 4)))
                     it["next_run"] = int(time.time()) + backoff_min * 60
                     it["backoff_min"] = backoff_min
         d["items"] = items
         save_crawls(d)
+    if auto_paused:
+        tg_async("【TVBox-LAN】爬取任务「%s」连续失败已自动暂停，请在订阅页检查地址后重新启用" % auto_paused)
     if errs:
         tg_async("【TVBox-LAN】爬取任务「%s」失败 %d 条，%d 分钟后重试：%s" %
                  (str(task.get("name") or task.get("url"))[:40], len(errs),
@@ -3726,6 +3753,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         every = 0
                     st["crawl"]["prune_every"] = max(0, min(50, every))
+                    try:
+                        mf = int(vals.get("max_fails") or 5)
+                    except Exception:
+                        mf = 5
+                    st["crawl"]["max_fails"] = max(0, min(20, mf))
                 elif sec == "legacy":
                     st.setdefault("legacy", {})
                     m = str(vals.get("mode") or "on")
@@ -4811,6 +4843,38 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         store = {}
                 return self.send_json({"disabled": [{"key": k, "name": v.get("name")} for k, v in store.items()]})
+
+            if action == "tag_batch":
+                tag = str(body.get("tag") or "").strip()
+                op = str(body.get("op") or "").strip()
+                if not tag or op not in ("check", "promote", "delete"):
+                    return self.send_json({"error": "参数不对"}, 400)
+                keys = [x.get("key") for x in cfg["sites"] if str(x.get("crawl_tag") or "") == tag]
+                if not keys:
+                    return self.send_json({"ok": True, "count": 0, "items": []})
+                if op == "check":
+                    started = start_stage_check(keys[:60])
+                    return self.send_json({"ok": True, "count": len(keys[:60]), "started": bool(started)})
+                if op == "promote":
+                    for x in cfg["sites"]:
+                        if str(x.get("crawl_tag") or "") == tag:
+                            x["stage"] = "promoted"
+                            x["stage_view"] = "ok-crawl"
+                            x["promoted_at"] = int(time.time())
+                    save_cfg(cfg, "tag-promote")
+                    audit("tag-promote", "%s × %d" % (tag, len(keys)))
+                    return self.send_json({"ok": True, "count": len(keys)})
+                if op == "delete":
+                    if not body.get("confirm"):
+                        return self.send_json({"ok": True, "preview": True, "count": len(keys),
+                                               "items": [{"key": k} for k in keys[:50]]})
+                    deadset = set(keys)
+                    for x in [y for y in cfg["sites"] if y.get("key") in deadset]:
+                        remove_site(cfg, x, "tag-batch")
+                    cfg["sites"] = [x for x in cfg["sites"] if x.get("key") not in deadset]
+                    save_cfg(cfg, "tag-delete")
+                    audit("tag-delete", "%s × %d" % (tag, len(keys)))
+                    return self.send_json({"ok": True, "count": len(keys)})
 
             return self.send_json({"error": "未知操作"}, 400)
 

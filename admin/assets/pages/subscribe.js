@@ -172,7 +172,8 @@ export default async function subscribePage(root){
             (x.last_run ? fmtTime(x.last_run) : "未运行") +
             ((x.last_errors || []).length ? " · 错误 " + (x.last_errors || []).length : "") +
             (x.fails ? " · 连续失败 " + x.fails + " 次" + (x.next_run ? "，下次 " + fmtTime(x.next_run) : "") : "") +
-            " · 时段 " + (x.win_start && x.win_end ? (x.win_start + "–" + x.win_end) : "全天") + "</div>" +
+            " · 时段 " + (x.win_start && x.win_end ? (x.win_start + "–" + x.win_end) : "全天") +
+            (x.paused_reason ? " · " + x.paused_reason : "") + "</div>" +
             '<div class="row" style="gap:4px;margin-top:4px"><span class="hint">运行时段</span>' +
               '<input type="time" class="wstart" data-cwwin="' + esc(x.id) + '" value="' + esc(x.win_start || "") + '" title="开始（留空=全天）" style="padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:11.5px">' +
               '<span class="hint">—</span>' +
@@ -213,7 +214,9 @@ export default async function subscribePage(root){
         const hist = x.history || [];
         box.innerHTML = hist.length ? hist.map(h =>
           '<div style="padding:8px 0;border-bottom:1px solid var(--line)">' +
-            '<div class="hint">' + fmtTime(h.ts) + " · 访问 " + (h.urls || 0) + " · 新增 " + (h.added_keys || 0) + "</div>" +
+            '<div class="hint">' + fmtTime(h.ts) + " · 访问 " + (h.urls || 0) + " · 新增 " + (h.added_keys || 0) +
+            (h.gone_keys ? " · 已移除 " + h.gone_keys : "") + "</div>" +
+            ((h.gone || []).length ? '<div class="hint" style="margin-top:4px;color:var(--warn)">已移除：' + esc((h.gone || []).map(a => a.name || a.key).join("、")) + "</div>" : "") +
             ((h.added || []).length ? '<div style="margin-top:4px">' + h.added.map(a =>
               '<a class="chip" href="#/library?q=' + encodeURIComponent(a.name || a.key) + '" style="margin:2px 4px 2px 0;font-size:11.5px">' +
               esc(a.name || a.key) + "</a>").join("") + "</div>" : "") +

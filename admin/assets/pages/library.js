@@ -42,6 +42,7 @@ export default async function libraryPage(root){
         '<select id="libTag" title="按来源筛选" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
           '<option value="">全部来源</option>' +
         "</select>" +
+        '<span id="libTagOps" class="row" style="gap:4px"></span>' +
         '<span class="hint" id="libCount"></span>' +
         '<span style="margin-left:auto"></span>' +
         '<a class="btn ghost" href="#/sites" title="表格视图（批量启停/删除）">表格视图</a>' +
@@ -105,6 +106,25 @@ export default async function libraryPage(root){
         const tags = d.tags || [];
         tagSel.innerHTML = '<option value="">全部来源</option>' +
           tags.map(t => '<option value="' + esc(t.tag) + '"' + (P.tag === t.tag ? " selected" : "") + ">" + esc(t.tag) + "（" + t.count + "）</option>").join("");
+      }
+      const ops = $("#libTagOps");
+      if(ops){
+        ops.innerHTML = P.tag ? (
+          '<button class="btn ghost sm" id="tagCheck">本来源全部检测</button>' +
+          '<button class="btn ghost sm" id="tagPromote">全部转正</button>' +
+          '<button class="btn danger sm" id="tagDelete">全部删除</button>') : "";
+        const tag = P.tag;
+        const runOp = async (op, confirmText) => {
+          if(confirmText && !confirm(confirmText)) return;
+          try{
+            const r = await api("/api/sites", { action:"tag_batch", tag, op, confirm: op === "delete" });
+            toast(op === "check" ? ("已开始检测 " + (r.count || 0) + " 个") : ("已处理 " + (r.count || 0) + " 个"));
+            if(op !== "check") load();
+          }catch(e){ toast(e.message, true); }
+        };
+        $("#tagCheck")?.addEventListener("click", () => runOp("check"));
+        $("#tagPromote")?.addEventListener("click", () => runOp("promote", "把这个来源的 " + (d.total || 0) + " 个源全部转正？"));
+        $("#tagDelete")?.addEventListener("click", () => runOp("delete", "删除这个来源的 " + (d.total || 0) + " 个源？此操作不可撤销"));
       }
       $("#libCount").textContent = "共 " + (d.total || 0) + " 个 · 第 " + (d.page || 1) + "/" + (d.pageCount || 1) + " 页";
       const items = d.items || [];
