@@ -553,6 +553,172 @@ def save_extensions(d):
     atomic_write(EXT_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
 
 
+CRAWL_SKIP_HOSTS = ("example.com", "json-schema.org", "w3.org", "schema.org", "openai.com",
+                    "cloudflare.com", "vercel.com", "netlify.com", "github.com")
+
+
+def _crawl_add_cms(cfg, name, api, have):
+    api = str(api or "").strip()
+    if not api.startswith("http") or api in have:
+        return None
+    key = "cms_" + hashlib.sha1(api.encode()).hexdigest()[:10]
+    site = {"key": key, "name": str(name or api)[:40], "type": 1, "api": api,
+            "searchable": 1, "group": "CMS", "stage": "candidate"}
+    cfg["sites"].append(site)
+    have.add(api)
+    return key
+
+
+def _crawl_add_generic(cfg, name, api, have, typ=3):
+    api = str(api or "").strip()
+    if not api.startswith("http") or api in have:
+        return None
+    key = ("js_" if api.split("?")[0].endswith(".js") else "src_") + hashlib.sha1(api.encode()).hexdigest()[:10]
+    site = {"key": key, "name": str(name or api)[:40], "type": typ, "api": api,
+            "searchable": 1, "group": "爬取", "stage": "candidate"}
+    cfg["sites"].append(site)
+    have.add(api)
+    return key
+
+
+def crawl_import(seed, depth=2, max_urls=40, do_scan=True):
+    """像 EcoHub 一样递归爬取订阅：多仓/配置/libretv/CMS 行/扩展。"""
+    from collections import deque
+    queue = deque([(str(seed).strip(), 0)])
+    seen = set()
+    stats = {"urls": 0, "sites": 0, "cms": 0, "js": 0, "py": 0, "multi": 0,
+             "extensions": 0, "lives": 0, "skipped": 0, "errors": []}
+    added_keys = []
+    with LOCK:
+        cfg = load_cfg()
+    have = {x.get("api") for x in cfg["sites"]}
+    ext_items = {}
+    lives_new = []
+    probe_budget = [15]
+    while queue and stats["urls"] < max_urls:
+        url, lvl = queue.popleft()
+        if not url.startswith("http") or url in seen:
+            continue
+        host = urlparse(url).hostname or ""
+        if any(h in host for h in CRAWL_SKIP_HOSTS):
+            stats["skipped"] += 1
+            continue
+        seen.add(url)
+        stats["urls"] += 1
+        try:
+            raw = fetch_url(url, timeout=25, limit=8 * 1024 * 1024)
+        except Exception as e:
+            stats["errors"].append("%s: %s" % (url[:60], str(e)[:60]))
+            continue
+        text = raw.decode("utf-8", "replace")
+        doc = None
+        try:
+            doc = json.loads(text)
+        except Exception:
+            doc = None
+        if isinstance(doc, dict):
+            # 多仓
+            if isinstance(doc.get("urls"), list):
+                stats["multi"] += 1
+                for it in (doc.get("urls") or [])[:30]:
+                    nxt = it.get("url") if isinstance(it, dict) else str(it)
+                    if nxt and nxt.startswith("http") and lvl < depth:
+                        queue.append((nxt, lvl + 1))
+            # TVBox 配置
+            for site in (doc.get("sites") or []):
+                if not isinstance(site, dict):
+                    continue
+                api = str(site.get("api") or "").strip()
+                name = str(site.get("name") or site.get("key") or "")[:40]
+                if not api:
+                    continue
+                if api.split("?")[0].endswith(".js"):
+                    if probe_budget[0] <= 0:
+                        stats["skipped"] += 1
+                        continue
+                    probe_budget[0] -= 1
+                    probe = probe_js(api)
+                    if probe.get("kind") == "spider":
+                        k = _crawl_add_generic(cfg, name, api, have)
+                        if k:
+                            stats["js"] += 1
+                            added_keys.append(k)
+                    else:
+                        stats["skipped"] += 1
+                elif api.split("?")[0].endswith(".py"):
+                    k = _crawl_add_generic(cfg, name, api, have)
+                    if k:
+                        stats["py"] += 1
+                        added_keys.append(k)
+                elif cms_looks_real(api) or "/api.php" in api:
+                    k = _crawl_add_cms(cfg, name, api, have)
+                    if k:
+                        stats["cms"] += 1
+                        added_keys.append(k)
+                else:
+                    k = _crawl_add_generic(cfg, name, api, have)
+                    if k:
+                        stats["sites"] += 1
+                        added_keys.append(k)
+            # libretv
+            for src in (doc.get("sources") or []):
+                if isinstance(src, dict):
+                    k = _crawl_add_cms(cfg, src.get("name"), src.get("url"), have)
+                    if k:
+                        stats["cms"] += 1
+                        added_keys.append(k)
+            # conflux
+            for pkg in (doc.get("packages") or []):
+                if isinstance(pkg, dict) and pkg.get("id"):
+                    ext_items[pkg["id"]] = {"id": pkg["id"], "name": str(pkg.get("title") or pkg["id"]),
+                                            "version": str(pkg.get("version") or ""),
+                                            "url": str(pkg.get("url") or ""), "md5": str(pkg.get("md5") or ""),
+                                            "source": url, "ts": int(time.time())}
+                    stats["extensions"] += 1
+            continue
+        # 文本：CMS 行 / m3u
+        if "#EXTM3U" in text[:200]:
+            lives_new.append(url)
+            stats["lives"] += 1
+            continue
+        for line in text.splitlines():
+            line = line.strip()
+            if not line.startswith("http"):
+                continue
+            if "/api.php" in line or "provide/vod" in line:
+                k = _crawl_add_cms(cfg, "crawl", line, have)
+                if k:
+                    stats["cms"] += 1
+                    added_keys.append(k)
+    if added_keys:
+        with LOCK:
+            save_cfg(cfg, "crawl")
+            audit("crawl", "%s -> %d 新增" % (str(seed)[:60], len(added_keys)))
+    if ext_items:
+        d = load_extensions()
+        d.setdefault("items", {}).update(ext_items)
+        save_extensions(d)
+    if lives_new:
+        with LOCK:
+            cfg2 = load_cfg()
+            lives = cfg2.get("lives") or []
+            have_l = {x.get("url") for x in lives}
+            for u in lives_new:
+                if u not in have_l:
+                    lives.append({"name": "爬取直播", "type": 1, "url": u, "playerType": 1})
+            cfg2["lives"] = lives
+            save_cfg(cfg2, "crawl-lives")
+    started = False
+    if do_scan and added_keys:
+        try:
+            started = start_cms_scan([k for k in added_keys if k.startswith("cms_")])
+        except Exception:
+            started = False
+    stats["added_keys"] = len(added_keys)
+    stats["scan"] = bool(started)
+    return stats
+
+
 def subscribe_detect(url):
     """识别一个订阅地址的格式，返回 {format, meta, items}。"""
     url = str(url or "").strip()
@@ -3324,6 +3490,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(r)
             if path == "/api/import-js":
                 return self.api_import_js(body)
+            if path == "/api/crawl":
+                seed = str(body.get("url") or "").strip()
+                if not seed.startswith("http"):
+                    return self.send_json({"error": "地址必须是 http(s)"}, 400)
+                try:
+                    depth = int(body.get("depth") or 2)
+                except Exception:
+                    depth = 2
+                stats = crawl_import(seed, depth=max(1, min(depth, 3)),
+                                     max_urls=max(1, min(int(body.get("max") or 40), 80)),
+                                     do_scan=bool(body.get("scan", True)))
+                return self.send_json({"ok": True, "stats": stats})
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -5303,6 +5481,7 @@ def bundle_harvest(bid, name, url):
         return {"error": "JS 下载失败: %s" % str(e)[:60]}
     md5_real = hashlib.md5(raw).hexdigest()
     text = raw.decode("utf-8", "replace").replace("\\/", "/").replace('\\"', '"')
+    webhome = ("websiteBundle" in text) or ("webhome" in text.lower() and "website" in text.lower())
     urls = sorted(set(m.group(0).rstrip(".,;)}]") for m in URL_RE.finditer(text)))
     stats = {"pan": 0, "cms": 0, "js": 0, "api": 0, "video": 0, "other": 0}
     cms, pan, js = [], [], []
@@ -5336,7 +5515,9 @@ def bundle_harvest(bid, name, url):
             "size": len(raw), "md5": md5_real, "md5_expect": md5_expect,
             "md5_ok": (md5_real == md5_expect) if md5_expect else None,
             "urls": len(urls), "stats": stats,
-            "cms": cms[:80], "pan": pan[:40], "js": js[:120], "ts": int(time.time())}
+            "cms": cms[:80], "pan": pan[:40], "js": js[:120],
+            "webhome": bool(webhome), "kind": "webhome" if webhome else "config",
+            "ts": int(time.time())}
 
 
 def load_views():

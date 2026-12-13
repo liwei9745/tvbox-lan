@@ -15,7 +15,8 @@ export default async function subscribePage(root){
       '<div class="row" style="gap:8px">' +
         '<input id="subUrl" placeholder="粘贴订阅地址（TVBox JSON / 多仓 / libretv / conflux / m3u）" style="flex:1;min-width:260px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="subDetect">识别格式</button>' +
-        '<button class="btn ghost" id="subQuick">识别并导入</button></div>' +
+        '<button class="btn ghost" id="subQuick">识别并导入</button>' +
+        '<button class="btn primary" id="subCrawl" title="递归爬取多仓/配置/libretv/CMS 行">爬取并导入</button></div>' +
       '<div class="hint" style="margin-top:8px">支持：libretv-sources / tvbox-source（TVBox JSON）/ 多仓 / conflux-subscribe / CMS 接口 / 直播 m3u,txt</div>') +
     '<div id="subResult"></div>' +
     card("已保存的扩展包",
@@ -26,6 +27,26 @@ export default async function subscribePage(root){
 
   $("#subDetect").addEventListener("click", detect);
   $("#subQuick").addEventListener("click", async () => { if(await detect()) doImport(); });
+  $("#subCrawl").addEventListener("click", async () => {
+    const url = ($("#subUrl").value || "").trim();
+    if(!url) return toast("先填订阅地址", true);
+    $("#subResult").innerHTML = card("爬取结果", '<div class="hint">爬取中…（多仓/嵌套配置可能需要 30–90 秒）</div>');
+    try{
+      const r = await api("/api/crawl", { url, depth: 2, max: 40, scan: true });
+      const s2 = r.stats || {};
+      const errs = (s2.errors || []).slice(0, 5);
+      $("#subResult").innerHTML = card("爬取结果",
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+          tag("访问地址 " + (s2.urls || 0)) + tag("CMS " + (s2.cms || 0), "ok") +
+          tag("JS 爬虫 " + (s2.js || 0), "ok") + tag("py " + (s2.py || 0)) +
+          tag("其他站点 " + (s2.sites || 0)) + tag("多仓 " + (s2.multi || 0)) +
+          tag("扩展 " + (s2.extensions || 0)) + tag("直播 " + (s2.lives || 0)) +
+          tag("跳过 " + (s2.skipped || 0)) + "</div>" +
+        (s2.scan ? '<div class="hint" style="margin-top:8px">新增 CMS 已开始自动检测：<a href="#/stage">去检测中心</a></div>' : "") +
+        (errs.length ? '<div class="hint" style="margin-top:8px;color:var(--warn)">部分失败：<br>' + errs.map(esc).join("<br>") + "</div>" : ""));
+      toast("爬取完成：新增 " + (s2.added_keys || 0) + " 个源");
+    }catch(e){ $("#subResult").innerHTML = card("爬取结果", empty("爬取失败", e.message)); }
+  });
   $("#extReload").addEventListener("click", loadExt);
   await loadExt();
 

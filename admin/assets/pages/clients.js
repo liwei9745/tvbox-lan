@@ -126,8 +126,9 @@ export default async function clientsPage(root){
       box.innerHTML = items.map(b => {
         const st = b.stats || {};
         const md5 = b.md5_ok === true ? tag("MD5 校验通过", "ok") : b.md5_ok === false ? tag("MD5 不匹配", "bad") : tag("无 MD5");
+        const wh = b.webhome ? tag("WebHome 插件首页", "warn") : tag("配置包", "");
         return '<div class="card flat" style="margin-bottom:10px">' +
-          '<div class="row"><b>' + esc(b.name) + "</b>" + md5 +
+          '<div class="row"><b>' + esc(b.name) + "</b>" + md5 + wh +
             '<span class="hint">' + (b.size ? (Math.round(b.size / 1048576 * 10) / 10) + " MB" : "") + " · " + (b.urls || 0) + " 个链接</span>" +
             '<span style="margin-left:auto"></span>' +
             '<button class="btn ghost sm" data-imp="' + esc(b.id) + '">导入包内 CMS</button>' +
