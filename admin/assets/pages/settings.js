@@ -130,6 +130,11 @@ export default async function settingsPage(root){
     $("#cTv").innerHTML = card("电视 / 模拟器实测",
       '<div class="field"><span>电视或模拟器 ADB 地址</span>' +
         '<input id="tvHost" placeholder="192.168.100.158 或 127.0.0.1:5556" value="' + esc(tv.host || "") + '"></div>' +
+      '<div class="field" style="margin-top:10px"><span>实测客户端</span>' +
+        '<select id="tvClient">' +
+          '<option value="fongmi"' + ((tv.client || "fongmi") === "fongmi" ? " selected" : "") + '>TVBox / FongMi</option>' +
+          '<option value="arcane"' + (tv.client === "arcane" ? " selected" : "") + '>ArcaneTV</option>' +
+        '</select></div>' +
       '<div class="row" style="margin-top:10px;gap:14px;flex-wrap:wrap">' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="tvAuto"' + (tv.auto_tv ? " checked" : "") + ">一键检测时自动做电视实测</label>" +
         '<label class="row hint" style="gap:6px">每次最多 <input id="tvMax" type="number" min="1" max="20" value="' + esc(String(tv.max_tv || 6)) + '" style="width:64px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"> 个</label>' +
@@ -142,6 +147,7 @@ export default async function settingsPage(root){
         '<button class="btn ghost sm" id="emuStart">启动模拟器</button>' +
         '<button class="btn ghost sm" id="emuStop">停止模拟器</button>' +
         '<button class="btn ghost sm" id="emuInstall">安装 TVBox</button>' +
+        '<button class="btn ghost sm" id="emuArcane">安装 ArcaneTV</button>' +
         '<button class="btn ghost sm" id="emuStatus">模拟器状态</button>' +
         '<span class="hint" id="tvMsg"></span>' +
         '<button class="btn primary sm" id="tvSave" style="margin-left:auto">保存</button></div>' +
@@ -195,7 +201,7 @@ export default async function settingsPage(root){
     });
     $("#tvSave").addEventListener("click", async () => {
       try{
-        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value } });
+        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value, client: $("#tvClient").value } });
         toast("已保存电视/模拟器设置"); load();
       }catch(e){ toast(e.message, true); }
     });
@@ -220,11 +226,12 @@ export default async function settingsPage(root){
     $("#emuStart").addEventListener("click", () => emuCall("start"));
     $("#emuStop").addEventListener("click", () => emuCall("stop"));
     $("#emuInstall").addEventListener("click", () => emuCall("install"));
+    $("#emuArcane").addEventListener("click", () => emuCall("install&apk=/vol1/1000/docker/tvbox-lan/data/apk/ArcaneTV-arm64.apk"));
     $("#emuStatus").addEventListener("click", () => emuCall("status"));
     $("#tvTest").addEventListener("click", async () => {
       $("#tvMsg").textContent = "检测中…";
       try{
-        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value } });
+        await api("/api/settings", { section:"tv", values:{ host: $("#tvHost").value, auto_tv: $("#tvAuto").checked, max_tv: $("#tvMax").value, client: $("#tvClient").value } });
         const r = await api("/api/emulator/status");
         $("#tvMsg").textContent = r.ok ? ("已连接 · " + (r.devices || []).filter(d => d.state === "device").map(d => d.serial).join(", ")) :
           ("未连接：" + (r.error || (r.connect && r.connect.error) || r.devices_error || "adb 没有发现设备"));

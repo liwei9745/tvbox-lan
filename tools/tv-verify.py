@@ -86,7 +86,10 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--mode", default="auto", choices=["auto", "audio", "video"])
     ap.add_argument("--judge-only", action="store_true", help="不操作 UI，只判定当前是否在播放")
+    ap.add_argument("--pkg", default=PKG, help="客户端包名，如 com.fongmi.android.tv / com.arcanetv.app")
     args = ap.parse_args()
+    global PKG
+    PKG = args.pkg or PKG
     host = args.host if ":" in args.host else args.host + ":5555"
     res = {"host": host, "site": args.site, "ok": None, "verdict": "uncertain",
            "frames": 0, "fatal": [], "steps": [], "error": ""}

@@ -215,11 +215,12 @@ class H(BaseHTTPRequestHandler):
             host = clean_host(q.get("host") or "")
             site = q.get("site") or ""
             key = q.get("key") or "unknown"
+            pkg = q.get("pkg") or "com.fongmi.android.tv"
             outdir = "/vol1/1000/docker/tvbox-lan/data/l5_tv"
             os.makedirs(outdir, exist_ok=True)
             out = os.path.join(outdir, "%d-%s.json" % (int(time.time()), key))
             cmd = ["python3", "/vol1/1000/docker/tvbox-lan/tools/tv-verify.py",
-                   "--host", host, "--site", site, "--out", out]
+                   "--host", host, "--site", site, "--out", out, "--pkg", pkg]
             try:
                 r = subprocess.run(cmd, capture_output=True, timeout=240)
                 text = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()

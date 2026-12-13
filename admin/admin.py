@@ -399,6 +399,7 @@ def settings_view():
             "legacy": {"mode": str(lg.get("mode") or "on")},
             "tv": {"host": str(tvcfg.get("host") or ""),
                    "auto_tv": bool(tvcfg.get("auto_tv")),
+                   "client": str(tvcfg.get("client") or "fongmi"),
                    "max_tv": int(tvcfg.get("max_tv") or 6)},
             "crawl": {"interval_hours": float(cw.get("interval_hours") or 12),
                       "max_fails": int(cw.get("max_fails") or 5),
@@ -3074,8 +3075,12 @@ class Handler(BaseHTTPRequestHandler):
                 act = str(qs2.get("act") or "status")
                 if act not in ("status", "start", "stop", "connect", "install"):
                     return self.send_json({"error": "未知动作"}, 400)
+                sub = ADB_AGENT + "/emulator/" + act
+                apk = str(qs2.get("apk") or "").strip()
+                if apk:
+                    sub += "?apk=" + quote(apk, safe="")
                 try:
-                    with urlopen(Request(ADB_AGENT + "/emulator/" + act,
+                    with urlopen(Request(sub,
                                          headers={"User-Agent": "tvbox-admin"}), timeout=620) as r:
                         return self.send_json(json.loads(r.read()))
                 except Exception as e:
@@ -3837,6 +3842,7 @@ class Handler(BaseHTTPRequestHandler):
                     st.setdefault("tv", {})
                     st["tv"]["host"] = str(vals.get("host") or "").strip()
                     st["tv"]["auto_tv"] = bool(vals.get("auto_tv"))
+                    st["tv"]["client"] = str(vals.get("client") or "fongmi")
                     try:
                         st["tv"]["max_tv"] = min(20, max(1, int(vals.get("max_tv") or 6)))
                     except Exception:
@@ -5814,7 +5820,17 @@ def _egress_ip(proxy=None, timeout=8):
     except Exception:
         return ""
 
-def start_tvverify(host, keys):
+def tv_client_pkg():
+    try:
+        tvcfg = load_settings().get("tv") or {}
+        return str(tvcfg.get("client") or "fongmi")
+    except Exception:
+        return "fongmi"
+
+
+def start_tvverify(host, keys, client=None):
+    client = client or tv_client_pkg()
+    pkg = "com.arcanetv.app" if client in ("arcane", "arcanetv") else "com.fongmi.android.tv"
     with LOCK:
         cfg = load_cfg()
     names = {x.get("key"): x.get("name") for x in cfg["sites"]}
@@ -5834,7 +5850,8 @@ def start_tvverify(host, keys):
                     TVVERIFY["current"] = names.get(k) or k
                 try:
                     url = (ADB_AGENT + "/tvverify?host=" + quote(host, safe="")
-                           + "&site=" + quote(names.get(k) or "", safe="") + "&key=" + quote(k, safe=""))
+                           + "&site=" + quote(names.get(k) or "", safe="") + "&key=" + quote(k, safe="")
+                           + "&pkg=" + quote(pkg, safe=""))
                     with urlopen(Request(url, headers={"User-Agent": "tvbox-admin"}), timeout=260) as r:
                         data = json.loads(r.read())
                     res = data.get("result") or {}
