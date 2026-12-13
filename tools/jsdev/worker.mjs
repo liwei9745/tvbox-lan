@@ -50,6 +50,68 @@ async function fetchText(url, timeout = 25000) {
   } finally { clearTimeout(t); }
 }
 
+const STUB_AXIOS = [
+  "const http = async (url, cfg = {}) => {",
+  "  try {",
+  "    const method = String((cfg && (cfg.method || cfg.type)) || 'get').toUpperCase();",
+  "    const headers = (cfg && cfg.headers) || {};",
+  "    let body;",
+  "    if (cfg && cfg.data) body = typeof cfg.data === 'string' ? cfg.data : new URLSearchParams(cfg.data).toString();",
+  "    const r = await fetch(url, { method, headers, body });",
+  "    const text = await r.text();",
+  "    let data = text;",
+  "    try { data = JSON.parse(text); } catch {}",
+  "    return { data, status: r.status, statusText: '', headers: {}, config: cfg };",
+  "  } catch (e) {",
+  "    const err = new Error(String(e && e.message || e));",
+  "    err.response = null; err.config = cfg;",
+  "    return { data: null, status: 0, headers: {}, config: cfg, error: err };",
+  "  }",
+  "};",
+  "const axios = { get: http, post: http, request: http, create: () => axios, defaults: { headers: {} },",
+  "  interceptors: { request: { use: () => {} }, response: { use: () => {} } } };",
+  "export default axios; export const get = http; export const post = http; export const request = http;"
+].join("\n");
+
+const STUB_LOG4JS = [
+  "const logger = { info: (...a) => {}, debug: (...a) => {}, warn: (...a) => {}, error: (...a) => {},",
+  "  trace: (...a) => {}, fatal: (...a) => {} };",
+  "const log4js = { getLogger: () => logger, configure: () => {}, shutdown: () => {} };",
+  "export default log4js; export const getLogger = () => logger;"
+].join("\n");
+
+const STUB_LODASH = [
+  "const _ = { isEmpty: (v) => v === undefined || v === null || (typeof v === 'string' && !v) ||",
+  "  (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length),",
+  "  get: (o, p, d) => { try { return p.split('.').reduce((a, k) => (a == null ? a : a[k]), o) ?? d; } catch { return d; } },",
+  "  map: (arr, fn) => (arr || []).map(fn), each: (a, f) => { (a || []).forEach(f); }, uniq: (a) => Array.from(new Set(a || [])) };",
+  "export default _; export const isEmpty = _.isEmpty; export const get = _.get;"
+].join("\n");
+
+const STUB_QS = [
+  "const qs = { stringify: (o) => new URLSearchParams(o || {}).toString(),",
+  "  parse: (s) => Object.fromEntries(new URLSearchParams(s || '')) };",
+  "export default qs; export const stringify = qs.stringify; export const parse = qs.parse;"
+].join("\n");
+
+const STUB_CRYPTO = [
+  "const noop = { toString: () => '', toString: () => '' };",
+  "const CryptoJS = { MD5: (s) => ({ toString: () => s }), SHA1: (s) => ({ toString: () => s }),",
+  "  AES: { encrypt: (s) => ({ toString: () => s }), decrypt: (s) => ({ toString: () => s }) } };",
+  "export default CryptoJS; export const MD5 = CryptoJS.MD5; export const AES = CryptoJS.AES;"
+].join("\n");
+
+function stubFor(name) {
+  const n = String(name || "").toLowerCase();
+  if (n.startsWith("axios")) return STUB_AXIOS;
+  if (n.startsWith("log4js")) return STUB_LOG4JS;
+  if (n.startsWith("lodash")) return STUB_LODASH;
+  if (n === "qs") return STUB_QS;
+  if (n.includes("crypto-js")) return STUB_CRYPTO;
+  return "export default {};";
+}
+
+
 async function bundleEsm(entryUrl) {
   if (!esbuild) return null;
   const hit = BUNDLE_CACHE.get(entryUrl);
@@ -89,7 +151,9 @@ async function bundleEsm(entryUrl) {
             return { contents: "export default {};", loader: "js" };
           }
         });
-        build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export default {};", loader: "js" }));
+        build.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
+          contents: stubFor(args.path), loader: "js"
+        }));
         build.onLoad({ filter: /.*/, namespace: "assets" }, () => ({
           contents: "export const params = undefined; export const kind = 'js'; export const source = ''; export const js = ''; export const endpoint = ''; export const cheerio = {}; export default {};",
           loader: "js"
@@ -183,7 +247,10 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
   const meta = vm.runInContext(`(() => {
     const out = { fns: Object.keys(globalThis).filter((k) => typeof globalThis[k] === "function") };
     const S = globalThis.__spider;
+    try { globalThis.__dbgSpider = S && S.spider ? S.spider : null; } catch {}
     out.hasSpider = !!S;
+    out.exports = S ? Object.keys(S) : [];
+    out.spiderType = S && S.spider ? typeof S.spider : "none";
     let handlers = null;
     if (S) {
       try {
@@ -197,6 +264,26 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
     }
     return out;
   })()`, sp.ctx);
+  if (action === "rawcat") {
+    try {
+      const tidV = String(args.tid || "1");
+      const pgV = String(args.pg || "1");
+      const fV = args.filter || {};
+      const eV = args.extend || {};
+      var code = "(" + "async () => {"
+        + " const s = globalThis.__dbgSpider; if (!s) return { error: \"no spider instance\" };"
+        + " await s.setCategory(" + JSON.stringify(tidV) + ","
+        + JSON.stringify(pgV) + "," + JSON.stringify(fV) + "," + JSON.stringify(eV) + ");"
+        + " return { vodList: (s.vodList || []).length, classes: (s.classes || []).length };"
+        + "})()";
+      const rv = await vm.runInContext(code, sp.ctx);
+      return { ok: true, name, url, rawcat: rv, logs: (sp.logs || []).slice(-20) };
+    } catch (e) {
+      return { ok: false, name, url, error: "rawcat 失败：" + String(e.message || e).slice(0, 400),
+               stack: String(e.stack || "").split("\n").slice(0, 8).join(" | ").slice(0, 900),
+               logs: (sp.logs || []).slice(-20) };
+    }
+  }
   const ALIAS = { home: ["home", "homeContent"], category: ["category", "categoryContent"],
                   detail: ["detail", "detailContent"], search: ["search", "searchContent"],
                   player: ["play", "playerContent"] };
@@ -237,7 +324,7 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
                 classes: classes.length, sites: classes.slice(0, 12).map((c) => c.type_name),
                 list: list.length, title: (sp.rule && sp.rule.title) || "",
                 bundled, bundleBytes: bundled ? Buffer.byteLength(src) : 0,
-                warnings: warnings.slice(0, 6) };
+                warnings: warnings.slice(0, 6), meta };
   // L2 协议校验：分类 → 详情 → 播放（deep 模式）
   if (deep && classes.length) {
     const l2 = { category: false, detail: false, player: false, step: "", error: "" };
