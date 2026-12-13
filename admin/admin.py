@@ -6368,15 +6368,16 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
                 eng_tv = load_engine().get("items") or {}
                 deep_tv = load_deep().get("items") or {}
                 tv_prev = load_tvverify().get("items") or {}
-                cand = []
+                fresh, anyok = [], []
                 for x in cfg_tv["sites"]:
                     k = x.get("key")
-                    if (x.get("stage") or "plain") == "promoted":
-                        continue
                     stv, _ = unified_status(x, eng_tv.get(k), deep_tv.get(k), tv_prev.get(k))
-                    if stv == "ok":
-                        cand.append(k)
-                cand = [k for k in cand if k][:max(1, max_tv)]
+                    if stv != "ok":
+                        continue
+                    anyok.append(k)
+                    if (x.get("stage") or "plain") != "promoted":
+                        fresh.append(k)
+                cand = (fresh or anyok)[:max(1, max_tv)]
                 if cand:
                     QUICK["done"] = 0
                     QUICK["total"] = len(cand)

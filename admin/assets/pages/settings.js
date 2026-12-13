@@ -138,6 +138,7 @@ export default async function settingsPage(root){
       '<pre class="mono" style="margin-top:6px;background:var(--surface-2);padding:8px;border-radius:8px;font-size:11px;overflow:auto;white-space:pre-wrap">docker run -d --name tvbox-android --device /dev/kvm --privileged -p 5556:5555 -p 6081:6080 -e EMULATOR_DEVICE="Samsung Galaxy S10" -e WEB_VNC=true budtmo/docker-android:emulator_11.0</pre>' +
       '<div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">' +
         '<button class="btn ghost sm" id="tvTest">测试连接</button>' +
+        '<button class="btn ghost sm" id="emuUse">用模拟器</button>' +
         '<button class="btn ghost sm" id="emuStart">启动模拟器</button>' +
         '<button class="btn ghost sm" id="emuStop">停止模拟器</button>' +
         '<button class="btn ghost sm" id="emuInstall">安装 TVBox</button>' +
@@ -215,6 +216,7 @@ export default async function settingsPage(root){
       el.textContent = r.ok ? ("模拟器运行中 · ADB 已连接 · TVBox " + (r.pkg ? "已安装" : "未安装") + (r.novnc ? " · " + r.novnc : "")) :
         ("模拟器未运行" + (r.container ? "（" + r.container + "）" : "（容器不存在）"));
     }).catch(()=>{});
+    $("#emuUse").addEventListener("click", () => { $("#tvHost").value = "127.0.0.1:5556"; toast("已填入模拟器地址，记得点保存"); });
     $("#emuStart").addEventListener("click", () => emuCall("start"));
     $("#emuStop").addEventListener("click", () => emuCall("stop"));
     $("#emuInstall").addEventListener("click", () => emuCall("install"));
