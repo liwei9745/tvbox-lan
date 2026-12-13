@@ -2697,11 +2697,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/bundles/list.json":
                 items = list((load_bundles().get("items") or {}).values())
                 return self.send_json({"generated": int(time.time()),
-                                       "bundles": [{"name": b.get("name"), "url": b.get("url"),
-                                                    "js_url": b.get("js_url"), "md5": b.get("md5"),
+                                       "bundles": [{"name": b.get("name"), "url": mask_url(b.get("url")),
+                                                    "js_url": mask_url(b.get("js_url")), "md5": b.get("md5"),
                                                     "size": b.get("size")} for b in items]})
             if path == "/api/bundles":
-                return self.send_json({"items": list((load_bundles().get("items") or {}).values()),
+                _items = []
+                for b in list((load_bundles().get("items") or {}).values()):
+                    b = dict(b)
+                    raw_url = str(b.get("url") or "")
+                    b["auth"] = "@" in raw_url
+                    b["url_masked"] = mask_url(raw_url)
+                    b["js_url_masked"] = mask_url(b.get("js_url"))
+                    _items.append(b)
+                return self.send_json({"items": _items,
                                        "total": len(load_bundles().get("items") or {})})
             if path == "/api/views":
                 vs = load_views().get("items") or {}
@@ -3187,13 +3195,7 @@ class Handler(BaseHTTPRequestHandler):
                     bid = str(body.get("id") or "")
                     it = items.get(bid) or {}
                     raw_js = [u for u in (it.get("js") or []) if isinstance(u, str)]
-                    def _looks_spider(u):
-                        low = u.lower().split("?")[0]
-                        if any(x in low for x in ("vendor", "chunk", "/static/js/", "polyfill", "runtime.",
-                                                   "main.", "app.", "index.", "framework", "react", "vue")):
-                            return False
-                        return any(x in low for x in ("spider", "crawler", "catvod", "/cat/", "tvbox", "/api/", "site"))
-                    js = [u for u in raw_js if _looks_spider(u)][:40]
+                    js = [u for u in raw_js if js_looks_spider(u)][:40]
                     if not js:
                         return self.send_json({"error": "包里没有疑似爬虫 JS（只找到页面脚本）"}, 400)
                     return self.api_import_js({"urls": js})
@@ -3958,8 +3960,13 @@ class Handler(BaseHTTPRequestHandler):
             if not u.startswith("http") or not u.split("?")[0].endswith(".js"):
                 items.append({"file": u, "status": "invalid", "reason": "不是 http(s) 的 .js 地址"})
                 continue
-            items.append({"file": u, "status": "remote", "url": u,
-                          "name": u.rsplit("/", 1)[-1].split("?")[0][:40]})
+            probe = probe_js(u)
+            if probe.get("kind") == "spider":
+                items.append({"file": u, "status": "remote", "url": u, "probe": probe,
+                              "name": u.rsplit("/", 1)[-1].split("?")[0][:40]})
+            else:
+                items.append({"file": u, "status": "skipped", "probe": probe,
+                              "reason": "不是 JS 爬虫（识别为 %s）" % probe.get("kind")})
         for it in files[:50]:
             fname = str(it.get("name") or "spider.js")
             try:
@@ -3974,8 +3981,12 @@ class Handler(BaseHTTPRequestHandler):
                 text = raw.decode("utf-8", "replace")
             except Exception:
                 text = ""
-            if "function" not in text and "=>" not in text and "var " not in text:
-                items.append({"file": fname, "status": "invalid", "reason": "不像 JS 代码"})
+            if text[:40].startswith("ENC1:") or text[:40].startswith("ENC2:"):
+                items.append({"file": fname, "status": "skipped", "reason": "加密扩展包（非标准 JS 爬虫）"})
+                continue
+            low = text.lower()
+            if not any(sig.lower() in low for sig in JS_SPIDER_SIGNS):
+                items.append({"file": fname, "status": "skipped", "reason": "未发现爬虫接口签名（homeContent 等）"})
                 continue
             os.makedirs(JSDIR, exist_ok=True)
             digest = _h.sha1(raw).hexdigest()[:10]
@@ -5180,11 +5191,97 @@ def save_bundles(d):
     atomic_write(BUNDLES_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
 
 
+def mask_url(u):
+    try:
+        p = urlparse(str(u or ""))
+        if p.username:
+            host = p.hostname or ""
+            if p.port:
+                host += ":" + str(p.port)
+            return p.scheme + "://***:***@" + host + (p.path or "") + (("?" + p.query) if p.query else "")
+    except Exception:
+        pass
+    return u
+
+
 def _bundle_fetch(url, timeout=60, limit=40 * 1024 * 1024):
-    req = Request(url, headers={"User-Agent": BARE_UA})
+    """支持 URL 内嵌 basic auth（https://user:pass@host/…）；自动加 Authorization 头。"""
+    from urllib.parse import unquote as _uq
+    p = urlparse(str(url))
+    headers = {"User-Agent": BARE_UA}
+    clean = url
+    if p.username is not None:
+        tok = base64.b64encode(("%s:%s" % (_uq(p.username or ""), _uq(p.password or ""))).encode()).decode()
+        headers["Authorization"] = "Basic " + tok
+        host = p.hostname or ""
+        if p.port:
+            host += ":" + str(p.port)
+        clean = p._replace(netloc=host).geturl()
+    req = Request(clean, headers=headers)
     with urlopen(req, timeout=timeout) as r:
         raw = r.read(limit)
     return raw
+
+
+JS_BAD_HOSTS = ("baomitu.com", "cdnjs.cloudflare.com", "unpkg.com", "jsdelivr.net", "googleapis.com",
+                "gstatic.com", "bootcdn.net", "staticfile.org", "51.la", "hm.baidu.com", "cnzz.com")
+JS_BAD_NAMES = ("antd", "axios", "dayjs", "jquery", "lodash", "vue", "react", "polyfill", "vendor",
+                "chunk", "runtime", "main.", "app.", "index.", "bundle", "umd", "moment", "echarts")
+
+
+JS_SPIDER_SIGNS = ("homeContent", "categoryContent", "detailContent", "playerContent", "searchContent",
+                   "class Spider", "class MySpider", "var rule", "rule =", "__JS__", "js2Proxy",
+                   "csp_", "catvod", "spider")
+
+
+def probe_js(url, limit=300 * 1024):
+    """抓取 JS 头部判断类型：spider / encrypted / lib / unknown。"""
+    try:
+        raw = _bundle_fetch(url, timeout=25, limit=limit)
+    except Exception as e:
+        return {"kind": "error", "error": str(e)[:80], "size": 0}
+    text = raw.decode("utf-8", "replace")
+    head = text[:2000]
+    if head.startswith("ENC1:") or head.startswith("ENC2:") or "ENC1:" in head[:20]:
+        return {"kind": "encrypted", "size": len(raw)}
+    low = text.lower()
+    if any(sig.lower() in low for sig in JS_SPIDER_SIGNS):
+        return {"kind": "spider", "size": len(raw)}
+    if len(raw) < 2048 and ("function" not in low):
+        return {"kind": "unknown", "size": len(raw)}
+    return {"kind": "lib", "size": len(raw)}
+
+
+def js_looks_spider(u):
+    low = str(u or "").lower().split("?")[0]
+    if not low.endswith(".js"):
+        return False
+    host = ""
+    try:
+        host = (urlparse(u).hostname or "").lower()
+    except Exception:
+        host = ""
+    if any(h in host for h in JS_BAD_HOSTS):
+        return False
+    base = low.rsplit("/", 1)[-1]
+    if any(n in base for n in JS_BAD_NAMES):
+        return False
+    if any(k in low for k in ("spider", "crawler", "catvod", "tvbox", "/js/")):
+        return True
+    return host.startswith("js.") or host.startswith("api.")
+
+
+def cms_looks_real(u):
+    low = str(u or "").lower()
+    if "example.com" in low:
+        return False
+    if "dsxt/api.php" in low:
+        return False
+    if "provide/vod" in low:
+        return True
+    if low.endswith("/api.php") or low.endswith("/api.php/"):
+        return True
+    return False
 
 
 def bundle_harvest(bid, name, url):
@@ -5215,12 +5312,17 @@ def bundle_harvest(bid, name, url):
             host = urlparse(u).hostname or ""
         except Exception:
             pass
-        if CMS_RE.search(u):
+        if CMS_RE.search(u) and not cms_looks_real(u):
+            stats["other"] += 1
+        elif CMS_RE.search(u):
             stats["cms"] += 1
             cms.append(u)
         elif u.split("?")[0].endswith(".js"):
-            stats["js"] += 1
-            js.append(u)
+            if js_looks_spider(u):
+                stats["js"] += 1
+                js.append(u)
+            else:
+                stats["other"] += 1
         elif PAN_RE.search(host) or PAN_RE.search(u[:120]):
             stats["pan"] += 1
             pan.append(u)
