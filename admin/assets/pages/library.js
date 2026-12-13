@@ -3,8 +3,8 @@ import { api, esc, fmtTime, toast, state, $ } from "../core.js";
 import { card, tag, chips, skeletonRows, empty, drawer } from "../ui.js";
 
 const FILTERS = [
-  { id:"all", label:"全部" }, { id:"ok", label:"可播" }, { id:"client", label:"需客户端" },
-  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"promoted", label:"已转正" }
+  { id:"all", label:"全部" }, { id:"ok", label:"可用" }, { id:"client", label:"可解析" },
+  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" }
 ];
 const SORTS = [
   { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
@@ -141,8 +141,8 @@ export default async function libraryPage(root){
   }
 
   function cardHtml(it){
-    const st = it.status || "dead";
-    const tone = st === "ok" ? "ok" : st === "pan" ? "warn" : st === "client" ? "warn" : "bad";
+    const st = it.status || "untested";
+    const tone = st === "ok" ? "ok" : st === "pan" ? "info" : st === "client" ? "warn" : st === "untested" ? "" : "bad";
     const stageTxt = it.stage === "promoted" ? "已转正" : it.stage === "candidate" ? "候选" : it.stage === "rejected" ? "已拒绝" : "普通";
     return '<article class="lib-card" data-k="' + esc(it.key) + '">' +
       '<label class="lib-check"><input type="checkbox" class="lib-cb" data-k="' + esc(it.key) + '"' + (SEL.has(it.key) ? " checked" : "") + "></label>" +
@@ -166,7 +166,7 @@ export default async function libraryPage(root){
   }
 
   function statusText(st){
-    return { ok:"可播", client:"需客户端", pan:"网盘", dead:"失效" }[st] || st;
+    return { ok:"可用", client:"可解析", pan:"网盘", dead:"失效", untested:"未检测" }[st] || st;
   }
 
   function wire(items){

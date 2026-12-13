@@ -1,313 +1,315 @@
-/* ============ pages/stage.js：候选区（引擎 / 真机） ============ */
-import { api, esc, fmtTime, toast, state, $ } from "../core.js";
-import { kpi, tag, led, card, chips, skeletonRows, empty, drawer } from "../ui.js";
+/* ============ pages/stage.js：检测中心（统一健康状态 + 一键检测 + 高级工具） ============ */
+import { api, esc, fmtTime, toast, $ } from "../core.js";
+import { card, tag, chips, empty, drawer, skeletonRows } from "../ui.js";
 
+const STATUS = {
+  ok:      { label: "可用",   tone: "ok"   },
+  client:  { label: "可解析", tone: "warn" },
+  pan:     { label: "网盘",   tone: "info" },
+  dead:    { label: "失效",   tone: "bad"  },
+  untested:{ label: "未检测", tone: ""     }
+};
 const FILTERS = [
-  { id:"all", label:"全部" }, { id:"ok", label:"可播" }, { id:"client", label:"需客户端" },
-  { id:"pan", label:"网盘源" }, { id:"dead", label:"失效" }
+  { id:"all", label:"全部" }, { id:"ok", label:"可用" }, { id:"client", label:"可解析" },
+  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" }
 ];
 let MODE = "engine";
 let FLT = "all";
-let SEL = new Set();
-let TIMER = null;
+let Q = "";
+let SUMMARY = { items: [], counts: {}, total: 0 };
+let QUICK_TIMER = null;
+let ADV_OPEN = false;
 
 function readState(){
-  const q = (location.hash.split("?")[1] || "");
-  const p = new URLSearchParams(q);
+  const p = new URLSearchParams(location.hash.split("?")[1] || "");
   MODE = p.get("mode") === "adb" ? "adb" : "engine";
   FLT = FILTERS.some(f => f.id === p.get("f")) ? p.get("f") : "all";
+  Q = p.get("q") || "";
+  ADV_OPEN = p.get("adv") === "1";
 }
 function writeState(){
   const p = new URLSearchParams();
   if(MODE !== "engine") p.set("mode", MODE);
   if(FLT !== "all") p.set("f", FLT);
-  const h = "#/stage" + (p.toString() ? "?" + p.toString() : "");
-  history.replaceState({}, "", h);
+  if(Q) p.set("q", Q);
+  if(ADV_OPEN) p.set("adv", "1");
+  history.replaceState({}, "", "#/stage" + (p.toString() ? "?" + p.toString() : ""));
+}
+
+function statusChip(st){ const s = STATUS[st] || STATUS.untested; return tag(s.label, s.tone); }
+function stageText(st){
+  return st === "promoted" ? "已转正" : st === "candidate" ? "候选" : st === "rejected" ? "已拒绝" : "普通";
 }
 
 export default async function stagePage(root){
   readState();
-  SEL = new Set();
   root.innerHTML =
-    '<div class="row" style="gap:8px">' +
+    '<div class="row" style="gap:10px;flex-wrap:wrap">' +
       '<div class="seg" id="modeSeg">' +
-        '<button class="seg-btn" data-mode="engine">引擎扫描</button>' +
+        '<button class="seg-btn" data-mode="engine">源检测</button>' +
         '<button class="seg-btn" data-mode="adb">电视真机</button>' +
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
-    '<div class="card" id="enginePanel">' +
-      '<div class="row"><span class="led" id="engLed"></span><b>引擎扫描</b>' +
-        '<span class="hint" id="engMsg">读取中…</span><span style="margin-left:auto"></span>' +
-        '<button class="btn primary" id="btnScan">开始扫描</button>' +
-        '<button class="btn ghost" id="btnStop" style="display:none">停止</button>' +
-        '<button class="btn ghost" id="btnCheckSel">单源检测</button>' +
-        '<button class="btn ghost" id="btnDeep">深度扫描</button>' +
-        '<button class="btn ghost" id="btnLive">一键测活</button>' +
-        '<button class="btn ghost" id="btnPromoteOk">把通过源放进候选</button>' +
+    '<div class="card" id="quickCard">' +
+      '<div class="row" style="gap:8px">' +
+        "<b>一键检测</b>" +
+        '<span class="hint" id="healthMsg">读取中…</span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" checked>深度复核</label>' +
+        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
+        '<button class="btn primary" id="btnQuick">一键检测</button>' +
+        '<button class="btn ghost" id="btnAdv">高级工具</button>' +
       "</div>" +
-      '<div class="row" style="margin-top:10px;gap:12px;align-items:center">' +
-        '<div class="pbar" style="flex:1"><i id="engBar"></i></div>' +
-        '<span class="hint mono" id="engCount">0 / 0</span>' +
+      '<div class="row" id="quickBar" style="display:none;margin-top:10px;gap:12px">' +
+        '<div class="pbar" style="flex:1"><i id="quickFill"></i></div>' +
+        '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
+      '<div class="row" id="healthChips" style="margin-top:12px;align-items:center"></div>' +
+      '<div class="hint" style="margin-top:8px">一键检测会先跑引擎扫描，再对未通过的源做深度复核，最后自动转正可用的源；高级动作放在「高级工具」里。</div>' +
     "</div>" +
-    '<div class="card" id="resultPanel">' +
-      '<div class="row" style="margin-bottom:10px">' +
-        '<b>扫描结果</b><span class="hint" id="resSummary"></span>' +
+    '<div class="card" id="advCard" style="display:none">' +
+      '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
+        '<button class="btn ghost sm" id="btnScanAll">重新引擎扫描</button>' +
+        '<button class="btn ghost sm" id="btnStopScan" style="display:none">停止</button>' +
+        '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
+        '<button class="btn ghost sm" id="btnLive">测活</button>' +
+      "</div>" +
+      '<div class="hint" style="margin-top:8px">单源检测、转正等操作在结果行右侧；电视真机检测见上方第二个标签页。</div>' +
+    "</div>" +
+    '<div class="card" id="resCard">' +
+      '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+        "<b>检测结果</b>" +
+        '<input type="search" id="resQ" placeholder="搜索源名…" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);width:200px">' +
+        '<span class="hint" id="resCount"></span>' +
         '<span style="margin-left:auto"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
-      '<div class="scroll" style="overflow:auto;max-height:56vh">' +
-        '<table class="tbl"><thead id="resHead"></thead><tbody id="resBody"></tbody></table>' +
+      '<div class="scroll" style="overflow:auto;max-height:62vh;margin-top:10px">' +
+        '<table class="tbl"><thead><tr><th style="width:42%">源</th><th>状态</th><th>说明</th><th style="width:190px">操作</th></tr></thead>' +
+        '<tbody id="resBody"></tbody></table>' +
       "</div>" +
-      '<div class="row" id="batchBar" style="display:none;margin-top:10px">' +
-        '<span class="hint" id="selCount">已选 0</span><span style="margin-left:auto"></span>' +
-        '<button class="btn ghost" id="btnSelClear">清空</button>' +
-        '<button class="btn ghost" id="btnSelCand">加入候选</button>' +
-        '<button class="btn primary" id="btnSelPromote">转正</button>' +
+    "</div>" +
+    '<div id="adbPane" style="display:none">' +
+      '<div class="card">' +
+        '<div class="row"><b>ADB 真机控制</b><span class="led" id="adbLed" aria-hidden="true"></span><span class="hint" id="adbState">未连接</span>' +
+          '<span style="margin-left:auto"></span>' +
+          '<input id="adbHost" placeholder="电视 IP，如 192.168.100.158" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);width:190px">' +
+          '<button class="btn primary sm" id="adbConn">连接</button>' +
+          '<button class="btn ghost sm" id="adbDev">刷新状态</button>' +
+          '<button class="btn ghost sm" id="adbLaunch">打开 OK影视</button>' +
+          '<button class="btn ghost sm" id="adbShot">截屏</button></div>' +
+        '<div class="row" style="margin-top:10px;gap:4px"><span class="hint">遥控：</span>' +
+          '<button class="btn ghost sm" data-adbkey="19">↑</button>' +
+          '<button class="btn ghost sm" data-adbkey="20">↓</button>' +
+          '<button class="btn ghost sm" data-adbkey="21">←</button>' +
+          '<button class="btn ghost sm" data-adbkey="22">→</button>' +
+          '<button class="btn ghost sm" data-adbkey="23">确定</button>' +
+          '<button class="btn ghost sm" data-adbkey="4">返回</button>' +
+          '<button class="btn ghost sm" id="adbLog">读日志</button>' +
+          '<button class="btn ghost sm" id="adbVerify" style="margin-left:auto">电视实测可用源</button></div>' +
+        '<div class="hint" style="margin-top:6px">电视需打开「ADB 网络调试」，首次连接会在电视上弹「允许调试」。</div>' +
+        '<pre id="adbOut" class="mono" style="display:none;max-height:160px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px"></pre>' +
+        '<img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">' +
       "</div>" +
+      '<div class="card" style="margin-top:12px"><b>电视实测记录</b>' +
+        '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:10px">' +
+          '<table class="tbl"><thead><tr><th>源</th><th>结论</th><th>帧数</th><th>时间</th></tr></thead><tbody id="tvBody"></tbody></table>' +
+        "</div></div>" +
     "</div>";
 
   wireAdb();
-  root.insertAdjacentHTML("beforeend",
-    '<div class="card" id="adbPanel" style="display:none">' +
-      '<div class="row"><b>ADB 真机控制</b><span class="led" id="adbLed" aria-hidden="true"></span><span class="hint" id="adbState">未连接</span>' +
-        '<span style="margin-left:auto"></span>' +
-        '<input id="adbHost" placeholder="电视 IP，如 192.168.100.158" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);width:190px">' +
-        '<button class="btn primary sm" id="adbConn">连接</button>' +
-        '<button class="btn ghost sm" id="adbDev">刷新状态</button>' +
-        '<button class="btn ghost sm" id="adbLaunch">打开 OK影视</button>' +
-        '<button class="btn ghost sm" id="adbShot">截屏</button></div>' +
-      '<div class="row" style="margin-top:10px;gap:4px"><span class="hint">遥控：</span>' +
-        '<button class="btn ghost sm" data-adbkey="19">↑</button>' +
-        '<button class="btn ghost sm" data-adbkey="20">↓</button>' +
-        '<button class="btn ghost sm" data-adbkey="21">←</button>' +
-        '<button class="btn ghost sm" data-adbkey="22">→</button>' +
-        '<button class="btn ghost sm" data-adbkey="23">确定</button>' +
-        '<button class="btn ghost sm" data-adbkey="4">返回</button>' +
-        '<button class="btn ghost sm" id="adbLog">读日志</button></div>' +
-      '<div class="hint" style="margin-top:6px">电视需打开「ADB 网络调试」，首次连接会在电视上弹「允许调试」。</div>' +
-      '<pre id="adbOut" class="mono" style="display:none;max-height:180px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:8px;margin-top:8px"></pre>' +
-      '<img id="adbImg" alt="电视截图" style="display:none;max-width:420px;border-radius:8px;margin-top:8px">' +
-    "</div>");
-  /* 模式切换 */
-  root.querySelectorAll(".seg-btn").forEach(b => {
-    b.classList.toggle("on", b.dataset.mode === MODE);
-    b.addEventListener("click", () => {
-      MODE = b.dataset.mode; writeState();
-      root.querySelectorAll(".seg-btn").forEach(x => x.classList.toggle("on", x === b));
-      refresh();
-    });
+  if(ADV_OPEN){ $("#advCard").style.display = ""; }
+  $("#btnAdv").addEventListener("click", () => {
+    ADV_OPEN = !ADV_OPEN; $("#advCard").style.display = ADV_OPEN ? "" : "none"; writeState();
   });
-
-  $("#btnScan")?.addEventListener("click", async () => {
-    try{
-      const r = await api("/api/engine/scan", {});
-      if(!r.started) toast("扫描已在运行", true);
-      else toast("开始扫描 " + (r.total || 0) + " 个源");
-      poll(root);
-    }catch(e){ toast(e.message, true); }
-  });
-  $("#btnStop")?.addEventListener("click", async () => {
-    try{ await api("/api/engine/scan/stop", {}); toast("已请求停止"); }catch(e){ toast(e.message, true); }
-  });
-  $("#btnCheckSel")?.addEventListener("click", async () => {
-    if(!SEL.size) return toast("先在表格里勾选源", true);
-    try{
-      const r = await api("/api/stage", { action:"check", keys:[...SEL] });
-      toast(r.started ? "已开始检测 " + SEL.size + " 个" : "检测未启动（可能已有任务）", !r.started);
-    }catch(e){ toast(e.message, true); }
-  });
-  $("#btnDeep")?.addEventListener("click", async () => {
-    try{
-      const r = await api("/api/deepscan", { keys: SEL.size ? [...SEL] : undefined, force: true });
-      toast(r.started ? "深度扫描已开始" : (r.error || "未启动"), !r.started);
-    }catch(e){ toast(e.message, true); }
-  });
-  $("#btnLive")?.addEventListener("click", async () => {
-    try{
-      const r = await api("/api/liveness/start", {});
-      toast(r.started ? ("测活已开始 " + (r.total || 0) + " 个") : "测活未启动", !r.started);
-    }catch(e){ toast(e.message, true); }
-  });
-
-  $("#btnPromoteOk")?.addEventListener("click", async () => {
-    try{
-      const d = await api("/api/engine");
-      const keys = Object.keys(d.items || {}).filter(k => (d.items[k] || {}).media_ok);
-      if(!keys.length) return toast("没有通过引擎的源", true);
-      if(!confirm("把 " + keys.length + " 个通过源放进候选区？")) return;
-      await api("/api/stage", { action:"candidate", keys });
-      toast("已放入候选 " + keys.length + " 个");
-      refresh();
-    }catch(e){ toast(e.message, true); }
-  });
-  $("#btnSelClear")?.addEventListener("click", () => { SEL = new Set(); renderSel(); });
-  $("#btnSelCand")?.addEventListener("click", async () => {
-    if(!SEL.size) return toast("先勾选", true);
-    await api("/api/stage", { action:"candidate", keys:[...SEL] });
-    toast("已加入候选 " + SEL.size + " 个"); SEL = new Set(); refresh();
-  });
-  $("#btnSelPromote")?.addEventListener("click", () => {
-    if(!SEL.size) return toast("先勾选", true);
-    promoteDialog([...SEL], root);
-  });
-
-  await refresh();
-  poll(root);
-}
-
-function promoteDialog(keys, root){
-  const d = drawer({
-    title: "转正到哪个接口？",
-    body: '<div class="field"><span>接口名称</span><input id="pvName" placeholder="留空则转正到平衡版（ok.json）"></div>' +
-          '<div class="hint">转正后这些源会进入对应接口视图。</div>',
-    foot: '<button class="btn ghost" data-x>取消</button><button class="btn primary" data-ok>确定转正</button>'
-  });
-  d.el.querySelector("[data-x]").addEventListener("click", d.close);
-  d.el.querySelector("[data-ok]").addEventListener("click", async () => {
-    const name = (d.el.querySelector("#pvName").value || "").trim();
-    try{
-      let view = "ok";
-      if(name){
-        const v = await api("/api/views", { action:"create", name, keys });
-        view = v.id;
-      }
-      await api("/api/stage", { action:"promote", keys, view });
-      toast("已转正 " + keys.length + " 个");
-      d.close(); SEL = new Set(); refresh();
-    }catch(e){ toast(e.message, true); }
-  });
-}
-
-async function refresh(){
-  const [st, gov, eng, tv] = await Promise.all([
-    api("/api/stage").catch(() => ({})),
-    api("/api/governance").catch(() => ({})),
-    api("/api/engine").catch(() => ({ items:{} })),
-    api("/api/tvverify").catch(() => ({ items:{} }))
-  ]);
-  await renderProgress();
-  const engItems = eng.items || {};
-  const tvItems = tv.items || {};
-  const counts = st.counts || {};
-  $("#resSummary").textContent = "可播 " + (gov.ok || 0) + " · 引擎 " + (gov.engine_ok || 0) +
-    " · 网盘 " + (gov.pan || 0) + " · 已转正 " + (counts.promoted || 0);
-
-  /* 过滤 chips */
-  const byFlt = (k, f) => {
-    f = f || FLT;
-    if(f === "all") return true;
-    const e = engItems[k] || {}, t = tvItems[k] || {};
-    const ok = !!(e.media_ok) || t.verdict === "ok";
-    const pan = !!e.pan;
-    if(f === "ok") return ok;
-    if(f === "pan") return pan;
-    if(f === "client") return !ok && !pan && (e.engine_ok || false);
-    if(f === "dead") return !ok && !pan && !e.engine_ok && !!e;
-    return true;
-  };
-  const keys = Object.keys(engItems).filter(byFlt).slice(0, 300);
-  const chipHtml = chips(FILTERS.map(f => ({
-    id:f.id, label:f.label,
-    count: f.id === "all" ? Object.keys(engItems).length : Object.keys(engItems).filter(k => byFlt(k, f.id)).length
-  })), FLT, null);
-  $("#resChips").innerHTML = chipHtml;
-  $("#resChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
-    FLT = b.dataset.chip; writeState(); refresh();
+  $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
+    MODE = b.dataset.mode; writeState(); paintMode();
   }));
+  $("#btnQuick").addEventListener("click", startQuick);
+  $("#btnScanAll").addEventListener("click", async () => {
+    try{ const r = await api("/api/engine/scan", {}); toast(r.started ? "已开始引擎扫描" : "扫描未启动", !r.started); pollAdvanced(); }
+    catch(e){ toast(e.message, true); }
+  });
+  $("#btnStopScan").addEventListener("click", async () => {
+    try{ await api("/api/engine/scan/stop", {}); toast("已发送停止"); }catch(e){ toast(e.message, true); }
+  });
+  $("#btnDeepAll").addEventListener("click", async () => {
+    try{ const r = await api("/api/deepscan", { force:true }); toast(r.started ? "深度扫描已开始" : (r.error || "未启动"), !r.started); pollAdvanced(); }
+    catch(e){ toast(e.message, true); }
+  });
+  $("#btnLive").addEventListener("click", async () => {
+    try{ const r = await api("/api/liveness/start", {}); toast(r.started ? "测活已开始" : "未启动", !r.started); }
+    catch(e){ toast(e.message, true); }
+  });
+  $("#resQ").addEventListener("input", () => { Q = $("#resQ").value.trim(); writeState(); paintRows(); });
+  $("#resQ").value = Q;
 
-  /* 表头 */
-  const head = MODE === "adb"
-    ? ["源","电视实测","帧数","播放位置","时间"]
-    : ["源","引擎测试","成功率","服务器","跳转","片段","可用性","原因","操作"];
-  $("#resHead").innerHTML = "<tr>" + head.map(h => "<th>" + h + "</th>").join("") + "</tr>";
-
-  const body = $("#resBody");
-  if(MODE === "adb"){
-    const list = Object.keys(tvItems).slice(0, 300);
-    body.innerHTML = list.length ? list.map(k => {
-      const t = tvItems[k] || {};
-      const v = t.verdict === "ok" ? tag("可播","ok") : t.verdict === "fail" ? tag("失败","bad") : tag("待定","warn");
-      return "<tr><td>" + esc(t.name || k) + '<div class="hint mono">' + esc(k) + "</div></td><td>" + v +
-        "</td><td>" + (t.frames || 0) + "</td><td class='mono'>" + (t.pos0 || 0) + " → " + (t.pos1 || 0) +
-        "</td><td class='mono'>" + fmtTime(t.ts) + "</td></tr>";
-    }).join("") : '<tr><td colspan="5">' + empty("还没有真机记录", "到电视上播放一个源，然后用旧版「检测当前播放」") + "</td></tr>";
-  }else{
-    body.innerHTML = keys.length ? keys.map(k => {
-      const e = engItems[k] || {};
-      const t = tvItems[k] || {};
-      const ok = e.media_ok || t.verdict === "ok";
-      const engTagHtml = e.media_ok ? tag("可播","ok") : e.pan ? tag("网盘源","warn")
-        : e.engine_ok ? tag("需客户端","warn") : tag("失败","bad");
-      const tier = e.media_ok ? "直连" : (e.engine_ok ? "需解析" : "失效");
-      return "<tr>" +
-        '<td><input type="checkbox" class="sel-cb" data-k="' + esc(k) + '"' + (SEL.has(k) ? " checked" : "") + "></td>" +
-        '<td><b>' + esc(e.name || k) + '</b><div class="hint mono">' + esc(k) + "</div></td>" +
-        "<td>" + engTagHtml + "</td>" +
-        "<td>" + (e.media_ok ? '<span class="tag ok">100%</span>' : '<span class="hint">-</span>') + "</td>" +
-        "<td>" + (ok ? "✓" : "×") + "</td><td>" + (e.direct ? "✓" : "×") + "</td>" +
-        "<td>" + (e.engine_ok ? "✓" : "×") + "</td>" +
-        "<td>" + tag(tier, ok ? "ok" : "warn") + "</td>" +
-        '<td class="hint" style="max-width:260px">' + esc(e.error || "") + "</td>" +
-        '<td><div class="row" style="gap:4px">' +
-          '<button class="btn ghost sm" data-chk1="' + esc(k) + '">检测</button>' +
-          '<button class="btn ghost sm" data-cand="' + esc(k) + '">入候选</button>' +
-          '<button class="btn sm" data-prom="' + esc(k) + '">转正</button>' +
-        "</div></td></tr>";
-    }).join("") : "<tr><td colspan='9'>" + empty("没有结果", "点「开始扫描」跑一轮引擎检测") + "</td></tr>";
-
-    body.querySelectorAll(".sel-cb").forEach(cb => cb.addEventListener("change", () => {
-      if(cb.checked) SEL.add(cb.dataset.k); else SEL.delete(cb.dataset.k);
-      renderSel(null);
-    }));
-    body.querySelectorAll("[data-chk1]").forEach(b => b.addEventListener("click", async () => {
-      try{
-        const r = await api("/api/stage", { action:"check", keys:[b.dataset.chk1] });
-        toast(r.started ? "已开始检测 1 个" : "检测未启动", !r.started);
-      }catch(e){ toast(e.message, true); }
-    }));
-    body.querySelectorAll("[data-cand]").forEach(b => b.addEventListener("click", async () => {
-      await api("/api/stage", { action:"candidate", keys:[b.dataset.cand] });
-      toast("已加入候选"); refresh();
-    }));
-    body.querySelectorAll("[data-prom]").forEach(b => b.addEventListener("click", () => promoteDialog([b.dataset.prom])));
-  }
-  renderSel();
-  const adbPanel = $("#adbPanel");
-  if(adbPanel) adbPanel.style.display = MODE === "adb" ? "" : "none";
-
+  paintMode();
+  await loadSummary();
 }
 
-async function renderProgress(){
+function paintMode(){
+  const engine = MODE === "engine";
+  $("#quickCard").style.display = engine ? "" : "none";
+  $("#advCard").style.display = engine && ADV_OPEN ? "" : "none";
+  $("#resCard").style.display = engine ? "" : "none";
+  $("#adbPane").style.display = engine ? "none" : "";
+  $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === MODE));
+  $("#modeHint").textContent = engine ? "统一状态：可用 / 可解析 / 网盘 / 失效 / 未检测" : "接电视做真机检测与控制";
+  if(!engine) loadTv();
+}
+
+async function loadSummary(){
   try{
-    const j = await api("/api/engine/scan");
-    const job = j.job || {}, sum = j.summary || {};
-    const running = !!job.running;
-    const pctv = job.total ? Math.round((job.done || 0) * 100 / job.total) : 0;
-    const ledEl = $("#engLed"); if(ledEl) ledEl.className = "led " + (running ? "busy" : (sum.media_ok ? "on" : ""));
-    const msg = $("#engMsg");
-    if(msg) msg.textContent = running ? ("扫描中 · " + (job.current || "")) :
-      ("空闲 · 可播 " + (sum.media_ok || 0) + " / " + (sum.total || 0));
-    const bar = $("#engBar"); if(bar) bar.style.width = pctv + "%";
-    const cnt = $("#engCount"); if(cnt) cnt.textContent = (job.done || 0) + " / " + (job.total || 0) + " · " + pctv + "%";
-    const stopBtn = $("#btnStop"); if(stopBtn) stopBtn.style.display = running ? "" : "none";
-    const scanBtn = $("#btnScan"); if(scanBtn) scanBtn.style.display = running ? "none" : "";
+    const d = await api("/api/health/summary");
+    SUMMARY = d || { items: [], counts: {}, total: 0 };
+    paintChips(); paintRows();
+    $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源 · 可播放 " + ((SUMMARY.counts || {}).ok || 0);
+    const ts = SUMMARY.engine_ts ? fmtTime(SUMMARY.engine_ts) : "从未";
+    $("#resCount").textContent = "最近检测：" + ts;
+  }catch(e){
+    $("#healthMsg").textContent = "读取失败：" + e.message;
+  }
+}
+
+function paintChips(){
+  const c = SUMMARY.counts || {};
+  $("#healthChips").innerHTML = chips(FILTERS.map(f => ({
+    id: f.id,
+    label: f.label,
+    count: f.id === "all" ? SUMMARY.total : (c[f.id] || 0)
+  })), FLT, null);
+  $("#healthChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
+    FLT = b.dataset.chip; writeState(); paintChips(); paintRows();
+  }));
+  $("#resChips").innerHTML = "";
+}
+
+function filtered(){
+  let items = SUMMARY.items || [];
+  if(FLT !== "all") items = items.filter(x => x.status === FLT);
+  if(Q) items = items.filter(x => (x.name || "").toLowerCase().includes(Q.toLowerCase()) || (x.key || "").includes(Q));
+  return items;
+}
+
+function paintRows(){
+  const items = filtered();
+  const body = $("#resBody");
+  if(!items.length){
+    body.innerHTML = '<tr><td colspan="4">' + empty("没有匹配的源", "换个筛选或搜索词试试") + "</td></tr>";
+    return;
+  }
+  body.innerHTML = items.slice(0, 400).map(x => {
+    const st = STATUS[x.status] || STATUS.untested;
+    return "<tr>" +
+      '<td><div class="row" style="gap:6px"><span class="led ' + (x.status === "ok" ? "on" : x.status === "dead" ? "bad" : "idle") + '"></span>' +
+        "<div><b>" + esc(x.name) + "</b>" +
+        '<div class="hint mono" style="font-size:11px">' + esc(x.key) + (x.tag ? " · " + esc(x.tag) : "") + "</div></div></div></td>" +
+      "<td>" + tag(st.label, st.tone) + "</td>" +
+      '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + "</td>" +
+      '<td><div class="row" style="gap:4px">' +
+        '<button class="btn ghost sm" data-check="' + esc(x.key) + '">检测</button>' +
+        '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +
+        (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm" data-promote="' + esc(x.key) + '">转正</button>' : "") +
+      "</div></td></tr>";
+  }).join("");
+  body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", async () => {
+    try{
+      const r = await api("/api/stage", { action:"check", keys:[b.dataset.check] });
+      toast(r.started ? "已开始检测这 1 个源" : "检测未启动", !r.started);
+    }catch(e){ toast(e.message, true); }
+  }));
+  body.querySelectorAll("[data-promote]").forEach(b => b.addEventListener("click", async () => {
+    try{ await api("/api/stage", { action:"promote", keys:[b.dataset.promote], view:"ok-manual" }); toast("已转正"); loadSummary(); }
+    catch(e){ toast(e.message, true); }
+  }));
+  body.querySelectorAll("[data-shot]").forEach(b => b.addEventListener("click", () => showDetail(b.dataset.shot)));
+}
+
+function showDetail(key){
+  const x = (SUMMARY.items || []).find(i => i.key === key) || { key };
+  drawer("源详情：" + (x.name || key),
+    '<div class="kv"><span>Key</span><b class="mono">' + esc(x.key) + "</b></div>" +
+    '<div class="kv"><span>统一状态</span><b>' + esc((STATUS[x.status] || STATUS.untested).label) + "</b></div>" +
+    '<div class="kv"><span>说明</span><b>' + esc(x.reason || "") + "</b></div>" +
+    '<div class="kv"><span>阶段</span><b>' + stageText(x.stage) + "</b></div>" +
+    '<div class="kv"><span>引擎</span><b>' + (x.engine_ok ? "通过" : "未通过") + " · 播放地址 " + (x.media_ok ? "有" : "无") + " · 播放尝试 " + (x.plays || 0) + "</b></div>" +
+    '<div class="kv"><span>深度</span><b>' + esc(x.tier || "未做") + "</b></div>" +
+    '<div class="kv"><span>电视实测</span><b>' + esc(x.tv || "未测") + "</b></div>" +
+    '<div class="kv"><span>来源</span><b>' + esc(x.tag || "手动") + "</b></div>" +
+    '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>');
+}
+
+async function startQuick(){
+  const deep = $("#optDeep").checked;
+  const auto = $("#optAuto").checked;
+  try{
+    const r = await api("/api/check/quick", { deep, auto_promote: auto });
+    if(!r.started){ toast(r.error || "已有检测在运行", true); return; }
+    $("#btnQuick").disabled = true;
+    $("#quickBar").style.display = "";
+    pollQuick();
+  }catch(e){ toast(e.message, true); }
+}
+
+function quickPhaseText(phase){
+  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", promote:"自动转正", done:"完成" }[phase] || phase;
+}
+
+async function pollQuick(){
+  clearTimeout(QUICK_TIMER);
+  try{
+    const d = await api("/api/check/quick");
+    const st = d.state || {};
+    if(st.running){
+      $("#quickBar").style.display = "";
+      const pct = st.total ? Math.round((st.done || 0) * 100 / st.total) : 0;
+      $("#quickFill").style.width = pct + "%";
+      $("#quickText").textContent = quickPhaseText(st.phase) + " " + (st.done || 0) + " / " + (st.total || 0);
+      QUICK_TIMER = setTimeout(pollQuick, 2000);
+      return;
+    }
+    $("#quickBar").style.display = "none";
+    $("#btnQuick").disabled = false;
+    if(st.finished && st.result && st.result.total !== undefined){
+      SUMMARY = st.result;
+      paintChips(); paintRows();
+      $("#healthMsg").textContent = "检测完成 · 共 " + SUMMARY.total + " 个源 · 可用 " + ((SUMMARY.counts || {}).ok || 0);
+      toast("检测完成" + (st.result.promoted ? "，自动转正 " + st.result.promoted + " 个" : ""));
+    }else{
+      await loadSummary();
+    }
+  }catch(e){
+    $("#btnQuick").disabled = false;
+    QUICK_TIMER = setTimeout(pollQuick, 4000);
+  }
+}
+
+async function pollAdvanced(){
+  try{
+    const d = await api("/api/engine/scan");
+    const job = d.job || d || {};
+    if(job.running){
+      $("#btnStopScan").style.display = "";
+      setTimeout(pollAdvanced, 2500);
+    }else{
+      $("#btnStopScan").style.display = "none";
+      toast("引擎扫描结束"); loadSummary();
+    }
+  }catch(e){ loadSummary(); }
+}
+
+async function loadTv(){
+  try{
+    const d = await api("/api/tvverify");
+    const items = d.items || {};
+    const rows = Object.values(items).slice(0, 200);
+    $("#tvBody").innerHTML = rows.length ? rows.map(x =>
+      "<tr><td>" + esc(x.name || x.key) + "</td><td>" + tag(x.verdict === "ok" ? "可播" : (x.verdict || "待定"), x.verdict === "ok" ? "ok" : "warn") +
+      "</td><td class=\"hint\">" + (x.frames || 0) + "</td><td class=\"hint\">" + (x.checked ? fmtTime(x.checked) : "") + "</td></tr>").join("")
+      : '<tr><td colspan="4">' + empty("还没有电视实测记录", "点右上角「电视实测可用源」开始") + "</td></tr>";
   }catch(e){}
-}
-
-function renderSel(){
-  const bar = $("#batchBar");
-  if(bar) bar.style.display = SEL.size ? "" : "none";
-  const c = $("#selCount"); if(c) c.textContent = "已选 " + SEL.size;
-}
-
-function poll(root){
-  clearTimeout(TIMER);
-  TIMER = setTimeout(async () => {
-    try{ await refresh(); }catch(e){}
-    poll(root);
-  }, 4000);
 }
 
 /* ---------- ADB 真机控制 ---------- */
@@ -356,6 +358,14 @@ function wireAdb(){
   on("#adbLog", async () => {
     const r = await adbCall("logcat", "&lines=200"); if(!r) return;
     const out = $("#adbOut"); if(out){ out.style.display = "block"; out.textContent = r.out || r.error || ""; }
+  });
+  on("#adbVerify", async () => {
+    const host = adbHostVal(); if(!host) return toast("先填电视 IP", true);
+    try{
+      const r = await api("/api/tvverify", { host: host.indexOf(":") > 0 ? host : host + ":5555" });
+      toast(r.started ? "电视实测已开始" : (r.error || "未启动"), !r.started);
+      setTimeout(loadTv, 3000);
+    }catch(e){ toast(e.message, true); }
   });
   document.querySelectorAll("[data-adbkey]").forEach(b => b.addEventListener("click", async () => {
     const r = await adbCall("key", "&code=" + b.dataset.adbkey);

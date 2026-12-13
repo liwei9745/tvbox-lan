@@ -2019,14 +2019,7 @@ def api_library(qs):
         pan = bool(e.get("pan")) or is_pan_source(name)
         media = bool(e.get("media_ok")) or (t.get("verdict") == "ok")
         stage = x.get("stage") or "plain"
-        if pan:
-            status = "pan"
-        elif media:
-            status = "ok"
-        elif e.get("engine_ok") or d.get("tier") in ("proxy", "parse", "client", "weak"):
-            status = "client"
-        else:
-            status = "dead"
+        status, _reason = unified_status(x, e, d, t)
         if flt != "all":
             if flt == "ok" and status != "ok":
                 continue
@@ -2035,6 +2028,8 @@ def api_library(qs):
             if flt == "dead" and status != "dead":
                 continue
             if flt == "client" and status != "client":
+                continue
+            if flt == "untested" and status != "untested":
                 continue
             if flt == "candidate" and stage != "candidate":
                 continue
@@ -2056,13 +2051,13 @@ def api_library(qs):
     elif sort == "rate":
         rows.sort(key=lambda r: (-(r["rate"] if r["rate"] is not None else -1), r["name"]))
     else:
-        order = {"ok": 0, "client": 1, "pan": 2, "dead": 3}
+        order = {"ok": 0, "client": 1, "pan": 2, "dead": 3, "untested": 4}
         rows.sort(key=lambda r: (order.get(r["status"], 9), -(r["rate"] or 0), r["name"]))
     total = len(rows)
     start = (page - 1) * size
     items = rows[start:start + size]
     counts = {"total": total}
-    for k2, st in (("ok", "ok"), ("pan", "pan"), ("client", "client"), ("dead", "dead")):
+    for k2, st in (("ok", "ok"), ("pan", "pan"), ("client", "client"), ("dead", "dead"), ("untested", "untested")):
         counts[k2] = sum(1 for r in rows if r["status"] == st)
     counts["candidate"] = sum(1 for r in rows if r["stage"] == "candidate")
     counts["promoted"] = sum(1 for r in rows if r["stage"] == "promoted")
@@ -3068,6 +3063,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(doc)
             if path == "/api/cfg/check":
                 return self.send_json(pack_check())
+            if path == "/api/health/summary":
+                return self.send_json(health_summary())
+            if path == "/api/check/quick":
+                return self.send_json({"state": dict(QUICK), "summary": health_summary()})
             if path == "/arcane.json":
                 p = os.path.join(WWW, "ok.json")
                 if not os.path.exists(p):
@@ -3866,6 +3865,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(r)
             if path == "/api/import-js":
                 return self.api_import_js(body)
+            if path == "/api/check/quick":
+                deep_scan = bool(body.get("deep", True))
+                auto_promote = bool(body.get("auto_promote", True))
+                ok = start_quick_check(deep_scan=deep_scan, auto_promote=auto_promote)
+                return self.send_json({"started": bool(ok), "state": dict(QUICK),
+                                       **({"error": "已有检测任务在运行"} if not ok else {})})
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
                 if not seed.startswith("http"):
@@ -6203,6 +6208,123 @@ def engine_loop():
                 start_engine_scan()
         except Exception:
             time.sleep(600)
+
+
+
+# ============ 统一健康状态 / 一键检测 ============
+QUICK = {"running": False, "phase": "", "done": 0, "total": 0, "started": None,
+         "finished": None, "result": {}, "stop": False}
+
+
+def unified_status(site, eng=None, deep=None, tv=None):
+    """把多种检测结果收敛成 5 种用户状态：ok / client / pan / dead / untested。"""
+    eng = eng or {}
+    deep = deep or {}
+    tv = tv or {}
+    name = str(site.get("name") or "")
+    if is_pan_source(name) or eng.get("pan"):
+        return "pan", "网盘源需客户端解析"
+    if eng.get("media_ok") or tv.get("verdict") == "ok" or deep.get("direct_ok") or deep.get("seg_ok"):
+        return "ok", "可直接播放"
+    if eng.get("engine_ok") or deep.get("tier") in ("proxy", "parse", "client", "weak", "server"):
+        return "client", "需客户端解析播放"
+    if eng.get("error") or int(site.get("engine_fails") or 0) >= 1 or deep.get("tier") == "dead":
+        return "dead", (eng.get("error") or deep.get("fail") or "检测失败")[:80]
+    return "untested", "还没有检测过"
+
+
+def health_summary():
+    with LOCK:
+        cfg = load_cfg()
+    eng = load_engine().get("items") or {}
+    deep = load_deep().get("items") or {}
+    tv = load_tvverify().get("items") or {}
+    items = []
+    counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0}
+    for x in cfg["sites"]:
+        k = x.get("key")
+        st, reason = unified_status(x, eng.get(k), deep.get(k), tv.get(k))
+        counts[st] += 1
+        items.append({"key": k, "name": x.get("name") or k, "status": st, "reason": reason,
+                      "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
+                      "engine_ok": bool((eng.get(k) or {}).get("engine_ok")),
+                      "media_ok": bool((eng.get(k) or {}).get("media_ok")),
+                      "tier": (deep.get(k) or {}).get("tier") or "",
+                      "tv": (tv.get(k) or {}).get("verdict") or "",
+                      "plays": (eng.get(k) or {}).get("plays") or 0,
+                      "type": x.get("type")})
+    return {"total": len(items), "counts": counts, "items": items,
+            "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
+
+
+def start_quick_check(deep_scan=True, auto_promote=True):
+    if QUICK.get("running"):
+        return False
+    with LOCK:
+        cfg = load_cfg()
+    total = len(cfg["sites"])
+    QUICK.update(running=True, phase="engine", done=0, total=total, started=now(),
+                 finished=None, result={}, stop=False)
+
+    def worker():
+        summary = {}
+        try:
+            # 1) 引擎扫描（全部）
+            if not start_engine_scan():
+                QUICK["phase"] = "engine-busy"
+            while ENGSCAN.get("running"):
+                QUICK["done"] = int(ENGSCAN.get("done") or 0)
+                QUICK["total"] = int(ENGSCAN.get("total") or total)
+                time.sleep(1.5)
+            eng_res = load_engine().get("items") or {}
+            # 2) 深度复核（仅引擎没通过的）
+            if deep_scan:
+                with LOCK:
+                    cfg2 = load_cfg()
+                need = [x.get("key") for x in cfg2["sites"]
+                        if not ((eng_res.get(x.get("key")) or {}).get("media_ok"))]
+                need = [k for k in need if k][:200]
+                if need:
+                    QUICK["phase"] = "deep"
+                    QUICK["done"] = 0
+                    QUICK["total"] = len(need)
+                    r = start_deepscan(need, workers=6, force=True)
+                    if r in (False,) or r == "cooldown":
+                        pass
+                    while DEEP.get("running"):
+                        QUICK["done"] = int(DEEP.get("done") or 0)
+                        QUICK["total"] = int(DEEP.get("total") or len(need))
+                        time.sleep(1.5)
+            # 3) 自动转正可用源
+            if auto_promote:
+                QUICK["phase"] = "promote"
+                promoted = 0
+                with LOCK:
+                    cfg3 = load_cfg()
+                eng3 = load_engine().get("items") or {}
+                deep3 = load_deep().get("items") or {}
+                tv3 = load_tvverify().get("items") or {}
+                for site in cfg3["sites"]:
+                    k = site.get("key")
+                    st, _ = unified_status(site, eng3.get(k), deep3.get(k), tv3.get(k))
+                    if st == "ok" and (site.get("stage") or "plain") not in ("promoted", "rejected"):
+                        site["stage"] = "promoted"
+                        site["stage_view"] = "ok-quick"
+                        site["promoted_at"] = int(time.time())
+                        promoted += 1
+                if promoted:
+                    with LOCK:
+                        save_cfg(cfg3, "quick-promote")
+                    audit("quick", "自动转正 %d" % promoted)
+                summary["promoted"] = promoted
+            summary.update(health_summary())
+        except Exception as e:
+            summary["error"] = str(e)[:160]
+        finally:
+            QUICK.update(running=False, phase="done", finished=now(), result=summary)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return True
 
 
 def load_engine_raw():

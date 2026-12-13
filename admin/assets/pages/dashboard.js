@@ -27,8 +27,8 @@ export default async function dashboard(root){
 
   let gov = null, st = null, job = null;
   try{
-    const [g, s, j] = await Promise.all([api("/api/governance"), api("/api/state"), api("/api/engine/scan")]);
-    gov = g; st = s; job = j;
+    const [g, s, j, hc] = await Promise.all([api("/api/governance"), api("/api/state"), api("/api/engine/scan"), api("/api/health/summary")]);
+    gov = g; st = s; job = j; state.hc = hc;
     state.gov = g; state.job = j;
   }catch(e){
     $("#jobBox").innerHTML = empty("读取失败", e.message);
@@ -36,16 +36,17 @@ export default async function dashboard(root){
 
   const sites = (st && st.sites) || [];
   const counts = (st && st.stage) || {};
+  const hc = (state.hc && state.hc.counts) || {};
   const kpis = [
     kpi("源总数", sites.length, "info", "含 py / CMS / JS"),
-    kpi("可播源", gov ? gov.ok : "-", "ok", gov ? "失效占比 " + gov.dead_pct + "%" : ""),
-    kpi("引擎可播", gov ? gov.engine_ok : "-", "", "KO 引擎实测"),
-    kpi("网盘源", gov ? gov.pan : "-", "warn", "需客户端解析"),
-    kpi("已转正", counts.promoted || 0, "", "进入对外接口")
+    kpi("可用", hc.ok || 0, "ok", "已转正 " + (counts.promoted || 0)),
+    kpi("可解析", hc.client || 0, "warn", "需客户端播放"),
+    kpi("网盘", hc.pan || 0, "info", "客户端网盘解析"),
+    kpi("失效", hc.dead || 0, (hc.dead || 0) > 0 ? "bad" : "", "未检测 " + (hc.untested || 0))
   ];
   $("#kpis").innerHTML = kpis.join("");
   const meta = document.getElementById("metaSites");
-  if(meta) meta.textContent = sites.length + " 源 · 可播 " + (gov ? gov.ok : "-");
+  if(meta) meta.textContent = sites.length + " 源 · 可用 " + (hc.ok || 0);
 
   /* 最近扫描 */
   const jb = $("#jobBox");
