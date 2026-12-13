@@ -19,6 +19,7 @@ export default async function importPage(root){
       '<div class="row" style="margin-top:10px">' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impReplace">同名替换</label>' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impCand">进候选区</label>' +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="impAuto" checked>导入后自动检测</label>' +
         '<span style="margin-left:auto"></span>' +
         '<button class="btn ghost" id="impClear">清空</button>' +
         '<button class="btn primary" id="impGo">开始导入</button>' +
@@ -61,7 +62,9 @@ export default async function importPage(root){
     try{
       const r = await api("/api/import", { files: list,
         replaceSameName: $("#impReplace").checked, candidate: $("#impCand").checked });
-      show(r.results || []);
+      const results = r.results || [];
+      show(results);
+      autoCheck(results);
       files = []; input.value = ""; pick([]);
     }catch(e){ toast(e.message, true); }
   });
@@ -71,12 +74,29 @@ export default async function importPage(root){
     try{
       const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked });
       show(r.results || []);
+      autoCheck(r.results || []);
     }catch(e){ toast(e.message, true); }
   });
   $("#impInbox").addEventListener("click", async () => {
-    try{ const r = await api("/api/import-inbox", {}); show(r.results || []); }
+    try{ const r = await api("/api/import-inbox", {}); show(r.results || []); autoCheck(r.results || []); }
     catch(e){ toast(e.message, true); }
   });
+
+  async function autoCheck(results){
+    if(!results || !results.length) return;
+    if(!$("#impAuto") || !$("#impAuto").checked) return;
+    const keys = results.filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean);
+    if(!keys.length) return;
+    try{
+      const r = await api("/api/stage", { action:"check", keys });
+      toast(r.started ? ("已自动检测本次新增 " + keys.length + " 个，去检测中心查看") : "检测未启动", !r.started);
+      const box = $("#impResult");
+      if(box && r.started){
+        box.insertAdjacentHTML("beforeend",
+          '<div class="hint" style="margin-top:8px">检测已在后台开始：<a href="#/stage">去检测中心看结果</a></div>');
+      }
+    }catch(e){ toast("自动检测失败：" + e.message, true); }
+  }
 
   function show(results){
     const ok = results.filter(x => x.status === "imported" || x.status === "replaced").length;

@@ -57,6 +57,7 @@ export default async function subscribePage(root){
       if(d.format === "tvbox_json"){
         const r = await api("/api/import-url", { urls:[url], replaceSameName:false });
         toast("导入完成：" + countOk(r) + " 项");
+        autoCheck(r.results || []);
       }else if(d.format === "multi_repo"){
         let ok = 0;
         for(const it of (d.items || []).slice(0, 8)){
@@ -85,6 +86,20 @@ export default async function subscribePage(root){
         toast("这个格式暂不支持直接导入", true);
       }
     }catch(e){ toast(e.message, true); }
+  }
+
+  async function autoCheck(results){
+    const keys = (results || []).filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean);
+    if(!keys.length) return;
+    try{
+      const r = await api("/api/stage", { action:"check", keys });
+      if(r.started){
+        toast("已自动检测本次新增 " + keys.length + " 个");
+        const box = $("#subResult");
+        if(box) box.insertAdjacentHTML("beforeend",
+          '<div class="hint" style="margin-top:8px">检测已开始：<a href="#/stage">去检测中心看结果</a></div>');
+      }
+    }catch(e){}
   }
 
   function countOk(r){ return (r.results || []).filter(x => x.status === "imported" || x.status === "replaced").length; }

@@ -7,6 +7,18 @@ export default async function dashboard(root){
     '<div class="kpi-strip" id="kpis">' +
       Array.from({ length: 5 }).map(() => '<div class="kpi"><div class="k">…</div><div class="v">-</div></div>').join("") +
     "</div>" +
+    card("快速开始",
+      '<div class="row" style="gap:8px;align-items:stretch;flex-wrap:wrap">' +
+        [["① 加源","导入源","粘贴订阅或上传文件","#/import"],
+         ["② 检测","检测中心","单源检测 / 引擎扫描","#/stage"],
+         ["③ 发布","接口地址","复制给电视客户端","#/shell"]].map(function(s,i){
+          return '<a class="card flat card-hover" href="' + s[3] + '" style="flex:1;min-width:180px;text-decoration:none;color:inherit">' +
+            '<div class="hint">' + s[0] + "</div>" +
+            '<div style="font-weight:600;margin-top:4px">' + s[1] + "</div>" +
+            '<div class="hint" style="margin-top:4px">' + s[2] + "</div></a>";
+        }).join("") +
+      "</div>" +
+      '<div class="hint" style="margin-top:10px">导入后会自动检测本次新增源，结果在检测中心查看。</div>') +
     '<div class="dash-split">' +
       card("最近扫描", '<div id="jobBox"><div class="hint">读取中…</div></div>') +
       card("系统状态", '<div id="healthBox"><div class="hint">读取中…</div></div>') +

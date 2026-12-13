@@ -88,9 +88,7 @@
         <nav class="nav">
           <a href="#/settings" data-route="settings"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>设置</span></a>
           <a href="#/backup" data-route="backup"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg><span>备份与回滚</span></a>
-          <a href="/legacy" class="ext" target="_blank" rel="noopener" aria-label="兼容与回滚：旧版控制台（新窗口）">
-            <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span>
-          </a>
+          <a href="#/compat" data-route="compat"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span></a>
         </nav>
       </div>
     </nav>
@@ -142,12 +140,14 @@ import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
 import { makeHost } from "/assets/pages/host.js";
+import compatPage from "/assets/pages/compat.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
 route("clients", clientsPage);
 route("shell", shellPage);
 route("settings", settingsPage);
+route("compat", compatPage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
@@ -195,7 +195,8 @@ const TITLES = {
   settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
   sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
-  ops:       ["运行", "检测记录 / 定时任务 / 运行日志", "运行"],
+  ops:       ["运行", "检测记录 / 定时任务 / 运行日志 / 单源诊断", "运行"],
+  compat:    ["兼容与回滚", "旧版能力对照与兜底入口", "系统"],
   tools:     ["工具", "兼容页（已并入各功能页）", "系统"],
   web:       ["导入源 · 在线源", "外部地址识别与检查", "采集与检测"],
   subscribe: ["导入源 · 订阅识别", "多格式订阅识别与导入", "采集与检测"]
