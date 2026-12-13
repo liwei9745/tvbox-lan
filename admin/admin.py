@@ -3108,6 +3108,8 @@ class Handler(BaseHTTPRequestHandler):
                 d = _read_json(JS_BATCH_FILE, {}) or {}
                 return self.send_json({"ts": d.get("ts"), "counts": d.get("counts") or {},
                                        "results": d.get("results") or []})
+            if path == "/api/js/summary":
+                return self.send_json(js_summary())
             if path == "/api/js/results":
                 d = _read_json(JS_TEST_FILE, {}) or {}
                 return self.send_json({"ts": d.get("ts"), "results": d.get("results") or [],
@@ -6585,6 +6587,13 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
         except Exception as e:
             summary["error"] = str(e)[:160]
         finally:
+            # 检测完成后重建发布文件（避免 /arcane.json 等仍是旧快照）
+            try:
+                with LOCK:
+                    publish(load_cfg())
+                audit("quick", "检测完成，已重建发布文件")
+            except Exception:
+                pass
             QUICK.update(running=False, phase="done", finished=now(), result=summary)
 
     threading.Thread(target=worker, daemon=True).start()
@@ -6625,7 +6634,8 @@ def js_sources():
         api = str(x.get("api") or "")
         if api.split("?")[0].endswith(".js"):
             out.append({"key": x.get("key"), "name": x.get("name") or "",
-                        "api": api, "stage": x.get("stage") or "plain"})
+                        "api": api, "stage": x.get("stage") or "plain",
+                        "js_verdict": x.get("js_verdict") or ""})
     return out
 
 
@@ -6709,10 +6719,12 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
     seen = set()
     uniq = []
     dup = 0
+    dup_keys = []
     for _x in sites:
         _c = js_canon(_x.get("api") or "")
         if _c in seen:
             dup += 1
+            dup_keys.append(_x.get("key"))
             continue
         seen.add(_c)
         uniq.append(_x)
@@ -6740,9 +6752,10 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
         pass
     # 判定级别：ok_full（home+分类都过） / home_only（仅首页） / needs_proxy（分类空） / not_spider
     for x in results:
+        l2 = x.get("l2") or {}
         if not x.get("ok"):
             x["verdict"] = "timeout" if (x.get("timeout") or "超时" in str(x.get("error") or "")) else "not_spider"
-        elif x.get("passed"):
+        elif deep and l2.get("category"):
             x["verdict"] = "ok_full"
         elif (x.get("l2") or {}).get("hint"):
             x["verdict"] = "needs_proxy"
@@ -6770,6 +6783,22 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
                 site["stage"] = "candidate"
                 site.pop("stage_view", None)
                 changed = True
+        for _k in dup_keys:
+            _site = next((y for y in cfg["sites"] if y.get("key") == _k), None)
+            if _site is not None:
+                _site["js_verdict"] = "duplicate"
+                if (_site.get("stage") or "plain") == "promoted":
+                    _site["stage"] = "candidate"
+                    _site.pop("stage_view", None)
+                changed = True
+        # 兜底：任何 JS 源只要不是 ok_full 就不能处于已转正状态（含未参与本次测试的重复条目）
+        for site in cfg["sites"]:
+            api = str(site.get("api") or "")
+            if api.split("?")[0].endswith(".js") and (site.get("stage") or "plain") == "promoted" \
+                    and str(site.get("js_verdict") or "") != "ok_full":
+                site["stage"] = "candidate"
+                site.pop("stage_view", None)
+                changed = True
         if changed:
             save_cfg(cfg, "js-scan-verdict")
     try:
@@ -6785,6 +6814,26 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
             "promoted": promoted, "duplicates": dup, "proxy": bool(proxy),
             "results": results}
 
+
+def js_summary():
+    """JS 源判定汇总：每个 JS 源的 verdict/原因/发布状态。"""
+    d = _read_json(JS_TEST_FILE, {}) or {}
+    last = {x.get("key"): x for x in (d.get("results") or []) if x.get("key")}
+    out = []
+    for site in js_sources():
+        k = site.get("key")
+        r = last.get(k) or {}
+        verdict = site.get("js_verdict") or r.get("verdict") or "unknown"
+        l2 = r.get("l2") or {}
+        reason = r.get("error") or l2.get("hint") or l2.get("error") or ""
+        out.append({"key": k, "name": site.get("name"), "api": site.get("api"),
+                    "stage": site.get("stage") or "plain", "verdict": verdict,
+                    "reason": str(reason)[:160],
+                    "published": (site.get("stage") or "") == "promoted" and verdict == "ok_full"})
+    counts = {}
+    for x in out:
+        counts[x["verdict"]] = counts.get(x["verdict"], 0) + 1
+    return {"ts": d.get("ts"), "total": len(out), "counts": counts, "items": out}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}

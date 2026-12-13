@@ -4,7 +4,8 @@ import { card, tag, chips, empty, drawer } from "../ui.js";
 
 const KINDS = [
   { id:"", label:"全部" }, { id:"engine", label:"引擎扫描" },
-  { id:"cms", label:"CMS 检测" }, { id:"deep", label:"深度扫描" }
+  { id:"cms", label:"CMS 检测" }, { id:"deep", label:"深度扫描" },
+  { id:"js", label:"JS 预检" }
 ];
 const P = { kind:"", limit:200 };
 let DATA = [];
