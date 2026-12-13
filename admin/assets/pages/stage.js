@@ -59,6 +59,7 @@ export default async function stagePage(root){
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" checked>深度复核</label>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
         '<label class="row hint" style="gap:5px" title="需要先在设置里配置电视或模拟器地址"><input type="checkbox" id="optTv">电视实测</label>' +
+        '<label class="row hint" style="gap:5px" title="Node 执行器跑 JS 源 homeContent，ESM 自动打包"><input type="checkbox" id="optJs" checked>JS 预检</label>' +
         '<button class="btn primary" id="btnQuick">一键检测</button>' +
         '<button class="btn ghost" id="btnAdv">高级工具</button>' +
       "</div>" +
@@ -76,6 +77,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
+        '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
         '<button class="btn ghost sm" id="btnJsScan">JS 源本地测试</button>' +
       "</div>" +
       '<div class="hint" style="margin-top:8px">单源检测、转正等操作在结果行右侧；电视真机检测见上方第二个标签页。</div>' +
@@ -159,7 +161,11 @@ export default async function stagePage(root){
 
   paintMode();
   await loadSummary();
-  if(new URLSearchParams(location.hash.split("?")[1] || "").get("js") === "1") runJsScan();
+  const hp = new URLSearchParams(location.hash.split("?")[1] || "");
+  if(hp.get("js") === "1"){
+    if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
+    runJsScan();
+  }
 }
 
 function paintMode(){
@@ -258,9 +264,10 @@ async function startQuick(){
   const deep = $("#optDeep").checked;
   const auto = $("#optAuto").checked;
   const tv = $("#optTv").checked;
+  const js = $("#optJs").checked;
   if(tv && !confirm("电视实测会用配置好的电视/模拟器逐个打开源验证，速度较慢，确定继续？")) return;
   try{
-    const r = await api("/api/check/quick", { deep, auto_promote: auto, tv });
+    const r = await api("/api/check/quick", { deep, auto_promote: auto, tv, js });
     if(!r.started){ toast(r.error || "已有检测在运行", true); return; }
     $("#btnQuick").disabled = true;
     $("#quickBar").style.display = "";
@@ -395,7 +402,7 @@ async function runJsScan(){
   msg.textContent = "执行中（Node 本地跑 homeContent）…";
   body.innerHTML = "";
   try{
-    const r = await api("/api/js/scan", { promote: $("#optJsPromote").checked });
+    const r = await api("/api/js/scan", { promote: $("#optJsPromote").checked, deep: $("#optJsDeep").checked });
     if(!r.ok){ msg.textContent = "失败：" + (r.error || "未知错误"); return; }
     if(!r.total){ msg.textContent = (r.note || "配置里没有 JS 源"); return; }
     body.innerHTML = (r.results || []).map(x =>
@@ -403,9 +410,9 @@ async function runJsScan(){
       "<td>" + (x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
       "<td>" + (x.classes || 0) + "</td>" +
       "<td class=\"hint\">" + (x.ms || 0) + "ms</td>" +
-      "<td class=\"hint\">" + esc(x.ok ? ("站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
+      "<td class=\"hint\">" + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
     const esmN = (r.results || []).filter(x => x.esm).length;
-    msg.textContent = "共 " + r.total + " 个 · 可运行 " + r.okCount + (esmN ? " · 需构建 " + esmN : "") + (r.promoted ? " · 已转正 " + r.promoted : "");
+    msg.textContent = "共 " + r.total + " 个 · 通过 " + r.okCount + (r.duplicates ? " · 去重 " + r.duplicates : "") + (esmN ? " · 需构建 " + esmN : "") + (r.promoted ? " · 已转正 " + r.promoted : "");
     toast("JS 源测试完成：" + r.okCount + "/" + r.total);
     loadSummary();
   }catch(e){

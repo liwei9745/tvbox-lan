@@ -16,6 +16,8 @@ const require = createRequire(import.meta.url);
 let esbuild = null;
 try { esbuild = require("esbuild"); } catch { esbuild = null; }
 
+const BUNDLE_CACHE = new Map();  // url -> { text, ts }
+const CACHE_TTL = 6 * 3600 * 1000;
 const UA = "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 TVBox-LAN-jsdev";
 async function fetchText(url, timeout = 25000) {
   const ctl = new AbortController();
@@ -29,6 +31,8 @@ async function fetchText(url, timeout = 25000) {
 
 async function bundleEsm(entryUrl) {
   if (!esbuild) return null;
+  const hit = BUNDLE_CACHE.get(entryUrl);
+  if (hit && Date.now() - hit.ts < CACHE_TTL) return { text: hit.text, warnings: hit.warnings || [], cached: true };
   const warnings = [];
   const result = await esbuild.build({
     entryPoints: [entryUrl],
@@ -72,7 +76,9 @@ async function bundleEsm(entryUrl) {
       }
     }]
   });
-  return { text: result.outputFiles[0].text, warnings };
+  const text = result.outputFiles[0].text;
+  BUNDLE_CACHE.set(entryUrl, { text, warnings, ts: Date.now() });
+  return { text, warnings };
 }
 
 const PORT = Number(process.env.PORT || 18097);
@@ -101,7 +107,7 @@ function isPrivate(u) {
   return false;
 }
 
-async function runOne({ url, script, action = "home", args = {} }) {
+async function runOne({ url, script, action = "home", args = {}, deep = false }) {
   const t0 = Date.now();
   if (!url && !script) return { ok: false, error: "缺少 url 或 script" };
   if (url && !/^https?:\/\//i.test(url)) return { ok: false, error: "url 必须是 http(s)" };
@@ -201,6 +207,56 @@ async function runOne({ url, script, action = "home", args = {} }) {
                 list: list.length, title: (sp.rule && sp.rule.title) || "",
                 bundled, bundleBytes: bundled ? Buffer.byteLength(src) : 0,
                 warnings: warnings.slice(0, 6) };
+  // L2 协议校验：分类 → 详情 → 播放（deep 模式）
+  if (deep && classes.length) {
+    const l2 = { category: false, detail: false, player: false, step: "", error: "" };
+    const call = async (target, fn, callArgs) => {
+      const t = target === "h" ? "globalThis.__handlers" : "globalThis";
+      const argExpr = callArgs && callArgs.length ? "(..." + JSON.stringify(callArgs) + ")" : "()";
+      const expr = "return await " + t + "[" + JSON.stringify(fn) + "]" + argExpr + ";";
+      let v = await vm.runInContext("(async () => { " + expr + " })()", sp.ctx);
+      if (typeof v === "string") { try { v = JSON.parse(v); } catch {} }
+      return v;
+    };
+    const hasHandlers = (meta.handlerNames || []).length > 0;
+    const h = hasHandlers ? meta.handlerNames : sp.fns;
+    const target = hasHandlers ? "h" : "g";
+    try {
+      const tid = classes[0].type_id || classes[0].type_name || "1";
+      const catFn = ["category", "categoryContent"].find((n) => h.includes(n));
+      if (catFn) {
+        l2.step = "category";
+        const cat = await call(target, catFn, [String(tid), "1", {}, {}]);
+        const items = (cat && cat.list) || [];
+        l2.category = Array.isArray(items) && items.length > 0;
+        l2.categoryItems = items.length;
+        const first = items[0] || {};
+        const detFn = ["detail", "detailContent"].find((n) => h.includes(n));
+        if (detFn && first.vod_id) {
+          l2.step = "detail";
+          const det = await call(target, detFn, [String(first.vod_id)]);
+          const d0 = (det && (det.list || det)) ? ((det.list || [])[0] || {}) : {};
+          const playUrl = String(d0.vod_play_url || "");
+          l2.detail = !!(d0.vod_name || playUrl);
+          const firstEp = playUrl.split("#")[0] || "";
+          const epUrl = firstEp.indexOf("$") >= 0 ? firstEp.split("$")[1] : firstEp;
+          const playFn = ["play", "playerContent"].find((n) => h.includes(n));
+          if (playFn && epUrl) {
+            l2.step = "player";
+            const pl = await call(target, playFn, ["", epUrl, []]);
+            l2.player = !!(pl && (pl.url || pl.parse === 1 || pl.parse === 0));
+            l2.playUrl = String((pl && pl.url) || "").slice(0, 120);
+          }
+        }
+      }
+    } catch (e) {
+      l2.error = String(e && e.message || e).slice(0, 160);
+    }
+    out.l2 = l2;
+    out.passed = out.classes > 0 && l2.category;
+  } else {
+    out.passed = out.classes > 0;
+  }
   try { fs.unlinkSync(tmp); } catch {}
   return out;
 }
@@ -228,11 +284,29 @@ const server = http.createServer(async (req, res) => {
       return send(200, r);
     }
     if (url.pathname === "/scan") {
-      const urls = (data.urls || []).filter((u) => typeof u === "string").slice(0, 40);
+      // 去重：忽略会变化的查询参数（t/timestamp 等）
+      const canon = (u) => {
+        try {
+          const x = new URL(u);
+          ["t", "ts", "timestamp", "_"].forEach((k) => x.searchParams.delete(k));
+          return x.toString();
+        } catch { return u; }
+      };
+      const seen = new Set();
+      const deduped = [];
+      let duplicates = 0;
+      for (const u of (data.urls || []).filter((x) => typeof x === "string")) {
+        const c = canon(u);
+        if (seen.has(c)) { duplicates++; continue; }
+        seen.add(c);
+        deduped.push(u);
+      }
+      const urls = deduped.slice(0, 40);
       const results = [];
-      for (const u of urls) results.push(await runOne({ url: u, action: data.action || "home" }));
+      for (const u of urls) results.push(await runOne({ url: u, action: data.action || "home", deep: !!data.deep }));
       const okCount = results.filter((r) => r.ok).length;
-      return send(200, { ok: true, total: results.length, okCount, results });
+      const passedCount = results.filter((r) => r.passed).length;
+      return send(200, { ok: true, total: results.length, okCount, passedCount, duplicates, results });
     }
     return send(404, { error: "not found" });
   } catch (e) {

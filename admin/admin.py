@@ -3966,9 +3966,10 @@ class Handler(BaseHTTPRequestHandler):
                 deep_scan = bool(body.get("deep", True))
                 auto_promote = bool(body.get("auto_promote", True))
                 tv_check = bool(body.get("tv", False))
+                js_check = bool(body.get("js", True))
                 tv_host = str(body.get("tv_host") or "")
                 ok = start_quick_check(deep_scan=deep_scan, auto_promote=auto_promote,
-                                       tv_check=tv_check, tv_host=tv_host)
+                                       tv_check=tv_check, tv_host=tv_host, js_check=js_check)
                 return self.send_json({"started": bool(ok), "state": dict(QUICK),
                                        **({"error": "已有检测任务在运行"} if not ok else {})})
             if path == "/api/js/test":
@@ -3984,14 +3985,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "需要 key / url / script"}, 400)
                 try:
                     r = js_dev_call("/test", {"url": url, "script": script,
-                                              "action": str(body.get("action") or "home")})
+                                              "action": str(body.get("action") or "home"),
+                                              "deep": bool(body.get("deep"))})
                 except Exception as e:
                     return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
                 return self.send_json(r)
             if path == "/api/js/scan":
                 keys = body.get("keys")
                 r = js_scan(keys=keys if isinstance(keys, list) else None,
-                            promote=bool(body.get("promote")))
+                            promote=bool(body.get("promote")),
+                            deep=bool(body.get("deep")))
                 return self.send_json(r)
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
@@ -4778,12 +4781,21 @@ class Handler(BaseHTTPRequestHandler):
         added = []
         with LOCK:
             cfg = load_cfg()
-            have = {x.get("api") for x in cfg["sites"]}
+            def _canon(u):
+                try:
+                    from urllib.parse import urlparse as _up, parse_qsl as _pq, urlencode as _ue
+                    p = _up(str(u))
+                    q = [(k, v) for (k, v) in _pq(p.query) if k not in ("t", "ts", "timestamp", "_")]
+                    return (p.scheme + "://" + (p.netloc or "").lower() + p.path
+                            + (("?" + _ue(q)) if q else ""))
+                except Exception:
+                    return str(u)
+            have = {_canon(x.get("api")) for x in cfg["sites"]}
             for it in items:
                 if it.get("status") not in ("remote", "local") or not it.get("url"):
                     continue
                 api = it["url"]
-                if api in have:
+                if _canon(api) in have:
                     it["status"] = "duplicate"
                     continue
                 key = "js_" + _h.sha1(api.encode()).hexdigest()[:10]
@@ -4792,7 +4804,7 @@ class Handler(BaseHTTPRequestHandler):
                         "stage": "promoted", "stage_view": "ok-js",
                         "promoted_at": int(time.time())}
                 cfg["sites"].append(site)
-                have.add(api)
+                have.add(_canon(api))
                 added.append({"key": key, "name": site["name"], "api": api})
                 added_sites.append({"key": key, "name": site["name"], "api": api,
                                     "type": site.get("type")})
@@ -6399,7 +6411,7 @@ def health_summary():
             "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
 
 
-def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host=""):
+def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host="", js_check=True):
     if QUICK.get("running"):
         return False
     with LOCK:
@@ -6485,6 +6497,15 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
                             tv_fail.add(k)
                 summary["tv_checked"] = len(cand)
                 summary["tv_failed"] = len(tv_fail)
+            # 3.5) JS 源预检（Node 执行器，ESM 自动打包）
+            if js_check:
+                QUICK["phase"] = "js"
+                try:
+                    jr = js_scan(promote=bool(auto_promote), deep=False)
+                    summary["js_total"] = jr.get("total", 0)
+                    summary["js_ok"] = jr.get("okCount", 0)
+                except Exception as e:
+                    summary["js_error"] = str(e)[:120]
             # 4) 自动转正可用源
             if auto_promote:
                 QUICK["phase"] = "promote"
@@ -6559,7 +6580,7 @@ def self_base_for_js():
         return ""
 
 
-def js_scan(keys=None, promote=False, action="home"):
+def js_scan(keys=None, promote=False, action="home", deep=False):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
     sites = js_sources()
     if isinstance(keys, list) and keys:
@@ -6569,7 +6590,7 @@ def js_scan(keys=None, promote=False, action="home"):
         return {"ok": True, "total": 0, "okCount": 0, "promoted": 0, "results": [], "note": "配置里没有 JS 源"}
     urls = [js_abs_url(x["api"]) for x in sites[:60]]
     try:
-        r = js_dev_call("/scan", {"urls": urls, "action": action}, timeout=900)
+        r = js_dev_call("/scan", {"urls": urls, "action": action, "deep": bool(deep)}, timeout=1800)
     except Exception as e:
         return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
     results = []
@@ -6583,7 +6604,7 @@ def js_scan(keys=None, promote=False, action="home"):
         atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
     except Exception:
         pass
-    ok_keys = [x.get("key") for x in results if x.get("ok") and (x.get("classes") or 0) > 0]
+    ok_keys = [x.get("key") for x in results if x.get("ok") and ((x.get("passed") if "passed" in x else (x.get("classes") or 0) > 0))]
     promoted = 0
     if promote and ok_keys:
         with LOCK:
@@ -6601,7 +6622,8 @@ def js_scan(keys=None, promote=False, action="home"):
     except Exception:
         pass
     return {"ok": True, "total": len(results), "okCount": len(ok_keys),
-            "promoted": promoted, "results": results}
+            "promoted": promoted, "duplicates": r.get("duplicates") or 0,
+            "results": results}
 
 
 def load_engine_raw():
