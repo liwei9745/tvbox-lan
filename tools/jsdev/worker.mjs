@@ -6,6 +6,7 @@
  * 端口默认 18097（可用 PORT 覆盖）。
  */
 import http from "node:http";
+import { execFile } from "node:child_process";
 import vm from "node:vm";
 import fs0 from "node:fs";
 import crypto0 from "node:crypto";
@@ -208,6 +209,15 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
              error: "不是标准 JS 爬虫（缺少 " + want.join("/") + "）" + (meta.evalError ? "；" + meta.evalError : ""),
              functions: (meta.handlerNames || sp.fns || []).slice(0, 30), ms: Date.now() - t0 };
   }
+  // T3: 先 init() 再执行动作（TVSpider-js 类需要在 init 里初始化站点/分类）
+  if (handlerFn && (meta.handlerNames || []).includes("init")) {
+    try {
+      await vm.runInContext("(async () => { return await globalThis.__handlers['init'](); })()", sp.ctx);
+    } catch (e) {
+      meta.initError = String(e && e.message || e).slice(0, 160);
+    }
+  }
+
   let result;
   try {
     const spec = CALL_SPEC[fnName] || [];
@@ -288,6 +298,22 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
 
 function cryptoRandom() { return Math.random().toString(36).slice(2, 10); }
 
+const SELF = new URL(import.meta.url).pathname;
+function runIsolated(payload, timeoutMs = 90000) {
+  return new Promise((resolve) => {
+    const child = execFile(process.execPath, [SELF, "--single"],
+      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err && err.killed) return resolve({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true });
+        const txt = String(stdout || "").trim().split("\n").pop() || "";
+        try { return resolve(JSON.parse(txt)); }
+        catch { return resolve({ ok: false, error: "子进程输出异常：" + (String(stderr || "").slice(-120) || "empty") }); }
+      });
+    try { child.stdin.write(JSON.stringify(payload)); child.stdin.end(); } catch {}
+  });
+}
+
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const send = (code, obj) => {
@@ -305,7 +331,7 @@ const server = http.createServer(async (req, res) => {
     }
     const data = JSON.parse(body || "{}");
     if (url.pathname === "/test") {
-      const r = await runOne(data);
+      const r = await runIsolated(data, 120000);
       return send(200, r);
     }
     if (url.pathname === "/scan") {
@@ -328,7 +354,10 @@ const server = http.createServer(async (req, res) => {
       }
       const urls = deduped.slice(0, 40);
       const results = [];
-      for (const u of urls) results.push(await runOne({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }));
+      for (const u of urls) {
+        const rr = await runIsolated({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }, 90000);
+        results.push(rr);
+      }
       const okCount = results.filter((r) => r.ok).length;
       const passedCount = results.filter((r) => r.passed).length;
       return send(200, { ok: true, total: results.length, okCount, passedCount, duplicates, results });
@@ -338,4 +367,17 @@ const server = http.createServer(async (req, res) => {
     return send(400, { error: String(e.message).slice(0, 200) });
   }
 });
-server.listen(PORT, "0.0.0.0", () => console.log("jsdev worker on :" + PORT));
+if (process.argv.includes("--single")) {
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => { buf += c; });
+  process.stdin.on("end", async () => {
+    let payload = {};
+    try { payload = JSON.parse(buf || "{}"); } catch {}
+    const r = await runOne(payload);
+    process.stdout.write(JSON.stringify(r));
+    process.exit(0);
+  });
+} else {
+  server.listen(PORT, "0.0.0.0", () => console.log("jsdev worker on :" + PORT));
+}

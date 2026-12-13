@@ -68,6 +68,7 @@ MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 JS_DEV = os.environ.get("JS_DEV", "http://172.17.0.1:18097").rstrip("/")
 JS_TEST_FILE = os.path.join(ROOT, "data", "js_test.json")
+JS_BATCH_FILE = os.path.join(ROOT, "data", "js_batch.json")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
 HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
@@ -3094,6 +3095,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(doc)
             if path == "/api/cfg/check":
                 return self.send_json(pack_check())
+            if path == "/api/js/batch":
+                d = _read_json(JS_BATCH_FILE, {}) or {}
+                return self.send_json({"ts": d.get("ts"), "counts": d.get("counts") or {},
+                                       "results": d.get("results") or []})
             if path == "/api/js/results":
                 d = _read_json(JS_TEST_FILE, {}) or {}
                 return self.send_json({"ts": d.get("ts"), "results": d.get("results") or [],
@@ -3992,6 +3997,12 @@ class Handler(BaseHTTPRequestHandler):
                                               "proxy": str(body.get("proxy") or js_proxy())})
                 except Exception as e:
                     return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
+                return self.send_json(r)
+            if path == "/api/js/batch":
+                urls = body.get("urls") or []
+                if not isinstance(urls, list):
+                    return self.send_json({"error": "urls 必须是数组"}, 400)
+                r = js_batch(urls, deep=bool(body.get("deep")), proxy=body.get("proxy", None))
                 return self.send_json(r)
             if path == "/api/js/scan":
                 keys = body.get("keys")
@@ -6602,6 +6613,52 @@ def self_base_for_js():
         return ""
 
 
+def js_batch(urls, deep=False, proxy=None):
+    """批量测试任意 JS 源 URL（不导入），结果落 data/js_batch.json。"""
+    items = []
+    for u in (urls or [])[:40]:
+        u = str(u or "").strip()
+        if not u.startswith("http"):
+            continue
+        name = u.split("?")[0].rstrip("/").split("/")[-1] or u
+        items.append({"url": u, "name": name})
+    if not items:
+        return {"ok": False, "error": "没有有效 URL"}
+    proxy = js_proxy() if proxy is None else str(proxy or "")
+    try:
+        r = js_dev_call("/scan", {"urls": [x["url"] for x in items], "action": "home",
+                                    "deep": bool(deep), "proxy": proxy}, timeout=1800)
+    except Exception as e:
+        return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
+    results = []
+    for i, item in enumerate(r.get("results") or []):
+        src = items[i] if i < len(items) else {}
+        item["name"] = src.get("name") or item.get("name")
+        item["source"] = "batch"
+        if not item.get("ok"):
+            item["verdict"] = "timeout" if (item.get("timeout") or "超时" in str(item.get("error") or "")) else "not_spider"
+        elif item.get("passed"):
+            item["verdict"] = "ok_full"
+        elif (item.get("l2") or {}).get("hint"):
+            item["verdict"] = "needs_proxy"
+        else:
+            item["verdict"] = "home_only"
+        results.append(item)
+    counts = {}
+    for x in results:
+        counts[x["verdict"]] = counts.get(x["verdict"], 0) + 1
+    payload = {"ts": int(time.time()), "deep": bool(deep), "proxy": bool(proxy),
+               "counts": counts, "results": results}
+    try:
+        atomic_write(JS_BATCH_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    try:
+        record_add("js", "JS 源批量测试", len(results), counts.get("ok_full", 0), 0, note="batch")
+    except Exception:
+        pass
+    return {"ok": True, "total": len(results), "counts": counts, "results": results}
+
 def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
     sites = js_sources()
@@ -6646,7 +6703,7 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
     # 判定级别：ok_full（home+分类都过） / home_only（仅首页） / needs_proxy（分类空） / not_spider
     for x in results:
         if not x.get("ok"):
-            x["verdict"] = "not_spider"
+            x["verdict"] = "timeout" if (x.get("timeout") or "超时" in str(x.get("error") or "")) else "not_spider"
         elif x.get("passed"):
             x["verdict"] = "ok_full"
         elif (x.get("l2") or {}).get("hint"):
