@@ -84,9 +84,15 @@ export default async function stagePage(root){
     "</div>" +
     '<div class="card" id="jsCard" style="display:none">' +
       '<div class="row"><b>JS 源本地测试</b><span class="hint" id="jsMsg"></span><span style="margin-left:auto"></span>' +
+        '<button class="btn primary sm" id="jsImport" style="display:none">导入勾选</button>' +
         '<button class="btn ghost sm" id="jsClose">收起</button></div>' +
+      '<div class="row" style="gap:8px;margin-top:10px;align-items:flex-start">' +
+        '<textarea id="jsBatchUrls" placeholder="批量测试任意 spider.js（每行一个 URL，可先测再导入）" ' +
+          'style="flex:1;min-height:56px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-family:var(--mono,monospace);font-size:12px"></textarea>' +
+        '<button class="btn ghost sm" id="jsBatchRun">批量测 URL</button>' +
+      "</div>" +
       '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:10px">' +
-        '<table class="tbl"><thead><tr><th>源</th><th>结果</th><th>站点数</th><th>耗时</th><th>说明</th></tr></thead>' +
+        '<table class="tbl"><thead><tr><th style="width:28px"></th><th>源</th><th>结果</th><th>站点数</th><th>耗时</th><th>说明</th></tr></thead>' +
         '<tbody id="jsBody"></tbody></table></div>' +
     "</div>" +
     '<div class="card" id="resCard">' +
@@ -155,6 +161,8 @@ export default async function stagePage(root){
     catch(e){ toast(e.message, true); }
   });
   $("#btnJsScan").addEventListener("click", runJsScan);
+  $("#jsBatchRun").addEventListener("click", runJsBatch);
+  $("#jsImport").addEventListener("click", importJsSelected);
   $("#jsClose").addEventListener("click", () => { $("#jsCard").style.display = "none"; });
   $("#resQ").addEventListener("input", () => { Q = $("#resQ").value.trim(); writeState(); paintRows(); });
   $("#resQ").value = Q;
@@ -165,6 +173,10 @@ export default async function stagePage(root){
   if(hp.get("js") === "1"){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
+  }
+  if(hp.get("batch") === "1"){
+    $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
+    runJsBatch();
   }
 }
 
@@ -396,25 +408,42 @@ function wireAdb(){
 }
 
 /* ---------- JS 源本地测试（Node 执行器） ---------- */
+function jsVerdictTag(x){
+  return (x.verdict === "ok_full" ? tag("全通过", "ok") :
+    x.verdict === "needs_proxy" ? tag("需代理", "warn") :
+    x.verdict === "home_only" ? tag("仅首页", "warn") :
+    x.verdict === "timeout" ? tag("超时", "warn") :
+    x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad"));
+}
+
+function jsRow(x){
+  const url = x.url || "";
+  const canImport = !!url && x.verdict === "ok_full";
+  return "<tr><td>" + (url ? '<input type="checkbox" class="jsPick" data-url="' + esc(url) + '"' + (canImport ? "" : " disabled") + ">" : "") + "</td>" +
+    "<td>" + esc(x.siteName || x.name || x.url || "") + "</td>" +
+    "<td>" + jsVerdictTag(x) + "</td>" +
+    "<td>" + (x.classes || 0) + "</td>" +
+    '<td class="hint">' + (x.ms || 0) + "ms</td>" +
+    '<td class="hint">' + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + (x.l2.hint ? "（" + x.l2.hint + "）" : "") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>";
+}
+
+function paintJs(results){
+  $("#jsBody").innerHTML = (results || []).map(jsRow).join("");
+  const n = (results || []).filter(x => x.verdict === "ok_full" && x.url).length;
+  const btn = $("#jsImport");
+  if(btn){ btn.style.display = n ? "" : "none"; btn.textContent = "导入勾选（" + n + " 可导入）"; }
+}
+
 async function runJsScan(){
-  const card = $("#jsCard"), msg = $("#jsMsg"), body = $("#jsBody");
+  const card = $("#jsCard"), msg = $("#jsMsg");
   card.style.display = "";
   msg.textContent = "执行中（Node 本地跑 homeContent）…";
-  body.innerHTML = "";
+  $("#jsBody").innerHTML = "";
   try{
     const r = await api("/api/js/scan", { promote: $("#optJsPromote").checked, deep: $("#optJsDeep").checked });
     if(!r.ok){ msg.textContent = "失败：" + (r.error || "未知错误"); return; }
     if(!r.total){ msg.textContent = (r.note || "配置里没有 JS 源"); return; }
-    body.innerHTML = (r.results || []).map(x =>
-      "<tr><td>" + esc(x.siteName || x.name || x.url || "") + "</td>" +
-      "<td>" + (x.verdict === "ok_full" ? tag("全通过", "ok") :
-        x.verdict === "needs_proxy" ? tag("需代理", "warn") :
-        x.verdict === "home_only" ? tag("仅首页", "warn") :
-        x.verdict === "timeout" ? tag("超时", "warn") :
-        x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
-      "<td>" + (x.classes || 0) + "</td>" +
-      "<td class=\"hint\">" + (x.ms || 0) + "ms</td>" +
-      "<td class=\"hint\">" + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + (x.l2.hint ? "（" + x.l2.hint + "）" : "") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
+    paintJs(r.results || []);
     const esmN = (r.results || []).filter(x => x.esm).length;
     msg.textContent = "共 " + r.total + " 个 · 通过 " + r.okCount + (r.duplicates ? " · 去重 " + r.duplicates : "") + (esmN ? " · 需构建 " + esmN : "") + (r.promoted ? " · 已转正 " + r.promoted : "");
     toast("JS 源测试完成：" + r.okCount + "/" + r.total);
@@ -422,4 +451,34 @@ async function runJsScan(){
   }catch(e){
     msg.textContent = "失败：" + e.message;
   }
+}
+
+async function runJsBatch(){
+  const card = $("#jsCard"), msg = $("#jsMsg");
+  card.style.display = "";
+  const urls = ($("#jsBatchUrls").value || "").split("\n").map(x => x.trim()).filter(x => /^https?:/.test(x));
+  if(!urls.length){ toast("先贴至少一个 http(s) 的 spider.js 地址", true); return; }
+  msg.textContent = "批量测试 " + urls.length + " 个 URL（单源隔离，最长 90s/个）…";
+  $("#jsBody").innerHTML = "";
+  try{
+    const r = await api("/api/js/batch", { urls, deep: true });
+    if(!r.ok){ msg.textContent = "失败：" + (r.error || "未知错误"); return; }
+    paintJs(r.results || []);
+    const c = r.counts || {};
+    msg.textContent = "批量完成 · 共 " + (r.total || 0) + " 个 " + Object.keys(c).map(k => k + " " + c[k]).join(" · ");
+    toast("批量测试完成");
+  }catch(e){
+    msg.textContent = "失败：" + e.message;
+  }
+}
+
+async function importJsSelected(){
+  const picks = Array.from(document.querySelectorAll(".jsPick:checked")).map(x => x.dataset.url).filter(Boolean);
+  if(!picks.length){ toast("先勾选要导入的源（仅「全通过」可导入）", true); return; }
+  try{
+    const r = await api("/api/import-js", { urls: picks, precheck: true });
+    const added = (r.added || []).length;
+    toast(added ? ("已导入 " + added + " 个 JS 源") : "没有新增（可能已存在）", !added);
+    if(added) loadSummary();
+  }catch(e){ toast(e.message, true); }
 }
