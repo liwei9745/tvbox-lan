@@ -3073,7 +3073,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/emulator/ctl":
                 qs2 = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 act = str(qs2.get("act") or "status")
-                if act not in ("status", "start", "stop", "connect", "install"):
+                if act not in ("status", "start", "stop", "connect", "install", "landscape", "portrait"):
                     return self.send_json({"error": "未知动作"}, 400)
                 sub = ADB_AGENT + "/emulator/" + act
                 apk = str(qs2.get("apk") or "").strip()

@@ -149,6 +149,8 @@ export default async function settingsPage(root){
         '<button class="btn ghost sm" id="emuInstall">安装 TVBox</button>' +
         '<button class="btn ghost sm" id="emuArcane">安装 ArcaneTV</button>' +
         '<button class="btn ghost sm" id="emuStatus">模拟器状态</button>' +
+        '<button class="btn ghost sm" id="emuLand">横屏</button>' +
+        '<button class="btn ghost sm" id="emuPort">竖屏</button>' +
         '<span class="hint" id="tvMsg"></span>' +
         '<button class="btn primary sm" id="tvSave" style="margin-left:auto">保存</button></div>' +
       '<div class="hint" id="emuMsg" style="margin-top:8px"></div>');
@@ -211,6 +213,7 @@ export default async function settingsPage(root){
         const r = await api("/api/emulator/ctl?act=" + act);
         if(r.ok){
           $("#emuMsg").textContent = act === "status" ? ("模拟器：" + (r.container || "?") + " · ADB " + (r.adb ? "已连接" : "未连接") + " · TVBox " + (r.pkg ? "已安装" : "未安装") + " · " + (r.novnc || "")) :
+            act === "landscape" ? "已切换横屏" : act === "portrait" ? "已切换竖屏" :
             (act === "start" ? "模拟器已启动，ADB " + (r.adb ? "已连接" : "还在启动") : act === "install" ? "TVBox 安装完成" : "已停止");
           if(r.novnc) $("#emuMsg").innerHTML += ' · <a href="' + r.novnc + '" target="_blank" rel="noopener">打开模拟器画面</a>';
         }else{ $("#emuMsg").textContent = "失败：" + (r.error || "未知错误"); }
@@ -228,6 +231,8 @@ export default async function settingsPage(root){
     $("#emuInstall").addEventListener("click", () => emuCall("install"));
     $("#emuArcane").addEventListener("click", () => emuCall("install&apk=/vol1/1000/docker/tvbox-lan/data/apk/ArcaneTV-arm64.apk"));
     $("#emuStatus").addEventListener("click", () => emuCall("status"));
+    $("#emuLand").addEventListener("click", () => emuCall("landscape").then(() => setTimeout(() => emuCall("status"), 800)));
+    $("#emuPort").addEventListener("click", () => emuCall("portrait"));
     $("#tvTest").addEventListener("click", async () => {
       $("#tvMsg").textContent = "检测中…";
       try{

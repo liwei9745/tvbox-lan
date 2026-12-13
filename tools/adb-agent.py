@@ -74,6 +74,18 @@ def adb_has_device(host=None):
     return False
 
 
+def rotate_to(host=None, rotation=1):
+    """rotation: 0=竖屏, 1=横屏(顺时针90), 3=横屏(逆时针90)"""
+    host = host or EMU_HOST
+    run(["-s", host, "shell", "settings", "put", "system", "accelerometer_rotation", "0"], 20)
+    run(["-s", host, "shell", "settings", "put", "system", "user_rotation", str(rotation)], 20)
+    return True
+
+
+def rotate_landscape(host=None):
+    return rotate_to(host, 1)
+
+
 def wait_device(host=None, timeout=240):
     host = host or EMU_HOST
     run(["connect", host], 20)
@@ -285,6 +297,8 @@ class H(BaseHTTPRequestHandler):
                 if code != 0:
                     return self._json(200, {"ok": False, "error": (err or out)[-300:]})
             ok = wait_device(EMU_HOST, 300)
+            if ok:
+                rotate_landscape(EMU_HOST)
             return self._json(200, {"ok": ok, "container": "running", "adb": ok,
                                     "error": "" if ok else "容器已启动，但 ADB 还没连上（首次开机较慢，稍后重试）"})
         if p == "/emulator/stop":
@@ -293,7 +307,17 @@ class H(BaseHTTPRequestHandler):
             return self._json(200, {"ok": code == 0, "error": "" if code == 0 else (err or out)[-200:]})
         if p == "/emulator/connect":
             ok = wait_device(EMU_HOST, 60)
+            if ok:
+                rotate_landscape(EMU_HOST)
             return self._json(200, {"ok": ok, "host": EMU_HOST})
+        if p in ("/emulator/landscape", "/emulator/portrait"):
+            how = q.get("how") or ("portrait" if p.endswith("portrait") else "landscape")
+            rot = 0 if how == "portrait" else 1
+            ok = adb_has_device(EMU_HOST)
+            if ok:
+                rotate_to(EMU_HOST, rot)
+            return self._json(200, {"ok": ok, "rotation": rot,
+                                    "error": "" if ok else "ADB 未连接，先启动模拟器"})
         if p == "/emulator/install":
             if not adb_has_device():
                 wait_device(EMU_HOST, 120)
