@@ -407,7 +407,10 @@ async function runJsScan(){
     if(!r.total){ msg.textContent = (r.note || "配置里没有 JS 源"); return; }
     body.innerHTML = (r.results || []).map(x =>
       "<tr><td>" + esc(x.siteName || x.name || x.url || "") + "</td>" +
-      "<td>" + (x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
+      "<td>" + (x.verdict === "ok_full" ? tag("全通过", "ok") :
+        x.verdict === "needs_proxy" ? tag("需代理", "warn") :
+        x.verdict === "home_only" ? tag("仅首页", "warn") :
+        x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
       "<td>" + (x.classes || 0) + "</td>" +
       "<td class=\"hint\">" + (x.ms || 0) + "ms</td>" +
       "<td class=\"hint\">" + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + (x.l2.hint ? "（" + x.l2.hint + "）" : "") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");

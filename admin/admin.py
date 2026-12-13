@@ -888,7 +888,7 @@ def jscheck_loop():
             if not task_enabled("jscheck"):
                 continue
             if js_sources():
-                js_scan(promote=True)
+                js_scan(promote=True, deep=True, demote_bad=True)
         except Exception:
             time.sleep(600)
 
@@ -2075,6 +2075,7 @@ def api_library(qs):
                      "pan": pan, "rate": rate, "tier": d.get("tier") or "",
                      "error": (e.get("error") or d.get("fail") or "")[:120],
                      "tag": x.get("crawl_tag") or "",
+                     "js_verdict": x.get("js_verdict") or "",
                      "url": "/api/cfg/one?key=" + k})
     if sort == "name":
         rows.sort(key=lambda r: r["name"])
@@ -3826,7 +3827,7 @@ class Handler(BaseHTTPRequestHandler):
                     if tid == "jscheck":
                         def _run_js():
                             try:
-                                js_scan(promote=True)
+                                js_scan(promote=True, deep=True, demote_bad=True)
                             except Exception:
                                 pass
                         threading.Thread(target=_run_js, daemon=True).start()
@@ -3967,9 +3968,10 @@ class Handler(BaseHTTPRequestHandler):
                 auto_promote = bool(body.get("auto_promote", True))
                 tv_check = bool(body.get("tv", False))
                 js_check = bool(body.get("js", True))
+                js_deep = bool(body.get("js_deep", False))
                 tv_host = str(body.get("tv_host") or "")
                 ok = start_quick_check(deep_scan=deep_scan, auto_promote=auto_promote,
-                                       tv_check=tv_check, tv_host=tv_host, js_check=js_check)
+                                       tv_check=tv_check, tv_host=tv_host, js_check=js_check, js_deep=js_deep)
                 return self.send_json({"started": bool(ok), "state": dict(QUICK),
                                        **({"error": "已有检测任务在运行"} if not ok else {})})
             if path == "/api/js/test":
@@ -3995,7 +3997,8 @@ class Handler(BaseHTTPRequestHandler):
                 keys = body.get("keys")
                 r = js_scan(keys=keys if isinstance(keys, list) else None,
                             promote=bool(body.get("promote")),
-                            deep=bool(body.get("deep")))
+                            deep=bool(body.get("deep")),
+                            demote_bad=bool(body.get("demote_bad", True)))
                 return self.send_json(r)
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
@@ -4817,7 +4820,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     def _precheck():
                         try:
-                            js_scan(keys=new_keys, promote=True)
+                            js_scan(keys=new_keys, promote=True, deep=False, demote_bad=False)
                         except Exception:
                             pass
                     threading.Thread(target=_precheck, daemon=True).start()
@@ -6412,7 +6415,7 @@ def health_summary():
             "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
 
 
-def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host="", js_check=True):
+def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host="", js_check=True, js_deep=False):
     if QUICK.get("running"):
         return False
     with LOCK:
@@ -6502,7 +6505,7 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
             if js_check:
                 QUICK["phase"] = "js"
                 try:
-                    jr = js_scan(promote=bool(auto_promote), deep=False)
+                    jr = js_scan(promote=bool(auto_promote), deep=bool(body_js_deep), demote_bad=False)
                     summary["js_total"] = jr.get("total", 0)
                     summary["js_ok"] = jr.get("okCount", 0)
                 except Exception as e:
@@ -6599,7 +6602,7 @@ def self_base_for_js():
         return ""
 
 
-def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None):
+def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
     sites = js_sources()
     if isinstance(keys, list) and keys:
@@ -6640,24 +6643,50 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None):
         atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
     except Exception:
         pass
-    ok_keys = [x.get("key") for x in results if x.get("ok") and ((x.get("passed") if "passed" in x else (x.get("classes") or 0) > 0))]
+    # 判定级别：ok_full（home+分类都过） / home_only（仅首页） / needs_proxy（分类空） / not_spider
+    for x in results:
+        if not x.get("ok"):
+            x["verdict"] = "not_spider"
+        elif x.get("passed"):
+            x["verdict"] = "ok_full"
+        elif (x.get("l2") or {}).get("hint"):
+            x["verdict"] = "needs_proxy"
+        else:
+            x["verdict"] = "home_only"
+    verdict_by_key = {x.get("key"): x.get("verdict") for x in results if x.get("key")}
+    ok_full = [k for k, v in verdict_by_key.items() if v == "ok_full"]
+    ok_keys = ok_full
     promoted = 0
-    if promote and ok_keys:
-        with LOCK:
-            cfg = load_cfg()
-            for site in cfg["sites"]:
-                if site.get("key") in ok_keys and (site.get("stage") or "plain") != "promoted":
-                    site["stage"] = "promoted"
-                    site["stage_view"] = "ok-js"
-                    site["promoted_at"] = int(time.time())
-                    promoted += 1
-            if promoted:
-                save_cfg(cfg, "js-scan-promote")
+    with LOCK:
+        cfg = load_cfg()
+        changed = False
+        for site in cfg["sites"]:
+            k = site.get("key")
+            if k not in verdict_by_key:
+                continue
+            site["js_verdict"] = verdict_by_key[k]
+            changed = True
+            if promote and k in ok_keys and (site.get("stage") or "plain") != "promoted":
+                site["stage"] = "promoted"
+                site["stage_view"] = "ok-js"
+                site["promoted_at"] = int(time.time())
+                promoted += 1
+            elif demote_bad and verdict_by_key[k] != "ok_full" and (site.get("stage") or "plain") == "promoted":
+                site["stage"] = "candidate"
+                site.pop("stage_view", None)
+                changed = True
+        if changed:
+            save_cfg(cfg, "js-scan-verdict")
     try:
         record_add("js", "JS 源本地测试", len(results), len(ok_keys), 0, note="Node 执行器")
     except Exception:
         pass
+    verdict_counts = {}
+    for x in results:
+        v = x.get("verdict") or "unknown"
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
     return {"ok": True, "total": len(results), "okCount": len(ok_keys),
+            "verdicts": verdict_counts,
             "promoted": promoted, "duplicates": dup, "proxy": bool(proxy),
             "results": results}
 

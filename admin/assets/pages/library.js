@@ -153,6 +153,8 @@ export default async function libraryPage(root){
       '<div class="row" style="gap:6px;margin-top:8px">' +
         '<span class="tag">' + esc(stageTxt) + "</span>" +
         (it.tag ? '<span class="tag" title="爬取来源">' + esc(it.tag) + "</span>" : "") +
+        (it.js_verdict && it.js_verdict !== "ok_full" ? '<span class="tag warn" title="JS 源检测结论">' +
+          ({ needs_proxy:"JS需代理", home_only:"JS仅首页", not_spider:"非JS爬虫" }[it.js_verdict] || it.js_verdict) + "</span>" : "") +
         '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
         (it.pan ? '<span class="tag warn">网盘</span>' : "") +
       "</div>" +
