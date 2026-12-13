@@ -253,6 +253,17 @@ def tasks_view():
         cw = float((load_settings().get("crawl") or {}).get("interval_hours") or 12)
     except Exception:
         cw = 12.0
+    try:
+        jd = _read_json(JS_TEST_FILE, {}) or {}
+        js_last = jd.get("ts")
+    except Exception:
+        js_last = None
+    out.append({"id": "jscheck", "name": "JS 源预检",
+                "desc": "Node 执行器跑所有 JS 源的 homeContent（自动打包 ESM），通过自动转正",
+                "interval": 12 * 3600, "interval_text": _fmt_interval(12 * 3600),
+                "enabled": bool(t.get("jscheck", {}).get("enabled", True)),
+                "last_run": js_last, "running": False, "count": len(js_sources()),
+                "action": "jscheck-run"})
     out.append({"id": "crawl", "name": "订阅爬取",
                 "desc": "按间隔递归爬取已保存的订阅地址，新增源自动入候选并检测",
                 "interval": int(cw * 3600), "interval_text": _fmt_interval(int(cw * 3600)),
@@ -868,6 +879,18 @@ def task_in_window(task, now=None):
     if a <= b:
         return a <= cur < b
     return cur >= a or cur < b
+
+
+def jscheck_loop():
+    while True:
+        try:
+            time.sleep(6 * 3600)
+            if not task_enabled("jscheck"):
+                continue
+            if js_sources():
+                js_scan(promote=True)
+        except Exception:
+            time.sleep(600)
 
 
 def crawl_loop():
@@ -3786,7 +3809,7 @@ class Handler(BaseHTTPRequestHandler):
                 act = str(body.get("action") or "")
                 if act == "toggle":
                     tid = str(body.get("id") or "")
-                    if tid not in ("engine", "monitor", "crawl"):
+                    if tid not in ("engine", "monitor", "crawl", "jscheck"):
                         return self.send_json({"error": "未知任务"}, 400)
                     d = load_tasks()
                     d[tid]["enabled"] = bool(body.get("enabled"))
@@ -3800,6 +3823,14 @@ class Handler(BaseHTTPRequestHandler):
                             return self.send_json({"error": "扫描已在运行"}, 409)
                         started = start_engine_scan()
                         return self.send_json({"ok": True, "started": bool(started)})
+                    if tid == "jscheck":
+                        def _run_js():
+                            try:
+                                js_scan(promote=True)
+                            except Exception:
+                                pass
+                        threading.Thread(target=_run_js, daemon=True).start()
+                        return self.send_json({"ok": True, "started": True})
                     if tid == "crawl":
                         r = run_crawls(scan=True)
                         return self.send_json({"ok": bool(r.get("started")), "started": bool(r.get("started")),
@@ -3959,48 +3990,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(r)
             if path == "/api/js/scan":
                 keys = body.get("keys")
-                sites = js_sources()
-                if isinstance(keys, list) and keys:
-                    sites = [x for x in sites if x["key"] in set(keys)]
-                if not sites:
-                    return self.send_json({"ok": True, "total": 0, "okCount": 0, "results": [],
-                                           "note": "配置里没有 JS 源"})
-                urls = [js_abs_url(x["api"]) for x in sites[:40]]
-                try:
-                    r = js_dev_call("/scan", {"urls": urls, "action": "home"}, timeout=600)
-                except Exception as e:
-                    return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
-                results = []
-                for i, item in enumerate(r.get("results") or []):
-                    site = sites[i] if i < len(sites) else {}
-                    item["key"] = site.get("key")
-                    item["siteName"] = site.get("name")
-                    results.append(item)
-                payload = {"ts": int(time.time()), "results": results}
-                try:
-                    atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-                except Exception:
-                    pass
-                ok_keys = [x.get("key") for x in results if x.get("ok")]
-                promoted = 0
-                if body.get("promote") and ok_keys:
-                    with LOCK:
-                        cfg = load_cfg()
-                        for site in cfg["sites"]:
-                            if site.get("key") in ok_keys and (site.get("stage") or "plain") != "promoted":
-                                site["stage"] = "promoted"
-                                site["stage_view"] = "ok-js"
-                                site["promoted_at"] = int(time.time())
-                                promoted += 1
-                        if promoted:
-                            save_cfg(cfg, "js-scan-promote")
-                try:
-                    record_add("js", "JS 源本地测试", len(results), len(ok_keys), 0,
-                               note="执行器 Node 本地运行")
-                except Exception:
-                    pass
-                return self.send_json({"ok": True, "total": len(results), "okCount": len(ok_keys),
-                                       "promoted": promoted, "results": results})
+                r = js_scan(keys=keys if isinstance(keys, list) else None,
+                            promote=bool(body.get("promote")))
+                return self.send_json(r)
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
                 if not seed.startswith("http"):
@@ -4807,6 +4799,15 @@ class Handler(BaseHTTPRequestHandler):
             if added:
                 save_cfg(cfg, "import-js")
                 audit("import-js", "%d 个 JS 源" % len(added))
+                if body.get("precheck", True):
+                    new_keys = [a.get("key") for a in added]
+
+                    def _precheck():
+                        try:
+                            js_scan(keys=new_keys, promote=True)
+                        except Exception:
+                            pass
+                    threading.Thread(target=_precheck, daemon=True).start()
         return self.send_json({"ok": True, "added": added, "items": items,
                                "total": len(cfg["sites"])})
 
@@ -6558,6 +6559,51 @@ def self_base_for_js():
         return ""
 
 
+def js_scan(keys=None, promote=False, action="home"):
+    """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
+    sites = js_sources()
+    if isinstance(keys, list) and keys:
+        want = set(keys)
+        sites = [x for x in sites if x.get("key") in want]
+    if not sites:
+        return {"ok": True, "total": 0, "okCount": 0, "promoted": 0, "results": [], "note": "配置里没有 JS 源"}
+    urls = [js_abs_url(x["api"]) for x in sites[:60]]
+    try:
+        r = js_dev_call("/scan", {"urls": urls, "action": action}, timeout=900)
+    except Exception as e:
+        return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
+    results = []
+    for i, item in enumerate(r.get("results") or []):
+        site = sites[i] if i < len(sites) else {}
+        item["key"] = site.get("key")
+        item["siteName"] = site.get("name")
+        results.append(item)
+    payload = {"ts": int(time.time()), "results": results}
+    try:
+        atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    ok_keys = [x.get("key") for x in results if x.get("ok") and (x.get("classes") or 0) > 0]
+    promoted = 0
+    if promote and ok_keys:
+        with LOCK:
+            cfg = load_cfg()
+            for site in cfg["sites"]:
+                if site.get("key") in ok_keys and (site.get("stage") or "plain") != "promoted":
+                    site["stage"] = "promoted"
+                    site["stage_view"] = "ok-js"
+                    site["promoted_at"] = int(time.time())
+                    promoted += 1
+            if promoted:
+                save_cfg(cfg, "js-scan-promote")
+    try:
+        record_add("js", "JS 源本地测试", len(results), len(ok_keys), 0, note="Node 执行器")
+    except Exception:
+        pass
+    return {"ok": True, "total": len(results), "okCount": len(ok_keys),
+            "promoted": promoted, "results": results}
+
+
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
 
@@ -6823,6 +6869,7 @@ def main():
     start_monitor()
     threading.Thread(target=engine_loop, daemon=True).start()
     threading.Thread(target=crawl_loop, daemon=True).start()
+    threading.Thread(target=jscheck_loop, daemon=True).start()
     ensure_dirs()
     try:
         regen_configs(load_cfg())

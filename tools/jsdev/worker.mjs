@@ -7,7 +7,73 @@
  */
 import http from "node:http";
 import vm from "node:vm";
+import fs0 from "node:fs";
+import crypto0 from "node:crypto";
+import { createRequire } from "node:module";
 import { loadSpider } from "./lib/catvod-host.mjs";
+
+const require = createRequire(import.meta.url);
+let esbuild = null;
+try { esbuild = require("esbuild"); } catch { esbuild = null; }
+
+const UA = "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 TVBox-LAN-jsdev";
+async function fetchText(url, timeout = 25000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(url, { headers: { "User-Agent": UA }, signal: ctl.signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.text();
+  } finally { clearTimeout(t); }
+}
+
+async function bundleEsm(entryUrl) {
+  if (!esbuild) return null;
+  const warnings = [];
+  const result = await esbuild.build({
+    entryPoints: [entryUrl],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName: "__spider",
+    platform: "neutral",
+    target: "es2020",
+    logLevel: "silent",
+    plugins: [{
+      name: "http-resolver",
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, (args) => {
+          if (args.path.startsWith("assets://")) return { path: args.path, namespace: "assets" };
+          if (/^https?:\/\//.test(args.path)) return { path: args.path, namespace: "http" };
+          if (args.kind === "entry-point") return { path: args.path, namespace: "http" };
+          if (args.path.startsWith(".") || args.path.startsWith("/")) {
+            try {
+              const u = new URL(args.path, args.importer || entryUrl).href;
+              return { path: u, namespace: "http" };
+            } catch {}
+          }
+          warnings.push("外链依赖已置空：" + args.path);
+          return { path: args.path, namespace: "stub" };
+        });
+        build.onLoad({ filter: /.*/, namespace: "http" }, async (args) => {
+          try {
+            const src = await fetchText(args.path);
+            return { contents: src, loader: "js" };
+          } catch (e) {
+            warnings.push("模块下载失败：" + args.path + " (" + String(e.message).slice(0, 60) + ")");
+            return { contents: "export default {};", loader: "js" };
+          }
+        });
+        build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export default {};", loader: "js" }));
+        build.onLoad({ filter: /.*/, namespace: "assets" }, () => ({
+          contents: "export const params = undefined; export const kind = 'js'; export const source = ''; export const js = ''; export const endpoint = ''; export const cheerio = {}; export default {};",
+          loader: "js"
+        }));
+      }
+    }]
+  });
+  return { text: result.outputFiles[0].text, warnings };
+}
 
 const PORT = Number(process.env.PORT || 18097);
 const ACTIONS = {
@@ -52,10 +118,26 @@ async function runOne({ url, script, action = "home", args = {} }) {
       name = new URL(url).pathname.split("/").pop() || name;
     } catch (e) { return { ok: false, error: "下载失败 " + String(e.message).slice(0, 120), url }; }
   }
-  // ESM 源（import/export）需要先打包成单文件才能被客户端/执行器加载
-  if (/^\s*(import|export)\s/m.test(src) || /\bexport\s+default\b/.test(src)) {
-    return { ok: false, esm: true, name, url,
-             error: "ESM 源（import/export），需先打包成单文件 JS（TVSpider-js 的 build 或 esbuild）" };
+  // ESM 源（import/export）：先用 esbuild 自动打包成单文件再执行
+  let bundled = false, warnings = [];
+  const isEsm = /^\s*(import|export)\s/m.test(src) || /\bexport\s+default\b/.test(src);
+  if (isEsm) {
+    if (!esbuild) {
+      return { ok: false, esm: true, name, url,
+               error: "ESM 源，但执行器没有 esbuild（在容器里 npm i esbuild 即可）" };
+    }
+    if (!url) {
+      return { ok: false, esm: true, name, error: "内联 ESM 源不支持自动打包，请用 url 测试" };
+    }
+    try {
+      const br = await bundleEsm(url);
+      src = br.text;
+      warnings = br.warnings || [];
+      bundled = true;
+    } catch (e) {
+      return { ok: false, esm: true, name, url,
+               error: "ESM 自动打包失败：" + String(e.message || e).slice(0, 180) };
+    }
   }
   const tmp = "/tmp/" + cryptoRandom() + "-" + name.replace(/[^\w.-]/g, "_");
   const fs = await import("node:fs");
@@ -69,27 +151,56 @@ async function runOne({ url, script, action = "home", args = {} }) {
     return { ok: false, esm, name, url,
              error: esm ? "ESM 源（import/export），需先打包成单文件 JS" : ("脚本加载失败：" + msg.slice(0, 160)) };
   }
-  const fns = ACTIONS[action] || ACTIONS.home;
-  const fnName = fns.find((n) => sp.fns.includes(n));
+  // T3 形态：全局 __spider.__jsEvalReturn() 返回 {home, category, detail, play, search}
+  const meta = vm.runInContext(`(() => {
+    const out = { fns: Object.keys(globalThis).filter((k) => typeof globalThis[k] === "function") };
+    const S = globalThis.__spider;
+    out.hasSpider = !!S;
+    let handlers = null;
+    if (S) {
+      try {
+        if (typeof S.__jsEvalReturn === "function") handlers = S.__jsEvalReturn();
+        else handlers = S;
+      } catch (e) { out.evalError = String(e && e.message || e).slice(0, 160); }
+    }
+    if (handlers && typeof handlers === "object") {
+      globalThis.__handlers = handlers;
+      out.handlerNames = Object.keys(handlers).filter((k) => typeof handlers[k] === "function");
+    }
+    return out;
+  })()`, sp.ctx);
+  const ALIAS = { home: ["home", "homeContent"], category: ["category", "categoryContent"],
+                  detail: ["detail", "detailContent"], search: ["search", "searchContent"],
+                  player: ["play", "playerContent"] };
+  const want = ALIAS[action] || ALIAS.home;
+  const directFn = want.find((n) => sp.fns.includes(n));
+  const handlerFn = (meta.handlerNames || []).find((n) => want.includes(n));
+  const fnName = handlerFn || directFn;
   if (!fnName) {
-    return { ok: false, error: "不是标准 JS 爬虫（缺少 " + fns.join("/") + "）", name, url,
-             functions: sp.fns.slice(0, 30), ms: Date.now() - t0 };
+    return { ok: false, esm: isEsm, name, url,
+             error: "不是标准 JS 爬虫（缺少 " + want.join("/") + "）" + (meta.evalError ? "；" + meta.evalError : ""),
+             functions: (meta.handlerNames || sp.fns || []).slice(0, 30), ms: Date.now() - t0 };
   }
   let result;
   try {
     const spec = CALL_SPEC[fnName] || [];
-    const expr = spec.length
-      ? "return await " + fnName + "(..." + JSON.stringify(spec.map((k) => args[k])) + ");"
-      : "return await " + fnName + "();";
+    const callTarget = handlerFn ? "globalThis.__handlers" : "globalThis";
+    const argExpr = spec.length ? "(..." + JSON.stringify(spec.map((k) => args[k])) + ")" : "()";
+    const expr = "return await " + callTarget + "[" + JSON.stringify(fnName) + "]" + argExpr + ";";
     result = await vm.runInContext("(async () => { " + expr + " })()", sp.ctx);
+    if (typeof result === "string") {
+      try { result = JSON.parse(result); } catch {}
+    }
   } catch (e) {
-    return { ok: false, error: "执行失败：" + String(e.message).slice(0, 160), name, url, fn: fnName, ms: Date.now() - t0 };
+    return { ok: false, esm: isEsm, error: "执行失败：" + String(e.message).slice(0, 160), name, url, fn: fnName, ms: Date.now() - t0 };
   }
   const classes = (result && result.class) || [];
   const list = (result && result.list) || [];
   const out = { ok: true, name, url, fn: fnName, ms: Date.now() - t0,
                 classes: classes.length, sites: classes.slice(0, 12).map((c) => c.type_name),
-                list: list.length, title: (sp.rule && sp.rule.title) || "" };
+                list: list.length, title: (sp.rule && sp.rule.title) || "",
+                bundled, bundleBytes: bundled ? Buffer.byteLength(src) : 0,
+                warnings: warnings.slice(0, 6) };
   try { fs.unlinkSync(tmp); } catch {}
   return out;
 }
