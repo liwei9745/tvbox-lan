@@ -131,6 +131,7 @@ export default async function clientsPage(root){
             '<span class="hint">' + (b.size ? (Math.round(b.size / 1048576 * 10) / 10) + " MB" : "") + " · " + (b.urls || 0) + " 个链接</span>" +
             '<span style="margin-left:auto"></span>' +
             '<button class="btn ghost sm" data-imp="' + esc(b.id) + '">导入包内 CMS</button>' +
+            '<button class="btn ghost sm" data-impjs="' + esc(b.id) + '">导入 JS 源</button>' +
             '<button class="btn ghost sm" data-ref="' + esc(b.id) + '">刷新</button>' +
             '<button class="btn ghost sm" data-del="' + esc(b.id) + '">删除</button></div>' +
           '<div class="row" style="margin-top:6px">' +
@@ -139,7 +140,7 @@ export default async function clientsPage(root){
             '<span class="hint mono">' + esc((b.md5 || "").slice(0, 20)) + "</span></div>" +
           '<div class="row" style="margin-top:8px;gap:6px">' +
             tag("网盘 " + (st.pan || 0)) + tag("CMS " + (st.cms || 0)) + tag("API " + (st.api || 0)) +
-            tag("视频站 " + (st.video || 0)) + tag("其他 " + (st.other || 0)) + "</div>" +
+            tag("视频站 " + (st.video || 0)) + tag("JS 源 " + (st.js || 0)) + tag("其他 " + (st.other || 0)) + "</div>" +
           ((b.cms || []).length ? '<div class="hint mono" style="margin-top:8px;word-break:break-all">' +
             esc((b.cms || []).slice(0, 3).join("\n")) + "</div>" : "") +
         "</div>";
@@ -152,6 +153,13 @@ export default async function clientsPage(root){
       box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
         if(!confirm("删除这个首页包记录？")) return;
         await api("/api/bundles", { action:"delete", id:b.dataset.del }); toast("已删除"); loadBundles();
+      }));
+      box.querySelectorAll("[data-impjs]").forEach(b => b.addEventListener("click", async () => {
+        try{
+          const r = await api("/api/bundles", { action:"import_js", id:b.dataset.impjs });
+          toast("已导入 " + ((r.added || []).length) + " 个 JS 源");
+          loadBundles();
+        }catch(e){ toast(e.message, true); }
       }));
       box.querySelectorAll("[data-imp]").forEach(b => b.addEventListener("click", async () => {
         try{

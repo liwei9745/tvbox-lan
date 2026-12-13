@@ -29,15 +29,9 @@ export default async function compatPage(root){
           "<td class='hint'>" + esc(note) + "</td>" +
           '<td><a class="btn ghost sm" href="' + esc(href) + '">打开</a></td></tr>').join("") +
         "</tbody></table></div>") +
-    card("旧版兜底入口",
-      '<div class="row" style="gap:6px">' + tag("过渡期内可随时切回", "warn") + "</div>" +
-      '<div class="row" style="margin-top:12px;gap:8px">' +
-        '<a class="btn primary sm" href="/legacy" target="_blank" rel="noopener">打开旧版控制台</a>' +
-        '<a class="btn ghost sm" href="/stage" target="_blank" rel="noopener">旧版候选区（ADB/深度扫描）</a>' +
-        '<a class="btn ghost sm" href="/settings" target="_blank" rel="noopener">旧版设置（扫码轮询等）</a>' +
-        '<a class="btn ghost sm" href="/play" target="_blank" rel="noopener">旧版试播（浏览器播放器）</a>' +
-      "</div>" +
-      '<div class="hint" style="margin-top:10px">新版已覆盖旧版全部 13 个页面能力；若发现缺失，请在旧版对照后反馈，补齐后即可下线 /legacy。</div>') +
+    card("旧版已下线",
+      '<div class="row" style="gap:6px">' + tag("已移除", "ok") + tag("旧版控制台不再提供") + "</div>" +
+      '<div class="hint" style="margin-top:8px">旧版工作台（ui.html）已删除，相关旧地址（/stage、/settings、/play 等）会重定向到新版工作台。</div>') +
     card("下线计划",
       '<div class="hint" style="line-height:1.9">' +
         "· 第 1–30 天：/legacy 只读保留，导航仅保留本页入口；<br>" +

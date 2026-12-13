@@ -45,6 +45,7 @@ PUB = os.path.join(WWW, "tvbox.json")
 PUBLISH_FILE = os.path.join(ROOT, "data", "publish.json")
 DATA = os.path.join(ROOT, "data")
 INBOX = os.path.join(DATA, "inbox")
+JSDIR = os.path.join(WWW, "js")
 BACKUPS = os.path.join(DATA, "backups")
 DISABLED = os.path.join(DATA, "disabled.json")
 DELETED = os.path.join(DATA, "deleted")
@@ -500,6 +501,7 @@ def pack_check():
             sites = doc.get("sites") or []
             row["sites"] = len(sites)
             row["py"] = sum(1 for s in sites if str(s.get("api") or "").endswith(".py"))
+            row["js"] = sum(1 for s in sites if str(s.get("api") or "").split("?")[0].endswith(".js"))
             row["cms"] = sum(1 for s in sites if int(s.get("type") or 0) == 1)
             row["parses"] = len(doc.get("parses") or [])
             if not sites:
@@ -2458,6 +2460,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def send_json(self, obj, code=200):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -2571,43 +2579,11 @@ class Handler(BaseHTTPRequestHandler):
                 with open(p, "r", encoding="utf-8") as fh:
                     return self.send_text(fh.read())
             if path in ("/legacy", "/legacy/"):
-                try:
-                    mode = str((load_settings().get("legacy") or {}).get("mode") or "on")
-                except Exception:
-                    mode = "on"
-                if mode == "off":
-                    return self.send_text(
-                        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
-                        "<title>旧版已下线 · TVBox LAN</title></head><body style='font-family:sans-serif;"
-                        "background:#0B1220;color:#E6EDF9;padding:48px;line-height:1.8'>"
-                        "<h1 style='font-size:20px'>旧版控制台已下线</h1>"
-                        "<p>新版工作台已覆盖旧版全部能力，旧版入口已按计划关闭。</p>"
-                        "<p><a style='color:#5AA2FF' href='/app'>回到新版工作台</a> · "
-                        "<a style='color:#5AA2FF' href='/app#/compat'>查看能力对照</a></p>"
-                        "<p style='color:#93A2BC;font-size:13px'>如需临时恢复：设置 → 维护 → 旧版入口 → 开启。</p>"
-                        "</body></html>")
-                with open(UIFILE, "r", encoding="utf-8") as fh:
-                    html = fh.read()
-                if mode == "readonly":
-                    banner = ("<div id='legacyRo' style='position:sticky;top:0;z-index:9999;"
-                              "background:#2A2109;color:#FFD79A;border-bottom:1px solid #6B551A;"
-                              "padding:8px 14px;font:13px/1.5 sans-serif'>"
-                              "只读模式：旧版的修改操作已被禁用，请使用新版工作台。"
-                              " <a href='/app' style='color:#9FC3FF'>打开新版</a></div>")
-                    guard = ("<script>(function(){var w=window.fetch;window.fetch=function(u,o){"
-                             "try{var m=(o&&o.method||'GET').toUpperCase();"
-                             "if(m!=='GET'&&String(u).indexOf('/api/')===0){"
-                             "alert('旧版为只读模式，修改操作已禁用');"
-                             "return Promise.resolve(new Response('{\"error\":\"readonly\"}',{status:403,"
-                             "headers:{'Content-Type':'application/json'}}));}}catch(e){}"
-                             "return w.apply(this,arguments);};})();</script>")
-                    html = html.replace("</body>", banner + guard + "</body>")
-                return self.send_text(html)
+                return self.redirect("/app")
             if path.strip("/") in ("dash", "shell", "stage", "library", "clients", "web", "sites", "play", "import",
-                                    "dedupe", "live", "backup", "settings"):
-                # 每个标签页一个地址：/sites /play?src=xxx …
-                with open(UIFILE, "r", encoding="utf-8") as f:
-                    return self.send_text(f.read())
+                                    "dedupe", "live", "backup", "settings", "app2"):
+                # 旧版已下线：全部重定向到新版工作台
+                return self.redirect("/app")
             if path == "/qrcode.js":
                 p = os.path.join(ROOT, "admin", "qrcode.js")
                 if not os.path.exists(p):
@@ -3207,6 +3183,20 @@ class Handler(BaseHTTPRequestHandler):
                     d["items"] = items
                     save_bundles(d)
                     return self.send_json({"ok": True})
+                if act == "import_js":
+                    bid = str(body.get("id") or "")
+                    it = items.get(bid) or {}
+                    raw_js = [u for u in (it.get("js") or []) if isinstance(u, str)]
+                    def _looks_spider(u):
+                        low = u.lower().split("?")[0]
+                        if any(x in low for x in ("vendor", "chunk", "/static/js/", "polyfill", "runtime.",
+                                                   "main.", "app.", "index.", "framework", "react", "vue")):
+                            return False
+                        return any(x in low for x in ("spider", "crawler", "catvod", "/cat/", "tvbox", "/api/", "site"))
+                    js = [u for u in raw_js if _looks_spider(u)][:40]
+                    if not js:
+                        return self.send_json({"error": "包里没有疑似爬虫 JS（只找到页面脚本）"}, 400)
+                    return self.api_import_js({"urls": js})
                 if act == "import_cms":
                     bid = str(body.get("id") or "")
                     it = items.get(bid) or {}
@@ -3330,6 +3320,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/notify/test":
                 r = tg_send("【TVBox-LAN】测试消息：Telegram 通知已连通 ✅")
                 return self.send_json(r)
+            if path == "/api/import-js":
+                return self.api_import_js(body)
             return self.send_json({"error": "not found"}, 404)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -3952,6 +3944,70 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
 
+
+    def api_import_js(self, body):
+        """导入 JS 爬虫源：远程 URL 直接登记，本地文件存到 www/js/ 后登记。"""
+        import hashlib as _h
+        urls = body.get("urls") or []
+        files = body.get("files") or []
+        items = []
+        if isinstance(urls, str):
+            urls = [urls]
+        for u in urls[:50]:
+            u = str(u or "").strip()
+            if not u.startswith("http") or not u.split("?")[0].endswith(".js"):
+                items.append({"file": u, "status": "invalid", "reason": "不是 http(s) 的 .js 地址"})
+                continue
+            items.append({"file": u, "status": "remote", "url": u,
+                          "name": u.rsplit("/", 1)[-1].split("?")[0][:40]})
+        for it in files[:50]:
+            fname = str(it.get("name") or "spider.js")
+            try:
+                raw = base64.b64decode(it.get("b64") or "")
+            except Exception:
+                items.append({"file": fname, "status": "invalid", "reason": "base64 解码失败"})
+                continue
+            if len(raw) > 8 * 1024 * 1024:
+                items.append({"file": fname, "status": "invalid", "reason": "文件过大"})
+                continue
+            try:
+                text = raw.decode("utf-8", "replace")
+            except Exception:
+                text = ""
+            if "function" not in text and "=>" not in text and "var " not in text:
+                items.append({"file": fname, "status": "invalid", "reason": "不像 JS 代码"})
+                continue
+            os.makedirs(JSDIR, exist_ok=True)
+            digest = _h.sha1(raw).hexdigest()[:10]
+            dst = os.path.join(JSDIR, digest + ".js")
+            with open(dst, "wb") as fh:
+                fh.write(raw)
+            items.append({"file": fname, "status": "local", "url": "./js/" + digest + ".js",
+                          "name": os.path.splitext(fname)[0][:40]})
+        added = []
+        with LOCK:
+            cfg = load_cfg()
+            have = {x.get("api") for x in cfg["sites"]}
+            for it in items:
+                if it.get("status") not in ("remote", "local") or not it.get("url"):
+                    continue
+                api = it["url"]
+                if api in have:
+                    it["status"] = "duplicate"
+                    continue
+                key = "js_" + _h.sha1(api.encode()).hexdigest()[:10]
+                site = {"key": key, "name": it.get("name") or key, "type": 3,
+                        "api": api, "searchable": 1, "group": "JS",
+                        "stage": "promoted", "stage_view": "ok-js",
+                        "promoted_at": int(time.time())}
+                cfg["sites"].append(site)
+                have.add(api)
+                added.append({"key": key, "name": site["name"], "api": api})
+            if added:
+                save_cfg(cfg, "import-js")
+                audit("import-js", "%d 个 JS 源" % len(added))
+        return self.send_json({"ok": True, "added": added, "items": items,
+                               "total": len(cfg["sites"])})
 
     # ---- APIs
     def api_import(self, body):
@@ -5151,8 +5207,8 @@ def bundle_harvest(bid, name, url):
     md5_real = hashlib.md5(raw).hexdigest()
     text = raw.decode("utf-8", "replace").replace("\\/", "/").replace('\\"', '"')
     urls = sorted(set(m.group(0).rstrip(".,;)}]") for m in URL_RE.finditer(text)))
-    stats = {"pan": 0, "cms": 0, "api": 0, "video": 0, "other": 0}
-    cms, pan = [], []
+    stats = {"pan": 0, "cms": 0, "js": 0, "api": 0, "video": 0, "other": 0}
+    cms, pan, js = [], [], []
     for u in urls:
         host = ""
         try:
@@ -5162,6 +5218,9 @@ def bundle_harvest(bid, name, url):
         if CMS_RE.search(u):
             stats["cms"] += 1
             cms.append(u)
+        elif u.split("?")[0].endswith(".js"):
+            stats["js"] += 1
+            js.append(u)
         elif PAN_RE.search(host) or PAN_RE.search(u[:120]):
             stats["pan"] += 1
             pan.append(u)
@@ -5175,7 +5234,7 @@ def bundle_harvest(bid, name, url):
             "size": len(raw), "md5": md5_real, "md5_expect": md5_expect,
             "md5_ok": (md5_real == md5_expect) if md5_expect else None,
             "urls": len(urls), "stats": stats,
-            "cms": cms[:80], "pan": pan[:40], "ts": int(time.time())}
+            "cms": cms[:80], "pan": pan[:40], "js": js[:120], "ts": int(time.time())}
 
 
 def load_views():

@@ -31,6 +31,15 @@ export default async function importPage(root){
         '<button class="btn primary" id="impUrlGo">导入</button>' +
         '<button class="btn ghost" id="impInbox">导入收件箱</button></div>' +
       '<div class="hint" style="margin-top:8px">收件箱目录：NAS 上 data/inbox（可 sftp 上传后一键导入）</div>') +
+    card("JS 爬虫源",
+      '<div class="hint">支持 CatVod/FongMi JS 爬虫（spider.js）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
+      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个）</span>' +
+        '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js"></textarea></div>' +
+      '<div class="row" style="margin-top:8px">' +
+        '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
+        '<span class="hint" id="jsFileName"></span>' +
+        '<button class="btn primary sm" id="jsGo" style="margin-left:auto">导入 JS 源</button></div>' +
+      '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
     '<div id="impResult"></div>';
 
   const drop = $("#drop"), input = $("#fileInput");
@@ -97,6 +106,31 @@ export default async function importPage(root){
       }
     }catch(e){ toast("自动检测失败：" + e.message, true); }
   }
+
+  const jsFile = $("#jsFile");
+  if(jsFile) jsFile.addEventListener("change", () => { $("#jsFileName").textContent = jsFile.files[0] ? jsFile.files[0].name : ""; });
+  const jsGo = $("#jsGo");
+  if(jsGo) jsGo.addEventListener("click", async () => {
+    const urls = ($("#jsUrls").value || "").split(/\s+/).filter(Boolean);
+    const files = [];
+    if(jsFile && jsFile.files[0]){
+      const f = jsFile.files[0];
+      const b64 = await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(",")[1] || "");
+        fr.onerror = rej;
+        fr.readAsDataURL(f);
+      });
+      files.push({ name: f.name, b64 });
+    }
+    if(!urls.length && !files.length) return toast("填 JS 地址或选择文件", true);
+    try{
+      const r = await api("/api/import-js", { urls, files });
+      const added = (r.added || []);
+      $("#jsMsg").textContent = "导入完成：" + added.length + " 个 JS 源" + (added.length ? "（" + added.map(x => x.name).slice(0,3).join("、") + "…）" : "");
+      toast("已导入 " + added.length + " 个 JS 源");
+    }catch(e){ $("#jsMsg").textContent = "失败：" + e.message; }
+  });
 
   function show(results){
     const ok = results.filter(x => x.status === "imported" || x.status === "replaced").length;
