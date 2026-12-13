@@ -410,7 +410,7 @@ async function runJsScan(){
       "<td>" + (x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
       "<td>" + (x.classes || 0) + "</td>" +
       "<td class=\"hint\">" + (x.ms || 0) + "ms</td>" +
-      "<td class=\"hint\">" + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
+      "<td class=\"hint\">" + esc(x.ok ? ((x.l2 ? ("分类" + (x.l2.category ? "✓" : "✗") + " 详情" + (x.l2.detail ? "✓" : "✗") + " 播放" + (x.l2.player ? "✓" : "✗") + (x.l2.hint ? "（" + x.l2.hint + "）" : "") + " · ") : "") + "站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
     const esmN = (r.results || []).filter(x => x.esm).length;
     msg.textContent = "共 " + r.total + " 个 · 通过 " + r.okCount + (r.duplicates ? " · 去重 " + r.duplicates : "") + (esmN ? " · 需构建 " + esmN : "") + (r.promoted ? " · 已转正 " + r.promoted : "");
     toast("JS 源测试完成：" + r.okCount + "/" + r.total);

@@ -6,6 +6,9 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+let ACTIVE_PROXY = "";
+export function setProxy(p) { ACTIVE_PROXY = String(p || "").trim(); }
+export function getProxySetting() { return ACTIVE_PROXY; }
 const storeFile = path.join(__dirname, "..", ".store.json");
 let store = {};
 try { store = JSON.parse(fs.readFileSync(storeFile, "utf8")); } catch {}
@@ -59,6 +62,7 @@ function curlSync(url, options = {}) {
     }
   }
   if (opt.method && String(opt.method).toLowerCase() === "post" && !opt.data) args.push("-X", "POST");
+  if (ACTIVE_PROXY) args.push("-x", ACTIVE_PROXY);
   const r = curl([...args, url], opt.timeout || 25000);
   return { code: r.code, content: r.content, headers: r.headers, error: r.error || "" };
 }

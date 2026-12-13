@@ -10,11 +10,31 @@ import vm from "node:vm";
 import fs0 from "node:fs";
 import crypto0 from "node:crypto";
 import { createRequire } from "node:module";
-import { loadSpider } from "./lib/catvod-host.mjs";
+import { loadSpider, setProxy as setHostProxy } from "./lib/catvod-host.mjs";
 
 const require = createRequire(import.meta.url);
 let esbuild = null;
 try { esbuild = require("esbuild"); } catch { esbuild = null; }
+let ProxyAgent = null, setGlobalDispatcher = null;
+try {
+  const undici = require("undici");
+  ProxyAgent = undici.ProxyAgent;
+  setGlobalDispatcher = undici.setGlobalDispatcher;
+} catch { /* 未安装 undici 时不支持代理 */ }
+let BASE_DISPATCHER = null;
+function applyProxy(proxy) {
+  const p = String(proxy || "").trim();
+  if (setHostProxy) setHostProxy(p);
+  if (!ProxyAgent || !setGlobalDispatcher) return;
+  try {
+    if (p) {
+      if (!BASE_DISPATCHER) BASE_DISPATCHER = new (require("undici").Agent)();
+      setGlobalDispatcher(new ProxyAgent(p));
+    } else if (BASE_DISPATCHER) {
+      setGlobalDispatcher(BASE_DISPATCHER);
+    }
+  } catch { /* ignore */ }
+}
 
 const BUNDLE_CACHE = new Map();  // url -> { text, ts }
 const CACHE_TTL = 6 * 3600 * 1000;
@@ -107,8 +127,9 @@ function isPrivate(u) {
   return false;
 }
 
-async function runOne({ url, script, action = "home", args = {}, deep = false }) {
+async function runOne({ url, script, action = "home", args = {}, deep = false, proxy = "" }) {
   const t0 = Date.now();
+  applyProxy(proxy);
   if (!url && !script) return { ok: false, error: "缺少 url 或 script" };
   if (url && !/^https?:\/\//i.test(url)) return { ok: false, error: "url 必须是 http(s)" };
   if (url && !ALLOW_PRIVATE && isPrivate(url)) return { ok: false, error: "拒绝访问内网地址" };
@@ -252,6 +273,10 @@ async function runOne({ url, script, action = "home", args = {}, deep = false })
     } catch (e) {
       l2.error = String(e && e.message || e).slice(0, 160);
     }
+    if (!l2.category) {
+      l2.network = l2.error ? "error" : "empty_or_proxy";
+      l2.hint = l2.error ? ("分类请求失败：" + l2.error) : "分类返回 0 条（源站可能需代理或分类限制）";
+    }
     out.l2 = l2;
     out.passed = out.classes > 0 && l2.category;
   } else {
@@ -303,7 +328,7 @@ const server = http.createServer(async (req, res) => {
       }
       const urls = deduped.slice(0, 40);
       const results = [];
-      for (const u of urls) results.push(await runOne({ url: u, action: data.action || "home", deep: !!data.deep }));
+      for (const u of urls) results.push(await runOne({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }));
       const okCount = results.filter((r) => r.ok).length;
       const passedCount = results.filter((r) => r.passed).length;
       return send(200, { ok: true, total: results.length, okCount, passedCount, duplicates, results });

@@ -3986,7 +3986,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     r = js_dev_call("/test", {"url": url, "script": script,
                                               "action": str(body.get("action") or "home"),
-                                              "deep": bool(body.get("deep"))})
+                                              "deep": bool(body.get("deep")),
+                                              "proxy": str(body.get("proxy") or js_proxy())})
                 except Exception as e:
                     return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
                 return self.send_json(r)
@@ -6546,6 +6547,24 @@ def js_dev_call(path, payload, timeout=120):
         return json.loads(r.read())
 
 
+def js_canon(u):
+    try:
+        from urllib.parse import urlparse as _up, parse_qsl as _pq, urlencode as _ue
+        p = _up(str(u))
+        q = [(k, v) for (k, v) in _pq(p.query) if k not in ("t", "ts", "timestamp", "_")]
+        return (p.scheme + "://" + (p.netloc or "").lower() + p.path + (("?" + _ue(q)) if q else ""))
+    except Exception:
+        return str(u)
+
+
+def js_proxy():
+    try:
+        st = load_settings()
+        return str((st.get("net") or {}).get("proxy_url") or "").strip()
+    except Exception:
+        return ""
+
+
 def js_sources():
     with LOCK:
         cfg = load_cfg()
@@ -6580,7 +6599,7 @@ def self_base_for_js():
         return ""
 
 
-def js_scan(keys=None, promote=False, action="home", deep=False):
+def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
     sites = js_sources()
     if isinstance(keys, list) and keys:
@@ -6588,9 +6607,26 @@ def js_scan(keys=None, promote=False, action="home", deep=False):
         sites = [x for x in sites if x.get("key") in want]
     if not sites:
         return {"ok": True, "total": 0, "okCount": 0, "promoted": 0, "results": [], "note": "配置里没有 JS 源"}
-    urls = [js_abs_url(x["api"]) for x in sites[:60]]
+    # 规范化去重（忽略 t/ts 等易变参数），保证结果与源一一对应
+    seen = set()
+    uniq = []
+    dup = 0
+    for _x in sites:
+        _c = js_canon(_x.get("api") or "")
+        if _c in seen:
+            dup += 1
+            continue
+        seen.add(_c)
+        uniq.append(_x)
+    sites = uniq[:60]
+    if not sites:
+        return {"ok": True, "total": 0, "okCount": 0, "promoted": 0, "results": [],
+                "note": "没有需要测试的 JS 源", "duplicates": dup}
+    proxy = js_proxy() if proxy is None else str(proxy or "")
+    urls = [js_abs_url(x["api"]) for x in sites]
     try:
-        r = js_dev_call("/scan", {"urls": urls, "action": action, "deep": bool(deep)}, timeout=1800)
+        r = js_dev_call("/scan", {"urls": urls, "action": action, "deep": bool(deep),
+                                      "proxy": proxy}, timeout=1800)
     except Exception as e:
         return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
     results = []
@@ -6622,7 +6658,7 @@ def js_scan(keys=None, promote=False, action="home", deep=False):
     except Exception:
         pass
     return {"ok": True, "total": len(results), "okCount": len(ok_keys),
-            "promoted": promoted, "duplicates": r.get("duplicates") or 0,
+            "promoted": promoted, "duplicates": dup, "proxy": bool(proxy),
             "results": results}
 
 
