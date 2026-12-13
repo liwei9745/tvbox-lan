@@ -260,7 +260,7 @@ def tasks_view():
     except Exception:
         js_last = None
     out.append({"id": "jscheck", "name": "JS 源预检",
-                "desc": "Node 执行器跑所有 JS 源的 homeContent（自动打包 ESM），通过自动转正",
+                "desc": "Node 执行器深扫所有 JS 源（home→分类→详情→播放，ESM 自动打包），仅 ok_full 自动转正",
                 "interval": 12 * 3600, "interval_text": _fmt_interval(12 * 3600),
                 "enabled": bool(t.get("jscheck", {}).get("enabled", True)),
                 "last_run": js_last, "running": False, "count": len(js_sources()),
