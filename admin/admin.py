@@ -2019,6 +2019,7 @@ def governance_stats():
 def api_library(qs):
     q = str(qs.get("q") or "").strip().lower()
     tag = str(qs.get("tag") or "").strip()
+    jsf = str(qs.get("js") or "").strip()
     flt = str(qs.get("f") or "all")
     sort = str(qs.get("sort") or "score")
     try:
@@ -2042,6 +2043,8 @@ def api_library(qs):
         if q and q not in name.lower() and q not in k.lower():
             continue
         if tag and str(x.get("crawl_tag") or "") != tag:
+            continue
+        if jsf and str(x.get("js_verdict") or "") != jsf:
             continue
         e = eng.get(k) or {}
         d = deep.get(k) or {}
@@ -2093,6 +2096,11 @@ def api_library(qs):
         counts[k2] = sum(1 for r in rows if r["status"] == st)
     counts["candidate"] = sum(1 for r in rows if r["stage"] == "candidate")
     counts["promoted"] = sum(1 for r in rows if r["stage"] == "promoted")
+    js_counts = {}
+    for x in cfg["sites"]:
+        jv = str(x.get("js_verdict") or "")
+        if jv:
+            js_counts[jv] = js_counts.get(jv, 0) + 1
     tags = {}
     for x in cfg["sites"]:
         tg = str(x.get("crawl_tag") or "")
@@ -2100,6 +2108,7 @@ def api_library(qs):
             tags[tg] = tags.get(tg, 0) + 1
     return {"items": items, "total": total, "page": page, "size": size,
             "pageCount": (total + size - 1) // size if total else 0, "counts": counts,
+            "js_counts": js_counts,
             "tags": sorted([{"tag": k2, "count": v} for k2, v in tags.items()],
                            key=lambda r: -r["count"])}
 
@@ -4821,8 +4830,6 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["sites"].append(site)
                 have.add(_canon(api))
                 added.append({"key": key, "name": site["name"], "api": api})
-                added_sites.append({"key": key, "name": site["name"], "api": api,
-                                    "type": site.get("type")})
             if added:
                 save_cfg(cfg, "import-js")
                 audit("import-js", "%d 个 JS 源" % len(added))
@@ -4831,7 +4838,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     def _precheck():
                         try:
-                            js_scan(keys=new_keys, promote=True, deep=False, demote_bad=False)
+                            js_scan(keys=new_keys, promote=False, deep=False, demote_bad=False)
                         except Exception:
                             pass
                     threading.Thread(target=_precheck, daemon=True).start()
@@ -5085,6 +5092,37 @@ class Handler(BaseHTTPRequestHandler):
                         store = {}
                 return self.send_json({"disabled": [{"key": k, "name": v.get("name")} for k, v in store.items()]})
 
+            if action == "verdict_batch":
+                verdict = str(body.get("verdict") or "").strip()
+                op = str(body.get("op") or "").strip()
+                if not verdict or op not in ("promote", "demote", "delete"):
+                    return self.send_json({"error": "参数不对"}, 400)
+                targets = [x for x in cfg["sites"] if str(x.get("js_verdict") or "") == verdict]
+                keys = [x.get("key") for x in targets]
+                if not keys:
+                    return self.send_json({"ok": True, "count": 0})
+                if op == "delete" and not body.get("confirm"):
+                    return self.send_json({"ok": True, "preview": True, "count": len(keys)})
+                changed = 0
+                for x in targets:
+                    if op == "promote":
+                        if (x.get("stage") or "plain") != "promoted":
+                            x["stage"] = "promoted"
+                            x["stage_view"] = "ok-js"
+                            x["promoted_at"] = int(time.time())
+                            changed += 1
+                    elif op == "demote":
+                        if (x.get("stage") or "plain") == "promoted":
+                            x["stage"] = "candidate"
+                            x.pop("stage_view", None)
+                            changed += 1
+                if op == "delete":
+                    deadset = set(keys)
+                    cfg["sites"] = [x for x in cfg["sites"] if x.get("key") not in deadset]
+                    changed = len(keys)
+                save_cfg(cfg, "js-verdict-" + op)
+                audit("js-verdict", "%s %s %d" % (verdict, op, changed))
+                return self.send_json({"ok": True, "count": changed})
             if action == "tag_batch":
                 tag = str(body.get("tag") or "").strip()
                 op = str(body.get("op") or "").strip()
@@ -6516,7 +6554,7 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
             if js_check:
                 QUICK["phase"] = "js"
                 try:
-                    jr = js_scan(promote=bool(auto_promote), deep=bool(body_js_deep), demote_bad=False)
+                    jr = js_scan(promote=bool(auto_promote) and bool(body_js_deep), deep=bool(body_js_deep), demote_bad=False)
                     summary["js_total"] = jr.get("total", 0)
                     summary["js_ok"] = jr.get("okCount", 0)
                 except Exception as e:

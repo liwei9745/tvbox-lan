@@ -9,7 +9,7 @@ const FILTERS = [
 const SORTS = [
   { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
 ];
-const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"" };
+const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"", js:"" };
 let SEL = new Set();
 
 function readState(){
@@ -19,6 +19,7 @@ function readState(){
   P.sort = SORTS.some(x => x.id === p.get("sort")) ? p.get("sort") : "name";
   P.page = Math.max(1, parseInt(p.get("page") || "1", 10) || 1);
   P.tag = p.get("tag") || "";
+  P.js = p.get("js") || "";
 }
 function writeState(){
   const p = new URLSearchParams();
@@ -27,6 +28,7 @@ function writeState(){
   if(P.sort !== "name") p.set("sort", P.sort);
   if(P.page > 1) p.set("page", String(P.page));
   if(P.tag) p.set("tag", P.tag);
+  if(P.js) p.set("js", P.js);
   history.replaceState({}, "", "#/library" + (p.toString() ? "?" + p.toString() : ""));
 }
 
@@ -43,6 +45,10 @@ export default async function libraryPage(root){
           '<option value="">全部来源</option>' +
         "</select>" +
         '<span id="libTagOps" class="row" style="gap:4px"></span>' +
+        '<select id="libJs" title="按 JS 判定筛选" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          '<option value="">全部JS判定</option>' +
+        "</select>" +
+        '<span id="libJsOps" class="row" style="gap:4px"></span>' +
         '<span class="hint" id="libCount"></span>' +
         '<span style="margin-left:auto"></span>' +
         '<a class="btn ghost" href="#/sites" title="表格视图（批量启停/删除）">表格视图</a>' +
@@ -69,6 +75,7 @@ export default async function libraryPage(root){
   q.addEventListener("keydown", (e) => { if(e.key === "Enter"){ P.q = q.value.trim(); P.page = 1; writeState(); load(); } });
   $("#libSort").addEventListener("change", (e) => { P.sort = e.target.value; P.page = 1; writeState(); load(); });
   $("#libRefresh").addEventListener("click", () => load());
+  $("#libJs").addEventListener("change", (e) => { P.js = e.target.value; P.page = 1; writeState(); load(); });
   $("#libSelClear").addEventListener("click", () => { SEL = new Set(); renderSel(); });
   $("#libSelCand").addEventListener("click", async () => {
     if(!SEL.size) return toast("先勾选", true);
@@ -91,6 +98,7 @@ export default async function libraryPage(root){
     try{
       const qs = "?q=" + encodeURIComponent(P.q) + "&f=" + P.f + "&sort=" + P.sort +
                  "&tag=" + encodeURIComponent(P.tag) +
+                 "&js=" + encodeURIComponent(P.js) +
                  "&page=" + P.page + "&size=" + P.size;
       const d = await api("/api/library" + qs);
       const counts = d.counts || {};
@@ -106,6 +114,32 @@ export default async function libraryPage(root){
         const tags = d.tags || [];
         tagSel.innerHTML = '<option value="">全部来源</option>' +
           tags.map(t => '<option value="' + esc(t.tag) + '"' + (P.tag === t.tag ? " selected" : "") + ">" + esc(t.tag) + "（" + t.count + "）</option>").join("");
+      }
+      const jsSel = $("#libJs");
+      const jsCounts = d.js_counts || {};
+      if(jsSel){
+        const LAB = { ok_full:"全通过", home_only:"仅首页", needs_proxy:"需代理", not_spider:"非JS爬虫", timeout:"JS超时" };
+        jsSel.innerHTML = '<option value="">全部JS判定</option>' +
+          Object.keys(jsCounts).map(k => '<option value="' + k + '"' + (P.js === k ? " selected" : "") + ">" +
+            (LAB[k] || k) + "（" + jsCounts[k] + "）</option>").join("");
+      }
+      const jsOps = $("#libJsOps");
+      if(jsOps){
+        jsOps.innerHTML = P.js ? (
+          '<button class="btn ghost sm" id="jsVerdictPromote">该判定全部转正</button>' +
+          '<button class="btn ghost sm" id="jsVerdictDemote">该判定全部降级</button>' +
+          '<button class="btn danger sm" id="jsVerdictDelete">该判定全部删除</button>') : "";
+        const runVerdict = async (op, text) => {
+          if(text && !confirm(text)) return;
+          try{
+            const r = await api("/api/sites", { action:"verdict_batch", verdict:P.js, op, confirm: op === "delete" });
+            toast("已处理 " + (r.count || 0) + " 个");
+            if(op !== "preview") load();
+          }catch(e){ toast(e.message, true); }
+        };
+        $("#jsVerdictPromote")?.addEventListener("click", () => runVerdict("promote", "把判定为 " + P.js + " 的源全部转正？"));
+        $("#jsVerdictDemote")?.addEventListener("click", () => runVerdict("demote"));
+        $("#jsVerdictDelete")?.addEventListener("click", () => runVerdict("delete", "删除判定为 " + P.js + " 的所有源？不可撤销"));
       }
       const ops = $("#libTagOps");
       if(ops){
