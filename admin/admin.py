@@ -66,6 +66,8 @@ DEEP_FILE = os.path.join(ROOT, "data", "deepscan.json")
 ENGINE_FILE = os.path.join(ROOT, "data", "engine_probe.json")
 MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
+JS_DEV = os.environ.get("JS_DEV", "http://172.17.0.1:18097").rstrip("/")
+JS_TEST_FILE = os.path.join(ROOT, "data", "js_test.json")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
 HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
@@ -3068,6 +3070,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(doc)
             if path == "/api/cfg/check":
                 return self.send_json(pack_check())
+            if path == "/api/js/results":
+                d = _read_json(JS_TEST_FILE, {}) or {}
+                return self.send_json({"ts": d.get("ts"), "results": d.get("results") or [],
+                                       "sources": js_sources()})
             if path == "/api/health/summary":
                 return self.send_json(health_summary())
             if path == "/api/emulator/ctl":
@@ -3934,6 +3940,67 @@ class Handler(BaseHTTPRequestHandler):
                                        tv_check=tv_check, tv_host=tv_host)
                 return self.send_json({"started": bool(ok), "state": dict(QUICK),
                                        **({"error": "已有检测任务在运行"} if not ok else {})})
+            if path == "/api/js/test":
+                key = str(body.get("key") or "").strip()
+                url = str(body.get("url") or "").strip()
+                script = body.get("script") or ""
+                if key and not url:
+                    site = next((x for x in js_sources() if x["key"] == key), None)
+                    if not site:
+                        return self.send_json({"error": "不是 JS 源"}, 400)
+                    url = js_abs_url(site["api"])
+                if not url and not script:
+                    return self.send_json({"error": "需要 key / url / script"}, 400)
+                try:
+                    r = js_dev_call("/test", {"url": url, "script": script,
+                                              "action": str(body.get("action") or "home")})
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
+                return self.send_json(r)
+            if path == "/api/js/scan":
+                keys = body.get("keys")
+                sites = js_sources()
+                if isinstance(keys, list) and keys:
+                    sites = [x for x in sites if x["key"] in set(keys)]
+                if not sites:
+                    return self.send_json({"ok": True, "total": 0, "okCount": 0, "results": [],
+                                           "note": "配置里没有 JS 源"})
+                urls = [js_abs_url(x["api"]) for x in sites[:40]]
+                try:
+                    r = js_dev_call("/scan", {"urls": urls, "action": "home"}, timeout=600)
+                except Exception as e:
+                    return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
+                results = []
+                for i, item in enumerate(r.get("results") or []):
+                    site = sites[i] if i < len(sites) else {}
+                    item["key"] = site.get("key")
+                    item["siteName"] = site.get("name")
+                    results.append(item)
+                payload = {"ts": int(time.time()), "results": results}
+                try:
+                    atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+                except Exception:
+                    pass
+                ok_keys = [x.get("key") for x in results if x.get("ok")]
+                promoted = 0
+                if body.get("promote") and ok_keys:
+                    with LOCK:
+                        cfg = load_cfg()
+                        for site in cfg["sites"]:
+                            if site.get("key") in ok_keys and (site.get("stage") or "plain") != "promoted":
+                                site["stage"] = "promoted"
+                                site["stage_view"] = "ok-js"
+                                site["promoted_at"] = int(time.time())
+                                promoted += 1
+                        if promoted:
+                            save_cfg(cfg, "js-scan-promote")
+                try:
+                    record_add("js", "JS 源本地测试", len(results), len(ok_keys), 0,
+                               note="执行器 Node 本地运行")
+                except Exception:
+                    pass
+                return self.send_json({"ok": True, "total": len(results), "okCount": len(ok_keys),
+                                       "promoted": promoted, "results": results})
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
                 if not seed.startswith("http"):
@@ -6447,6 +6514,48 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
 
     threading.Thread(target=worker, daemon=True).start()
     return True
+
+
+def js_dev_call(path, payload, timeout=120):
+    data = json.dumps(payload).encode("utf-8")
+    req = Request(JS_DEV + path, data=data,
+                  headers={"Content-Type": "application/json", "User-Agent": "tvbox-admin"})
+    with urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def js_sources():
+    with LOCK:
+        cfg = load_cfg()
+    out = []
+    for x in cfg["sites"]:
+        api = str(x.get("api") or "")
+        if api.split("?")[0].endswith(".js"):
+            out.append({"key": x.get("key"), "name": x.get("name") or "",
+                        "api": api, "stage": x.get("stage") or "plain"})
+    return out
+
+
+def js_abs_url(api):
+    if api.startswith("http"):
+        return api
+    if api.startswith("./"):
+        return self_base_for_js() + api[1:]
+    return api
+
+
+def self_base_for_js():
+    try:
+        d = _read_json(BASES_FILE, {}) or {}
+        b = str(d.get("base") or "").rstrip("/")
+        if b:
+            return b
+    except Exception:
+        pass
+    try:
+        return "http://%s:18080" % (os.environ.get("LAN_IP") or "192.168.100.5")
+    except Exception:
+        return ""
 
 
 def load_engine_raw():

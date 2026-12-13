@@ -111,3 +111,33 @@ node webhome/mock-host.mjs 18088      # 本地托管，浏览器打开 http://12
 2. 直接把 drpy/加密(`ENC1:`)包当标准 JS 源跑——需要额外运行时，现有环境只覆盖标准 CatVod/FongMi JS 源。
 
 **推荐下一步**：在工作台加一个 Node 侧执行器（例如 docker `node:22-alpine` 容器挂载 `tools/jsdev`），暴露 `POST /api/js/test` 给检测中心，把"JS 源检测"从模拟器链路里独立出来。
+
+
+## 5. 已接入工作台（Node 执行器）
+
+部署方式（NAS 上已运行）：
+
+```bash
+docker run -d --name tvbox-jsdev --restart unless-stopped \
+  -p 18097:18097 -e PORT=18097 -e ALLOW_PRIVATE=1 \
+  -v /vol1/1000/docker/tvbox-lan/tools/jsdev:/app -w /app \
+  node:22-alpine node worker.mjs
+```
+
+工作台接口：
+
+| 接口 | 作用 |
+| --- | --- |
+| `POST /api/js/test` | 单个 JS 源测试：`{key}` / `{url}` / `{script}` |
+| `POST /api/js/scan` | 批量测试配置里所有 `.js` 源，可选 `promote` 自动转正通过的 |
+| `GET /api/js/results` | 最近一次测试结果 |
+
+检测中心「高级工具 → JS 源本地测试」已接入，实测输出：
+
+- 可运行：正常返回 homeContent 的站点数；
+- **需构建**：ESM（import/export）源，需先打包成单文件；
+- 不可运行：非爬虫脚本（如 AppV7 应用脚本）。
+
+## 6. 适合当前开发吗
+
+**适合**：JS 源检测已从"模拟器里点 UI"变成"Node 里毫秒级执行"（单源几十毫秒），可批量、可自动转正、可入检测记录。下一步优化：给执行器内置 esbuild，自动把 ESM 源打成单文件后再测。

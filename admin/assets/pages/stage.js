@@ -75,8 +75,17 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="btnStopScan" style="display:none">停止</button>' +
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
+        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
+        '<button class="btn ghost sm" id="btnJsScan">JS 源本地测试</button>' +
       "</div>" +
       '<div class="hint" style="margin-top:8px">单源检测、转正等操作在结果行右侧；电视真机检测见上方第二个标签页。</div>' +
+    "</div>" +
+    '<div class="card" id="jsCard" style="display:none">' +
+      '<div class="row"><b>JS 源本地测试</b><span class="hint" id="jsMsg"></span><span style="margin-left:auto"></span>' +
+        '<button class="btn ghost sm" id="jsClose">收起</button></div>' +
+      '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:10px">' +
+        '<table class="tbl"><thead><tr><th>源</th><th>结果</th><th>站点数</th><th>耗时</th><th>说明</th></tr></thead>' +
+        '<tbody id="jsBody"></tbody></table></div>' +
     "</div>" +
     '<div class="card" id="resCard">' +
       '<div class="row" style="gap:8px;flex-wrap:wrap">' +
@@ -143,11 +152,14 @@ export default async function stagePage(root){
     try{ const r = await api("/api/liveness/start", {}); toast(r.started ? "测活已开始" : "未启动", !r.started); }
     catch(e){ toast(e.message, true); }
   });
+  $("#btnJsScan").addEventListener("click", runJsScan);
+  $("#jsClose").addEventListener("click", () => { $("#jsCard").style.display = "none"; });
   $("#resQ").addEventListener("input", () => { Q = $("#resQ").value.trim(); writeState(); paintRows(); });
   $("#resQ").value = Q;
 
   paintMode();
   await loadSummary();
+  if(new URLSearchParams(location.hash.split("?")[1] || "").get("js") === "1") runJsScan();
 }
 
 function paintMode(){
@@ -374,4 +386,29 @@ function wireAdb(){
     const r = await adbCall("key", "&code=" + b.dataset.adbkey);
     if(r && !r.ok) toast(r.error || "按键失败", true);
   }));
+}
+
+/* ---------- JS 源本地测试（Node 执行器） ---------- */
+async function runJsScan(){
+  const card = $("#jsCard"), msg = $("#jsMsg"), body = $("#jsBody");
+  card.style.display = "";
+  msg.textContent = "执行中（Node 本地跑 homeContent）…";
+  body.innerHTML = "";
+  try{
+    const r = await api("/api/js/scan", { promote: $("#optJsPromote").checked });
+    if(!r.ok){ msg.textContent = "失败：" + (r.error || "未知错误"); return; }
+    if(!r.total){ msg.textContent = (r.note || "配置里没有 JS 源"); return; }
+    body.innerHTML = (r.results || []).map(x =>
+      "<tr><td>" + esc(x.siteName || x.name || x.url || "") + "</td>" +
+      "<td>" + (x.ok ? tag("可运行", "ok") : x.esm ? tag("需构建", "warn") : tag("不可运行", "bad")) + "</td>" +
+      "<td>" + (x.classes || 0) + "</td>" +
+      "<td class=\"hint\">" + (x.ms || 0) + "ms</td>" +
+      "<td class=\"hint\">" + esc(x.ok ? ("站点：" + (x.sites || []).slice(0, 4).join("、")) : (x.error || "")) + "</td></tr>").join("");
+    const esmN = (r.results || []).filter(x => x.esm).length;
+    msg.textContent = "共 " + r.total + " 个 · 可运行 " + r.okCount + (esmN ? " · 需构建 " + esmN : "") + (r.promoted ? " · 已转正 " + r.promoted : "");
+    toast("JS 源测试完成：" + r.okCount + "/" + r.total);
+    loadSummary();
+  }catch(e){
+    msg.textContent = "失败：" + e.message;
+  }
 }
