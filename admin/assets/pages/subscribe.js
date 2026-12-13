@@ -31,7 +31,8 @@ export default async function subscribePage(root){
         "</select>" +
         '<button class="btn primary sm" id="cwAdd">添加任务</button>' +
         '<button class="btn ghost sm" id="cwRun">立即全部爬取</button></div>' +
-      '<div id="cwList" style="margin-top:12px"><div class="hint">读取中…</div></div>') +
+      '<div id="cwList" style="margin-top:12px"><div class="hint">读取中…</div></div>' +
+      '<div id="cwHist" class="card flat" style="display:none;margin-top:10px;max-height:260px;overflow:auto"></div>') +
     card("已保存的扩展包",
       '<div class="row"><span class="hint">来自 conflux 等扩展订阅</span><span style="margin-left:auto"></span>' +
         '<button class="btn ghost sm" id="extReload">刷新</button></div>' +
@@ -155,6 +156,7 @@ export default async function subscribePage(root){
     try{
       const d = await api("/api/crawls");
       const items = d.items || [], job = d.job || {};
+      window.__cwItems = items;
       $("#cwList").innerHTML =
         (job.running ? '<div class="hint" style="margin-bottom:8px">爬取中：' + esc(job.current || "") + "（" + (job.done||0) + "/" + (job.total||0) + "）</div>" : "") +
         (items.length ? items.map(x => {
@@ -171,11 +173,33 @@ export default async function subscribePage(root){
             "</select>" +
             '<label class="switch" title="启用"><input type="checkbox" data-cwtoggle="' + esc(x.id) + '"' + (x.enabled ? " checked" : "") + "><i></i></label>" +
             '<button class="btn ghost sm" data-cwrun="' + esc(x.id) + '">爬取</button>' +
+            '<button class="btn ghost sm" data-cwhist="' + esc(x.id) + '">记录(' + ((x.history || []).length) + ')</button>' +
             '<button class="btn danger sm" data-cwdel="' + esc(x.id) + '">删除</button></div></div>';
         }).join("") : '<div class="hint">还没有爬取任务</div>');
       $("#cwList").querySelectorAll("[data-cwfilter]").forEach(sel => sel.addEventListener("change", async () => {
         await api("/api/crawls", { action:"set_filter", id: sel.dataset.cwfilter, filter: sel.value });
         toast("过滤已更新"); loadCrawls();
+      }));
+      const wantHist = new URLSearchParams((location.hash.split("?")[1] || "")).get("hist");
+      if(wantHist){
+        const b = $("#cwList").querySelector('[data-cwhist="' + wantHist + '"]');
+        if(b) setTimeout(() => b.click(), 200);
+      }
+      $("#cwList").querySelectorAll("[data-cwhist]").forEach(b => b.addEventListener("click", () => {
+        const x = (window.__cwItems || []).find(t => t.id === b.dataset.cwhist);
+        if(!x) return;
+        const box = $("#cwHist");
+        const hist = x.history || [];
+        box.innerHTML = hist.length ? hist.map(h =>
+          '<div style="padding:8px 0;border-bottom:1px solid var(--line)">' +
+            '<div class="hint">' + fmtTime(h.ts) + " · 访问 " + (h.urls || 0) + " · 新增 " + (h.added_keys || 0) + "</div>" +
+            ((h.added || []).length ? '<div style="margin-top:4px">' + h.added.map(a =>
+              '<a class="chip" href="#/library?q=' + encodeURIComponent(a.name || a.key) + '" style="margin:2px 4px 2px 0;font-size:11.5px">' +
+              esc(a.name || a.key) + "</a>").join("") + "</div>" : "") +
+            ((h.errors || []).length ? '<div class="hint" style="color:var(--warn);margin-top:4px">' + esc((h.errors || [])[0]) + "</div>" : "") +
+          "</div>").join("") : '<div class="hint">这个任务还没有运行记录</div>';
+        box.style.display = "block";
+        box.scrollIntoView({ behavior:"smooth", block:"nearest" });
       }));
       $("#cwList").querySelectorAll("[data-cwtoggle]").forEach(cb => cb.addEventListener("change", async () => {
         await api("/api/crawls", { action:"toggle", id: cb.dataset.cwtoggle, enabled: cb.checked }); loadCrawls();

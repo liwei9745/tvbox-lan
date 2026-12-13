@@ -396,7 +396,10 @@ def settings_view():
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
-            "crawl": {"interval_hours": float(cw.get("interval_hours") or 12)},
+            "crawl": {"interval_hours": float(cw.get("interval_hours") or 12),
+                      "prune_every": int(cw.get("prune_every") or 0),
+                      "runs_since_prune": int(cw.get("runs_since_prune") or 0),
+                      "last_prune": cw.get("last_prune") or None},
             "net": {"proxy_url": cur_proxy, "mode": "override" if "proxy_url" in net else "default"},
             "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
                      "engine_timeout": 120, "deep_workers": 4},
@@ -600,6 +603,54 @@ def _crawl_add_generic(cfg, name, api, have, typ=3):
     return key
 
 
+def prune_dead_sources():
+    """删除彻底失效的源（引擎/电视/深度全部无通过，且失败≥2 或已有引擎记录）。返回 (deleted, items)。"""
+    with LOCK:
+        cfg = load_cfg()
+        eng = load_engine().get("items") or {}
+        tv = load_tvverify().get("items") or {}
+        deep = load_deep().get("items") or {}
+    dead = []
+    for x in cfg["sites"]:
+        k = x.get("key")
+        if is_pan_source(x.get("name")):
+            continue
+        e = eng.get(k) or {}
+        t = tv.get(k) or {}
+        d = deep.get(k) or {}
+        if (e.get("media_ok") or (t.get("verdict") == "ok")
+                or d.get("server_ok") or d.get("seg_ok") or d.get("direct_ok")):
+            continue
+        if int(x.get("engine_fails") or 0) < 2 and not e:
+            continue
+        dead.append({"key": k, "name": x.get("name")})
+    keys = [d["key"] for d in dead]
+    if not keys:
+        return 0, []
+    with LOCK:
+        cfg = load_cfg()
+        deadset = set(keys)
+        before = len(cfg["sites"])
+        cfg["sites"] = [x for x in cfg["sites"] if x.get("key") not in deadset]
+        save_cfg(cfg, "prune-dead")
+    for path, field in ((os.path.join(ROOT, "data", "deepscan.json"), "items"),
+                        (ENGINE_FILE, "results"),
+                        (os.path.join(ROOT, "data", "l5.json"), "items")):
+        try:
+            d = _read_json(path, {}) or {}
+            if field == "results":
+                d["results"] = [x for x in (d.get("results") or []) if x.get("key") not in deadset]
+            else:
+                for k in list((d.get(field) or {}).keys()):
+                    if k in deadset:
+                        (d.get(field) or {}).pop(k, None)
+            atomic_write(path, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+        except Exception:
+            pass
+    audit("prune", "删除 %d 个彻底失效源" % (before - len(cfg["sites"])))
+    return before - len(cfg["sites"]), dead
+
+
 CRAWL_FILE = os.path.join(ROOT, "data", "crawls.json")
 CRAWL_LOCK = threading.Lock()
 CRAWL_JOB = {"running": False, "current": "", "done": 0, "total": 0, "started": None, "last": None}
@@ -642,6 +693,13 @@ def run_crawl_task(task, scan=True):
                 it["last_stats"] = {k: v for k, v in (stats or {}).items() if k != "errors"}
                 it["last_errors"] = errs
                 it["added_total"] = int(it.get("added_total") or 0) + int(stats.get("added_keys") or 0)
+                entry = {"ts": int(time.time()),
+                         "added": (stats.get("added_sites") or [])[:60],
+                         "added_keys": int(stats.get("added_keys") or 0),
+                         "urls": int(stats.get("urls") or 0),
+                         "errors": errs}
+                it["history"] = ([entry] + (it.get("history") or []))[:20]
+                it["run_count"] = int(it.get("run_count") or 0) + 1
                 if ok_run:
                     it["fails"] = 0
                     it["next_run"] = 0
@@ -657,6 +715,31 @@ def run_crawl_task(task, scan=True):
         tg_async("【TVBox-LAN】爬取任务「%s」失败 %d 条，%d 分钟后重试：%s" %
                  (str(task.get("name") or task.get("url"))[:40], len(errs),
                   int(backoff_min), errs[0][:120]))
+    # 每 N 次爬取自动清理失效源
+    try:
+        st = load_settings()
+        cw = st.get("crawl") or {}
+        every = int(cw.get("prune_every") or 0)
+        if every > 0:
+            cnt = int(cw.get("runs_since_prune") or 0) + 1
+            if cnt >= every:
+                deleted, items = prune_dead_sources()
+                st = load_settings()
+                st.setdefault("crawl", {})
+                st["crawl"]["runs_since_prune"] = 0
+                st["crawl"]["last_prune"] = {"ts": int(time.time()), "deleted": deleted}
+                save_settings(st)
+                audit("crawl-prune", "自动清理 %d 个失效源" % deleted)
+                try:
+                    record_add("prune", "自动清理失效源", deleted, 0, 0, note="爬取任务触发")
+                except Exception:
+                    pass
+            else:
+                st.setdefault("crawl", {})
+                st["crawl"]["runs_since_prune"] = cnt
+                save_settings(st)
+    except Exception:
+        pass
     try:
         record_add("crawl", "订阅爬取", stats.get("urls") or 0, stats.get("added_keys") or 0,
                    0, note=str(task.get("url") or "")[:80])
@@ -737,6 +820,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
     stats = {"urls": 0, "sites": 0, "cms": 0, "js": 0, "py": 0, "multi": 0,
              "extensions": 0, "lives": 0, "skipped": 0, "errors": []}
     added_keys = []
+    added_sites = []
     with LOCK:
         cfg = load_cfg()
     have = {x.get("api") for x in cfg["sites"]}
@@ -794,6 +878,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                         if k:
                             stats["js"] += 1
                             added_keys.append(k)
+                            added_sites.append({"key": k, "name": name, "api": api, "type": 3})
                     else:
                         stats["skipped"] += 1
                 elif api.split("?")[0].endswith(".py"):
@@ -812,14 +897,17 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                     if k:
                         stats["cms"] += 1
                         added_keys.append(k)
+                        added_sites.append({"key": k, "name": name, "api": api, "type": 1})
                 else:
                     if not _allow("other"):
                         stats["skipped"] += 1
                         continue
+                    typ_out = 3
                     k = _crawl_add_generic(cfg, name, api, have)
                     if k:
                         stats["sites"] += 1
                         added_keys.append(k)
+                        added_sites.append({"key": k, "name": name, "api": api, "type": typ_out})
             # libretv
             for src in (doc.get("sources") or []):
                 if isinstance(src, dict) and _allow("cms"):
@@ -827,6 +915,8 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                     if k:
                         stats["cms"] += 1
                         added_keys.append(k)
+                        added_sites.append({"key": k, "name": str(src.get("name") or "")[:40],
+                                            "api": str(src.get("url") or ""), "type": 1})
             # conflux
             for pkg in (doc.get("packages") or []):
                 if isinstance(pkg, dict) and pkg.get("id"):
@@ -837,6 +927,9 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                     stats["extensions"] += 1
             continue
         # 文本：CMS 行 / m3u
+        if not any(ln.strip().startswith("http") for ln in text.splitlines()) and not _is_live_text(text):
+            stats["errors"].append("%s: 内容无法识别（可能 404 或非订阅格式）" % url[:60])
+            continue
         if "#EXTM3U" in text[:200]:
             lives_new.append(url)
             stats["lives"] += 1
@@ -875,6 +968,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
         except Exception:
             started = False
     stats["added_keys"] = len(added_keys)
+    stats["added_sites"] = added_sites[:60]
     stats["scan"] = bool(started)
     return stats
 
@@ -3590,6 +3684,11 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         h = 12
                     st["crawl"]["interval_hours"] = min(168, max(1, h))
+                    try:
+                        every = int(vals.get("prune_every") or 0)
+                    except Exception:
+                        every = 0
+                    st["crawl"]["prune_every"] = max(0, min(50, every))
                 elif sec == "legacy":
                     st.setdefault("legacy", {})
                     m = str(vals.get("mode") or "on")
@@ -4410,6 +4509,8 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["sites"].append(site)
                 have.add(api)
                 added.append({"key": key, "name": site["name"], "api": api})
+                added_sites.append({"key": key, "name": site["name"], "api": api,
+                                    "type": site.get("type")})
             if added:
                 save_cfg(cfg, "import-js")
                 audit("import-js", "%d 个 JS 源" % len(added))
