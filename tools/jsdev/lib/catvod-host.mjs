@@ -81,7 +81,12 @@ export function createContext(spiderPath) {
     console: {
       log: (...a) => logs.push(["log", a.map(String).join(" ")]),
       error: (...a) => logs.push(["error", a.map(String).join(" ")]),
-      warn: (...a) => logs.push(["warn", a.map(String).join(" ")])
+      warn: (...a) => logs.push(["warn", a.map(String).join(" ")]),
+      info: (...a) => logs.push(["info", a.map(String).join(" ")]),
+      debug: (...a) => logs.push(["debug", a.map(String).join(" ")]),
+      trace: (...a) => logs.push(["trace", a.map(String).join(" ")]),
+      group: () => {},
+      groupEnd: () => {}
     },
     print: (...a) => logs.push(["print", a.map(String).join(" ")]),
     http, req: (url, opt) => curlSync(url, opt || {}),
