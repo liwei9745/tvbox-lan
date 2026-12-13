@@ -579,25 +579,29 @@ CRAWL_SKIP_HOSTS = ("example.com", "json-schema.org", "w3.org", "schema.org", "o
                     "cloudflare.com", "vercel.com", "netlify.com", "github.com")
 
 
-def _crawl_add_cms(cfg, name, api, have):
+def _crawl_add_cms(cfg, name, api, have, tag=None):
     api = str(api or "").strip()
     if not api.startswith("http") or api in have:
         return None
     key = "cms_" + hashlib.sha1(api.encode()).hexdigest()[:10]
     site = {"key": key, "name": str(name or api)[:40], "type": 1, "api": api,
             "searchable": 1, "group": "CMS", "stage": "candidate"}
+    if tag:
+        site["crawl_tag"] = str(tag)[:40]
     cfg["sites"].append(site)
     have.add(api)
     return key
 
 
-def _crawl_add_generic(cfg, name, api, have, typ=3):
+def _crawl_add_generic(cfg, name, api, have, typ=3, tag=None):
     api = str(api or "").strip()
     if not api.startswith("http") or api in have:
         return None
     key = ("js_" if api.split("?")[0].endswith(".js") else "src_") + hashlib.sha1(api.encode()).hexdigest()[:10]
     site = {"key": key, "name": str(name or api)[:40], "type": typ, "api": api,
             "searchable": 1, "group": "爬取", "stage": "candidate"}
+    if tag:
+        site["crawl_tag"] = str(tag)[:40]
     cfg["sites"].append(site)
     have.add(api)
     return key
@@ -679,7 +683,7 @@ def run_crawl_task(task, scan=True):
     try:
         stats = crawl_import(task.get("url") or "", depth=int(task.get("depth") or 2),
                              max_urls=int(task.get("max") or 40), do_scan=bool(scan),
-                             filters=filters)
+                             filters=filters, tag=task.get("name") or "")
     except Exception as e:
         stats = {"urls": 0, "added_keys": 0, "errors": [str(e)[:120]]}
     errs = (stats.get("errors") or [])[:5]
@@ -698,7 +702,9 @@ def run_crawl_task(task, scan=True):
                          "added_keys": int(stats.get("added_keys") or 0),
                          "urls": int(stats.get("urls") or 0),
                          "errors": errs}
-                it["history"] = ([entry] + (it.get("history") or []))[:20]
+                cutoff = int(time.time()) - 7 * 86400
+                hist = [h for h in ([entry] + (it.get("history") or [])) if int(h.get("ts") or 0) >= cutoff]
+                it["history"] = hist[:20]
                 it["run_count"] = int(it.get("run_count") or 0) + 1
                 if ok_run:
                     it["fails"] = 0
@@ -785,6 +791,25 @@ def run_crawls(ids=None, scan=True):
     return {"started": True, "total": len(tasks)}
 
 
+def task_in_window(task, now=None):
+    ws = str(task.get("win_start") or "").strip()
+    we = str(task.get("win_end") or "").strip()
+    if not ws or not we:
+        return True
+    try:
+        sh, sm = [int(x) for x in ws.split(":")[:2]]
+        eh, em = [int(x) for x in we.split(":")[:2]]
+    except Exception:
+        return True
+    t = now or time.localtime()
+    cur = t.tm_hour * 60 + t.tm_min
+    a = sh * 60 + sm
+    b = eh * 60 + em
+    if a <= b:
+        return a <= cur < b
+    return cur >= a or cur < b
+
+
 def crawl_loop():
     while True:
         try:
@@ -800,14 +825,15 @@ def crawl_loop():
                 continue
             now_ts = int(time.time())
             due = [t for t in crawl_view() if t.get("enabled", True)
-                   and (not t.get("next_run") or int(t.get("next_run") or 0) <= now_ts)]
+                   and (not t.get("next_run") or int(t.get("next_run") or 0) <= now_ts)
+                   and task_in_window(t)]
             if due and not CRAWL_JOB["running"]:
                 run_crawls(ids=[t["id"] for t in due], scan=True)
         except Exception:
             time.sleep(600)
 
 
-def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
+def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None, tag=None):
     """像 EcoHub 一样递归爬取订阅：多仓/配置/libretv/CMS 行/扩展。
     filters: None=全部；否则为允许的类型集合（cms/js/py/other）。
     """
@@ -874,7 +900,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                     probe_budget[0] -= 1
                     probe = probe_js(api)
                     if probe.get("kind") == "spider":
-                        k = _crawl_add_generic(cfg, name, api, have)
+                        k = _crawl_add_generic(cfg, name, api, have, tag=tag)
                         if k:
                             stats["js"] += 1
                             added_keys.append(k)
@@ -893,7 +919,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                     if not _allow("cms"):
                         stats["skipped"] += 1
                         continue
-                    k = _crawl_add_cms(cfg, name, api, have)
+                    k = _crawl_add_cms(cfg, name, api, have, tag=tag)
                     if k:
                         stats["cms"] += 1
                         added_keys.append(k)
@@ -903,7 +929,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
                         stats["skipped"] += 1
                         continue
                     typ_out = 3
-                    k = _crawl_add_generic(cfg, name, api, have)
+                    k = _crawl_add_generic(cfg, name, api, have, tag=tag)
                     if k:
                         stats["sites"] += 1
                         added_keys.append(k)
@@ -911,7 +937,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
             # libretv
             for src in (doc.get("sources") or []):
                 if isinstance(src, dict) and _allow("cms"):
-                    k = _crawl_add_cms(cfg, src.get("name"), src.get("url"), have)
+                    k = _crawl_add_cms(cfg, src.get("name"), src.get("url"), have, tag=tag)
                     if k:
                         stats["cms"] += 1
                         added_keys.append(k)
@@ -939,7 +965,7 @@ def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None):
             if not line.startswith("http"):
                 continue
             if "/api.php" in line or "provide/vod" in line:
-                k = _crawl_add_cms(cfg, "crawl", line, have)
+                k = _crawl_add_cms(cfg, "crawl", line, have, tag=tag)
                 if k:
                     stats["cms"] += 1
                     added_keys.append(k)
@@ -1904,6 +1930,7 @@ def governance_stats():
 
 def api_library(qs):
     q = str(qs.get("q") or "").strip().lower()
+    tag = str(qs.get("tag") or "").strip()
     flt = str(qs.get("f") or "all")
     sort = str(qs.get("sort") or "score")
     try:
@@ -1925,6 +1952,8 @@ def api_library(qs):
         k = x.get("key") or ""
         name = str(x.get("name") or k)
         if q and q not in name.lower() and q not in k.lower():
+            continue
+        if tag and str(x.get("crawl_tag") or "") != tag:
             continue
         e = eng.get(k) or {}
         d = deep.get(k) or {}
@@ -1963,6 +1992,7 @@ def api_library(qs):
                      "engine_ok": bool(e.get("engine_ok")), "media_ok": bool(e.get("media_ok")),
                      "pan": pan, "rate": rate, "tier": d.get("tier") or "",
                      "error": (e.get("error") or d.get("fail") or "")[:120],
+                     "tag": x.get("crawl_tag") or "",
                      "url": "/api/cfg/one?key=" + k})
     if sort == "name":
         rows.sort(key=lambda r: r["name"])
@@ -1979,8 +2009,15 @@ def api_library(qs):
         counts[k2] = sum(1 for r in rows if r["status"] == st)
     counts["candidate"] = sum(1 for r in rows if r["stage"] == "candidate")
     counts["promoted"] = sum(1 for r in rows if r["stage"] == "promoted")
+    tags = {}
+    for x in cfg["sites"]:
+        tg = str(x.get("crawl_tag") or "")
+        if tg:
+            tags[tg] = tags.get(tg, 0) + 1
     return {"items": items, "total": total, "page": page, "size": size,
-            "pageCount": (total + size - 1) // size if total else 0, "counts": counts}
+            "pageCount": (total + size - 1) // size if total else 0, "counts": counts,
+            "tags": sorted([{"tag": k2, "count": v} for k2, v in tags.items()],
+                           key=lambda r: -r["count"])}
 
 
 
@@ -3788,6 +3825,8 @@ class Handler(BaseHTTPRequestHandler):
                     items.append({"id": tid, "name": str(body.get("name") or url)[:60], "url": url,
                                   "depth": int(body.get("depth") or 2), "max": int(body.get("max") or 40),
                                   "filter": str(body.get("filter") or "all"),
+                                  "win_start": str(body.get("win_start") or ""),
+                                  "win_end": str(body.get("win_end") or ""),
                                   "enabled": True, "added": int(time.time()), "added_total": 0,
                                   "fails": 0, "next_run": 0})
                     d["items"] = items
@@ -3797,6 +3836,15 @@ class Handler(BaseHTTPRequestHandler):
                 if act == "delete":
                     tid = str(body.get("id") or "")
                     d["items"] = [x for x in items if x.get("id") != tid]
+                    save_crawls(d)
+                    return self.send_json({"ok": True})
+                if act == "set_window":
+                    tid = str(body.get("id") or "")
+                    for x in items:
+                        if x.get("id") == tid:
+                            x["win_start"] = str(body.get("win_start") or "")
+                            x["win_end"] = str(body.get("win_end") or "")
+                    d["items"] = items
                     save_crawls(d)
                     return self.send_json({"ok": True})
                 if act == "set_filter":

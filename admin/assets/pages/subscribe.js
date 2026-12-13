@@ -29,6 +29,10 @@ export default async function subscribePage(root){
           '<option value="js">仅 JS 爬虫</option><option value="py">仅 py</option>' +
           '<option value="other">仅其他站点</option>' +
         "</select>" +
+        '<span class="hint">时段</span>' +
+        '<input id="cwWinS" type="time" style="padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<span class="hint">—</span>' +
+        '<input id="cwWinE" type="time" style="padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary sm" id="cwAdd">添加任务</button>' +
         '<button class="btn ghost sm" id="cwRun">立即全部爬取</button></div>' +
       '<div id="cwList" style="margin-top:12px"><div class="hint">读取中…</div></div>' +
@@ -67,7 +71,8 @@ export default async function subscribePage(root){
     if(!url) return toast("先填订阅地址", true);
     try{
       await api("/api/crawls", { action:"add", url, name: ($("#cwName").value || "").trim(),
-        filter: $("#cwFilter").value });
+        filter: $("#cwFilter").value,
+        win_start: ($("#cwWinS") || {}).value || "", win_end: ($("#cwWinE") || {}).value || "" });
       toast("已添加爬取任务"); $("#cwUrl").value = ""; $("#cwName").value = ""; loadCrawls();
     }catch(e){ toast(e.message, true); }
   });
@@ -161,12 +166,18 @@ export default async function subscribePage(root){
         (job.running ? '<div class="hint" style="margin-bottom:8px">爬取中：' + esc(job.current || "") + "（" + (job.done||0) + "/" + (job.total||0) + "）</div>" : "") +
         (items.length ? items.map(x => {
           const st = x.last_stats || {};
-          return '<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);gap:8px">' +
+          return '<div class="row" data-cwrow="' + esc(x.id) + '" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);gap:8px">' +
             '<div style="min-width:0"><b>' + esc(x.name) + '</b><div class="hint mono" style="word-break:break-all">' + esc(x.url) + "</div>" +
             '<div class="hint">上次新增 ' + (st.added_keys || 0) + " · 累计 " + (x.added_total || 0) + " · " +
             (x.last_run ? fmtTime(x.last_run) : "未运行") +
             ((x.last_errors || []).length ? " · 错误 " + (x.last_errors || []).length : "") +
-            (x.fails ? " · 连续失败 " + x.fails + " 次" + (x.next_run ? "，下次 " + fmtTime(x.next_run) : "") : "") + "</div></div>" +
+            (x.fails ? " · 连续失败 " + x.fails + " 次" + (x.next_run ? "，下次 " + fmtTime(x.next_run) : "") : "") +
+            " · 时段 " + (x.win_start && x.win_end ? (x.win_start + "–" + x.win_end) : "全天") + "</div>" +
+            '<div class="row" style="gap:4px;margin-top:4px"><span class="hint">运行时段</span>' +
+              '<input type="time" class="wstart" data-cwwin="' + esc(x.id) + '" value="' + esc(x.win_start || "") + '" title="开始（留空=全天）" style="padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:11.5px">' +
+              '<span class="hint">—</span>' +
+              '<input type="time" class="wend" data-cwwin="' + esc(x.id) + '" value="' + esc(x.win_end || "") + '" title="结束（留空=全天）" style="padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:11.5px">' +
+            "</div></div>" +
             '<div class="row" style="gap:4px">' +
             '<select class="cwFilterSel" data-cwfilter="' + esc(x.id) + '" style="padding:5px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:11.5px">' +
               ["all","cms","js","py","other"].map(f => '<option value="' + f + '"' + ((x.filter || "all") === f ? " selected" : "") + ">" + ({all:"全部",cms:"CMS",js:"JS",py:"py",other:"其他"})[f] + "</option>").join("") +
@@ -176,6 +187,16 @@ export default async function subscribePage(root){
             '<button class="btn ghost sm" data-cwhist="' + esc(x.id) + '">记录(' + ((x.history || []).length) + ')</button>' +
             '<button class="btn danger sm" data-cwdel="' + esc(x.id) + '">删除</button></div></div>';
         }).join("") : '<div class="hint">还没有爬取任务</div>');
+      $("#cwList").querySelectorAll("[data-cwwin]").forEach(inp => inp.addEventListener("change", async () => {
+        const id = inp.dataset.cwwin;
+        const row = inp.closest("[data-cwrow]");
+        const s2 = row ? row.querySelector('[data-cwwin="' + id + '"].wstart') : null;
+        const e2 = row ? row.querySelector('[data-cwwin="' + id + '"].wend') : null;
+        if(!s2 || !e2) return;
+        if((s2.value && !e2.value) || (!s2.value && e2.value)) return toast("开始和结束时间要一起填（都留空=全天）", true);
+        await api("/api/crawls", { action:"set_window", id, win_start: s2.value, win_end: e2.value });
+        toast("时段已更新"); loadCrawls();
+      }));
       $("#cwList").querySelectorAll("[data-cwfilter]").forEach(sel => sel.addEventListener("change", async () => {
         await api("/api/crawls", { action:"set_filter", id: sel.dataset.cwfilter, filter: sel.value });
         toast("过滤已更新"); loadCrawls();

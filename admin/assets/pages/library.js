@@ -9,7 +9,7 @@ const FILTERS = [
 const SORTS = [
   { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
 ];
-const P = { q:"", f:"all", sort:"name", page:1, size:24 };
+const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"" };
 let SEL = new Set();
 
 function readState(){
@@ -18,6 +18,7 @@ function readState(){
   P.f = FILTERS.some(x => x.id === p.get("f")) ? p.get("f") : "all";
   P.sort = SORTS.some(x => x.id === p.get("sort")) ? p.get("sort") : "name";
   P.page = Math.max(1, parseInt(p.get("page") || "1", 10) || 1);
+  P.tag = p.get("tag") || "";
 }
 function writeState(){
   const p = new URLSearchParams();
@@ -25,6 +26,7 @@ function writeState(){
   if(P.f !== "all") p.set("f", P.f);
   if(P.sort !== "name") p.set("sort", P.sort);
   if(P.page > 1) p.set("page", String(P.page));
+  if(P.tag) p.set("tag", P.tag);
   history.replaceState({}, "", "#/library" + (p.toString() ? "?" + p.toString() : ""));
 }
 
@@ -36,6 +38,9 @@ export default async function libraryPage(root){
         '<input type="search" id="libQ" placeholder="搜索名称或 key…" style="flex:1;min-width:200px;max-width:380px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<select id="libSort" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
           SORTS.map(s => '<option value="' + s.id + '">' + s.label + "</option>").join("") +
+        "</select>" +
+        '<select id="libTag" title="按来源筛选" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          '<option value="">全部来源</option>' +
         "</select>" +
         '<span class="hint" id="libCount"></span>' +
         '<span style="margin-left:auto"></span>' +
@@ -84,6 +89,7 @@ export default async function libraryPage(root){
       '<table class="tbl"><tbody>' + skeletonRows(3, 4) + "</tbody></table></div>";
     try{
       const qs = "?q=" + encodeURIComponent(P.q) + "&f=" + P.f + "&sort=" + P.sort +
+                 "&tag=" + encodeURIComponent(P.tag) +
                  "&page=" + P.page + "&size=" + P.size;
       const d = await api("/api/library" + qs);
       const counts = d.counts || {};
@@ -94,6 +100,12 @@ export default async function libraryPage(root){
       $("#libChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
         P.f = b.dataset.chip; P.page = 1; writeState(); load();
       }));
+      const tagSel = $("#libTag");
+      if(tagSel){
+        const tags = d.tags || [];
+        tagSel.innerHTML = '<option value="">全部来源</option>' +
+          tags.map(t => '<option value="' + esc(t.tag) + '"' + (P.tag === t.tag ? " selected" : "") + ">" + esc(t.tag) + "（" + t.count + "）</option>").join("");
+      }
       $("#libCount").textContent = "共 " + (d.total || 0) + " 个 · 第 " + (d.page || 1) + "/" + (d.pageCount || 1) + " 页";
       const items = d.items || [];
       grid.innerHTML = items.length ? items.map(cardHtml).join("")
@@ -118,6 +130,7 @@ export default async function libraryPage(root){
       '<div class="hint mono lib-key">' + esc(it.key) + "</div>" +
       '<div class="row" style="gap:6px;margin-top:8px">' +
         '<span class="tag">' + esc(stageTxt) + "</span>" +
+        (it.tag ? '<span class="tag" title="爬取来源">' + esc(it.tag) + "</span>" : "") +
         '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
         (it.pan ? '<span class="tag warn">网盘</span>' : "") +
       "</div>" +
