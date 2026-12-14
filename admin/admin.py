@@ -2133,6 +2133,7 @@ def api_library(qs):
     tv = load_tvverify().get("items") or {}
     cfx = load_conflux().get("items") or {}
     mn = load_multinode().get("items") or {}
+    mnf = str(qs.get("mn") or "").strip()
     rows = []
     for x in cfg["sites"]:
         k = x.get("key") or ""
@@ -2181,6 +2182,9 @@ def api_library(qs):
                 continue
             if flt == "promoted" and stage != "promoted":
                 continue
+        mn_tag, mn_code = _mn_tag(m)
+        if mnf and mn_code != mnf:
+            continue
         rate = None
         ok_n = int(h.get("ok") or 0)
         fail_n = int(h.get("fail") or 0)
@@ -2192,6 +2196,9 @@ def api_library(qs):
                      "error": ("" if status == "ok" else (_reason or e.get("error") or d.get("fail") or ""))[:120],
                      "tag": x.get("crawl_tag") or "",
                      "js_verdict": x.get("js_verdict") or "",
+                     "mn_tag": mn_tag, "mn_code": mn_code,
+                     "mn_ok": int(m.get("ok") or 0) if m else 0,
+                     "mn_total": int(m.get("total") or 0) if m else 0,
                      "url": "/api/cfg/one?key=" + k})
     if sort == "name":
         rows.sort(key=lambda r: r["name"])
@@ -2208,6 +2215,11 @@ def api_library(qs):
         counts[k2] = sum(1 for r in rows if r["status"] == st)
     counts["candidate"] = sum(1 for r in rows if r["stage"] == "candidate")
     counts["promoted"] = sum(1 for r in rows if r["stage"] == "promoted")
+    mn_counts = {}
+    for r0 in rows:
+        c0 = r0.get("mn_code") or ""
+        if c0:
+            mn_counts[c0] = mn_counts.get(c0, 0) + 1
     js_counts = {}
     for x in cfg["sites"]:
         jv = str(x.get("js_verdict") or "")
@@ -2221,6 +2233,7 @@ def api_library(qs):
     return {"items": items, "total": total, "page": page, "size": size,
             "pageCount": (total + size - 1) // size if total else 0, "counts": counts,
             "js_counts": js_counts,
+            "mn_counts": mn_counts,
             "tags": sorted([{"tag": k2, "count": v} for k2, v in tags.items()],
                            key=lambda r: -r["count"])}
 
@@ -3820,6 +3833,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if path == "/api/multinode/test":
                 return self.send_json(multinode_probe_url(str(body.get("url") or ""), str(body.get("method") or "GET")))
+            if path == "/api/multinode/one":
+                return self.send_json(multinode_probe_key(str(body.get("key") or "")))
             if path == "/api/multinode/scan":
                 return self.send_json(multinode_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/cms/scan":
@@ -7627,6 +7642,50 @@ def multinode_probe_url(url, method="GET", locations=None):
     out.update(_gp_summary(nodes))
     return out
 
+
+def _mn_tag(m):
+    if not m or not m.get("total"):
+        return "", ""
+    total = int(m.get("total") or 0)
+    okn = int(m.get("ok") or 0)
+    if okn >= total:
+        return "外部全通", "ok"
+    if okn > 0:
+        if int(m.get("china_ok") or 0) == 0:
+            return "仅海外可达", "overseas"
+        return "部分可达", "partial"
+    return "外部全挂", "fail"
+
+
+def multinode_probe_key(key):
+    """对单个源做多节点拨测并保存。"""
+    with LOCK:
+        cfg = load_cfg()
+    site = next((x for x in cfg["sites"] if x.get("key") == key), None)
+    if not site:
+        return {"ok": False, "error": "源不存在"}
+    api = str(site.get("api") or "")
+    if not api.startswith(("http://", "https://")):
+        return {"ok": False, "error": "该源不是 http 接口，无法拨测"}
+    url = api
+    if str(site.get("type") or "") == "1" or CMS_RE.search(api):
+        sep = "&" if "?" in api else "?"
+        url = api + sep + "ac=list&pg=1"
+    r = multinode_probe_url(url)
+    r["key"] = key
+    r["name"] = site.get("name")
+    r["api"] = api
+    with LOCK:
+        d = load_multinode()
+        items = d.get("items") or {}
+        items[key] = r
+        d["items"] = items
+        d["ts"] = int(time.time())
+        try:
+            atomic_write(MULTINODE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + chr(10))
+        except Exception:
+            pass
+    return r
 
 def load_multinode():
     return _read_json(MULTINODE_FILE, {}) or {}

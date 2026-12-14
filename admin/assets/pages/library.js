@@ -9,7 +9,7 @@ const FILTERS = [
 const SORTS = [
   { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
 ];
-const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"", js:"" };
+const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"", js:"", mn:"" };
 let SEL = new Set();
 
 function readState(){
@@ -20,6 +20,7 @@ function readState(){
   P.page = Math.max(1, parseInt(p.get("page") || "1", 10) || 1);
   P.tag = p.get("tag") || "";
   P.js = p.get("js") || "";
+  P.mn = p.get("mn") || "";
 }
 function writeState(){
   const p = new URLSearchParams();
@@ -29,6 +30,7 @@ function writeState(){
   if(P.page > 1) p.set("page", String(P.page));
   if(P.tag) p.set("tag", P.tag);
   if(P.js) p.set("js", P.js);
+  if(P.mn) p.set("mn", P.mn);
   history.replaceState({}, "", "#/library" + (p.toString() ? "?" + p.toString() : ""));
 }
 
@@ -47,6 +49,9 @@ export default async function libraryPage(root){
         '<span id="libTagOps" class="row" style="gap:4px"></span>' +
         '<select id="libJs" title="按 JS 判定筛选" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
           '<option value="">全部JS判定</option>' +
+        "</select>" +
+        '<select id="libMn" title="按外部拨测筛选" style="padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+          '<option value="">全部拨测结论</option>' +
         "</select>" +
         '<span id="libJsOps" class="row" style="gap:4px"></span>' +
         '<span class="hint" id="libCount"></span>' +
@@ -76,6 +81,7 @@ export default async function libraryPage(root){
   $("#libSort").addEventListener("change", (e) => { P.sort = e.target.value; P.page = 1; writeState(); load(); });
   $("#libRefresh").addEventListener("click", () => load());
   $("#libJs").addEventListener("change", (e) => { P.js = e.target.value; P.page = 1; writeState(); load(); });
+  $("#libMn").addEventListener("change", (e) => { P.mn = e.target.value; P.page = 1; writeState(); load(); });
   $("#libSelClear").addEventListener("click", () => { SEL = new Set(); renderSel(); });
   $("#libSelCand").addEventListener("click", async () => {
     if(!SEL.size) return toast("先勾选", true);
@@ -99,6 +105,7 @@ export default async function libraryPage(root){
       const qs = "?q=" + encodeURIComponent(P.q) + "&f=" + P.f + "&sort=" + P.sort +
                  "&tag=" + encodeURIComponent(P.tag) +
                  "&js=" + encodeURIComponent(P.js) +
+                 "&mn=" + encodeURIComponent(P.mn) +
                  "&page=" + P.page + "&size=" + P.size;
       const d = await api("/api/library" + qs);
       const counts = d.counts || {};
@@ -140,6 +147,14 @@ export default async function libraryPage(root){
         $("#jsVerdictPromote")?.addEventListener("click", () => runVerdict("promote", "把判定为 " + P.js + " 的源全部转正？"));
         $("#jsVerdictDemote")?.addEventListener("click", () => runVerdict("demote"));
         $("#jsVerdictDelete")?.addEventListener("click", () => runVerdict("delete", "删除判定为 " + P.js + " 的所有源？不可撤销"));
+      }
+      const mnSel = $("#libMn");
+      const mnCounts = d.mn_counts || {};
+      if(mnSel){
+        const MNLAB = { ok:"外部全通", overseas:"仅海外可达", partial:"部分可达", fail:"外部全挂" };
+        mnSel.innerHTML = '<option value="">全部拨测结论</option>' +
+          Object.keys(mnCounts).map(k => '<option value="' + k + '"' + (P.mn === k ? " selected" : "") + ">" +
+            (MNLAB[k] || k) + "（" + mnCounts[k] + "）</option>").join("");
       }
       const ops = $("#libTagOps");
       if(ops){
@@ -190,6 +205,7 @@ export default async function libraryPage(root){
         (it.js_verdict && it.js_verdict !== "ok_full" ? '<span class="tag warn" title="JS 源检测结论">' +
           ({ needs_proxy:"JS需代理", home_only:"JS仅首页", not_spider:"非JS爬虫", timeout:"JS超时" }[it.js_verdict] || it.js_verdict) + "</span>" : "") +
         '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
+        (it.mn_tag ? '<span class="tag ' + (it.mn_code === "ok" ? "ok" : it.mn_code === "fail" ? "bad" : "warn") + '" title="外部拨测 ' + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + '">' + esc(it.mn_tag) + " " + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + "</span>" : "") +
         (it.pan ? '<span class="tag warn">网盘</span>' : "") +
       "</div>" +
       (it.error ? '<div class="hint lib-err" title="' + esc(it.error) + '">' + esc(it.error) + "</div>" : "") +
@@ -197,6 +213,7 @@ export default async function libraryPage(root){
         '<button class="btn ghost sm" data-detail="' + esc(it.key) + '">详情</button>' +
         '<button class="btn ghost sm" data-edit="' + esc(it.key) + '">编辑</button>' +
         '<button class="btn ghost sm" data-copy="' + esc(it.url || "") + '">复制接口</button>' +
+        '<button class="btn ghost sm" data-mn="' + esc(it.key) + '" title="用 Globalping 从中国/香港/日本/美国节点拨测">拨测</button>' +
         '<button class="btn sm" data-promo="' + esc(it.key) + '" style="margin-left:auto">' + (it.stage === "promoted" ? "已转正" : "转正") + "</button>" +
       "</div></article>";
   }
@@ -212,6 +229,17 @@ export default async function libraryPage(root){
     $("#libGrid").querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openEdit(byKey[b.dataset.edit])));
     $("#libGrid").querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
       copyText(location.origin + b.dataset.copy); toast("已复制单源接口");
+    }));
+    $("#libGrid").querySelectorAll("[data-mn]").forEach(b => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const k = b.dataset.mn;
+      b.disabled = true; b.textContent = "拨测中…";
+      try{
+        const r = await api("/api/multinode/one", { key: k });
+        if(!r || !r.ok){ toast((r && r.error) || "拨测失败", true); b.disabled = false; b.textContent = "拨测"; return; }
+        toast("拨测完成：" + (r.verdict === "all_ok" ? "外部全通" : r.verdict === "partial" ? "部分可达" : "外部全挂") + "（" + (r.ok || 0) + "/" + (r.total || 0) + "）");
+        load();
+      }catch(err){ toast(err.message, true); b.disabled = false; b.textContent = "拨测"; }
     }));
     $("#libGrid").querySelectorAll("[data-promo]").forEach(b => b.addEventListener("click", async (e) => {
       e.stopPropagation();
