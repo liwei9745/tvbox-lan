@@ -11,6 +11,7 @@ const SORTS = [
 ];
 const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"", js:"", mn:"" };
 let SEL = new Set();
+let CUR = [];
 
 function readState(){
   const p = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -57,6 +58,7 @@ export default async function libraryPage(root){
         '<span class="hint" id="libCount"></span>' +
         '<span style="margin-left:auto"></span>' +
         '<a class="btn ghost" href="#/sites" title="表格视图（批量启停/删除）">表格视图</a>' +
+        '<button class="btn ghost" id="libSelAllTop" title="全选当前页的源">全选本页</button>' +
         '<button class="btn ghost" id="libRefresh">刷新</button>' +
       "</div>" +
       '<div id="libChips" style="margin-top:10px"></div>' +
@@ -68,6 +70,7 @@ export default async function libraryPage(root){
       '<button class="btn ghost sm" id="libSelClear">清空</button>' +
       '<button class="btn ghost sm" id="libSelCand">加入候选</button>' +
       '<button class="btn primary sm" id="libSelProm">转正</button>' +
+      '<button class="btn danger sm" id="libSelDel">删除所选</button>' +
     "</div>";
 
   const q = $("#libQ"); q.value = P.q;
@@ -83,6 +86,22 @@ export default async function libraryPage(root){
   $("#libJs").addEventListener("change", (e) => { P.js = e.target.value; P.page = 1; writeState(); load(); });
   $("#libMn").addEventListener("change", (e) => { P.mn = e.target.value; P.page = 1; writeState(); load(); });
   $("#libSelClear").addEventListener("click", () => { SEL = new Set(); renderSel(); });
+  $("#libSelAllTop").addEventListener("click", () => {
+    if(!CUR.length){ toast("当前页没有源", true); return; }
+    SEL = new Set(CUR.map(x => x.key));
+    document.querySelectorAll(".lib-cb").forEach(cb => { cb.checked = true; });
+    renderSel();
+    toast("已选本页 " + SEL.size + " 个");
+  });
+  $("#libSelDel").addEventListener("click", async () => {
+    if(!SEL.size) return toast("先勾选", true);
+    if(!confirm("删除选中的 " + SEL.size + " 个源？此操作不可撤销（有备份可恢复）")) return;
+    try{
+      const r = await api("/api/sites/bulk", { action:"delete", keys:[...SEL], confirm:true });
+      toast("已删除 " + (r.deleted || 0) + " 个源");
+      SEL = new Set(); load();
+    }catch(e){ toast(e.message, true); }
+  });
   $("#libSelCand").addEventListener("click", async () => {
     if(!SEL.size) return toast("先勾选", true);
     await api("/api/stage", { action:"candidate", keys:[...SEL] });
@@ -152,9 +171,10 @@ export default async function libraryPage(root){
       const mnCounts = d.mn_counts || {};
       if(mnSel){
         const MNLAB = { ok:"外部全通", overseas:"仅海外可达", partial:"部分可达", fail:"外部全挂" };
+        const MNORDER = ["ok", "overseas", "partial", "fail"];
         mnSel.innerHTML = '<option value="">全部拨测结论</option>' +
-          Object.keys(mnCounts).map(k => '<option value="' + k + '"' + (P.mn === k ? " selected" : "") + ">" +
-            (MNLAB[k] || k) + "（" + mnCounts[k] + "）</option>").join("");
+          MNORDER.map(k => '<option value="' + k + '"' + (P.mn === k ? " selected" : "") + ">" +
+            (MNLAB[k] || k) + "（" + (mnCounts[k] || 0) + "）</option>").join("");
       }
       const ops = $("#libTagOps");
       if(ops){
@@ -179,6 +199,7 @@ export default async function libraryPage(root){
       }
       $("#libCount").textContent = "共 " + (d.total || 0) + " 个 · 第 " + (d.page || 1) + "/" + (d.pageCount || 1) + " 页";
       const items = d.items || [];
+      CUR = items;
       grid.innerHTML = items.length ? items.map(cardHtml).join("")
         : '<div class="card" style="grid-column:1/-1">' + empty("没有匹配的源", "试试换个关键词或筛选条件") + "</div>";
       wire(items);
@@ -214,6 +235,7 @@ export default async function libraryPage(root){
         '<button class="btn ghost sm" data-edit="' + esc(it.key) + '">编辑</button>' +
         '<button class="btn ghost sm" data-copy="' + esc(it.url || "") + '">复制接口</button>' +
         '<button class="btn ghost sm" data-mn="' + esc(it.key) + '" title="用 Globalping 从中国/香港/日本/美国节点拨测">拨测</button>' +
+        '<button class="btn ghost sm" data-del="' + esc(it.key) + '" title="删除这个源">删除</button>' +
         '<button class="btn sm" data-promo="' + esc(it.key) + '" style="margin-left:auto">' + (it.stage === "promoted" ? "已转正" : "转正") + "</button>" +
       "</div></article>";
   }
@@ -240,6 +262,15 @@ export default async function libraryPage(root){
         toast("拨测完成：" + (r.verdict === "all_ok" ? "外部全通" : r.verdict === "partial" ? "部分可达" : "外部全挂") + "（" + (r.ok || 0) + "/" + (r.total || 0) + "）");
         load();
       }catch(err){ toast(err.message, true); b.disabled = false; b.textContent = "拨测"; }
+    }));
+    $("#libGrid").querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const k = b.dataset.del;
+      if(!confirm("删除这个源？不可撤销（有备份可恢复）")) return;
+      try{
+        const r = await api("/api/sites/bulk", { action:"delete", keys:[k], confirm:true });
+        toast("已删除 " + (r.deleted || 0) + " 个源"); load();
+      }catch(err){ toast(err.message, true); }
     }));
     $("#libGrid").querySelectorAll("[data-promo]").forEach(b => b.addEventListener("click", async (e) => {
       e.stopPropagation();

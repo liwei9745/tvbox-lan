@@ -5415,6 +5415,22 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_cfg()
             store = load_disabled()
 
+            if action == "delete":
+                keys = [str(k) for k in (body.get("keys") or []) if k]
+                if not keys:
+                    return self.send_json({"ok": True, "deleted": 0})
+                if not body.get("confirm"):
+                    names = [x.get("name") for x in cfg["sites"] if x.get("key") in set(keys)]
+                    return self.send_json({"ok": True, "preview": True, "count": len(names), "names": names[:10]})
+                deadset = set(keys)
+                before = len(cfg["sites"])
+                cfg["sites"] = [x for x in cfg["sites"] if x.get("key") not in deadset]
+                deleted = before - len(cfg["sites"])
+                if deleted:
+                    save_cfg(cfg, "bulk-delete")
+                    audit("bulk-delete", "%d 个站点" % deleted)
+                return self.send_json({"ok": True, "deleted": deleted})
+
             if action == "disable":
                 if body.get("target") == "dead":
                     with LIVE_LOCK:
