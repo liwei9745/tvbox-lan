@@ -63,8 +63,10 @@ export default async function stagePage(root){
         '<button class="btn primary" id="btnQuick">一键检测</button>' +
         '<button class="btn ghost" id="btnAdv">高级工具</button>' +
       "</div>" +
-      '<div class="row" id="quickBar" style="display:none;margin-top:10px;gap:12px">' +
-        '<div class="pbar" style="flex:1"><i id="quickFill"></i></div>' +
+      '<div class="row" id="quickBar" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
+        '<span class="spin" id="quickSpin"></span>' +
+        '<div class="ring" id="quickRing" style="--p:0"><span><b id="quickRingPct">0%</b></span></div>' +
+        '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
       '<div class="row" id="healthChips" style="margin-top:12px;align-items:center"></div>' +
@@ -286,6 +288,8 @@ async function startQuick(){
     $("#btnQuick").disabled = true;
     $("#quickBar").style.display = "";
     $("#quickFill").style.width = "0%";
+    $("#quickPbar").classList.add("running");
+    if($("#quickSpin")) $("#quickSpin").style.display = "";
     $("#quickText").textContent = "准备中… 0%";
 
     pollQuick();
@@ -299,6 +303,8 @@ async function attachQuickProgress(){
     if(st.running){
       $("#quickBar").style.display = "";
       $("#btnQuick").disabled = true;
+      $("#quickPbar").classList.add("running");
+      if($("#quickSpin")) $("#quickSpin").style.display = "";
       pollQuick();
     }
   }catch(e){}
@@ -316,12 +322,20 @@ async function pollQuick(){
     if(st.running){
       $("#quickBar").style.display = "";
       const pct = st.total ? Math.min(100, Math.round((st.done || 0) * 100 / st.total)) : 0;
+      $("#quickPbar").classList.add("running");
+      if($("#quickSpin")) $("#quickSpin").style.display = "";
       $("#quickFill").style.width = pct + "%";
+      if($("#quickRing")) $("#quickRing").style.setProperty("--p", pct);
+      if($("#quickRingPct")) $("#quickRingPct").textContent = pct + "%";
       $("#quickText").textContent = quickPhaseText(st.phase) + " · " + pct + "% · " + (st.done || 0) + " / " + (st.total || 0);
       QUICK_TIMER = setTimeout(pollQuick, 2000);
       return;
     }
+    $("#quickPbar").classList.remove("running");
+    if($("#quickSpin")) $("#quickSpin").style.display = "none";
     $("#quickFill").style.width = "100%";
+    if($("#quickRing")) $("#quickRing").style.setProperty("--p", 100);
+    if($("#quickRingPct")) $("#quickRingPct").textContent = "100%";
     $("#quickText").textContent = "完成 · 100%";
     setTimeout(() => { if($("#quickBar")) $("#quickBar").style.display = "none"; }, 1200);
     $("#btnQuick").disabled = false;
