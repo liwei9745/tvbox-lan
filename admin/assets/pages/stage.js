@@ -77,6 +77,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="btnScanAll">重新引擎扫描</button>' +
         '<button class="btn ghost sm" id="btnStopScan" style="display:none">停止</button>' +
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
+        '<button class="btn ghost sm" id="btnCmsScan" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
         '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
@@ -163,6 +164,16 @@ export default async function stagePage(root){
     catch(e){ toast(e.message, true); }
   });
   $("#btnJsScan").addEventListener("click", runJsScan);
+  $("#btnCmsScan").addEventListener("click", async () => {
+    const b = $("#btnCmsScan");
+    b.disabled = true; b.textContent = "CMS 检测中…";
+    try{
+      const r = await api("/api/cms/scan", {});
+      toast("CMS 直连检测完成：接口可用 " + (r.okCount || 0) + " / " + (r.total || 0) + "，可播 " + (r.mediaCount || 0));
+      await loadSummary();
+    }catch(e){ toast(e.message, true); }
+    b.disabled = false; b.textContent = "CMS 直连检测";
+  });
   $("#jsBatchRun").addEventListener("click", runJsBatch);
   $("#jsImport").addEventListener("click", importJsSelected);
   $("#jsClose").addEventListener("click", () => { $("#jsCard").style.display = "none"; });
@@ -311,7 +322,7 @@ async function attachQuickProgress(){
 }
 
 function quickPhaseText(phase){
-  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", js:"JS 预检", conflux:"扩展检测", promote:"自动转正", done:"完成" }[phase] || phase;
+  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", js:"JS 预检", conflux:"扩展检测", "cms-scan":"CMS 直连检测", promote:"自动转正", done:"完成" }[phase] || phase;
 }
 
 async function pollQuick(){

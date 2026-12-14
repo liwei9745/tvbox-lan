@@ -3479,6 +3479,8 @@ class Handler(BaseHTTPRequestHandler):
                               "rate": (round(ok * 100.0 / (ok + bad)) if (ok + bad) else None),
                               "last_ok": it.get("last_ok"), "last_fail": it.get("last_fail")}
                 return self.send_json({"items": out})
+            if path == "/api/cms/scan":
+                return self.send_json(cms_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/engine/scan":
                 with ENGSCAN_LOCK:
                     job = dict(ENGSCAN)
@@ -3804,6 +3806,8 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGSCAN_LOCK:
                     ENGSCAN["stop"] = True
                 return self.send_json({"ok": True})
+            if path == "/api/cms/scan":
+                return self.send_json(cms_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/engine/scan":
                 keys = body.get("keys")
                 if not isinstance(keys, list):
@@ -6518,12 +6522,15 @@ def start_engine_scan(keys=None):
         cfg = load_cfg()
     names = {x.get("key"): x.get("name") for x in cfg["sites"]}
     try:
-        _probe = _engine_json("/health", timeout=8) if False else _engine_json("/sites", timeout=12)
+        probe = _engine_json("/sites", timeout=12)
     except Exception as e:
         audit("enginescan", "引擎服务不可用，跳过扫描: %s" % str(e)[:80])
         return False
+    if isinstance(probe, dict) and probe.get("ok") is False:
+        audit("enginescan", "引擎服务不可用，跳过扫描: %s" % str(probe.get("error") or "")[:80])
+        return False
     try:
-        sites = _engine_json("/sites", timeout=40).get("sites") or []
+        sites = probe.get("sites") or []
         eng_keys = [x.get("key") for x in sites if x.get("key")]
     except Exception:
         eng_keys = []
@@ -6707,8 +6714,17 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
     def worker():
         summary = {}
         try:
-            # 1) 引擎扫描（全部）
+            # 1) 引擎扫描（全部）；引擎不可用时用 CMS 直连检测兜底
             if not start_engine_scan():
+                if not ENGSCAN.get("running"):
+                    QUICK["phase"] = "cms-scan"
+                    try:
+                        cb = cms_scan()
+                        summary["cms_total"] = cb.get("total", 0)
+                        summary["cms_ok"] = cb.get("okCount", 0)
+                        summary["cms_media"] = cb.get("mediaCount", 0)
+                    except Exception:
+                        pass
                 QUICK["phase"] = "engine-busy"
             while ENGSCAN.get("running"):
                 QUICK["done"] = int(ENGSCAN.get("done") or 0)
@@ -7427,6 +7443,59 @@ def conflux_promote(keys=None, mode="list"):
         except Exception:
             pass
     return {"ok": True, "promoted": promoted}
+
+def cms_scan(keys=None):
+    """对全部 CMS 类源做直连检测（cms_probe），结果合并进 engine 数据供状态展示。"""
+    with LOCK:
+        cfg = load_cfg()
+    targets = []
+    for x in cfg["sites"]:
+        api = str(x.get("api") or "")
+        if not api.startswith("http"):
+            continue
+        if str(x.get("type") or "") == "1" or CMS_RE.search(api):
+            targets.append(x)
+    if keys:
+        want = set(keys)
+        targets = [x for x in targets if x.get("key") in want]
+    if not targets:
+        return {"ok": True, "total": 0, "okCount": 0, "mediaCount": 0}
+    from concurrent.futures import ThreadPoolExecutor
+    def one(x):
+        try:
+            p = cms_probe(str(x.get("api") or ""), timeout=15)
+        except Exception as e:
+            p = {"engine_ok": False, "media_ok": False, "error": str(e)[:80], "plays": 0}
+        return {"key": x.get("key"), "name": x.get("name"), "engine_ok": bool(p.get("engine_ok")),
+                "media_ok": bool(p.get("media_ok")), "media_ct": p.get("media_ct") or "",
+                "direct": p.get("direct") or "", "plays": int(p.get("plays") or 0),
+                "error": str(p.get("error") or "")[:120], "source": "cms-scan",
+                "via_proxy": bool(p.get("via_proxy")), "net": bool(p.get("net")), "pan": False}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        new = list(ex.map(one, targets))
+    ok = sum(1 for r in new if r["engine_ok"])
+    media = sum(1 for r in new if r["media_ok"])
+    with LOCK:
+        d = load_engine_raw()
+        cur = {r.get("key"): r for r in (d.get("results") or []) if r.get("key")}
+        for r in new:
+            cur[r["key"]] = r
+        d["results"] = list(cur.values())
+        d["ts"] = int(time.time())
+        try:
+            atomic_write(ENGINE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + chr(10))
+        except Exception:
+            pass
+    try:
+        with LOCK:
+            publish(load_cfg())
+    except Exception:
+        pass
+    try:
+        record_add("cms", "CMS 直连检测", len(new), ok, 0, note="cms_probe")
+    except Exception:
+        pass
+    return {"ok": True, "total": len(new), "okCount": ok, "mediaCount": media, "items": new}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
