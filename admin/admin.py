@@ -3210,6 +3210,10 @@ class Handler(BaseHTTPRequestHandler):
                                        "counts": d.get("counts") or {}, "results": d.get("results") or []})
             if path == "/api/conflux/results":
                 return self.send_json(load_conflux())
+            if path == "/api/conflux/deep":
+                return self.send_json(load_conflux_deep())
+            if path == "/api/conflux/catalogs":
+                return self.send_json({"items": CONFLUX_CATALOGS})
             if path == "/api/sub/baseline":
                 return self.send_json(_read_json(BASELINE_FILE, {}) or {})
             if path == "/api/jar/probe":
@@ -4061,6 +4065,11 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(st)
                 audit("settings", "%s 已保存" % sec)
                 return self.send_json({"ok": True, "settings": settings_view()})
+            if path == "/api/conflux/deep":
+                return self.send_json(conflux_deep(body.get("keys") if isinstance(body.get("keys"), list) else None))
+            if path == "/api/conflux/promote":
+                return self.send_json(conflux_promote(body.get("keys") if isinstance(body.get("keys"), list) else None,
+                                                      str(body.get("mode") or "list")))
             if path == "/api/conflux/import":
                 return self.send_json(conflux_import(str(body.get("url") or "") or "https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json"))
             if path == "/api/conflux/scan":
@@ -7297,6 +7306,127 @@ def load_conflux():
     d = _read_json(CONFLUX_FILE, {}) or {}
     items = {r.get("key"): r for r in (d.get("items") or []) if r.get("key")}
     return {"items": items, "ts": d.get("ts"), "total": d.get("total") or len(items), "ok": d.get("ok") or 0}
+
+CONFLUX_DEEP_FILE = os.path.join(ROOT, "data", "conflux_deep.json")
+CONFLUX_CATALOGS = [
+    {"id": "official", "name": "官方扩展全集（镜像）",
+     "url": "https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json"},
+    {"id": "community", "name": "社区自建扩展",
+     "url": "https://maxbo718.github.io/conflux-subscribe/catalog.json"},
+    {"id": "samples", "name": "官方示例仓库",
+     "url": "https://raw.githubusercontent.com/ConfluxOne/ExtensionSamples/main/bangumi/catalog.json"},
+]
+
+
+def conflux_deep(keys=None):
+    """对可用的扩展源做 list→detail→playback 深检，验证条目/选集/线路。"""
+    with LOCK:
+        cfg = load_cfg()
+    last = load_conflux().get("items") or {}
+    targets = [x for x in cfg["sites"] if x.get("conflux")]
+    if keys:
+        want = set(keys)
+        targets = [x for x in targets if x.get("key") in want]
+    if not targets:
+        return {"ok": True, "total": 0, "okCount": 0, "items": []}
+    def call(url, typ, eid, inp):
+        payload = {"url": url, "extType": typ, "extId": eid, "input": inp, "proxy": js_proxy()}
+        try:
+            return js_dev_call("/conflux", payload, timeout=180)
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:100]}
+    from concurrent.futures import ThreadPoolExecutor
+    def one(x):
+        url = str(x.get("api") or "")
+        r = {"key": x.get("key"), "name": x.get("name"), "list": 0, "detail": False,
+             "episodes": 0, "playback": False, "sources": 0, "sample": "", "error": "", "tier": "none"}
+        lr = call(url, "list", "", {"params": {}, "page": 1})
+        items = ((lr.get("result") or {}).get("items") or [])
+        r["list"] = len(items)
+        if not items:
+            r["error"] = str(lr.get("error") or "list 无数据")[:100]
+            return r
+        ref = items[0].get("ref") or {"source": "custom", "id": items[0].get("id") or ""}
+        dr = call(url, "detail", "", {"ref": ref})
+        d = dr.get("result")
+        if isinstance(d, list):
+            d = {"items": d}
+        if not isinstance(d, dict):
+            d = {}
+        eps = d.get("episodes") or d.get("lines") or d.get("items") or []
+        if isinstance(eps, dict):
+            eps = list(eps.values())
+        r["detail"] = bool(dr.get("ok"))
+        r["episodes"] = len(eps) if isinstance(eps, list) else 0
+        if not dr.get("ok"):
+            r["error"] = ("detail: " + str(dr.get("error") or ""))[:100]
+        pr = call(url, "playback", "", {"ref": ref})
+        p = pr.get("result")
+        if isinstance(p, list):
+            srcs = p
+        elif isinstance(p, dict):
+            srcs = p.get("sources") or p.get("lines") or p.get("items") or []
+        else:
+            srcs = []
+        r["playback"] = bool(pr.get("ok")) and bool(srcs)
+        r["sources"] = len(srcs) if isinstance(srcs, list) else 0
+        if r["playback"] and isinstance(srcs, list) and srcs:
+            first = srcs[0] or {}
+            r["sample"] = str(first.get("url") or first.get("playUrl") or "")[:120]
+        if r["playback"]:
+            r["tier"] = "playback"
+        elif r["detail"]:
+            r["tier"] = "detail"
+        elif r["list"]:
+            r["tier"] = "list"
+        return r
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        results = list(ex.map(one, targets))
+    ok = sum(1 for r in results if r["tier"] in ("playback", "detail"))
+    payload = {"ts": int(time.time()), "total": len(results), "ok": ok, "items": results}
+    try:
+        atomic_write(CONFLUX_DEEP_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    return {"ok": True, "total": len(results), "okCount": ok, "items": results}
+
+
+def load_conflux_deep():
+    d = _read_json(CONFLUX_DEEP_FILE, {}) or {}
+    items = {r.get("key"): r for r in (d.get("items") or []) if r.get("key")}
+    return {"items": items, "ts": d.get("ts"), "total": d.get("total") or len(items), "ok": d.get("ok") or 0}
+
+
+def conflux_promote(keys=None, mode="list"):
+    """把可用的扩展源转正（默认按 list 检测结果）。"""
+    last = load_conflux().get("items") or {}
+    deep = load_conflux_deep().get("items") or {}
+    promoted = 0
+    with LOCK:
+        cfg = load_cfg()
+        for x in cfg["sites"]:
+            if not x.get("conflux"):
+                continue
+            k = x.get("key")
+            if keys and k not in set(keys):
+                continue
+            good = bool((last.get(k) or {}).get("ok"))
+            if mode == "deep":
+                good = good and (deep.get(k) or {}).get("tier") in ("playback", "detail")
+            if good and (x.get("stage") or "plain") != "promoted":
+                x["stage"] = "promoted"
+                x["stage_view"] = "ok-extension"
+                x["promoted_at"] = int(time.time())
+                promoted += 1
+        if promoted:
+            save_cfg(cfg, "conflux-promote")
+    if promoted:
+        try:
+            with LOCK:
+                publish(load_cfg())
+        except Exception:
+            pass
+    return {"ok": True, "promoted": promoted}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}

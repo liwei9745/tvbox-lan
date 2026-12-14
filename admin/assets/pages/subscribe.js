@@ -31,7 +31,10 @@ export default async function subscribePage(root){
       '<div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">' +
         '<input id="cfCatalog" value="https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json" placeholder="catalog.json 地址" style="flex:1;min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:12px">' +
         '<button class="btn ghost" id="cfImport">从目录导入扩展</button>' +
-        '<button class="btn ghost" id="cfScan">检测扩展源</button></div>' +
+        '<button class="btn ghost" id="cfScan">检测扩展源</button>' +
+        '<button class="btn ghost" id="cfDeep">深检可用扩展</button>' +
+        '<button class="btn primary" id="cfPromote">转正可用扩展</button></div>' +
+      '<div id="cfCatalogs" class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"></div>' +
       '<div id="cfSrcResult" style="margin-top:8px"></div>' +
       '<textarea id="cfInput" rows="2" style="width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-family:var(--mono,monospace);font-size:12px">{"params":{"category":"home"},"page":1}</textarea>' +
       '<div id="cfResult" style="margin-top:10px"></div>') +
