@@ -6375,8 +6375,12 @@ def engine_probe_one(key):
         d = _engine_json("/probe?key=" + quote(key, safe=""), timeout=120)
         res = d.get("result") or {}
     except Exception as e:
-        res = {"key": key, "engine_ok": False, "media_ok": False,
-               "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+        err = "%s: %s" % (type(e).__name__, str(e)[:80])
+        infra = is_net_failure(err) and "9978" in str(ENGINE_BASE) or "connection refused" in err.lower() or "urlopen error" in err.lower()
+        res = {"key": key, "engine_ok": False, "media_ok": False, "error": err,
+               "engine_infra": bool(infra)}
+        if infra:
+            res["error"] = "检测引擎未运行（KO 引擎 9978 不可用），本次不判定失效"
     if not res.get("engine_ok"):
         api, typ = "", 0
         try:
@@ -6408,6 +6412,11 @@ def start_engine_scan(keys=None):
     with LOCK:
         cfg = load_cfg()
     names = {x.get("key"): x.get("name") for x in cfg["sites"]}
+    try:
+        _probe = _engine_json("/health", timeout=8) if False else _engine_json("/sites", timeout=12)
+    except Exception as e:
+        audit("enginescan", "引擎服务不可用，跳过扫描: %s" % str(e)[:80])
+        return False
     try:
         sites = _engine_json("/sites", timeout=40).get("sites") or []
         eng_keys = [x.get("key") for x in sites if x.get("key")]
@@ -6531,6 +6540,8 @@ def unified_status(site, eng=None, deep=None, tv=None):
         return "ok", "可直接播放"
     if eng.get("engine_ok") or deep.get("tier") in ("proxy", "parse", "client", "weak", "server"):
         return "client", "需客户端解析播放"
+    if eng.get("engine_infra"):
+        return "untested", "检测引擎未运行，需恢复引擎或在客户端验证"
     if eng.get("net_unreachable") or is_net_failure(eng.get("error")) or is_net_failure(deep.get("fail")):
         return "client", "服务端不可达，需客户端/代理验证"
     if eng.get("error") or int(site.get("engine_fails") or 0) >= 1 or deep.get("tier") == "dead":
