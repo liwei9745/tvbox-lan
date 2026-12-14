@@ -1846,10 +1846,28 @@ def _media_check(url, timeout=15):
     return False, ""
 
 
+NET_FAIL_HINTS = ("timed out", "timeout", "connection", "remote end", "getaddrinfo",
+                  "temporary failure", "name or service", "connection reset", "12306")
+def is_net_failure(text):
+    t = str(text or "").lower()
+    return any(h in t for h in NET_FAIL_HINTS)
+
+def fetch_json_proxy(url, timeout=20):
+    p = js_proxy()
+    if not p:
+        raise RuntimeError("未配置代理")
+    h = {"User-Agent": BARE_UA}
+    opener = build_opener(ProxyHandler({"http": p, "https": p}))
+    req = Request(url, headers=h)
+    with opener.open(req, timeout=timeout) as r:
+        raw = r.read(5 * 1024 * 1024)
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
 def cms_probe(api, timeout=15):
     """直接验证苹果CMS 接口：ac=list → ac=detail → 多播放地址 → 媒体探测。"""
     out = {"engine_ok": False, "media_ok": False, "media_ct": "", "direct": "",
-           "plays": 0, "source": "cms", "error": ""}
+           "plays": 0, "source": "cms", "error": "", "net": False, "via_proxy": False}
     base = str(api or "").rstrip("/")
     if not base.startswith("http"):
         out["error"] = "非绝对地址"
@@ -1858,11 +1876,30 @@ def cms_probe(api, timeout=15):
     try:
         doc = _fetch_json(base + sep + "ac=list", timeout=timeout)
     except Exception as e:
-        out["error"] = "ac=list 失败: %s" % str(e)[:60]
-        return out
+        err = str(e)[:80]
+        try:
+            doc = fetch_json_proxy(base + sep + "ac=list", timeout=timeout)
+            out["via_proxy"] = True
+        except Exception:
+            if is_net_failure(err):
+                out["net"] = True
+                out["error"] = "服务端不可达（需客户端/代理验证）: %s" % err[:60]
+            else:
+                out["error"] = "ac=list 失败: %s" % err[:60]
+            return out
     lst = [x for x in (doc.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
+    if not lst and not out.get("via_proxy"):
+        try:
+            doc2 = fetch_json_proxy(base + sep + "ac=list", timeout=timeout)
+            lst = [x for x in (doc2.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
+            if lst:
+                out["via_proxy"] = True
+        except Exception:
+            pass
     if not lst:
         out["error"] = "列表为空"
+        out["net"] = True
+        out["error"] = "服务端返回空列表（可能被地区/风控拦截，需客户端验证）"
         return out
     for item in lst[:2]:
         vid = item.get("vod_id")
@@ -6336,9 +6373,35 @@ def is_pan_source(name):
 def engine_probe_one(key):
     try:
         d = _engine_json("/probe?key=" + quote(key, safe=""), timeout=120)
-        return d.get("result") or {}
+        res = d.get("result") or {}
     except Exception as e:
-        return {"key": key, "engine_ok": False, "media_ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+        res = {"key": key, "engine_ok": False, "media_ok": False,
+               "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    if not res.get("engine_ok"):
+        api, typ = "", 0
+        try:
+            with LOCK:
+                cfg = load_cfg()
+            site = next((x for x in cfg["sites"] if x.get("key") == key), None) or {}
+            api = str(site.get("api") or "")
+            typ = int(site.get("type") or 0)
+        except Exception:
+            api, typ = "", 0
+        if api.startswith("http://") or api.startswith("https://"):
+            low = api.lower()
+            if typ == 1 or "/api.php" in low or "provide/vod" in low or "json.php" in low:
+                try:
+                    p = cms_probe(api, timeout=15)
+                except Exception:
+                    p = {}
+                if p.get("engine_ok"):
+                    res.update({"engine_ok": True, "media_ok": bool(p.get("media_ok")),
+                                "plays": int(p.get("plays") or 0), "direct": p.get("direct") or "",
+                                "source": "cms-fallback", "error": "",
+                                "note": "播放器 L1 空，CMS 接口直连通过" + ("（走代理）" if p.get("via_proxy") else "")})
+                elif p.get("net"):
+                    res.update({"error": "服务端网络不可达（需客户端/代理验证）", "net_unreachable": True})
+    return res
 
 
 def start_engine_scan(keys=None):
@@ -6349,6 +6412,8 @@ def start_engine_scan(keys=None):
         sites = _engine_json("/sites", timeout=40).get("sites") or []
         eng_keys = [x.get("key") for x in sites if x.get("key")]
     except Exception:
+        eng_keys = []
+    if not eng_keys:
         eng_keys = [x.get("key") for x in cfg["sites"]]
     targets = [k for k in (keys or eng_keys) if k in names]
     if not targets:
@@ -6466,6 +6531,8 @@ def unified_status(site, eng=None, deep=None, tv=None):
         return "ok", "可直接播放"
     if eng.get("engine_ok") or deep.get("tier") in ("proxy", "parse", "client", "weak", "server"):
         return "client", "需客户端解析播放"
+    if eng.get("net_unreachable") or is_net_failure(eng.get("error")) or is_net_failure(deep.get("fail")):
+        return "client", "服务端不可达，需客户端/代理验证"
     if eng.get("error") or int(site.get("engine_fails") or 0) >= 1 or deep.get("tier") == "dead":
         return "dead", (eng.get("error") or deep.get("fail") or "检测失败")[:80]
     return "untested", "还没有检测过"
