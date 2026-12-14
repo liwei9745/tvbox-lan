@@ -28,6 +28,11 @@ export default async function subscribePage(root){
         '<select id="cfType" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="list">list</option><option value="search">search</option><option value="detail">detail</option></select>' +
         '<input id="cfId" placeholder="入口 id（可空）" style="width:150px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="cfRun">测试扩展</button></div>' +
+      '<div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">' +
+        '<input id="cfCatalog" value="https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json" placeholder="catalog.json 地址" style="flex:1;min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:12px">' +
+        '<button class="btn ghost" id="cfImport">从目录导入扩展</button>' +
+        '<button class="btn ghost" id="cfScan">检测扩展源</button></div>' +
+      '<div id="cfSrcResult" style="margin-top:8px"></div>' +
       '<textarea id="cfInput" rows="2" style="width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-family:var(--mono,monospace);font-size:12px">{"params":{"category":"home"},"page":1}</textarea>' +
       '<div id="cfResult" style="margin-top:10px"></div>') +
     card("定时爬取任务",

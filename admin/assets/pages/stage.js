@@ -311,7 +311,7 @@ async function attachQuickProgress(){
 }
 
 function quickPhaseText(phase){
-  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", js:"JS 预检", promote:"自动转正", done:"完成" }[phase] || phase;
+  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", js:"JS 预检", conflux:"扩展检测", promote:"自动转正", done:"完成" }[phase] || phase;
 }
 
 async function pollQuick(){

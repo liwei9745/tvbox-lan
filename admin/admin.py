@@ -2131,6 +2131,7 @@ def api_library(qs):
     deep = load_deep().get("items") or {}
     hl = load_health().get("items") or {}
     tv = load_tvverify().get("items") or {}
+    cfx = load_conflux().get("items") or {}
     rows = []
     for x in cfg["sites"]:
         k = x.get("key") or ""
@@ -2148,7 +2149,14 @@ def api_library(qs):
         pan = bool(e.get("pan")) or is_pan_source(name)
         media = bool(e.get("media_ok")) or (t.get("verdict") == "ok")
         stage = x.get("stage") or "plain"
+        c = cfx.get(k)
+        if c and not e.get("engine_ok"):
+            e = {"engine_ok": bool(c.get("ok")), "media_ok": False,
+                 "error": "" if c.get("ok") else (c.get("error") or "扩展无返回"),
+                 "conflux": True, "items": c.get("items")}
         status, _reason = unified_status(x, e, d, t)
+        if c and c.get("ok") and status == "client":
+            _reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
         if flt != "all":
             if flt == "ok" and status != "ok":
                 continue
@@ -2172,7 +2180,7 @@ def api_library(qs):
         rows.append({"key": k, "name": name, "stage": stage, "status": status,
                      "engine_ok": bool(e.get("engine_ok")), "media_ok": bool(e.get("media_ok")),
                      "pan": pan, "rate": rate, "tier": d.get("tier") or "",
-                     "error": (e.get("error") or d.get("fail") or "")[:120],
+                     "error": ("" if status == "ok" else (_reason or e.get("error") or d.get("fail") or ""))[:120],
                      "tag": x.get("crawl_tag") or "",
                      "js_verdict": x.get("js_verdict") or "",
                      "url": "/api/cfg/one?key=" + k})
@@ -3200,6 +3208,8 @@ class Handler(BaseHTTPRequestHandler):
                 d = _read_json(SUB_TEST_FILE, {}) or {}
                 return self.send_json({"ts": d.get("ts"), "url": d.get("url") or "",
                                        "counts": d.get("counts") or {}, "results": d.get("results") or []})
+            if path == "/api/conflux/results":
+                return self.send_json(load_conflux())
             if path == "/api/sub/baseline":
                 return self.send_json(_read_json(BASELINE_FILE, {}) or {})
             if path == "/api/jar/probe":
@@ -4051,6 +4061,10 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(st)
                 audit("settings", "%s 已保存" % sec)
                 return self.send_json({"ok": True, "settings": settings_view()})
+            if path == "/api/conflux/import":
+                return self.send_json(conflux_import(str(body.get("url") or "") or "https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json"))
+            if path == "/api/conflux/scan":
+                return self.send_json(conflux_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/conflux/test":
                 return self.send_json(conflux_test(str(body.get("url") or ""),
                                                        str(body.get("extType") or ""),
@@ -6637,11 +6651,20 @@ def health_summary():
     eng = load_engine().get("items") or {}
     deep = load_deep().get("items") or {}
     tv = load_tvverify().get("items") or {}
+    cfx = load_conflux().get("items") or {}
     items = []
     counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0}
     for x in cfg["sites"]:
         k = x.get("key")
-        st, reason = unified_status(x, eng.get(k), deep.get(k), tv.get(k))
+        e = eng.get(k)
+        c = cfx.get(k)
+        if c and not (e or {}).get("engine_ok"):
+            e = {"engine_ok": bool(c.get("ok")), "media_ok": False,
+                 "error": "" if c.get("ok") else (c.get("error") or "扩展无返回"),
+                 "conflux": True, "items": c.get("items")}
+        st, reason = unified_status(x, e, deep.get(k), tv.get(k))
+        if c and c.get("ok") and st == "client":
+            reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
         counts[st] += 1
         items.append({"key": k, "name": x.get("name") or k, "status": st, "reason": reason,
                       "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
@@ -6750,6 +6773,13 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
                     summary["js_ok"] = jr.get("okCount", 0)
                 except Exception as e:
                     summary["js_error"] = str(e)[:120]
+            # 3.8) Conflux 扩展检测
+            try:
+                cf = conflux_scan()
+                summary["conflux_total"] = cf.get("total", 0)
+                summary["conflux_ok"] = cf.get("okCount", 0)
+            except Exception:
+                pass
             # 4) 自动转正可用源
             if auto_promote:
                 QUICK["phase"] = "promote"
@@ -7165,6 +7195,108 @@ def conflux_test(url, ext_type="", ext_id="", input_data=None):
         return js_dev_call("/conflux", payload, timeout=200)
     except Exception as e:
         return {"ok": False, "error": "Conflux 运行时不可用：%s" % str(e)[:120]}
+
+CONFLUX_FILE = os.path.join(ROOT, "data", "conflux_probe.json")
+
+
+def conflux_import(catalog_url="https://maxbo718.github.io/conflux-subscribe/catalog-mirror.json"):
+    """从 Conflux catalog 导入扩展并登记为扩展源（type3 + conflux 元数据）。"""
+    catalog_url = str(catalog_url or "").strip()
+    if not catalog_url.startswith("http"):
+        return {"ok": False, "error": "目录地址必须是 http(s)"}
+    try:
+        doc = _fetch_json(catalog_url, timeout=40)
+    except Exception as e:
+        try:
+            doc = fetch_json_proxy(catalog_url, timeout=40)
+        except Exception:
+            return {"ok": False, "error": "目录下载失败：%s" % str(e)[:100]}
+    pkgs = doc.get("packages") or []
+    if not isinstance(pkgs, list) or not pkgs:
+        return {"ok": False, "error": "目录里没有 packages"}
+    added = 0
+    total = 0
+    with LOCK:
+        cfg = load_cfg()
+        have_api = {str(x.get("api") or "") for x in cfg["sites"]}
+        have_key = {x.get("key") for x in cfg["sites"]}
+        for p in pkgs:
+            if not isinstance(p, dict):
+                continue
+            url = str(p.get("url") or "").strip()
+            pid = str(p.get("id") or "").strip()
+            title = str(p.get("title") or pid or url)[:40]
+            if not url.startswith("http"):
+                continue
+            total += 1
+            slug = re.sub(r"[^0-9a-zA-Z_.-]", "", pid or hashlib.sha1(url.encode()).hexdigest()[:10])
+            key = "cfx_" + slug
+            if key in have_key or url in have_api:
+                continue
+            site = {"key": key, "name": title, "type": 3, "api": url,
+                    "searchable": 0, "group": "Conflux", "stage": "candidate",
+                    "crawl_tag": "conflux扩展",
+                    "conflux": {"id": pid, "version": p.get("version") or "",
+                                "md5": p.get("md5") or "", "types": p.get("types") or [],
+                                "title": title, "updated": p.get("updated") or ""}}
+            cfg["sites"].append(site)
+            have_key.add(key)
+            have_api.add(url)
+            added += 1
+        if added:
+            save_cfg(cfg, "conflux-import")
+    try:
+        record_add("conflux", "Conflux 扩展导入", total, added, 0, note=catalog_url[:80])
+    except Exception:
+        pass
+    return {"ok": True, "total": total, "added": added}
+
+
+def conflux_scan(keys=None):
+    """对扩展源跑 list 入口检测，结果写 data/conflux_probe.json。"""
+    with LOCK:
+        cfg = load_cfg()
+    targets = [x for x in cfg["sites"] if x.get("conflux") or str(x.get("crawl_tag") or "") == "conflux扩展"]
+    if keys:
+        want = set(keys)
+        targets = [x for x in targets if x.get("key") in want]
+    if not targets:
+        return {"ok": True, "total": 0, "okCount": 0, "items": []}
+    from concurrent.futures import ThreadPoolExecutor
+    def one(x):
+        url = str((x.get("conflux") or {}).get("url") or x.get("api") or "")
+        payload = {"url": url, "extType": "list", "extId": "", "input": {"params": {}, "page": 1}, "proxy": js_proxy()}
+        try:
+            r = js_dev_call("/conflux", payload, timeout=180)
+        except Exception as e:
+            r = {"ok": False, "error": "运行时不可用：%s" % str(e)[:80]}
+        items = ((r.get("result") or {}).get("items") or [])
+        ok = bool(r.get("ok")) and len(items) > 0
+        title = ""
+        if items:
+            title = str(items[0].get("title") or "")
+        return {"key": x.get("key"), "name": x.get("name"), "url": url,
+                "ok": ok, "items": len(items), "sample": [str(i.get("title") or "")[:30] for i in items[:3]],
+                "error": "" if ok else str(r.get("error") or "没有返回条目")[:120]}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(one, targets))
+    ok = sum(1 for r in results if r["ok"])
+    payload = {"ts": int(time.time()), "total": len(results), "ok": ok, "items": results}
+    try:
+        atomic_write(CONFLUX_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    try:
+        record_add("conflux", "Conflux 扩展检测", len(results), ok, 0, note="list")
+    except Exception:
+        pass
+    return {"ok": True, "total": len(results), "okCount": ok, "items": results}
+
+
+def load_conflux():
+    d = _read_json(CONFLUX_FILE, {}) or {}
+    items = {r.get("key"): r for r in (d.get("items") or []) if r.get("key")}
+    return {"items": items, "ts": d.get("ts"), "total": d.get("total") or len(items), "ok": d.get("ok") or 0}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
