@@ -401,6 +401,26 @@ function runIsolated(payload, timeoutMs = 90000) {
 }
 
 
+function runConflux(payload, timeoutMs = 120000) {
+  const runner = "/app/conflux-run.mjs";
+  const args = [runner, String(payload.url || "")];
+  if (payload.extType) args.push("--type", String(payload.extType));
+  if (payload.extId) args.push("--id", String(payload.extId));
+  if (payload.input !== undefined && payload.input !== null && payload.input !== "") {
+    args.push("--input", typeof payload.input === "string" ? payload.input : JSON.stringify(payload.input));
+  }
+  if (payload.proxy) args.push("--proxy", String(payload.proxy));
+  return new Promise((resolve) => {
+    execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err && err.killed) return resolve({ ok: false, error: "Conflux 扩展执行超时" });
+        const line = String(stdout || "").trim().split("\n").pop() || "";
+        try { return resolve(JSON.parse(line)); }
+        catch (e) { return resolve({ ok: false, error: "扩展输出异常：" + String(stderr || line).slice(-200) }); }
+      });
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const send = (code, obj) => {
@@ -417,6 +437,10 @@ const server = http.createServer(async (req, res) => {
       if (body.length > 8 * 1024 * 1024) throw new Error("body too large");
     }
     const data = JSON.parse(body || "{}");
+    if (url.pathname === "/conflux") {
+      const r = await runConflux(data, 150000);
+      return send(200, r);
+    }
     if (url.pathname === "/test") {
       const r = await runIsolated(data, 120000);
       return send(200, r);

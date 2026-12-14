@@ -21,6 +21,15 @@ export default async function subscribePage(root){
         '<button class="btn primary" id="subCrawl" title="递归爬取多仓/配置/libretv/CMS 行">爬取并导入</button></div>' +
       '<div class="hint" style="margin-top:8px">支持：libretv-sources / tvbox-source（TVBox JSON）/ 多仓 / conflux-subscribe / CMS 接口 / 直播 m3u,txt</div>') +
     '<div id="subResult"></div>' +
+    card("Conflux 扩展测试",
+      '<div class="hint">在服务器上跑 Conflux 扩展（definePackage），验证扩展能否拉到列表/搜索结果。</div>' +
+      '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">' +
+        '<input id="cfUrl" placeholder="扩展 .js 地址" style="flex:1;min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<select id="cfType" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="list">list</option><option value="search">search</option><option value="detail">detail</option></select>' +
+        '<input id="cfId" placeholder="入口 id（可空）" style="width:150px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn primary" id="cfRun">测试扩展</button></div>' +
+      '<textarea id="cfInput" rows="2" style="width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-family:var(--mono,monospace);font-size:12px">{"params":{"category":"home"},"page":1}</textarea>' +
+      '<div id="cfResult" style="margin-top:10px"></div>') +
     card("定时爬取任务",
       '<div class="hint">保存订阅地址后，可随「定时任务 → 订阅爬取」按间隔自动增量爬取。</div>' +
       '<div class="row" style="gap:8px;margin-top:10px">' +

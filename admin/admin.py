@@ -4051,6 +4051,11 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(st)
                 audit("settings", "%s 已保存" % sec)
                 return self.send_json({"ok": True, "settings": settings_view()})
+            if path == "/api/conflux/test":
+                return self.send_json(conflux_test(str(body.get("url") or ""),
+                                                       str(body.get("extType") or ""),
+                                                       str(body.get("extId") or ""),
+                                                       body.get("input")))
             if path == "/api/sub/test":
                 return self.send_json(sub_test(str(body.get("url") or "")))
             if path == "/api/sub/baseline":
@@ -7148,6 +7153,18 @@ def libretv_baseline(url="https://cdn.jsdelivr.net/gh/rss1126/libretv-sources@ma
     return {"ok": True, "added": added, "total": len(results), "okCount": ok,
             "mediaOk": media, "rate": payload["rate"], "items": results}
 
+
+def conflux_test(url, ext_type="", ext_id="", input_data=None):
+    """用 Conflux 扩展运行时测试扩展（list/search/detail/playback）。"""
+    url = str(url or "").strip()
+    if not url.startswith("http"):
+        return {"ok": False, "error": "扩展地址必须是 http(s)"}
+    payload = {"url": url, "extType": str(ext_type or ""), "extId": str(ext_id or ""),
+               "input": input_data, "proxy": js_proxy()}
+    try:
+        return js_dev_call("/conflux", payload, timeout=200)
+    except Exception as e:
+        return {"ok": False, "error": "Conflux 运行时不可用：%s" % str(e)[:120]}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
