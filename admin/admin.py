@@ -2542,8 +2542,27 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
             results.append(r)
             py_ok += 1
         else:
-            results.append({"file": name, "status": "skip",
-                            "reason": "非 py 源（jar/csp/CMS 接口），请在电视端直接用原始配置"})
+            typ = int(s.get("type") or 0)
+            low = target.lower()
+            have = {str(x.get("api") or "") for x in (cfg.get("sites") or [])}
+            k = None
+            if target.startswith(("http://", "https://")):
+                if low.split("?")[0].endswith(".js"):
+                    k = _crawl_add_generic(cfg, name, target, have, typ=3, tag="订阅")
+                    kind = "JS 源"
+                elif typ == 1 or "/api.php" in low or "provide/vod" in low or "json.php" in low:
+                    k = _crawl_add_cms(cfg, name, target, have, tag="订阅")
+                    kind = "CMS 站"
+                else:
+                    k = _crawl_add_generic(cfg, name, target, have, typ=typ or 3, tag="订阅")
+                    kind = "其他站"
+            if k:
+                results.append({"file": name, "status": "imported", "key": k,
+                                "reason": "已导入 %s（%s）" % (kind, target[:60])})
+                cms_ok = locals().get("cms_ok", 0)
+            else:
+                results.append({"file": name, "status": "skip",
+                                "reason": "jar/JS 客户端源（加固 jar 或需网盘登录），服务端无法直接使用；如需保留请在电视端用原始配置"})
 
     live_added = 0
     for l in data.get("lives") or []:
@@ -4774,7 +4793,10 @@ class Handler(BaseHTTPRequestHandler):
         for u in urls[:50]:
             u = str(u or "").strip()
             if not u.startswith("http") or not u.split("?")[0].endswith(".js"):
-                items.append({"file": u, "status": "invalid", "reason": "不是 http(s) 的 .js 地址"})
+                reason = "不是 http(s) 的 .js 地址"
+                if u.lower().split("?")[0].endswith((".json", ".txt")):
+                    reason = "这是订阅配置，请到「订阅识别」页点「识别并导入/爬取并导入」，或在「文件/地址」导入"
+                items.append({"file": u, "status": "invalid", "reason": reason})
                 continue
             probe = probe_js(u)
             if probe.get("kind") == "spider":
