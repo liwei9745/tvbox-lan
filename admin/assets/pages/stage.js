@@ -74,10 +74,8 @@ export default async function stagePage(root){
     "</div>" +
     '<div class="card" id="advCard" style="display:none">' +
       '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
-        '<button class="btn ghost sm" id="btnScanAll">重新引擎扫描</button>' +
-        '<button class="btn ghost sm" id="btnStopScan" style="display:none">停止</button>' +
+        '<button class="btn ghost sm" id="btnScanAll" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
-        '<button class="btn ghost sm" id="btnCmsScan" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
         '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
@@ -149,11 +147,14 @@ export default async function stagePage(root){
   }));
   $("#btnQuick").addEventListener("click", startQuick);
   $("#btnScanAll").addEventListener("click", async () => {
-    try{ const r = await api("/api/engine/scan", {}); toast(r.started ? "已开始引擎扫描" : "扫描未启动", !r.started); pollAdvanced(); }
-    catch(e){ toast(e.message, true); }
-  });
-  $("#btnStopScan").addEventListener("click", async () => {
-    try{ await api("/api/engine/scan/stop", {}); toast("已发送停止"); }catch(e){ toast(e.message, true); }
+    const b = $("#btnScanAll");
+    b.disabled = true; b.textContent = "CMS 检测中…";
+    try{
+      const r = await api("/api/cms/scan", {});
+      toast("CMS 直连检测完成：接口可用 " + (r.okCount || 0) + " / " + (r.total || 0) + "，可播 " + (r.mediaCount || 0));
+      await loadSummary();
+    }catch(e){ toast(e.message, true); }
+    b.disabled = false; b.textContent = "CMS 直连检测";
   });
   $("#btnDeepAll").addEventListener("click", async () => {
     try{ const r = await api("/api/deepscan", { force:true }); toast(r.started ? "深度扫描已开始" : (r.error || "未启动"), !r.started); pollAdvanced(); }
@@ -164,16 +165,7 @@ export default async function stagePage(root){
     catch(e){ toast(e.message, true); }
   });
   $("#btnJsScan").addEventListener("click", runJsScan);
-  $("#btnCmsScan").addEventListener("click", async () => {
-    const b = $("#btnCmsScan");
-    b.disabled = true; b.textContent = "CMS 检测中…";
-    try{
-      const r = await api("/api/cms/scan", {});
-      toast("CMS 直连检测完成：接口可用 " + (r.okCount || 0) + " / " + (r.total || 0) + "，可播 " + (r.mediaCount || 0));
-      await loadSummary();
-    }catch(e){ toast(e.message, true); }
-    b.disabled = false; b.textContent = "CMS 直连检测";
-  });
+
   $("#jsBatchRun").addEventListener("click", runJsBatch);
   $("#jsImport").addEventListener("click", importJsSelected);
   $("#jsClose").addEventListener("click", () => { $("#jsCard").style.display = "none"; });

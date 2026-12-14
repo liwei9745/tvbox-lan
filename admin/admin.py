@@ -232,8 +232,8 @@ def tasks_view():
         eng_last = r.get("ts")
         break
     out = []
-    out.append({"id": "engine", "name": "引擎自动扫描",
-                "desc": "按间隔全量跑一遍引擎检测，失败的源累计失败次数",
+    out.append({"id": "engine", "name": "全源直连检测",
+                "desc": "按间隔跑 CMS 直连检测 + Conflux 扩展检测（不再依赖 KO 引擎）",
                 "interval": eng_sec, "interval_text": _fmt_interval(eng_sec),
                 "enabled": bool(t["engine"].get("enabled", True)),
                 "last_run": eng_last, "running": bool(ENGSCAN.get("running")),
@@ -3985,10 +3985,17 @@ class Handler(BaseHTTPRequestHandler):
                 if act == "run":
                     tid = str(body.get("id") or "")
                     if tid == "engine":
-                        if ENGSCAN.get("running"):
-                            return self.send_json({"error": "扫描已在运行"}, 409)
-                        started = start_engine_scan()
-                        return self.send_json({"ok": True, "started": bool(started)})
+                        def _run_direct():
+                            try:
+                                cms_scan()
+                            except Exception:
+                                pass
+                            try:
+                                conflux_scan()
+                            except Exception:
+                                pass
+                        threading.Thread(target=_run_direct, daemon=True).start()
+                        return self.send_json({"ok": True, "started": True})
                     if tid == "jscheck":
                         def _run_js():
                             try:
@@ -6628,8 +6635,14 @@ def engine_loop():
             time.sleep(max(1800, int(hrs * 3600)))
             if not task_enabled("engine"):
                 continue
-            if not ENGSCAN["running"]:
-                start_engine_scan()
+            try:
+                cms_scan()
+            except Exception:
+                pass
+            try:
+                conflux_scan()
+            except Exception:
+                pass
         except Exception:
             time.sleep(600)
 
@@ -6714,22 +6727,17 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
     def worker():
         summary = {}
         try:
-            # 1) 引擎扫描（全部）；引擎不可用时用 CMS 直连检测兜底
-            if not start_engine_scan():
-                if not ENGSCAN.get("running"):
-                    QUICK["phase"] = "cms-scan"
-                    try:
-                        cb = cms_scan()
-                        summary["cms_total"] = cb.get("total", 0)
-                        summary["cms_ok"] = cb.get("okCount", 0)
-                        summary["cms_media"] = cb.get("mediaCount", 0)
-                    except Exception:
-                        pass
-                QUICK["phase"] = "engine-busy"
-            while ENGSCAN.get("running"):
-                QUICK["done"] = int(ENGSCAN.get("done") or 0)
-                QUICK["total"] = int(ENGSCAN.get("total") or total)
-                time.sleep(1.5)
+            # 1) CMS 直连检测（KO 引擎已停用，CMS 直连为权威来源）
+            QUICK["phase"] = "cms-scan"
+            QUICK["done"] = 0
+            QUICK["total"] = total
+            try:
+                cb = cms_scan(progress=True)
+                summary["cms_total"] = cb.get("total", 0)
+                summary["cms_ok"] = cb.get("okCount", 0)
+                summary["cms_media"] = cb.get("mediaCount", 0)
+            except Exception:
+                pass
             eng_res = load_engine().get("items") or {}
             # 2) 深度复核（仅引擎没通过的）
             if deep_scan:
@@ -7444,7 +7452,7 @@ def conflux_promote(keys=None, mode="list"):
             pass
     return {"ok": True, "promoted": promoted}
 
-def cms_scan(keys=None):
+def cms_scan(keys=None, progress=False):
     """对全部 CMS 类源做直连检测（cms_probe），结果合并进 engine 数据供状态展示。"""
     with LOCK:
         cfg = load_cfg()
@@ -7461,11 +7469,18 @@ def cms_scan(keys=None):
     if not targets:
         return {"ok": True, "total": 0, "okCount": 0, "mediaCount": 0}
     from concurrent.futures import ThreadPoolExecutor
+    counter = [0]
+    counter_lock = threading.Lock()
     def one(x):
         try:
             p = cms_probe(str(x.get("api") or ""), timeout=15)
         except Exception as e:
             p = {"engine_ok": False, "media_ok": False, "error": str(e)[:80], "plays": 0}
+        with counter_lock:
+            counter[0] += 1
+            if progress and QUICK.get("running"):
+                QUICK["done"] = counter[0]
+                QUICK["total"] = len(targets)
         return {"key": x.get("key"), "name": x.get("name"), "engine_ok": bool(p.get("engine_ok")),
                 "media_ok": bool(p.get("media_ok")), "media_ct": p.get("media_ct") or "",
                 "direct": p.get("direct") or "", "plays": int(p.get("plays") or 0),
