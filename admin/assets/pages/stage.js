@@ -169,11 +169,13 @@ export default async function stagePage(root){
 
   paintMode();
   await loadSummary();
+  attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
   if(hp.get("js") === "1"){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
   }
+  if(hp.get("run") === "1") setTimeout(() => $("#btnQuick").click(), 800);
   if(hp.get("batch") === "1"){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();
@@ -283,12 +285,27 @@ async function startQuick(){
     if(!r.started){ toast(r.error || "已有检测在运行", true); return; }
     $("#btnQuick").disabled = true;
     $("#quickBar").style.display = "";
+    $("#quickFill").style.width = "0%";
+    $("#quickText").textContent = "准备中… 0%";
+
     pollQuick();
   }catch(e){ toast(e.message, true); }
 }
 
+async function attachQuickProgress(){
+  try{
+    const d = await api("/api/check/quick");
+    const st = d.state || {};
+    if(st.running){
+      $("#quickBar").style.display = "";
+      $("#btnQuick").disabled = true;
+      pollQuick();
+    }
+  }catch(e){}
+}
+
 function quickPhaseText(phase){
-  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", promote:"自动转正", done:"完成" }[phase] || phase;
+  return { engine:"引擎扫描", "engine-busy":"引擎扫描（等待中）", deep:"深度复核", tv:"电视实测", js:"JS 预检", promote:"自动转正", done:"完成" }[phase] || phase;
 }
 
 async function pollQuick(){
@@ -298,13 +315,15 @@ async function pollQuick(){
     const st = d.state || {};
     if(st.running){
       $("#quickBar").style.display = "";
-      const pct = st.total ? Math.round((st.done || 0) * 100 / st.total) : 0;
+      const pct = st.total ? Math.min(100, Math.round((st.done || 0) * 100 / st.total)) : 0;
       $("#quickFill").style.width = pct + "%";
-      $("#quickText").textContent = quickPhaseText(st.phase) + " " + (st.done || 0) + " / " + (st.total || 0);
+      $("#quickText").textContent = quickPhaseText(st.phase) + " · " + pct + "% · " + (st.done || 0) + " / " + (st.total || 0);
       QUICK_TIMER = setTimeout(pollQuick, 2000);
       return;
     }
-    $("#quickBar").style.display = "none";
+    $("#quickFill").style.width = "100%";
+    $("#quickText").textContent = "完成 · 100%";
+    setTimeout(() => { if($("#quickBar")) $("#quickBar").style.display = "none"; }, 1200);
     $("#btnQuick").disabled = false;
     if(st.finished && st.result && st.result.total !== undefined){
       SUMMARY = st.result;

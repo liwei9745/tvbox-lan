@@ -15,6 +15,7 @@ export default async function subscribePage(root){
       '<div class="row" style="gap:8px">' +
         '<input id="subUrl" placeholder="粘贴订阅地址（TVBox JSON / 多仓 / libretv / conflux / m3u）" style="flex:1;min-width:260px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="subDetect">识别格式</button>' +
+        '<button class="btn primary" id="subTest" title="逐站验证 CMS 接口（jar/JS 源标记需客户端）">检测源可用性</button>' +
         '<button class="btn ghost" id="subQuick">识别并导入</button>' +
         '<button class="btn primary" id="subCrawl" title="递归爬取多仓/配置/libretv/CMS 行">爬取并导入</button></div>' +
       '<div class="hint" style="margin-top:8px">支持：libretv-sources / tvbox-source（TVBox JSON）/ 多仓 / conflux-subscribe / CMS 接口 / 直播 m3u,txt</div>') +
@@ -44,6 +45,47 @@ export default async function subscribePage(root){
         '<table class="tbl"><thead><tr><th>名称</th><th>ID</th><th>版本</th><th>来源</th><th>保存时间</th><th>操作</th></tr></thead><tbody id="extBody"></tbody></table></div>');
 
   $("#subDetect").addEventListener("click", detect);
+  $("#subTest").addEventListener("click", () => runSubTest());
+  loadLastSub();
+
+  function renderSub(r){
+    const c = r.counts || {};
+    const rows = (r.results || []).slice().sort((a,b) => (b.engine_ok ? 1 : 0) - (a.engine_ok ? 1 : 0));
+    const kindLabel = k => k === "cms" ? "CMS" : k === "jar" ? "jar/JS" : "其他";
+    const stTag = x => x.engine_ok ? tag("可检测", "ok") : (x.kind === "cms" ? tag("失败", "bad") : tag("需客户端", "warn"));
+    $("#subResult").innerHTML = card("订阅源检测",
+      '<div class="row" style="gap:8px;flex-wrap:wrap"><span class="tag ok">可检测 ' + (c.cms_ok || 0) + "</span>" +
+      '<span class="tag warn">需客户端 ' + ((c.jar || 0) + (c.other || 0)) + "</span>" +
+      '<span class="tag bad">CMS失败 ' + ((c.cms || 0) - (c.cms_ok || 0)) + "</span>" +
+      '<span class="hint">共 ' + (c.total || 0) + " · CMS " + (c.cms || 0) + " · 媒体可播 " + (c.media_ok || 0) + "</span></div>" +
+      '<div class="scroll" style="overflow:auto;max-height:52vh;margin-top:10px"><table class="tbl"><thead><tr><th>源</th><th>类型</th><th>状态</th><th>集数</th><th>说明</th></tr></thead><tbody>' +
+      rows.map(x => "<tr><td>" + esc(x.name || "") + '</td><td class="hint">' + kindLabel(x.kind) + "</td><td>" + stTag(x) +
+        '</td><td class="hint">' + (x.plays || 0) + '</td><td class="hint">' + esc(x.error || (x.media_ok ? "媒体响应正常" : "已返回列表")) + "</td></tr>").join("") +
+      "</tbody></table></div>");
+  }
+
+  async function runSubTest(urlArg){
+    const url = String(urlArg || ($("#subUrl").value || "")).trim();
+    if(!url){ toast("先粘贴订阅地址", true); return; }
+    $("#subUrl").value = url;
+    $("#subResult").innerHTML = '<div class="card"><div class="row"><b>订阅源检测</b><span class="hint" id="subMsg">检测中…（CMS 接口逐站验证，jar/JS 源标记需客户端）</span></div></div>';
+    try{
+      const r = await api("/api/sub/test", { url });
+      if(!r.ok){ $("#subMsg").textContent = "失败：" + (r.error || "未知错误"); return; }
+      renderSub(r);
+      toast("订阅检测完成：CMS 可检测 " + ((r.counts||{}).cms_ok || 0) + " / " + ((r.counts||{}).cms || 0));
+    }catch(e){
+      const m = $("#subMsg"); if(m) m.textContent = "失败：" + e.message;
+    }
+  }
+
+  async function loadLastSub(){
+    try{
+      const r = await api("/api/sub/test");
+      if((r.counts || {}).total) renderSub(r);
+    }catch(e){}
+  }
+
   $("#subQuick").addEventListener("click", async () => { if(await detect()) doImport(); });
   $("#subCrawl").addEventListener("click", async () => {
     const url = ($("#subUrl").value || "").trim();

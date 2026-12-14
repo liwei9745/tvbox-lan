@@ -69,6 +69,7 @@ ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 JS_DEV = os.environ.get("JS_DEV", "http://172.17.0.1:18097").rstrip("/")
 JS_TEST_FILE = os.path.join(ROOT, "data", "js_test.json")
 JS_BATCH_FILE = os.path.join(ROOT, "data", "js_batch.json")
+SUB_TEST_FILE = os.path.join(ROOT, "data", "sub_test.json")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
 HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
@@ -3074,6 +3075,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.need_auth()
         path = urlparse(self.path).path
         try:
+            if path == "/api/sub/test":
+                d = _read_json(SUB_TEST_FILE, {}) or {}
+                return self.send_json({"ts": d.get("ts"), "url": d.get("url") or "",
+                                       "counts": d.get("counts") or {}, "results": d.get("results") or []})
             if path.startswith("/assets/"):
                 rel = path[len("/assets/"):]
                 assets_root = os.path.join(ROOT, "admin", "assets")
@@ -3920,6 +3925,8 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(st)
                 audit("settings", "%s 已保存" % sec)
                 return self.send_json({"ok": True, "settings": settings_view()})
+            if path == "/api/sub/test":
+                return self.send_json(sub_test(str(body.get("url") or "")))
             if path == "/api/subscribe":
                 return self.send_json(subscribe_detect(body.get("url")))
             if path == "/api/extensions":
@@ -6834,6 +6841,71 @@ def js_summary():
     for x in out:
         counts[x["verdict"]] = counts.get(x["verdict"], 0) + 1
     return {"ts": d.get("ts"), "total": len(out), "counts": counts, "items": out}
+
+def sub_test(url, cap=120):
+    "订阅地址检测：type1 CMS 逐站跑 cms_probe；type3（jar/JS）标记需客户端。"
+    url = str(url or "").strip()
+    if not url.startswith("http"):
+        return {"ok": False, "error": "地址必须是 http(s)"}
+    try:
+        doc = _fetch_json(url, timeout=30)
+    except Exception as e:
+        return {"ok": False, "error": "下载/解析失败：%s" % str(e)[:120]}
+    sites = doc.get("sites") or (doc if isinstance(doc, list) else [])
+    if not isinstance(sites, list) or not sites:
+        return {"ok": False, "error": "没有站点（sites 为空或格式不符）"}
+    cms, jars, other = [], [], []
+    for it in sites[:cap]:
+        if not isinstance(it, dict):
+            continue
+        typ = int(it.get("type") or 0)
+        name = str(it.get("name") or it.get("key") or "")
+        api = str(it.get("api") or "")
+        rec = {"name": name, "api": api, "type": typ}
+        if typ == 1 or "/api.php" in api or "provide/vod" in api or api.endswith("json.php"):
+            cms.append(rec)
+        elif typ == 3:
+            jars.append(rec)
+        else:
+            other.append(rec)
+    from concurrent.futures import ThreadPoolExecutor
+    def one(rec):
+        try:
+            p = cms_probe(rec["api"], timeout=15)
+        except Exception as e:
+            p = {"engine_ok": False, "media_ok": False, "error": str(e)[:80], "plays": 0}
+        rec = dict(rec)
+        rec.update({"engine_ok": bool(p.get("engine_ok")), "media_ok": bool(p.get("media_ok")),
+                    "plays": int(p.get("plays") or 0), "error": str(p.get("error") or "")[:100],
+                    "kind": "cms"})
+        return rec
+    results = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(one, cms))
+    for rec in jars:
+        rec = dict(rec)
+        rec.update({"engine_ok": False, "media_ok": False, "plays": 0, "kind": "jar",
+                    "error": "jar/JS 客户端蜘蛛（加固 jar + 网盘登录），服务端无法直接检测"})
+        results.append(rec)
+    for rec in other:
+        rec = dict(rec)
+        rec.update({"engine_ok": False, "media_ok": False, "plays": 0, "kind": "other",
+                    "error": "未知类型，需客户端验证"})
+        results.append(rec)
+    cms_ok = sum(1 for r in results if r.get("kind") == "cms" and r.get("engine_ok"))
+    media_ok = sum(1 for r in results if r.get("media_ok"))
+    counts = {"total": len(results), "cms": len(cms), "cms_ok": cms_ok, "media_ok": media_ok,
+              "jar": len(jars), "other": len(other)}
+    payload = {"ts": int(time.time()), "url": url, "counts": counts, "results": results}
+    try:
+        atomic_write(SUB_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    try:
+        record_add("sub", "订阅检测", len(results), cms_ok, 0, note=url[:80])
+    except Exception:
+        pass
+    return {"ok": True, "counts": counts, "results": results}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
