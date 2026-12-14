@@ -922,6 +922,63 @@ def crawl_loop():
             time.sleep(600)
 
 
+def _crawl_add_jar(cfg, name, api, spider, have, tag=None):
+    api = str(api or "").strip()
+    spider = str(spider or "").strip()
+    if not api:
+        return None
+    key = "jar_" + hashlib.sha1((api + "|" + spider).encode()).hexdigest()[:10]
+    if key in {x.get("key") for x in cfg.get("sites") or []}:
+        return None
+    site = {"key": key, "name": str(name or api)[:40], "type": 3, "api": api,
+            "spider": spider, "searchable": 1, "group": "JAR", "stage": "candidate"}
+    if tag:
+        site["crawl_tag"] = str(tag)[:40]
+    cfg["sites"].append(site)
+    return key
+
+
+def jar_probe(url, timeout=40):
+    """下载 jar 蜘蛛（支持 ;md5; 校验）并检查结构（zip/dex/so）。"""
+    out = {"ok": False, "size": 0, "dex": 0, "so": 0, "error": "", "md5": ""}
+    raw_url = str(url or "").strip()
+    if not raw_url.startswith("http"):
+        out["error"] = "非 http 地址"
+        return out
+    url = raw_url
+    want_md5 = ""
+    if ";md5;" in raw_url:
+        url, want_md5 = raw_url.split(";md5;", 1)
+        want_md5 = want_md5.split(";")[0].strip().lower()
+    out["md5"] = want_md5
+    try:
+        raw = fetch_url(url, timeout=timeout)
+    except Exception as e:
+        out["error"] = "下载失败: %s" % str(e)[:80]
+        return out
+    out["size"] = len(raw)
+    if not raw or len(raw) < 1024:
+        out["error"] = "文件过小或为空"
+        return out
+    if want_md5:
+        got = hashlib.md5(raw).hexdigest().lower()
+        if got != want_md5:
+            out["error"] = "md5 不匹配（可能被篡改/防盗链）"
+            return out
+    try:
+        import zipfile, io as _io
+        zf = zipfile.ZipFile(_io.BytesIO(raw))
+        names = zf.namelist()
+        out["dex"] = sum(1 for n in names if n.endswith(".dex"))
+        out["so"] = sum(1 for n in names if n.endswith(".so"))
+        out["ok"] = out["dex"] > 0
+        if not out["ok"]:
+            out["error"] = "jar 内没有 classes.dex"
+    except Exception as e:
+        out["error"] = "不是有效 jar/zip: %s" % str(e)[:60]
+    return out
+
+
 def crawl_import(seed, depth=2, max_urls=40, do_scan=True, filters=None, tag=None):
     """像 EcoHub 一样递归爬取订阅：多仓/配置/libretv/CMS 行/扩展。
     filters: None=全部；否则为允许的类型集合（cms/js/py/other）。
@@ -2583,6 +2640,14 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
             low = target.lower()
             have = {str(x.get("api") or "") for x in (cfg.get("sites") or [])}
             k = None
+            spider = str(s.get("spider") or "").strip()
+            if typ == 3 and spider:
+                have = {str(x.get("api") or "") for x in (cfg.get("sites") or [])}
+                k = _crawl_add_jar(cfg, name, target, spider, have, tag="jar·需客户端")
+                if k:
+                    results.append({"file": name, "status": "imported", "key": k,
+                                    "reason": "已导入 jar 蜘蛛源（需客户端运行，标记为客户端源）"})
+                    continue
             if target.startswith(("http://", "https://")):
                 if low.split("?")[0].endswith(".js"):
                     k = _crawl_add_generic(cfg, name, target, have, typ=3, tag="订阅")
@@ -3135,6 +3200,11 @@ class Handler(BaseHTTPRequestHandler):
                 d = _read_json(SUB_TEST_FILE, {}) or {}
                 return self.send_json({"ts": d.get("ts"), "url": d.get("url") or "",
                                        "counts": d.get("counts") or {}, "results": d.get("results") or []})
+            if path == "/api/sub/baseline":
+                return self.send_json(_read_json(BASELINE_FILE, {}) or {})
+            if path == "/api/jar/probe":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(jar_probe(qs.get("url") or ""))
             if path.startswith("/assets/"):
                 rel = path[len("/assets/"):]
                 assets_root = os.path.join(ROOT, "admin", "assets")
@@ -3983,6 +4053,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "settings": settings_view()})
             if path == "/api/sub/test":
                 return self.send_json(sub_test(str(body.get("url") or "")))
+            if path == "/api/sub/baseline":
+                return self.send_json(libretv_baseline(str(body.get("url") or "") or "https://cdn.jsdelivr.net/gh/rss1126/libretv-sources@main/libretv-sources.json"))
+            if path == "/api/jar/probe":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(jar_probe(qs.get("url") or ""))
+            if path == "/api/sub/baseline":
+                return self.send_json(_read_json(BASELINE_FILE, {}) or {})
             if path == "/api/subscribe":
                 return self.send_json(subscribe_detect(body.get("url")))
             if path == "/api/extensions":
@@ -7006,6 +7083,71 @@ def sub_test(url, cap=120):
     except Exception:
         pass
     return {"ok": True, "counts": counts, "results": results}
+
+BASELINE_FILE = os.path.join(ROOT, "data", "libretv_baseline.json")
+
+
+def libretv_baseline(url="https://cdn.jsdelivr.net/gh/rss1126/libretv-sources@main/libretv-sources.json"):
+    """用 libretv-sources（人工验证过 ac=list）当基准，逐个 cms_probe 输出检测器通过率。"""
+    try:
+        doc = _fetch_json(url, timeout=40)
+    except Exception as e:
+        try:
+            doc = fetch_json_proxy(url, timeout=40)
+        except Exception:
+            return {"ok": False, "error": "下载失败：%s" % str(e)[:100]}
+    items = doc.get("sources") or doc.get("sites") or []
+    if not isinstance(items, list) or not items:
+        return {"ok": False, "error": "没有点播源（sources 为空）"}
+    added = 0
+    targets = []
+    with LOCK:
+        cfg = load_cfg()
+        have = {str(x.get("api") or "") for x in cfg["sites"]}
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            api = str(it.get("url") or it.get("api") or "").strip()
+            name = str(it.get("name") or api)[:40]
+            if not api.startswith("http"):
+                continue
+            k = None
+            for x in cfg["sites"]:
+                if str(x.get("api") or "") == api:
+                    k = x.get("key")
+                    break
+            if not k:
+                k = _crawl_add_cms(cfg, name, api, have, tag="libretv基线")
+                if k:
+                    added += 1
+            targets.append({"key": k, "name": name, "api": api})
+        if added:
+            save_cfg(cfg, "libretv-baseline")
+    from concurrent.futures import ThreadPoolExecutor
+    def one(t):
+        r = cms_probe(t["api"], timeout=15)
+        return {"key": t["key"], "name": t["name"], "api": t["api"],
+                "ok": bool(r.get("engine_ok")), "media_ok": bool(r.get("media_ok")),
+                "plays": int(r.get("plays") or 0), "error": str(r.get("error") or "")[:100],
+                "via_proxy": bool(r.get("via_proxy"))}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(one, targets))
+    ok = sum(1 for r in results if r["ok"])
+    media = sum(1 for r in results if r["media_ok"])
+    payload = {"ts": int(time.time()), "url": url, "added": added,
+               "total": len(results), "ok": ok, "media_ok": media,
+               "rate": round(ok * 100.0 / max(1, len(results)), 1), "items": results}
+    try:
+        atomic_write(BASELINE_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
+    except Exception:
+        pass
+    try:
+        record_add("sub", "libretv 基线测试", len(results), ok, 0, note="基线")
+    except Exception:
+        pass
+    return {"ok": True, "added": added, "total": len(results), "okCount": ok,
+            "mediaOk": media, "rate": payload["rate"], "items": results}
+
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}

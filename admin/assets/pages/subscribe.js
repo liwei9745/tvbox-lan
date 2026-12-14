@@ -16,6 +16,7 @@ export default async function subscribePage(root){
         '<input id="subUrl" placeholder="粘贴订阅地址（TVBox JSON / 多仓 / libretv / conflux / m3u）" style="flex:1;min-width:260px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="subDetect">识别格式</button>' +
         '<button class="btn primary" id="subTest" title="逐站验证 CMS 接口（jar/JS 源标记需客户端）">检测源可用性</button>' +
+        '<button class="btn ghost" id="subBaseline" title="用 libretv-sources 的 39 个已验证源当基准，测检测器准确率">libretv 基线</button>' +
         '<button class="btn ghost" id="subQuick">识别并导入</button>' +
         '<button class="btn primary" id="subCrawl" title="递归爬取多仓/配置/libretv/CMS 行">爬取并导入</button></div>' +
       '<div class="hint" style="margin-top:8px">支持：libretv-sources / tvbox-source（TVBox JSON）/ 多仓 / conflux-subscribe / CMS 接口 / 直播 m3u,txt</div>') +
@@ -46,7 +47,40 @@ export default async function subscribePage(root){
 
   $("#subDetect").addEventListener("click", detect);
   $("#subTest").addEventListener("click", () => runSubTest());
+  async function renderBaseline(){
+    try{
+      const r = await api("/api/sub/baseline");
+      if(!r || !r.total) return;
+      const rows = (r.items || []).slice().sort((a,b) => (a.ok ? 1 : 0) - (b.ok ? 1 : 0)).slice(0, 60);
+      $("#subResult").innerHTML = card("libretv 基线测试",
+        '<div class="row" style="gap:8px;flex-wrap:wrap"><span class="tag ok">通过率 ' + (r.rate || 0) + '%</span>' +
+        '<span class="tag">接口可用 ' + (r.ok || 0) + " / " + (r.total || 0) + "</span>" +
+        '<span class="tag">可播 ' + (r.media_ok || 0) + "</span>" +
+        '<span class="hint">基准：libretv-sources（人工验证过 ac=list）</span></div>' +
+        '<div class="scroll" style="overflow:auto;max-height:52vh;margin-top:10px"><table class="tbl"><thead><tr><th>源</th><th>接口</th><th>可播</th><th>集数</th><th>说明</th></tr></thead><tbody>' +
+        rows.map(x => "<tr><td>" + esc(x.name || "") + "</td><td>" + (x.ok ? tag("OK","ok") : tag("失败","bad")) +
+          "</td><td>" + (x.media_ok ? tag("可播","ok") : tag("-","")) + '</td><td class="hint">' + (x.plays || 0) +
+          '</td><td class="hint">' + esc(x.error || "") + "</td></tr>").join("") +
+        "</tbody></table></div>");
+    }catch(e){}
+  }
+
+  async function runBaseline(){
+    $("#subResult").innerHTML = '<div class="card"><div class="row"><b>libretv 基线测试</b><span class="hint" id="subMsg">导入基准源并逐站检测中（约 1-3 分钟）…</span></div></div>';
+    try{
+      const r = await api("/api/sub/baseline", {});
+      if(!r.ok){ $("#subMsg").textContent = "失败：" + (r.error || "未知错误"); return; }
+      await renderBaseline();
+      toast("基线完成：通过率 " + (r.rate || 0) + "%");
+    }catch(e){
+      const m = $("#subMsg"); if(m) m.textContent = "失败：" + e.message;
+    }
+  }
+
+  $("#subBaseline").addEventListener("click", runBaseline);
+
   loadLastSub();
+  renderBaseline();
 
   function renderSub(r){
     const c = r.counts || {};
