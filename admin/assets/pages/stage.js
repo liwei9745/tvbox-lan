@@ -76,6 +76,7 @@ export default async function stagePage(root){
       '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
         '<button class="btn ghost sm" id="btnScanAll" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
+        '<button class="btn ghost sm" id="btnMulti" title="用 Globalping 从中国/香港/日本/美国节点探测故障源">外部拨测（故障源）</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
         '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
@@ -95,6 +96,12 @@ export default async function stagePage(root){
       '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th style="width:28px"></th><th>源</th><th>结果</th><th>站点数</th><th>耗时</th><th>说明</th></tr></thead>' +
         '<tbody id="jsBody"></tbody></table></div>' +
+    "</div>" +
+    '<div class="card" id="mnCard" style="display:none">' +
+      '<div class="row"><b>外部拨测（Globalping 多节点）</b><span class="hint" id="mnMsg"></span><span style="margin-left:auto"></span>' +
+        '<button class="btn ghost sm" id="mnClose">收起</button></div>' +
+      '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:8px">' +
+        '<table class="tbl"><thead><tr><th>源</th><th>结论</th><th>节点结果</th></tr></thead><tbody id="mnBody"></tbody></table></div>' +
     "</div>" +
     '<div class="card" id="resCard">' +
       '<div class="row" style="gap:8px;flex-wrap:wrap">' +
@@ -165,6 +172,51 @@ export default async function stagePage(root){
     catch(e){ toast(e.message, true); }
   });
   $("#btnJsScan").addEventListener("click", runJsScan);
+  function mnTag(m){
+    if(m.verdict === "all_ok") return tag("全节点可达", "ok");
+    if(m.verdict === "partial") return tag("部分可达", "warn");
+    if(m.verdict === "all_fail") return tag("全部不可达", "bad");
+    return tag("未知", "");
+  }
+  function paintMultinode(items){
+    const rows = Object.values(items || {}).filter(x => x && x.key);
+    rows.sort((a,b) => (b.ok || 0) - (a.ok || 0));
+    $("#mnBody").innerHTML = rows.map(x => {
+      const nodes = (x.nodes || []).map(n => (n.country || "?") + " " + (n.ok ? (n.code + " " + n.ms + "ms") : ("✗ " + (n.error || n.code || "")))).join(" · ");
+      return "<tr><td>" + esc(x.name || x.key) + "</td><td>" + mnTag(x) + " <span class='hint'>" + (x.ok || 0) + "/" + (x.total || 0) + "</span></td><td class='hint'>" + esc(nodes) + "</td></tr>";
+    }).join("") || '<tr><td colspan="3" class="hint">没有拨测结果</td></tr>';
+  }
+  async function pollMultinode(){
+    try{
+      const d = await api("/api/multinode");
+      const j = d.job || {};
+      if(j.running){
+        $("#mnMsg").textContent = "拨测中 " + (j.done || 0) + " / " + (j.total || 0) + (j.current ? " · " + j.current : "");
+        paintMultinode(d.items || {});
+        setTimeout(pollMultinode, 3000);
+        return;
+      }
+      $("#mnMsg").textContent = "拨测完成（" + Object.keys(d.items || {}).length + " 个源）";
+      paintMultinode(d.items || {});
+      toast("外部拨测完成");
+      await loadSummary();
+    }catch(e){ $("#mnMsg").textContent = "失败：" + e.message; }
+  }
+  async function runMultinode(){
+    $("#mnCard").style.display = "";
+    $("#mnMsg").textContent = "启动拨测…";
+    $("#mnBody").innerHTML = "";
+    try{
+      const r = await api("/api/multinode/scan", {});
+      if(!r.ok){ $("#mnMsg").textContent = r.note || r.error || "未启动"; return; }
+      if(!r.started){ $("#mnMsg").textContent = r.note || "没有需要拨测的源"; await pollMultinode(); return; }
+      $("#mnMsg").textContent = "拨测中 " + (r.total || 0) + " 个源…";
+      pollMultinode();
+    }catch(e){ $("#mnMsg").textContent = "失败：" + e.message; }
+  }
+  $("#mnClose").addEventListener("click", () => { $("#mnCard").style.display = "none"; });
+  $("#btnMulti").addEventListener("click", runMultinode);
+
 
   $("#jsBatchRun").addEventListener("click", runJsBatch);
   $("#jsImport").addEventListener("click", importJsSelected);
@@ -181,6 +233,7 @@ export default async function stagePage(root){
     runJsScan();
   }
   if(hp.get("run") === "1") setTimeout(() => $("#btnQuick").click(), 800);
+  if(hp.get("mn") === "1") setTimeout(() => $("#btnMulti").click(), 900);
   if(hp.get("batch") === "1"){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();

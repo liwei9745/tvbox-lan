@@ -2132,6 +2132,7 @@ def api_library(qs):
     hl = load_health().get("items") or {}
     tv = load_tvverify().get("items") or {}
     cfx = load_conflux().get("items") or {}
+    mn = load_multinode().get("items") or {}
     rows = []
     for x in cfg["sites"]:
         k = x.get("key") or ""
@@ -2157,6 +2158,14 @@ def api_library(qs):
         status, _reason = unified_status(x, e, d, t)
         if c and c.get("ok") and status == "client":
             _reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
+        m = mn.get(k)
+        if m and not e.get("engine_ok"):
+            if m.get("ok", 0) > 0:
+                status = "client"
+                _reason = "外部节点可达 %d/%d（本机不可达，地区/网络限制）" % (m.get("ok", 0), m.get("total", 0))
+            elif m.get("total"):
+                status = "dead"
+                _reason = "外部节点也不可达（%d 个节点全失败）" % m.get("total", 0)
         if flt != "all":
             if flt == "ok" and status != "ok":
                 continue
@@ -3214,6 +3223,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(load_conflux_deep())
             if path == "/api/conflux/catalogs":
                 return self.send_json({"items": CONFLUX_CATALOGS})
+            if path == "/api/multinode":
+                d = load_multinode()
+                return self.send_json({"job": dict(MULTI), "ts": d.get("ts"), "items": d.get("items") or {}})
             if path == "/api/sub/baseline":
                 return self.send_json(_read_json(BASELINE_FILE, {}) or {})
             if path == "/api/jar/probe":
@@ -3806,6 +3818,10 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGSCAN_LOCK:
                     ENGSCAN["stop"] = True
                 return self.send_json({"ok": True})
+            if path == "/api/multinode/test":
+                return self.send_json(multinode_probe_url(str(body.get("url") or ""), str(body.get("method") or "GET")))
+            if path == "/api/multinode/scan":
+                return self.send_json(multinode_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/cms/scan":
                 return self.send_json(cms_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
             if path == "/api/engine/scan":
@@ -6681,6 +6697,7 @@ def health_summary():
     deep = load_deep().get("items") or {}
     tv = load_tvverify().get("items") or {}
     cfx = load_conflux().get("items") or {}
+    mn = load_multinode().get("items") or {}
     items = []
     counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0}
     for x in cfg["sites"]:
@@ -6694,6 +6711,14 @@ def health_summary():
         st, reason = unified_status(x, e, deep.get(k), tv.get(k))
         if c and c.get("ok") and st == "client":
             reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
+        m = mn.get(k)
+        if m and not e.get("engine_ok"):
+            if m.get("ok", 0) > 0:
+                st = "client"
+                reason = "外部节点可达 %d/%d（本机不可达，地区/网络限制）" % (m.get("ok", 0), m.get("total", 0))
+            elif m.get("total"):
+                st = "dead"
+                reason = "外部节点也不可达（%d 个节点全失败）" % m.get("total", 0)
         counts[st] += 1
         items.append({"key": k, "name": x.get("name") or k, "status": st, "reason": reason,
                       "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
@@ -7511,6 +7536,160 @@ def cms_scan(keys=None, progress=False):
     except Exception:
         pass
     return {"ok": True, "total": len(new), "okCount": ok, "mediaCount": media, "items": new}
+
+MULTINODE_FILE = os.path.join(ROOT, "data", "multinode.json")
+GLOBALPING_BASE = os.environ.get("GLOBALPING_BASE", "https://api.globalping.io").rstrip("/")
+MULTI = {"running": False, "done": 0, "total": 0, "current": "", "started": None, "finished": None}
+
+
+def _gp_parse_url(url):
+    u = urlparse(str(url or "").strip())
+    scheme = (u.scheme or "http").lower()
+    host = u.hostname or ""
+    path = u.path or "/"
+    if u.query:
+        path += "?" + u.query
+    return scheme, host, u.port or (443 if scheme == "https" else 80), path
+
+
+def gp_http(url, method="GET", timeout=45, locations=None):
+    """用 Globalping 官方 API 从多节点发一次 HTTP 请求，返回各节点结果。"""
+    scheme, host, port, path = _gp_parse_url(url)
+    if not host:
+        return {"ok": False, "error": "URL 解析失败"}
+    locs = locations or [{"magic": "China"}, {"magic": "Hong Kong"}, {"magic": "Japan"}, {"magic": "US"}]
+    req_opts = {"method": method, "path": path.split("?")[0]}
+    if "?" in path:
+        req_opts["query"] = path.split("?", 1)[1]
+    body = {"type": "http", "target": host, "locations": locs,
+            "measurementOptions": {"protocol": scheme.upper(), "port": port,
+                                  "request": req_opts}}
+    headers = {"Content-Type": "application/json", "User-Agent": "tvbox-lan-multinode"}
+    try:
+        req = Request(GLOBALPING_BASE + "/v1/measurements", data=json.dumps(body).encode(), headers=headers)
+        with urlopen(req, timeout=25) as r:
+            created = json.loads(r.read())
+    except Exception as e:
+        return {"ok": False, "error": "Globalping 创建失败：%s" % str(e)[:100]}
+    mid = created.get("id")
+    if not mid:
+        return {"ok": False, "error": "Globalping 无返回 id：%s" % str(created)[:100]}
+    t0 = time.time()
+    data = None
+    while time.time() - t0 < timeout:
+        time.sleep(2.5)
+        try:
+            with urlopen(GLOBALPING_BASE + "/v1/measurements/" + mid, timeout=20) as r:
+                data = json.loads(r.read())
+        except Exception:
+            continue
+        if data.get("status") != "in-progress":
+            break
+    if not data or data.get("status") == "in-progress":
+        return {"ok": False, "error": "Globalping 超时未完成"}
+    nodes = []
+    for res in data.get("results") or []:
+        pr = res.get("probe") or {}
+        rr = res.get("result") or {}
+        code = rr.get("statusCode")
+        finished = rr.get("status") == "finished"
+        nodes.append({"country": pr.get("country") or "", "city": pr.get("city") or "",
+                      "network": pr.get("network") or "", "code": code,
+                      "ms": int((rr.get("timings") or {}).get("total") or 0),
+                      "ok": bool(finished and code and 200 <= int(code) < 400),
+                      "error": str(rr.get("error") or "")[:80]})
+    return {"ok": True, "measurement": mid, "nodes": nodes}
+
+
+def _gp_summary(nodes):
+    total = len(nodes)
+    okn = sum(1 for n in nodes if n.get("ok"))
+    cn = [n for n in nodes if n.get("country") == "CN"]
+    foreign = [n for n in nodes if n.get("country") != "CN"]
+    cn_ok = sum(1 for n in cn if n.get("ok"))
+    f_ok = sum(1 for n in foreign if n.get("ok"))
+    if total and okn == total:
+        verdict = "all_ok"
+    elif okn > 0:
+        verdict = "partial"
+    else:
+        verdict = "all_fail"
+    return {"total": total, "ok": okn, "china_total": len(cn), "china_ok": cn_ok,
+            "foreign_total": len(foreign), "foreign_ok": f_ok, "verdict": verdict}
+
+
+def multinode_probe_url(url, method="GET", locations=None):
+    r = gp_http(url, method=method, locations=locations)
+    if not r.get("ok"):
+        return {"url": url, "ok": False, "error": r.get("error") or "失败"}
+    nodes = r.get("nodes") or []
+    out = {"url": url, "ok": True, "nodes": nodes, "ts": int(time.time())}
+    out.update(_gp_summary(nodes))
+    return out
+
+
+def load_multinode():
+    return _read_json(MULTINODE_FILE, {}) or {}
+
+
+def multinode_scan(keys=None, cap=10):
+    """对故障/网络受限的 CMS 源做多节点拨测，结果写 data/multinode.json。"""
+    with LOCK:
+        cfg = load_cfg()
+    eng = load_engine().get("items") or {}
+    targets = []
+    for x in cfg["sites"]:
+        api = str(x.get("api") or "")
+        if not (api.startswith("http://") or api.startswith("https://")):
+            continue
+        if not (str(x.get("type") or "") == "1" or CMS_RE.search(api)):
+            continue
+        e = eng.get(x.get("key")) or {}
+        bad = (not e.get("engine_ok")) or e.get("net") or e.get("error")
+        if keys:
+            if x.get("key") in set(keys):
+                targets.append(x)
+        elif bad:
+            targets.append(x)
+    targets = targets[:cap]
+    if not targets:
+        return {"ok": True, "started": False, "total": 0, "note": "没有需要拨测的源"}
+    if MULTI.get("running"):
+        return {"ok": False, "error": "拨测已在运行"}
+    MULTI.update(running=True, done=0, total=len(targets), current="",
+                 started=now(), finished=None)
+    def worker():
+        items = {}
+        try:
+            for x in targets:
+                key = x.get("key")
+                api = str(x.get("api") or "")
+                MULTI["current"] = x.get("name") or key
+                sep = "&" if "?" in api else "?"
+                url = api + sep + "ac=list&pg=1"
+                r = multinode_probe_url(url)
+                r["key"] = key
+                r["name"] = x.get("name")
+                r["api"] = api
+                items[key] = r
+                MULTI["done"] = MULTI.get("done", 0) + 1
+                time.sleep(1.0)
+        except Exception as e:
+            items["_error"] = {"error": str(e)[:120]}
+        finally:
+            with LOCK:
+                d = load_multinode()
+                old = d.get("items") or {}
+                old.update(items)
+                d["items"] = old
+                d["ts"] = int(time.time())
+                try:
+                    atomic_write(MULTINODE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + chr(10))
+                except Exception:
+                    pass
+            MULTI.update(running=False, finished=now())
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "started": True, "total": len(targets)}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
