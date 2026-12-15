@@ -601,10 +601,24 @@ CRAWL_SKIP_HOSTS = ("example.com", "json-schema.org", "w3.org", "schema.org", "o
                     "cloudflare.com", "vercel.com", "netlify.com", "github.com")
 
 
+def _api_dup_of(cfg, api, ignore_key=None):
+    """返回与 api 规范化后相同的既有站点（排除 ignore_key）。"""
+    want = api_canon(api)
+    for x in cfg.get("sites") or []:
+        if ignore_key and x.get("key") == ignore_key:
+            continue
+        if api_canon(x.get("api")) == want:
+            return x
+    return None
+
+
 def _crawl_add_cms(cfg, name, api, have, tag=None):
     api = str(api or "").strip()
     if not api.startswith("http") or api in have:
         return None
+    dup = _api_dup_of(cfg, api)
+    if dup:
+        return "DUP:" + str(dup.get("key"))
     key = "cms_" + hashlib.sha1(api.encode()).hexdigest()[:10]
     site = {"key": key, "name": str(name or api)[:40], "type": 1, "api": api,
             "searchable": 1, "group": "CMS", "stage": "candidate"}
@@ -619,6 +633,9 @@ def _crawl_add_generic(cfg, name, api, have, typ=3, tag=None):
     api = str(api or "").strip()
     if not api.startswith("http") or api in have:
         return None
+    dup = _api_dup_of(cfg, api)
+    if dup:
+        return "DUP:" + str(dup.get("key"))
     key = ("js_" if api.split("?")[0].endswith(".js") else "src_") + hashlib.sha1(api.encode()).hexdigest()[:10]
     site = {"key": key, "name": str(name or api)[:40], "type": typ, "api": api,
             "searchable": 1, "group": "爬取", "stage": "candidate"}
@@ -927,6 +944,9 @@ def _crawl_add_jar(cfg, name, api, spider, have, tag=None):
     spider = str(spider or "").strip()
     if not api:
         return None
+    dup = _api_dup_of(cfg, api)
+    if dup:
+        return "DUP:" + str(dup.get("key"))
     key = "jar_" + hashlib.sha1((api + "|" + spider).encode()).hexdigest()[:10]
     if key in {x.get("key") for x in cfg.get("sites") or []}:
         return None
@@ -1614,6 +1634,67 @@ def load_disabled():
 
 def save_disabled(store):
     atomic_write(DISABLED, json.dumps(store, ensure_ascii=False, indent=2))
+
+
+def api_canon(api):
+    """把接口地址规范化成去重键：忽略大小写/www/scheme/默认端口/末尾斜杠/
+    """
+    api = str(api or "").strip()
+    if not api.startswith(("http://", "https://")):
+        return api.lower().rstrip("/")
+    u = urlparse(api)
+    host = (u.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = u.path or "/"
+    path = re.sub(r"/{2,}", "/", path).rstrip("/") or "/"
+    q = parse_qs(u.query, keep_blank_values=True)
+    ignore = ("ac", "wd", "pg", "ids", "t", "from", "limit", "page", "at", "json")
+    items = []
+    for k in sorted(q):
+        if k.lower() in ignore:
+            continue
+        for v in sorted(q[k]):
+            items.append((k, v))
+    qs = urllib_qs(items)
+    return "%s%s%s" % (host, path, ("?" + qs) if qs else "")
+
+
+def urllib_qs(items):
+    from urllib.parse import urlencode as _ue
+    return _ue(items)
+
+
+def api_dup_groups(cfg):
+    """按规范化接口地址分组（名称不同但指向同一接口的视为重复）。"""
+    by = {}
+    for x in cfg["sites"]:
+        api = str(x.get("api") or "")
+        if not api.startswith(("http://", "https://")):
+            continue
+        key = api_canon(api)
+        by.setdefault(key, []).append(x)
+    return {k: v for k, v in by.items() if len(v) > 1}
+
+
+def api_dup_preview(cfg):
+    """生成接口去重预览：每组保留一个（优先已转正/评分高/键名短），其余作为待合并。"""
+    groups = api_dup_groups(cfg)
+    out = []
+    for canon, items in groups.items():
+        items = sorted(items, key=lambda x: (
+            0 if x.get("stage") == "promoted" else 1 if x.get("stage") in (None, "", "plain") else 2,
+            len(str(x.get("key") or "")),
+            str(x.get("key") or "")))
+        keep = items[0]
+        out.append({
+            "canon": canon,
+            "api": keep.get("api"),
+            "keep": {"key": keep.get("key"), "name": keep.get("name"), "stage": keep.get("stage") or "plain"},
+            "drop": [{"key": x.get("key"), "name": x.get("name"),
+                      "stage": x.get("stage") or "plain", "api": x.get("api")} for x in items[1:]],
+        })
+    return out
 
 
 def dup_groups(cfg):
@@ -2688,6 +2769,10 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
             if typ == 3 and spider:
                 have = {str(x.get("api") or "") for x in (cfg.get("sites") or [])}
                 k = _crawl_add_jar(cfg, name, target, spider, have, tag="jar·需客户端")
+                if isinstance(k, str) and k.startswith("DUP:"):
+                    results.append({"file": name, "status": "duplicate", "key": k[4:],
+                                    "reason": "接口与已有源相同（%s），已跳过" % k[4:]})
+                    continue
                 if k:
                     results.append({"file": name, "status": "imported", "key": k,
                                     "reason": "已导入 jar 蜘蛛源（需客户端运行，标记为客户端源）"})
@@ -2702,7 +2787,11 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
                 else:
                     k = _crawl_add_generic(cfg, name, target, have, typ=typ or 3, tag="订阅")
                     kind = "其他站"
-            if k:
+            if isinstance(k, str) and k.startswith("DUP:"):
+                dup_key = k[4:]
+                results.append({"file": name, "status": "duplicate", "key": dup_key,
+                                "reason": "接口与已有源相同（%s），已跳过" % dup_key})
+            elif k:
                 results.append({"file": name, "status": "imported", "key": k,
                                 "reason": "已导入 %s（%s）" % (kind, target[:60])})
                 cms_ok = locals().get("cms_ok", 0)
@@ -3252,6 +3341,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items": CONFLUX_CATALOGS})
             if path == "/api/catpaw/status":
                 return self.send_json(catpaw_status())
+            if path == "/api/dedupe/preview":
+                with LOCK:
+                    _cfg = load_cfg()
+                _api = api_dup_preview(_cfg)
+                return self.send_json({"ok": True, "apiGroups": len(_api), "api": _api, "dropCount": sum(len(g.get("drop") or []) for g in _api)})
             if path == "/api/config/validate":
                 return self.send_json(config_validate())
             if path == "/api/multinode":
@@ -5220,6 +5314,7 @@ class Handler(BaseHTTPRequestHandler):
             content, names = dup_groups(cfg)
             apply = bool(body.get("apply"))
             preview = {
+                "api": api_dup_preview(cfg),
                 "content": [{
                     "keep": {"key": g[0]["key"], "name": g[0]["name"], "file": os.path.basename(py_path_of(g[0]) or "")},
                     "drop": [{"key": s["key"], "name": s["name"], "file": os.path.basename(py_path_of(s) or "")} for s in g[1:]],
@@ -5249,8 +5344,33 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 if entry["drop"]:
                     preview["name"].append(entry)
+            preview["apiGroups"] = len(preview.get("api") or [])
+            preview["dropCount"] = sum(len(g.get("drop") or []) for g in preview.get("api") or [])
             if not apply:
                 return self.send_json(preview)
+
+            api_disabled = 0
+            api_groups = preview.get("api") or []
+            if api_groups:
+                store = load_disabled()
+                merged_into = {}
+                for g in api_groups:
+                    keep = g.get("keep") or {}
+                    for d in g.get("drop") or []:
+                        dk = d.get("key")
+                        if not dk or dk == keep.get("key"):
+                            continue
+                        site = next((x for x in cfg["sites"] if x.get("key") == dk), None)
+                        if not site:
+                            continue
+                        merged_into[dk] = keep.get("key")
+                        d.setdefault("note", "duplicate api -> " + str(keep.get("key")))
+                        store[dk] = site
+                        cfg["sites"] = [x for x in cfg["sites"] if x.get("key") != dk]
+                        api_disabled += 1
+                if api_disabled:
+                    save_disabled(store)
+                    audit("dedupe-api", "%d 个重复接口已停用" % api_disabled)
 
             removed, freed = 0, 0
             seen = set()
@@ -5272,10 +5392,14 @@ class Handler(BaseHTTPRequestHandler):
                     remove_site(cfg, s, "dupname")
                     removed += 1
                     freed += d.get("size") or 0
-            if removed:
+            if removed or api_disabled:
                 save_cfg(cfg, "dedupe")
-                audit("dedupe", f"移除 {removed} 个重复站点，释放 {freed} 字节")
-            return self.send_json({"removed": removed, "freed": freed, "stats": stats(cfg)})
+                audit("dedupe", f"移除 {removed} 个重复站点，停用 {api_disabled} 个重复接口，释放 {freed} 字节")
+                try:
+                    publish(cfg)
+                except Exception:
+                    pass
+            return self.send_json({"removed": removed, "freed": freed, "apiDisabled": api_disabled, "stats": stats(cfg)})
 
     def api_sites(self, body):
         action = body.get("action")
