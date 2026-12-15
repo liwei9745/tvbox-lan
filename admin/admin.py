@@ -1648,6 +1648,9 @@ def api_canon(api):
         host = host[4:]
     path = u.path or "/"
     path = re.sub(r"/{2,}", "/", path).rstrip("/") or "/"
+    # CMS 站常见变体：/api.php/provide/vod/from/xxx、/at/json、/at/xml —— 都是同一个接口的线路参数
+    path = re.sub(r"/from/[^/]+$", "", path, flags=re.I) or "/"
+    path = re.sub(r"/at/(json|xml)$", "", path, flags=re.I) or "/"
     q = parse_qs(u.query, keep_blank_values=True)
     ignore = ("ac", "wd", "pg", "ids", "t", "from", "limit", "page", "at", "json")
     items = []
@@ -1694,6 +1697,39 @@ def api_dup_preview(cfg):
             "drop": [{"key": x.get("key"), "name": x.get("name"),
                       "stage": x.get("stage") or "plain", "api": x.get("api")} for x in items[1:]],
         })
+    return out
+
+
+def api_similar_candidates(cfg):
+    """同主机不同路径 / 名字相近（去符号后相同）的候选重复：仅提示，不自动合并。"""
+    from urllib.parse import urlsplit as _us
+    import re as _re
+    sites = cfg.get("sites") or []
+    def _nm(x):
+        return _re.sub(r"[\W_]+", "", str(x or "")).lower()
+    by_host = {}
+    by_nm = {}
+    for x in sites:
+        api = str(x.get("api") or "")
+        if api.startswith(("http://", "https://")):
+            h = (_us(api).hostname or "").lower()
+            if h.startswith("www."):
+                h = h[4:]
+            by_host.setdefault(h, []).append(x)
+        by_nm.setdefault(_nm(x.get("name")), []).append(x)
+    out = []
+    for h, arr in by_host.items():
+        if len(arr) < 2:
+            continue
+        out.append({"kind": "host", "host": h,
+                    "items": [{"key": x.get("key"), "name": x.get("name"), "api": x.get("api"),
+                               "stage": x.get("stage") or "plain"} for x in arr]})
+    for nm, arr in by_nm.items():
+        if not nm or len(arr) < 2:
+            continue
+        out.append({"kind": "name", "name": nm,
+                    "items": [{"key": x.get("key"), "name": x.get("name"), "api": x.get("api"),
+                               "stage": x.get("stage") or "plain"} for x in arr]})
     return out
 
 
@@ -3874,6 +3910,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
                 return self.api_import_inbox(body)
+            if path == "/api/dedupe/merge":
+                return self.api_dedupe_merge(body)
             if path == "/api/dedupe":
                 return self.api_dedupe(body)
             if path == "/api/sites":
@@ -5344,6 +5382,10 @@ class Handler(BaseHTTPRequestHandler):
                     })
                 if entry["drop"]:
                     preview["name"].append(entry)
+            try:
+                preview["similar"] = api_similar_candidates(cfg)
+            except Exception:
+                preview["similar"] = []
             preview["apiGroups"] = len(preview.get("api") or [])
             preview["dropCount"] = sum(len(g.get("drop") or []) for g in preview.get("api") or [])
             if not apply:
@@ -5400,6 +5442,38 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             return self.send_json({"removed": removed, "freed": freed, "apiDisabled": api_disabled, "stats": stats(cfg)})
+
+    def api_dedupe_merge(self, body):
+        """手动确认合并：保留 keep，其余 drop 停用（可恢复），并重建发布。"""
+        keep_key = str(body.get("keep") or "").strip()
+        drops = [str(k).strip() for k in (body.get("drop") or []) if str(k).strip()]
+        if not keep_key or not drops:
+            return self.send_json({"ok": False, "error": "缺少 keep 或 drop"}, 400)
+        with LOCK:
+            cfg = load_cfg()
+            store = load_disabled()
+            kept = next((x for x in cfg["sites"] if x.get("key") == keep_key), None)
+            if not kept:
+                return self.send_json({"ok": False, "error": "保留源不存在"}, 404)
+            moved = 0
+            for k in drops:
+                if k == keep_key:
+                    continue
+                site = next((x for x in cfg["sites"] if x.get("key") == k), None)
+                if not site:
+                    continue
+                store[k] = site
+                cfg["sites"] = [x for x in cfg["sites"] if x.get("key") != k]
+                moved += 1
+            if moved:
+                save_disabled(store)
+                save_cfg(cfg, "dedupe-merge")
+                audit("dedupe-merge", "%s 合并 %d 个来源" % (keep_key, moved))
+                try:
+                    publish(cfg)
+                except Exception:
+                    pass
+        return self.send_json({"ok": True, "moved": moved})
 
     def api_sites(self, body):
         action = body.get("action")
