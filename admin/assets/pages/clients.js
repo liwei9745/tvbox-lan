@@ -41,6 +41,11 @@ export default async function clientsPage(root){
         '<span class="mono hint" id="bListUrl"></span>' +
         '<button class="btn ghost sm" id="bCopyList">复制清单地址</button></div>' +
       '<div id="bList" style="margin-top:12px"><div class="hint">读取中…</div></div>') +
+    card("猫源订阅（index.js.md5）",
+      '<div id="catpawBox"><div class="hint">读取中…</div></div>' +
+      '<div class="hint" style="margin-top:10px">给 ArcaneTV Windows / 猫源客户端用：站源列表 → 添加订阅 → 填订阅地址（index.js.md5）。包内含已发布 CMS 源，页面可直接点播并调用客户端原生播放器。</div>' +
+      '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn ghost sm" id="catpawCopy">复制订阅地址</button><button class="btn ghost sm" id="catpawBuild">重新生成</button></div>',
+      '<span class="hint">/api/catpaw/status</span>') +
     card("发布配置自检",
       '<div class="row" style="gap:8px"><span class="hint">检查各客户端发布文件：JSON 可解析、字段完整、本地文件存在、是否混入扩展/jar、是否缺 parses</span>' +
         '<span style="margin-left:auto"></span><button class="btn primary sm" id="valRun">运行自检</button></div>' +
@@ -61,6 +66,34 @@ export default async function clientsPage(root){
     }catch(e){ box.innerHTML = '<div class="hint">失败：' + esc(e.message) + "</div>"; }
   }
   const valBtn = $("#valRun"); if(valBtn) valBtn.addEventListener("click", runValidate);
+  let CATPAW = null;
+  async function loadCatpaw(){
+    const box = $("#catpawBox");
+    if(!box) return;
+    try{
+      const r = await api("/api/catpaw/status");
+      CATPAW = r;
+      const when = r.built_at ? new Date(r.built_at * 1000).toLocaleString() : "-";
+      box.innerHTML = '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
+        '<span class="mono" style="word-break:break-all">' + esc(r.url || "") + "</span>" +
+        tag("\u53ef\u7528", "ok") +
+        '<span class="hint">' + (r.sources || 0) + " \u4e2a CMS \u6e90 \u00b7 " + Math.round((r.bytes || 0) / 1024) + " KB \u00b7 md5 " + esc((r.md5 || "").slice(0, 8)) + "\u2026</span>" +
+        "</div>" +
+        '<div class="hint" style="margin-top:6px">\u751f\u6210\u65f6\u95f4\uff1a' + esc(when) + "\uff1b\u5ba2\u6237\u7aef\u6bcf\u6b21\u6253\u5f00\u4f1a\u6821\u9a8c index.js \u7684 md5\u3002</div>";
+    }catch(e){
+      box.innerHTML = '<div class="hint" style="color:var(--bad)">\u8bfb\u53d6\u5931\u8d25\uff1a' + esc(e.message) + "</div>";
+    }
+  }
+  const cpCopy = $("#catpawCopy");
+  if(cpCopy) cpCopy.addEventListener("click", () => { if(CATPAW && CATPAW.url){ copyText(CATPAW.url); toast("\u5df2\u590d\u5236\u732b\u6e90\u8ba2\u9605\u5730\u5740"); } });
+  const cpBuild = $("#catpawBuild");
+  if(cpBuild) cpBuild.addEventListener("click", async () => {
+    cpBuild.disabled = true; cpBuild.textContent = "\u751f\u6210\u4e2d\u2026";
+    try{ const r = await api("/api/catpaw/build", {}); toast("\u5df2\u751f\u6210\uff1a" + (r.sources || 0) + " \u4e2a\u6e90\uff0cmd5 " + (r.md5 || "").slice(0, 8)); await loadCatpaw(); }
+    catch(e){ toast(e.message, true); }
+    cpBuild.disabled = false; cpBuild.textContent = "\u91cd\u65b0\u751f\u6210";
+  });
+  await loadCatpaw();
   $("#bListUrl").textContent = location.origin + "/api/bundles/list.json";
   $("#multiUrl").textContent = location.origin + "/api/cfg/pack?client=multi";
   $("#copyMulti").addEventListener("click", () => { copyText(location.origin + "/api/cfg/pack?client=multi"); toast("已复制多仓地址"); });

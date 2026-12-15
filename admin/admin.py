@@ -1429,6 +1429,10 @@ def publish(cfg):
         shells.write_static(WWW, pub, base="", player_base=cached_player_base())
     except Exception:
         pass
+    try:
+        catpaw_build()
+    except Exception:
+        pass
     snapshot_publish("publish")
     return pub
 
@@ -3246,6 +3250,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(load_conflux_deep())
             if path == "/api/conflux/catalogs":
                 return self.send_json({"items": CONFLUX_CATALOGS})
+            if path == "/api/catpaw/status":
+                return self.send_json(catpaw_status())
             if path == "/api/config/validate":
                 return self.send_json(config_validate())
             if path == "/api/multinode":
@@ -3256,7 +3262,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/jar/probe":
                 qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(jar_probe(qs.get("url") or ""))
-            if path.startswith("/py/") or path.startswith("/js/"):
+            if path.startswith("/py/") or path.startswith("/js/") or path.startswith("/catpaw/"):
                 rel = path.lstrip("/")
                 www_root = os.path.join(ROOT, "www")
                 target = os.path.normpath(os.path.join(www_root, rel))
@@ -3869,6 +3875,8 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGSCAN_LOCK:
                     ENGSCAN["stop"] = True
                 return self.send_json({"ok": True})
+            if path == "/api/catpaw/build":
+                return self.send_json(catpaw_build())
             if path == "/api/multinode/test":
                 return self.send_json(multinode_probe_url(str(body.get("url") or ""), str(body.get("method") or "GET")))
             if path == "/api/multinode/one":
@@ -7939,6 +7947,79 @@ def multinode_scan(keys=None, cap=10):
             MULTI.update(running=False, finished=now())
     threading.Thread(target=worker, daemon=True).start()
     return {"ok": True, "started": True, "total": len(targets)}
+
+CATPAW_DIR = os.path.join(ROOT, "www", "catpaw")
+CATPAW_TEMPLATE = os.path.join(ROOT, "tools", "catpaw", "template.js")
+
+
+def catpaw_sources():
+    """猫源使用的片源：已发布配置里的 CMS 源（type=1 或 CMS 接口）。"""
+    with LOCK:
+        cfg = load_cfg()
+    try:
+        pub = published_cfg(cfg)
+    except Exception:
+        pub = cfg
+    out = []
+    for x in pub.get("sites") or []:
+        api = str(x.get("api") or "")
+        if not api.startswith(("http://", "https://")):
+            continue
+        if not (str(x.get("type") or "") == "1" or CMS_RE.search(api)):
+            continue
+        out.append({"key": x.get("key"), "name": x.get("name") or x.get("key"),
+                    "group": x.get("group") or "", "api": api})
+    return out
+
+
+def catpaw_build():
+    """生成猫源包（index.js + index.config.js + md5），供猫源客户端站源订阅。"""
+    tpl_path = CATPAW_TEMPLATE
+    if not os.path.isfile(tpl_path):
+        return {"ok": False, "error": "缺少模板 tools/catpaw/template.js"}
+    srcs = catpaw_sources()
+    tpl = open(tpl_path, "r", encoding="utf-8").read()
+    host = (os.environ.get("PUBLIC_HOST") or "192.168.100.5").strip()
+    js = tpl.replace("/*__SOURCES__*/[]", json.dumps(srcs, ensure_ascii=False))
+    js = js.replace("/*__WORKBENCH__*/{ host: '192.168.100.5' }", json.dumps({"host": host}, ensure_ascii=False))
+    import hashlib as _h
+    os.makedirs(CATPAW_DIR, exist_ok=True)
+    def _w(name, text):
+        p = os.path.join(CATPAW_DIR, name)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, p)
+    _w("index.js", js)
+    cfgjs = "module.exports = {};\n"
+    _w("index.config.js", cfgjs)
+    md5 = _h.md5(js.encode("utf-8")).hexdigest()
+    cfg_md5 = _h.md5(cfgjs.encode("utf-8")).hexdigest()
+    _w("index.js.md5", md5 + "\n")
+    _w("index.config.js.md5", cfg_md5 + "\n")
+    meta = {"ok": True, "built_at": int(time.time()), "sources": len(srcs), "md5": md5,
+            "cfg_md5": cfg_md5, "bytes": len(js.encode("utf-8")),
+            "url": "http://%s:18090/catpaw/index.js.md5" % host,
+            "links": ["http://%s:18090/catpaw/index.js" % host, "http://%s:18090/catpaw/index.config.js" % host]}
+    try:
+        atomic_write(os.path.join(CATPAW_DIR, "meta.json"), json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    except Exception:
+        pass
+    return meta
+
+
+def catpaw_status():
+    meta = _read_json(os.path.join(CATPAW_DIR, "meta.json"), {}) or {}
+    if not meta or not os.path.isfile(os.path.join(CATPAW_DIR, "index.js.md5")):
+        try:
+            meta = catpaw_build()
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:120]}
+    meta = dict(meta)
+    meta["ok"] = True
+    meta.setdefault("url", "http://%s:18090/catpaw/index.js.md5" % (os.environ.get("PUBLIC_HOST") or "192.168.100.5"))
+    return meta
+
 
 def config_validate():
     """自检各客户端发布文件：可解析、字段完整、api 可达/本地存在、无扩展/jar 混入。"""
