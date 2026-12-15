@@ -3602,6 +3602,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items": items})
             if path == "/api/guide":
                 return self.send_json(guide_info(self))
+            if path == "/api/github/sync":
+                return self.send_json(gh_sync_status())
             if path == "/api/star":
                 return self.send_json(gh_public())
             if path == "/api/stage":
@@ -3736,6 +3738,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/monitor":
                 n, changed = monitor_once()
                 return self.send_json({"ok": True, "checked": n, "changed": bool(changed)})
+            if path == "/api/github/sync":
+                act = str(body.get("action") or "status")
+                if act == "push":
+                    return self.send_json(gh_sync_push(str(body.get("message") or "")))
+                return self.send_json(gh_sync_status())
             if path == "/api/star":
                 return api_star(self, body)
             if path == "/api/stage":
@@ -5586,6 +5593,142 @@ def gh_request(path, token="", method="GET", body=None, timeout=15):
             js = {"message": raw.decode("utf-8", "replace")[:200]}
         return e.code, js
 
+
+GH_PREFIXES = ("admin/", "tools/jsdev/", "docs/")
+GH_SKIP_RE = re.compile(r"(^|/)(node_modules|__pycache__|\.git|\.store\.json|\.tmp|dist)(/|$)|\.(pyc|tmp|bak)$")
+
+
+def _git_blob_sha(raw):
+    import hashlib as _h
+    return _h.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+
+
+def gh_local_files():
+    """扫描工作台托管目录（admin/ tools/jsdev/ docs/），返回 {相对路径: bytes}。"""
+    root = os.path.dirname(ADMIN_DIR) if False else ROOT
+    out = {}
+    for pre in GH_PREFIXES:
+        base = os.path.join(ROOT, pre.rstrip("/"))
+        if not os.path.isdir(base):
+            continue
+        for dp, dns, fns in os.walk(base):
+            dns[:] = [d for d in dns if d not in ("node_modules", "__pycache__", ".git", "dist")]
+            for fn in fns:
+                full = os.path.join(dp, fn)
+                rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
+                if GH_SKIP_RE.search(rel):
+                    continue
+                if fn == "ui.html":
+                    continue
+                # NAS 未部署的说明文档不参与工作台同步（避免把远端较新文档回退）
+                if rel in ("tools/jsdev/README.md", "tools/jsdev/.gitignore"):
+                    continue
+                try:
+                    raw = open(full, "rb").read()
+                    if rel.lower().endswith((".py", ".js", ".mjs", ".md", ".html", ".css", ".json", ".txt", ".yml", ".yaml", ".sh", ".service", ".list", ".tsv")):
+                        raw = raw.replace(b"\r\n", b"\n")
+                    out[rel] = raw
+                except Exception:
+                    pass
+    return out
+
+
+def _gh_token():
+    return str(load_gh().get("token") or "")
+
+
+def gh_remote_tree():
+    """读取远端 main 的 head 与 tree（只取托管目录内的 blob）。"""
+    token = _gh_token()
+    code, ref = gh_request("/repos/" + GH_REPO + "/git/ref/heads/main", token)
+    if code != 200:
+        return None, "读取分支失败（%s）: %s" % (code, str(ref.get("message") or "")[:100])
+    head_sha = (ref.get("object") or {}).get("sha") or ""
+    code, commit = gh_request("/repos/" + GH_REPO + "/git/commits/" + head_sha, token)
+    if code != 200:
+        return None, "读取提交失败（%s）" % code
+    tree_sha = (commit.get("tree") or {}).get("sha") or ""
+    code, tree = gh_request("/repos/" + GH_REPO + "/git/trees/" + tree_sha + "?recursive=1", token)
+    if code != 200:
+        return None, "读取文件树失败（%s）" % code
+    files = {}
+    for e in tree.get("tree") or []:
+        if e.get("type") != "blob":
+            continue
+        p = str(e.get("path") or "")
+        if any(p.startswith(pre) for pre in GH_PREFIXES):
+            files[p] = e.get("sha") or ""
+    return {"head": head_sha, "tree": tree_sha,
+            "message": (commit.get("message") or "").strip(),
+            "date": ((commit.get("author") or {}).get("date") or ""),
+            "files": files}, ""
+
+
+def gh_sync_status():
+    remote, err = gh_remote_tree()
+    if err:
+        return {"ok": False, "error": err, "repo": GH_REPO}
+    local = gh_local_files()
+    lmap = {p: _git_blob_sha(raw) for p, raw in local.items()}
+    rmap = remote["files"]
+    added = sorted([p for p in lmap if p not in rmap])
+    modified = sorted([p for p in lmap if p in rmap and rmap[p] != lmap[p]])
+    # 只读远端独有的文件（NAS 未部署的 docs/旧文件等），不删除、不参与提交
+    remote_only = sorted([p for p in rmap if p not in lmap])
+    out = {"ok": True, "repo": GH_REPO, "branch": "main", "head": remote["head"],
+           "message": remote["message"][:200], "date": remote["date"],
+           "token": bool(_gh_token()), "login": load_gh().get("login") or "",
+           "added": added, "modified": modified, "deleted": [], "remote_only": remote_only,
+           "count": len(added) + len(modified)}
+    return out
+
+
+def gh_sync_push(message):
+    token = _gh_token()
+    if not token:
+        return {"ok": False, "error": "还没有配置 GitHub Token（需要 repo 写权限）"}
+    msg = str(message or "").strip() or "chore: 从工作台同步更新"
+    remote, err = gh_remote_tree()
+    if err:
+        return {"ok": False, "error": err}
+    local = gh_local_files()
+    lmap = {p: _git_blob_sha(raw) for p, raw in local.items()}
+    rmap = remote["files"]
+    added = [p for p in lmap if p not in rmap]
+    modified = [p for p in lmap if p in rmap and rmap[p] != lmap[p]]
+    deleted = []
+    if not (added or modified):
+        return {"ok": True, "pushed": False, "note": "没有变更，无需提交", "head": remote["head"]}
+    from urllib.parse import quote as _q
+    entries = []
+    import base64 as _b64
+    for p in added + modified:
+        code, blob = gh_request("/repos/" + GH_REPO + "/git/blobs", token, method="POST",
+                                body={"content": _b64.b64encode(local[p]).decode(), "encoding": "base64"})
+        if code not in (200, 201):
+            return {"ok": False, "error": "上传 %s 失败（%s）: %s" % (p, code, str(blob.get("message") or "")[:80])}
+        entries.append({"path": p, "mode": "100644", "type": "blob", "sha": blob.get("sha")})
+    for p in deleted:
+        entries.append({"path": p, "mode": "100644", "type": "blob", "sha": None})
+    code, tree = gh_request("/repos/" + GH_REPO + "/git/trees", token, method="POST",
+                            body={"base_tree": remote["tree"], "tree": entries})
+    if code not in (200, 201):
+        return {"ok": False, "error": "创建 tree 失败（%s）: %s" % (code, str(tree.get("message") or "")[:100])}
+    code, commit = gh_request("/repos/" + GH_REPO + "/git/commits", token, method="POST",
+                              body={"message": msg, "tree": tree.get("sha"), "parents": [remote["head"]]})
+    if code not in (200, 201):
+        return {"ok": False, "error": "创建提交失败（%s）: %s" % (code, str(commit.get("message") or "")[:100])}
+    csha = commit.get("sha")
+    code, ref = gh_request("/repos/" + GH_REPO + "/git/refs/heads/main", token, method="PATCH", body={"sha": csha})
+    if code not in (200, 201):
+        return {"ok": False, "error": "更新分支失败（%s）: %s" % (code, str(ref.get("message") or "")[:100])}
+    try:
+        audit("github", "推送 %d 个文件: %s" % (len(entries), msg[:60]))
+    except Exception:
+        pass
+    return {"ok": True, "pushed": True, "commit": csha,
+            "url": "https://github.com/" + GH_REPO + "/commit/" + str(csha),
+            "files": len(entries), "added": len(added), "modified": len(modified), "deleted": len(deleted)}
 
 def gh_public():
     d = load_gh()
