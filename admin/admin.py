@@ -5621,7 +5621,7 @@ def gh_request(path, token="", method="GET", body=None, timeout=15):
         return e.code, js
 
 
-GH_PREFIXES = ("admin/", "tools/jsdev/", "docs/")
+GH_PREFIXES = ("admin/", "tools/jsdev/", "tools/catpaw/", "docs/")
 GH_SKIP_RE = re.compile(r"(^|/)(node_modules|__pycache__|\.git|\.store\.json|\.tmp|dist)(/|$)|\.(pyc|tmp|bak)$")
 
 
