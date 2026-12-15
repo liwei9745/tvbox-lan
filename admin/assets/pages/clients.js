@@ -40,8 +40,27 @@ export default async function clientsPage(root){
       '<div class="row" style="margin-top:8px"><span class="hint">订阅清单：</span>' +
         '<span class="mono hint" id="bListUrl"></span>' +
         '<button class="btn ghost sm" id="bCopyList">复制清单地址</button></div>' +
-      '<div id="bList" style="margin-top:12px"><div class="hint">读取中…</div></div>');
+      '<div id="bList" style="margin-top:12px"><div class="hint">读取中…</div></div>') +
+    card("发布配置自检",
+      '<div class="row" style="gap:8px"><span class="hint">检查各客户端发布文件：JSON 可解析、字段完整、本地文件存在、是否混入扩展/jar、是否缺 parses</span>' +
+        '<span style="margin-left:auto"></span><button class="btn primary sm" id="valRun">运行自检</button></div>' +
+      '<div id="valRows" style="margin-top:10px"><div class="hint">还没运行</div></div>');
 
+  async function runValidate(){
+    const box = $("#valRows");
+    box.innerHTML = '<div class="hint"><span class="spin"></span> 自检中…</div>';
+    try{
+      const r = await api("/api/config/validate");
+      const files = r.files || [];
+      box.innerHTML = '<div class="row" style="gap:6px;margin-bottom:8px"><span class="tag ' + (r.ok ? "ok" : "bad") + '">' + (r.ok ? "全部通过" : "存在问题") + '</span><span class="hint">共 ' + files.length + " 个发布文件</span></div>" +
+        '<table class="tbl"><thead><tr><th>客户端</th><th>文件</th><th>站点数</th><th>类型分布</th><th>结果</th><th>说明</th></tr></thead><tbody>' +
+        files.map(f => "<tr><td>" + esc(f.label) + '</td><td class="mono hint">' + esc(f.file) + "</td><td>" + (f.sites || 0) +
+          '</td><td class="hint">' + esc(Object.entries(f.kinds || {}).map(([k, v]) => k + ":" + v).join(" ")) + "</td><td>" +
+          (f.ok ? tag("通过", "ok") : tag("失败", "bad")) + '</td><td class="hint">' + esc([].concat(f.issues || [], f.warnings || []).join("；")) + "</td></tr>").join("") +
+        "</tbody></table>";
+    }catch(e){ box.innerHTML = '<div class="hint">失败：' + esc(e.message) + "</div>"; }
+  }
+  const valBtn = $("#valRun"); if(valBtn) valBtn.addEventListener("click", runValidate);
   $("#bListUrl").textContent = location.origin + "/api/bundles/list.json";
   $("#multiUrl").textContent = location.origin + "/api/cfg/pack?client=multi";
   $("#copyMulti").addEventListener("click", () => { copyText(location.origin + "/api/cfg/pack?client=multi"); toast("已复制多仓地址"); });

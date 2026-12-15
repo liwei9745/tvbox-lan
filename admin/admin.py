@@ -1361,6 +1361,9 @@ def published_cfg(cfg):
     keep = []
     for s in cfg["sites"]:
         k = s.get("key")
+        # Conflux 扩展源与 jar 蜘蛛源不是 FongMi 插件接口能直接消费的格式，不进常规发布配置
+        if str(k or "").startswith(("cfx_", "jar_")):
+            continue
         stage = (s.get("stage") or "").strip()
         if stage in ("candidate", "rejected"):
             continue
@@ -1412,7 +1415,14 @@ def publish(cfg):
     """把发布视图写到 www/tvbox.json，并同步生成其它空壳配置"""
     pub = published_cfg(cfg)
     try:
-        atomic_write(PUB, json.dumps(pub, ensure_ascii=False, indent=2) + "\n")
+        # tvbox.json 需要带 parses/flags（否则 parse=1 的 py 源在客户端播不了）
+        pb = cached_player_base()
+        doc = pub
+        try:
+            doc = shells.build_tvbox(pub, "", pb)
+        except Exception:
+            doc = pub
+        atomic_write(PUB, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
     except Exception:
         pass
     try:
@@ -3236,6 +3246,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(load_conflux_deep())
             if path == "/api/conflux/catalogs":
                 return self.send_json({"items": CONFLUX_CATALOGS})
+            if path == "/api/config/validate":
+                return self.send_json(config_validate())
             if path == "/api/multinode":
                 d = load_multinode()
                 return self.send_json({"job": dict(MULTI), "ts": d.get("ts"), "items": d.get("items") or {}})
@@ -7765,6 +7777,59 @@ def multinode_scan(keys=None, cap=10):
             MULTI.update(running=False, finished=now())
     threading.Thread(target=worker, daemon=True).start()
     return {"ok": True, "started": True, "total": len(targets)}
+
+def config_validate():
+    """自检各客户端发布文件：可解析、字段完整、api 可达/本地存在、无扩展/jar 混入。"""
+    out = []
+    for cid, meta in PACK_CLIENTS.items():
+        fn = os.path.join(WWW, meta["file"])
+        item = {"client": cid, "label": meta["label"], "file": meta["file"], "ok": False,
+                "sites": 0, "kinds": {}, "issues": [], "warnings": []}
+        try:
+            doc = json.load(open(fn, "r", encoding="utf-8"))
+        except Exception as e:
+            item["issues"].append("读取失败: %s" % str(e)[:80])
+            out.append(item)
+            continue
+        sites = doc.get("sites") or []
+        item["sites"] = len(sites)
+        kinds = {}
+        keys = set()
+        for s in sites:
+            k = str(s.get("key") or "")
+            api = str(s.get("api") or "")
+            if not k or not s.get("name") or not api:
+                item["issues"].append("存在缺少 key/name/api 的站点")
+                break
+            if k in keys:
+                item["issues"].append("重复 key: " + k)
+            keys.add(k)
+            if k.startswith("cfx_"):
+                item["issues"].append("混入 Conflux 扩展源: " + k)
+            if k.startswith("jar_"):
+                item["issues"].append("混入 jar 蜘蛛源（缺全局 spider）: " + k)
+            if api.startswith("./py/") or api.startswith("./js/"):
+                rel = api.split("?")[0][2:]
+                if not os.path.isfile(os.path.join(WWW, rel)):
+                    item["issues"].append("本地文件不存在: " + rel)
+                kind = "py" if rel.endswith(".py") else "js"
+            elif api.split("?")[0].endswith(".js"):
+                kind = "js"
+            elif api.split("?")[0].endswith(".py"):
+                kind = "py"
+            elif k.startswith("cms_") or "/api.php" in api or "provide/vod" in api:
+                kind = "cms"
+            else:
+                kind = "other"
+            kinds[kind] = kinds.get(kind, 0) + 1
+        item["kinds"] = kinds
+        if not sites:
+            item["issues"].append("没有任何站点")
+        if not doc.get("parses"):
+            item["warnings"].append("未配置 parses（parse=1 的源可能播不了）")
+        item["ok"] = not item["issues"]
+        out.append(item)
+    return {"ok": all(x["ok"] for x in out), "files": out, "ts": int(time.time())}
 
 def load_engine_raw():
     return _read_json(ENGINE_FILE, {}) or {}
