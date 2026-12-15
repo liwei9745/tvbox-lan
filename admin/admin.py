@@ -7995,11 +7995,24 @@ def catpaw_build():
     _w("index.config.js", cfgjs)
     md5 = _h.md5(js.encode("utf-8")).hexdigest()
     cfg_md5 = _h.md5(cfgjs.encode("utf-8")).hexdigest()
-    _w("index.js.md5", md5 + "\n")
-    _w("index.config.js.md5", cfg_md5 + "\n")
+    _w("index.js.md5", md5)
+    _w("index.config.js.md5", cfg_md5)
+    zip_name = "catpaw.zip"
+    try:
+        import zipfile as _zf
+        zp = os.path.join(CATPAW_DIR, zip_name)
+        with _zf.ZipFile(zp + ".tmp", "w", _zf.ZIP_DEFLATED) as zf:
+            zf.writestr("index.js", js)
+            zf.writestr("index.config.js", cfgjs)
+            zf.writestr("index.js.md5", md5)
+            zf.writestr("index.config.js.md5", cfg_md5)
+        os.replace(zp + ".tmp", zp)
+    except Exception:
+        zip_name = ""
     meta = {"ok": True, "built_at": int(time.time()), "sources": len(srcs), "md5": md5,
             "cfg_md5": cfg_md5, "bytes": len(js.encode("utf-8")),
             "url": "http://%s:18090/catpaw/index.js.md5" % host,
+            "zip": ("http://%s:18090/catpaw/%s" % (host, zip_name) if zip_name else ""),
             "links": ["http://%s:18090/catpaw/index.js" % host, "http://%s:18090/catpaw/index.config.js" % host]}
     try:
         atomic_write(os.path.join(CATPAW_DIR, "meta.json"), json.dumps(meta, ensure_ascii=False, indent=2) + "\n")

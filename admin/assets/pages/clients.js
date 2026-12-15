@@ -79,7 +79,8 @@ export default async function clientsPage(root){
         tag("\u53ef\u7528", "ok") +
         '<span class="hint">' + (r.sources || 0) + " \u4e2a CMS \u6e90 \u00b7 " + Math.round((r.bytes || 0) / 1024) + " KB \u00b7 md5 " + esc((r.md5 || "").slice(0, 8)) + "\u2026</span>" +
         "</div>" +
-        '<div class="hint" style="margin-top:6px">\u751f\u6210\u65f6\u95f4\uff1a' + esc(when) + "\uff1b\u5ba2\u6237\u7aef\u6bcf\u6b21\u6253\u5f00\u4f1a\u6821\u9a8c index.js \u7684 md5\u3002</div>";
+        '<div class="hint" style="margin-top:6px">\u751f\u6210\u65f6\u95f4\uff1a' + esc(when) + "\uff1b\u5ba2\u6237\u7aef\u6bcf\u6b21\u6253\u5f00\u4f1a\u6821\u9a8c index.js \u7684 md5\u3002</div>" +
+        (r.zip ? '<div class="row" style="gap:8px;margin-top:8px;align-items:center"><a class="btn ghost sm" id="catpawZip" href="' + esc(r.zip) + '" target="_blank" rel="noopener">\u4e0b\u8f7d ZIP\uff08\u672c\u5730\u5b89\u88c5\u7528\uff09</a><span class="hint">' + esc(r.zip) + "</span></div>" : "");
     }catch(e){
       box.innerHTML = '<div class="hint" style="color:var(--bad)">\u8bfb\u53d6\u5931\u8d25\uff1a' + esc(e.message) + "</div>";
     }
