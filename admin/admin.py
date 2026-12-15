@@ -3256,6 +3256,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/jar/probe":
                 qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(jar_probe(qs.get("url") or ""))
+            if path.startswith("/py/") or path.startswith("/js/"):
+                rel = path.lstrip("/")
+                www_root = os.path.join(ROOT, "www")
+                target = os.path.normpath(os.path.join(www_root, rel))
+                if not target.startswith(www_root) or not os.path.isfile(target):
+                    return self.send_json({"error": "not found"}, 404)
+                ext = os.path.splitext(target)[1].lower()
+                ctype = {".py": "text/plain; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+                         ".json": "application/json; charset=utf-8"}.get(ext, "application/octet-stream")
+                with open(target, "rb") as fh:
+                    return self.send_text(fh.read(), ctype)
             if path.startswith("/assets/"):
                 rel = path[len("/assets/"):]
                 assets_root = os.path.join(ROOT, "admin", "assets")
@@ -3351,7 +3362,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not os.path.exists(p):
                     p = os.path.join(WWW, "tvbox.json")
                 with open(p, "r", encoding="utf-8") as fh:
-                    return self.send_text(fh.read(), "application/json; charset=utf-8")
+                    txt = fh.read()
+                # 把 ./py/、./js/ 转成绝对地址：客户端（ArcaneTV/猫源 JSON 订阅/FongMi）不一定按配置地址解析相对路径
+                try:
+                    _host = (self.headers.get("Host") or "192.168.100.5:18090").split(":")[0].strip() or "192.168.100.5"
+                    _base = "http://%s:18090/" % _host
+                    txt = txt.replace('"./py/', '"' + _base + "py/").replace('"./js/', '"' + _base + "js/")
+                except Exception:
+                    pass
+                return self.send_text(txt, "application/json; charset=utf-8")
             if path == "/api/records":
                 from urllib.parse import parse_qs as _pq
                 qs = _pq(urlparse(self.path).query)
