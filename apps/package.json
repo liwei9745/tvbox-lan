@@ -1,0 +1,58 @@
+{
+  "name": "tvbox-lan-desktop",
+  "version": "1.0.0",
+  "description": "TVBox-LAN 桌面客户端：内置局域网配置地址，开箱即用",
+  "main": "main.js",
+  "author": "liwei9745",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.liwei9745.tvboxlan",
+    "productName": "TVBox-LAN",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "TVBox-LAN-${version}-win-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.entertainment",
+      "artifactName": "TVBox-LAN-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo",
+      "artifactName": "TVBox-LAN-${version}-linux-${arch}.${ext}"
+    }
+  }
+}
