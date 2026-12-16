@@ -52,7 +52,15 @@
         "deb"
       ],
       "category": "AudioVideo",
-      "artifactName": "TVBox-LAN-${version}-linux-${arch}.${ext}"
+      "artifactName": "TVBox-LAN-${version}-linux-${arch}.${ext}",
+      "maintainer": "liwei9745 <liwei9745@gmail.com>",
+      "vendor": "TVBox-LAN",
+      "synopsis": "TVBox-LAN desktop client"
     }
+  },
+  "homepage": "https://github.com/liwei9745/tvbox-lan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/liwei9745/tvbox-lan.git"
   }
 }
