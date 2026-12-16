@@ -1,6 +1,6 @@
 {
   "name": "tvbox-lan-desktop",
-  "version": "1.0.0",
+  "version": "0.1.2",
   "description": "TVBox-LAN 桌面客户端：内置局域网配置地址，开箱即用",
   "main": "main.js",
   "author": "liwei9745",
@@ -22,27 +22,11 @@
       "assets/**"
     ],
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
+      "target": "nsis",
       "artifactName": "TVBox-LAN-${version}-win-${arch}.${ext}"
     },
     "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
+      "target": "dmg",
       "category": "public.app-category.entertainment",
       "artifactName": "TVBox-LAN-${version}-mac-${arch}.${ext}"
     },
