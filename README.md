@@ -105,7 +105,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 下载地址（GitHub Releases）：
 
 ```
-https://github.com/liwei9745/tvbox-lan/releases
+https://github.com/liwei9745/tvbox-lan/releases/tag/desktop-v0.1.2
 ```
 
 发版方式：推 tag `desktop-v*` 触发 GitHub Actions 自动构建三平台安装包（详见 `apps/tvbox-lan-desktop/README.md` 与 `docs/GitHub-Actions-多平台客户端构建方案.md`）。
