@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="TVBox-LAN 网格 Logo 字（带边框流光）">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16203A"/><stop offset="1" stop-color="#0B1220"/>
+    </linearGradient>
+    <linearGradient id="ac5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8EC2FF"/><stop offset="1" stop-color="#3D8BFD"/>
+    </linearGradient>
+    <!-- 边框基底 -->
+    <linearGradient id="rimBase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2F3E5C"/><stop offset="1" stop-color="#1B2740"/>
+    </linearGradient>
+    <!-- 流光渐变（头部亮、尾部透明） -->
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8EC2FF" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#5AA2FF" stop-opacity="0.85"/>
+      <stop offset="0.72" stop-color="#C7E1FF" stop-opacity="1"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="beamGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22C55E" stop-opacity="0"/>
+      <stop offset="0.6" stop-color="#7CF0A6" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#E9FFF2" stop-opacity="1"/>
+    </linearGradient>
+    <!-- 圆角方形描边路径：沿周长 3244 的圆角矩形 -->
+    <path id="rimPath" d="M 190 64 H 834 A 126 126 0 0 1 960 190 V 834 A 126 126 0 0 1 834 960 H 190 A 126 126 0 0 1 64 834 V 190 A 126 126 0 0 1 190 64 Z"/>
+    <!-- 流光遮罩：只保留描边附近 -->
+    <mask id="rimMask">
+      <rect width="1024" height="1024" fill="#000"/>
+      <use href="#rimPath" fill="none" stroke="#fff" stroke-width="26"/>
+    </mask>
+  </defs>
+
+  <!-- 主体：深色圆角方形 -->
+  <rect width="1024" height="1024" rx="220" fill="url(#bg5)"/>
+
+  <!-- LAN 网格底纹 -->
+  <g stroke="#2B3A56" stroke-width="10" opacity=".85">
+    <path d="M232 360 H792 M232 512 H792 M232 664 H792"/>
+    <path d="M360 232 V792 M512 232 V792 M664 232 V792"/>
+  </g>
+
+  <!-- 底色暗边 -->
+  <rect x="64" y="64" width="896" height="896" rx="220" fill="none" stroke="url(#rimBase)" stroke-width="16" opacity=".9"/>
+
+  <!-- 边框流光层：一条主蓝 + 一条绿，沿圆角边框循环流动 -->
+  <g mask="url(#rimMask)">
+    <rect x="40" y="40" width="944" height="944" fill="none">
+      
+    </rect>
+    <!-- 主流光 -->
+    <g>
+      <rect x="-260" y="0" width="520" height="1024" fill="url(#beam)" opacity=".95">
+        
+      </rect>
+    </g>
+    <!-- 绿色短流光（更快、更细） -->
+    <g opacity=".9">
+      <rect x="-200" y="0" width="240" height="1024" fill="url(#beamGreen)">
+        
+      </rect>
+    </g>
+  </g>
+
+  <!-- 中央 TV 视窗块 -->
+  <rect x="286" y="342" width="452" height="340" rx="62" fill="#0B1220" stroke="url(#ac5)" stroke-width="26"/>
+  <path d="M446 438 L630 512 L446 586 Z" fill="url(#ac5)"/>
+
+  <!-- 角标网络点 -->
+  <circle cx="244" cy="244" r="30" fill="#22C55E"/>
+  <circle cx="780" cy="780" r="30" fill="#5AA2FF"/>
+  <circle cx="780" cy="244" r="20" fill="#E6EDF9" opacity=".85"/>
+  <circle cx="244" cy="780" r="20" fill="#E6EDF9" opacity=".85"/>
+
+  <!-- 流光的高光点缀（角上星芒） -->
+  <g opacity=".9">
+    <circle cx="900" cy="124" r="16" fill="#FFFFFF">
+      
+    </circle>
+    <circle cx="196" cy="900" r="10" fill="#7CF0A6">
+      
+    </circle>
+  </g>
+</svg>
