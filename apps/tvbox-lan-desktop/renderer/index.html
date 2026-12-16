@@ -6,64 +6,149 @@
 <title>TVBox-LAN 桌面客户端</title>
 <link rel="icon" href="../assets/logo.svg">
 <style>
-:root{--bg:#0F172A;--panel:#16203A;--line:#2B3A56;--text:#E6EDF9;--muted:#93A2BC;--accent:#5AA2FF;--ok:#22C55E;--bad:#EF4444}
+:root{--bg:#0F172A;--panel:#16203A;--panel2:#1B2740;--line:#2B3A56;--text:#E6EDF9;--muted:#93A2BC;--accent:#5AA2FF;--ok:#22C55E;--bad:#EF4444}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
-body{background:linear-gradient(180deg,#0F172A,#0B1220);color:var(--text);font:15px/1.5 "Microsoft YaHei",system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
-.wrap{width:min(560px,92vw);padding:28px;background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:0 30px 80px -30px rgba(0,0,0,.7)}
+body{background:linear-gradient(180deg,#0F172A,#0B1220);color:var(--text);font:15px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+.wrap{width:min(860px,94vw);margin:0 auto;padding:34px 20px}
 .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.brand img{width:44px;height:44px;border-radius:12px}
-.brand b{font-size:20px}.brand small{display:block;color:var(--muted);font-size:12px}
-.desc{color:var(--muted);font-size:13px;margin:10px 0 18px}
+.brand img{width:46px;height:46px;border-radius:13px}
+.brand b{font-size:21px}.brand small{display:block;color:var(--muted);font-size:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:24px;margin-top:16px;box-shadow:0 30px 80px -30px rgba(0,0,0,.7)}
+.desc{color:var(--muted);font-size:13px;margin:6px 0 16px}
 label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
 input{width:100%;background:#0B1220;border:1px solid var(--line);border-radius:10px;padding:11px 14px;color:var(--text);font:inherit;outline:none}
 input:focus{border-color:var(--accent)}
-.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
 button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer;font-weight:600}
 .btn{background:var(--accent);color:#04101f}.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
 button:disabled{opacity:.5;cursor:default}
 .msg{margin-top:12px;font-size:13px;color:var(--muted);min-height:20px}
 .msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
-.hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.6}
+.hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7}
+code{background:#0B1220;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
+.found{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.found button{justify-content:flex-start;text-align:left;background:var(--panel2);color:var(--text);border:1px solid var(--line);font-weight:500}
+.found button:hover{border-color:var(--accent)}
+.qrbox{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;margin-top:16px}
+.qrcard{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px;text-align:center;min-width:150px}
+.qrcard canvas{display:block;margin:0 auto;background:#fff;border-radius:8px;padding:6px}
+.qrcard .cap{font-size:12px;color:var(--muted);margin-top:8px;word-break:break-all;max-width:170px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="brand">
     <img src="../assets/logo.svg" alt="">
-    <div><b>TVBox-LAN</b><small>桌面客户端 · 内置局域网配置地址</small></div>
+    <div><b>TVBox-LAN</b><small>桌面客户端 · 自动发现局域网服务 / 扫码配置</small></div>
   </div>
-  <div class="desc">填你的 TVBox-LAN 服务地址（NAS 后台地址）。客户端会先探测服务是否在线，然后进入工作台；也可以直接打开配置接口页面。</div>
-  <label for="srv">服务地址</label>
-  <input id="srv" placeholder="http://192.168.100.5:18090" spellcheck="false">
-  <div class="row">
-    <button class="btn" id="open">连接并打开工作台</button>
-    <button class="ghost" id="test">测试连接</button>
-    <button class="ghost" id="cfg">打开配置文件页</button>
+
+  <div class="panel">
+    <div class="desc">填你的 TVBox-LAN 服务地址（NAS 后台地址）。可以点「自动发现」在局域网里找；也可以把下面的二维码给电视/手机扫码打开。</div>
+    <label for="srv">服务地址</label>
+    <input id="srv" placeholder="http://192.168.100.5:18090" spellcheck="false">
+    <div class="row">
+      <button class="btn" id="open">连接并打开工作台</button>
+      <button class="ghost" id="test">测试连接</button>
+      <button class="ghost" id="discover">自动发现局域网服务</button>
+      <button class="ghost" id="cfg">打开配置页</button>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div class="found" id="found"></div>
   </div>
-  <div class="msg" id="msg"></div>
-  <div class="hint">
-    常见地址：<br>
-    · 管理后台：<code>http://NAS_IP:18090</code><br>
-    · 猫源订阅：<code>http://NAS_IP:18090/catpaw/index.js.md5</code><br>
-    · TVBox 配置：<code>http://NAS_IP:18080/tvbox.json</code>
+
+  <div class="panel">
+    <div class="desc"><b>二维码</b>：手机/电视扫码可直接打开对应地址（同一个局域网）。</div>
+    <div class="qrbox" id="qrbox"></div>
+  </div>
+
+  <div class="panel">
+    <div class="hint">
+      常见地址：<br>
+      · 管理后台：<code>http://NAS_IP:18090</code><br>
+      · 猫源订阅：<code>http://NAS_IP:18090/catpaw/index.js.md5</code><br>
+      · TVBox 配置：<code>http://NAS_IP:18080/tvbox.json</code>
+    </div>
   </div>
 </div>
+
+<script src="../assets/qrcode.js"></script>
 <script>
 const { tvboxlan } = window;
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const norm = (v) => String(v || "").trim().replace(/\/+$/, "");
+const show = (t, ok) => { const m = $("msg"); m.textContent = t; m.className = "msg " + (ok === undefined ? "" : ok ? "ok" : "bad"); };
+
+function makeQr(text, cap) {
+  const box = document.createElement("div");
+  box.className = "qrcard";
+  const canvas = document.createElement("canvas");
+  try {
+    if (window.qrcode) {
+      const qr = window.qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      const size = 156;
+      const n = qr.getModuleCount();
+      canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = "#04101f";
+      const cell = size / n;
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect(c * cell, r * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  } catch (e) { /* ignore */ }
+  const capEl = document.createElement("div");
+  capEl.className = "cap";
+  capEl.textContent = cap;
+  box.appendChild(canvas);
+  box.appendChild(capEl);
+  return box;
+}
+
+function paintQr(base) {
+  const box = $("qrbox");
+  box.innerHTML = "";
+  if (!/^https?:\/\//.test(base)) return;
+  box.appendChild(makeQr(base, base));
+  box.appendChild(makeQr(base + "/catpaw/index.js.md5", "猫源订阅 · " + base + "/catpaw/index.js.md5"));
+}
+
 async function boot() {
   const cfg = await tvboxlan.getConfig();
   $("srv").value = cfg.server || q.get("url") || "http://192.168.100.5:18090";
+  paintQr(norm($("srv").value));
 }
+$("srv").addEventListener("input", () => { clearTimeout(boot._t); boot._t = setTimeout(() => paintQr(norm($("srv").value)), 400); });
+
 $("test").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
-  $("msg").textContent = "检测中…";
+  show("检测中…");
   const ok = await tvboxlan.probeServer(u);
-  show(ok ? "服务在线 ✓" : "连不上这个地址（检查 NAS 是否开机、端口是否 18090）", ok);
+  show(ok ? "服务在线 ✓" : "连不上这个地址（检查 NAS 是否开机、端口 18090）", ok);
 });
+
+$("discover").addEventListener("click", async () => {
+  show("正在局域网里查找 TVBox-LAN 服务…", undefined);
+  $("found").innerHTML = "";
+  const btn = $("discover"); btn.disabled = true;
+  try {
+    const list = await tvboxlan.discoverServers();
+    if (!list.length) { show("没找到（确认电视/电脑和 NAS 在同一局域网；也可以手动填地址）", false); return; }
+    show("发现 " + list.length + " 个服务，点一下填入：", true);
+    for (const url of list) {
+      const b = document.createElement("button");
+      b.textContent = url;
+      b.addEventListener("click", () => { $("srv").value = url; paintQr(norm(url)); show("已填入 " + url, true); });
+      $("found").appendChild(b);
+    }
+  } catch (e) { show("自动发现失败：" + e.message, false); }
+  btn.disabled = false;
+});
+
 $("open").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
@@ -72,12 +157,13 @@ $("open").addEventListener("click", async () => {
   await tvboxlan.setConfig({ server: u });
   tvboxlan.openExternal(u + "/app");
 });
+
 $("cfg").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
   tvboxlan.openExternal(u + "/arcane.json");
 });
-function show(t, ok) { const m = $("msg"); m.textContent = t; m.className = "msg " + (ok === undefined ? "" : ok ? "ok" : "bad"); }
+
 boot();
 </script>
 </body></html>

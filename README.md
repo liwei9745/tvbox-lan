@@ -93,6 +93,23 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 桌面客户端（开箱即用）
+
+不想手动找 TVBox / OK影视 / 猫源客户端？可以直接下载 TVBox-LAN 桌面客户端：
+
+- 支持 **Windows / macOS / Linux**（x64 + arm64）；
+- 内置**局域网自动发现**（UDP 广播 + 网段扫描），点一下就找到你的 NAS 服务；
+- 生成**二维码**（后台地址 / 猫源订阅地址），手机电视扫码直达；
+- 普通用户只需要：**下载 → 双击 → 点「自动发现」→ 一键打开工作台**。
+
+下载地址（GitHub Releases）：
+
+```
+https://github.com/liwei9745/tvbox-lan/releases
+```
+
+发版方式：推 tag `desktop-v*` 触发 GitHub Actions 自动构建三平台安装包（详见 `apps/tvbox-lan-desktop/README.md` 与 `docs/GitHub-Actions-多平台客户端构建方案.md`）。
+
 ## 目录结构
 
 ```
@@ -108,6 +125,8 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 │   ├── player.py           试播服务 + /cms 桥 + /p 代理
 │   ├── runner.py           单源子进程执行器
 │   └── base/spider.py      base.spider 兼容层
+├── apps/tvbox-lan-desktop/  桌面客户端（Electron，三平台）
+├── .github/workflows/       GitHub Actions 三平台构建工作流
 ├── www/                    nginx 静态目录（tvbox.json + py/）
 ├── data/                   收件箱 / 备份 / 归档 / 状态（不入库）
 └── live-iptv-api/          可选：Guovin/iptv-api 直播源（18081）
