@@ -115,6 +115,9 @@ jobs:
           $srv = Join-Path (Split-Path $exe) "resources\server\tvbox-lan-server.exe"
           if (-not (Test-Path $srv)) { throw "安装目录缺少内置服务端: $srv" }
           # 2) 启动并验证服务
+          # 清除 ELECTRON_RUN_AS_NODE：CI 环境可能设置了该变量，会让 Electron 以 Node.js 模式启动而不渲染 GUI
+          $env:ELECTRON_RUN_AS_NODE = $null
+          [System.Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null, 'Process')
           Write-Host "=== Step 2: Launch and verify ==="
           Start-Process -FilePath $exe | Out-Null
           if (-not (Wait-Api)) { throw "应用启动 60 秒后服务端仍未就绪 (18090)" }
@@ -132,6 +135,7 @@ jobs:
           Write-Host "REINSTALL WHILE RUNNING OK"
           # 4) 重装后再次验证
           Write-Host "=== Step 4: Verify after reinstall ==="
+          $env:ELECTRON_RUN_AS_NODE = $null
           Start-Process -FilePath $exe | Out-Null
           if (-not (Wait-Api)) { throw "重装后应用启动失败" }
           $appPage2 = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
