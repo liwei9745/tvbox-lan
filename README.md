@@ -93,6 +93,28 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 一体化桌面版（客户端 + 内置服务端）
+
+一个安装包包含**完整的 TVBox-LAN 服务端 + 桌面客户端**，装完双击就自动启动服务并打开工作台，什么都不用配：
+
+| 系统 | 安装包 |
+| --- | --- |
+| Windows (x64) | `TVBox-LAN-<版本>-win-x64.exe` |
+| macOS (arm64) | `TVBox-LAN-<版本>-mac-arm64.dmg` |
+| Linux (x64) | `TVBox-LAN-<版本>-linux-x86_64.AppImage` / `.deb` |
+
+特性：
+
+- 启动时自动拉起内置服务端（PyInstaller 打包：Python 运行时 + requests/bs4/lxml/Pillow 等全部依赖 + 管理后台 + 试播服务）；
+- 就绪后直接在内置窗口加载工作台（`http://127.0.0.1:18090/app`），不依赖系统浏览器；
+- 数据目录：`<userData>/server-data`（Windows 在 `%APPDATA%\TVBox-LAN\server-data`）；
+- 仍然保留「连接远程 NAS」的启动页：自动发现局域网服务 + 二维码，也能当纯客户端用；
+- 菜单「文件 → 启动页」可切回发现/二维码页；窗口关闭即停掉内置服务进程。
+
+下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
+
+构建：`.github/workflows/integrated-desktop.yml`（先 PyInstaller 打包服务端 → 塞进 electron-builder 的 `extraResources/server` → 三平台安装包），推 tag `app-v*` 触发。
+
 ## 独立服务端（免安装，下载即用）
 
 不想装 Docker / Python / 任何依赖？下载独立版服务端压缩包，解压后双击启动，浏览器会自动打开工作台。

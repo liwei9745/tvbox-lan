@@ -1,20 +1,26 @@
-// TVBox-LAN 桌面客户端主进程
-// - 首次启动自动发现局域网内的 TVBox-LAN 服务（UDP 广播 + 子网端口扫描）
-// - 提供二维码（配置地址）生成：由 renderer 用 assets/qrcode.js 画，主进程只给候选地址
+// TVBox-LAN 一体化桌面客户端主进程
+// - 内置服务端（PyInstaller 打包，resources/server）：启动时自动拉起（admin 18090 + player 18091），
+//   就绪后直接在内置窗口中打开工作台；用户退出时回收子进程
+// - 保留「启动页」：局域网自动发现、连接远程 NAS、二维码
 const { app, BrowserWindow, ipcMain, shell, Menu } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const dgram = require("node:dgram");
 const http = require("node:http");
+const { spawn } = require("node:child_process");
 
-const CONFIG_FILE = () => path.join(app.getPath("userData"), "tvbox-lan-desktop.json");
+const LOCAL_ADMIN_PORT = Number(process.env.TVBOX_ADMIN_PORT || 18090);
+const LOCAL_PLAYER_PORT = Number(process.env.TVBOX_PLAYER_PORT || 18091);
+const LOCAL_BASE = "http://127.0.0.1:" + LOCAL_ADMIN_PORT;
 const DEFAULT_CANDIDATES = [
   "http://192.168.100.5:18090",
-  "http://127.0.0.1:18090"
+  LOCAL_BASE
 ];
 const PROBE_PORT = 18090;
 const PROBE_TIMEOUT = 900;
+
+const CONFIG_FILE = () => path.join(app.getPath("userData"), "tvbox-lan-desktop.json");
 
 function loadConfig() {
   try { return JSON.parse(fs.readFileSync(CONFIG_FILE(), "utf8")); } catch { return {}; }
@@ -25,18 +31,24 @@ function saveConfig(cfg) {
 }
 
 let win = null;
+let serverProc = null;
 
-function createWindow(serverUrl) {
-  win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1024, minHeight: 700,
-    title: "TVBox-LAN", backgroundColor: "#0F172A",
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true, nodeIntegration: false, sandbox: true
-    }
-  });
-  win.loadFile(path.join(__dirname, "renderer", "index.html"), { query: { url: serverUrl || "" } });
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+// ---- 内置服务端定位与启动 ----
+function serverExeIn(dir) {
+  const name = process.platform === "win32" ? "tvbox-lan-server.exe" : "tvbox-lan-server";
+  return path.join(dir, name);
+}
+
+function bundledServerDir() {
+  const cands = [];
+  if (app.isPackaged) cands.push(path.join(process.resourcesPath, "server"));
+  // 开发/本地构建：仓库根的 dist/tvbox-lan-server 或 app 目录下 server-dist
+  cands.push(path.join(__dirname, "..", "..", "dist", "tvbox-lan-server"));
+  cands.push(path.join(__dirname, "server-dist"));
+  for (const d of cands) {
+    try { if (fs.existsSync(serverExeIn(d))) return d; } catch {}
+  }
+  return null;
 }
 
 function httpGetJson(url, timeoutMs) {
@@ -62,24 +74,75 @@ async function probe(base) {
   return !!(r && Array.isArray(r.sites));
 }
 
-async function pickServer() {
-  const cfg = loadConfig();
-  if (cfg.server && await probe(cfg.server)) return cfg.server;
-  for (const c of DEFAULT_CANDIDATES) {
-    if (await probe(c)) { saveConfig({ ...cfg, server: c }); return c; }
+async function waitReady(base, timeoutMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < (timeoutMs || 25000)) {
+    if (await probe(base)) return true;
+    await new Promise((r) => setTimeout(r, 500));
   }
-  return cfg.server || DEFAULT_CANDIDATES[0];
+  return false;
 }
 
-// ---- 局域网自动发现：UDP 广播 + 子网扫描 ----
+async function startBundledServer() {
+  if (serverProc) return true;
+  if (await probe(LOCAL_BASE)) return true; // 已有本地服务在跑
+  const dir = bundledServerDir();
+  if (!dir) return false;
+  const exe = serverExeIn(dir);
+  const dataDir = path.join(app.getPath("userData"), "server-data");
+  try {
+    serverProc = spawn(exe, ["--no-browser", "--port", String(LOCAL_ADMIN_PORT), "--player-port", String(LOCAL_PLAYER_PORT)], {
+      cwd: dir,
+      stdio: "ignore",
+      windowsHide: true,
+      env: Object.assign({}, process.env, { TVBOX_DATA: dataDir })
+    });
+  } catch (e) {
+    serverProc = null;
+    return false;
+  }
+  serverProc.on("exit", () => { serverProc = null; });
+  return await waitReady(LOCAL_BASE, 25000);
+}
+
+function stopBundledServer() {
+  if (!serverProc) return;
+  try { serverProc.kill(); } catch {}
+  serverProc = null;
+}
+
+// ---- 窗口 ----
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440, height: 900, minWidth: 1024, minHeight: 700,
+    title: "TVBox-LAN", backgroundColor: "#0F172A",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true, nodeIntegration: false, sandbox: true
+    }
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  win.on("closed", () => { win = null; });
+}
+
+function loadLauncher(serverUrl) {
+  if (!win) createWindow();
+  win.loadFile(path.join(__dirname, "renderer", "index.html"), { query: { url: serverUrl || "" } });
+}
+
+function loadWorkbench(base) {
+  if (!win) createWindow();
+  win.loadURL((base || LOCAL_BASE) + "/app");
+}
+
+// ---- 启动页的局域网自动发现 ----
 function localSubnets() {
   const out = [];
   const ifs = os.networkInterfaces();
   for (const name of Object.keys(ifs)) {
     for (const it of ifs[name] || []) {
       if (it.family !== "IPv4" || it.internal) continue;
-      const ip = it.address;
-      const parts = ip.split(".");
+      const parts = it.address.split(".");
       if (parts.length !== 4) continue;
       out.push(parts.slice(0, 3).join(".") + ".");
     }
@@ -91,9 +154,7 @@ function udpDiscover(timeoutMs) {
   return new Promise((resolve) => {
     const found = new Set();
     let sock;
-    try {
-      sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    } catch { return resolve([]); }
+    try { sock = dgram.createSocket({ type: "udp4", reuseAddr: true }); } catch { return resolve([]); }
     const finish = () => { try { sock.close(); } catch {} resolve([...found]); };
     const timer = setTimeout(finish, timeoutMs || 1500);
     sock.on("message", (msg) => {
@@ -106,32 +167,25 @@ function udpDiscover(timeoutMs) {
     sock.bind(0, () => {
       try {
         sock.setBroadcast(true);
-        const payload = Buffer.from(JSON.stringify({ t: "tvbox-lan-discover", v: 1 }));
-        sock.send(payload, 37020, "255.255.255.255");
+        sock.send(Buffer.from(JSON.stringify({ t: "tvbox-lan-discover", v: 1 })), 37020, "255.255.255.255");
       } catch {}
     });
   });
 }
 
 async function subnetScan() {
-  const bases = localSubnets();
   const jobs = [];
-  for (const b of bases) {
-    for (let i = 1; i <= 254; i++) {
-      jobs.push("http://" + b + i + ":" + PROBE_PORT);
-    }
-  }
+  for (const b of localSubnets()) for (let i = 1; i <= 254; i++) jobs.push("http://" + b + i + ":" + PROBE_PORT);
   const found = [];
-  const CONC = 64;
   let idx = 0;
   async function worker() {
     while (idx < jobs.length) {
       const url = jobs[idx++];
-      if (await probe(url)) { found.push(url); }
+      if (await probe(url)) found.push(url);
     }
   }
   const ws = [];
-  for (let i = 0; i < CONC; i++) ws.push(worker());
+  for (let i = 0; i < 64; i++) ws.push(worker());
   await Promise.all(ws);
   return [...new Set(found)];
 }
@@ -139,25 +193,63 @@ async function subnetScan() {
 async function discover() {
   const udp = await udpDiscover(1500);
   if (udp.length) return udp;
-  const scanned = await subnetScan();
-  return [...new Set([...udp, ...scanned])];
+  return await subnetScan();
 }
 
+async function pickServer() {
+  const cfg = loadConfig();
+  if (cfg.server && await probe(cfg.server)) return cfg.server;
+  for (const c of DEFAULT_CANDIDATES) {
+    if (await probe(c)) return c;
+  }
+  return cfg.server || LOCAL_BASE;
+}
+
+// ---- IPC ----
 ipcMain.handle("cfg:get", () => loadConfig());
 ipcMain.handle("cfg:set", (_e, patch) => { const c = { ...loadConfig(), ...patch }; saveConfig(c); return c; });
 ipcMain.handle("server:probe", async (_e, url) => probe(url));
 ipcMain.handle("server:discover", async () => discover());
-ipcMain.handle("server:local", async () => localSubnets().map(b => "http://" + b + "1:" + PROBE_PORT));
+ipcMain.handle("server:local", async () => localSubnets().map((b) => "http://" + b + "1:" + PROBE_PORT));
+ipcMain.handle("server:bundled", () => ({ bundled: !!bundledServerDir(), dir: bundledServerDir() || "", running: !!serverProc, localReady: localSubnets().length > 0 }));
+ipcMain.handle("server:start", async () => {
+  const ok = await startBundledServer();
+  return { ok, base: LOCAL_BASE };
+});
+ipcMain.handle("server:stop", () => { stopBundledServer(); return true; });
+ipcMain.handle("app:ladder", async () => { loadLauncher(await pickServer()); return true; });
+ipcMain.handle("app:workbench", async (_e, base) => { loadWorkbench(base || LOCAL_BASE); return true; });
 ipcMain.handle("open:external", (_e, url) => shell.openExternal(url));
 
-app.whenReady().then(async () => {
-  const server = await pickServer();
+// ---- 菜单 ----
+function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "文件", submenu: [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }, { role: "quit" }] },
+    { label: "文件", submenu: [
+      { label: "打开工作台", click: () => loadWorkbench(LOCAL_BASE) },
+      { label: "启动页（发现服务 / 二维码）", click: async () => loadLauncher(await pickServer()) },
+      { type: "separator" },
+      { role: "reload" },
+      { role: "toggleDevTools" },
+      { type: "separator" },
+      { role: "quit" }
+    ] },
     { label: "视图", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" }] },
     { label: "帮助", submenu: [{ label: "TVBox-LAN 项目主页", click: () => shell.openExternal("https://github.com/liwei9745/tvbox-lan") }] }
   ]));
-  createWindow(server);
-  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(server); });
+}
+
+// ---- 生命周期 ----
+app.whenReady().then(async () => {
+  buildMenu();
+  createWindow();
+  const ok = await startBundledServer();
+  if (ok) {
+    loadWorkbench(LOCAL_BASE);
+  } else {
+    loadLauncher(await pickServer());
+  }
+  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) { createWindow(); loadWorkbench(LOCAL_BASE); } });
 });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+app.on("before-quit", () => { stopBundledServer(); });
+process.on("exit", () => { stopBundledServer(); });

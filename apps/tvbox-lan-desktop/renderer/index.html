@@ -42,6 +42,16 @@ code{background:#0B1220;border:1px solid var(--line);border-radius:6px;padding:1
     <div><b>TVBox-LAN</b><small>桌面客户端 · 自动发现局域网服务 / 扫码配置</small></div>
   </div>
 
+  <div class="panel" id="builtinPanel">
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <b>内置服务</b>
+      <span class="hint" id="builtinText">检测中…</span>
+      <span style="margin-left:auto"></span>
+      <button class="btn" id="builtinStart">启动内置服务并打开工作台</button>
+    </div>
+    <div class="hint" style="margin-top:8px">一体化安装包自带完整服务端（管理后台 + 试播 + Python 依赖），不需要再装任何东西；也可以填下方地址连接别的 NAS 服务。</div>
+  </div>
+
   <div class="panel">
     <div class="desc">填你的 TVBox-LAN 服务地址（NAS 后台地址）。可以点「自动发现」在局域网里找；也可以把下面的二维码给电视/手机扫码打开。</div>
     <label for="srv">服务地址</label>
@@ -132,6 +142,44 @@ function paintQr(base) {
   box.appendChild(makeQr(base + "/catpaw/index.js.md5", "猫源订阅 · " + base + "/catpaw/index.js.md5"));
 }
 
+async function initBuiltin() {
+  const t = $("builtinText");
+  const btn = $("builtinStart");
+  if (!t || !btn) return;
+  try {
+    const info = await api.bundledInfo();
+    if (info && info.bundled) {
+      t.textContent = "可用（已随安装包附带）";
+      t.style.color = "var(--ok)";
+    } else {
+      t.textContent = "当前版本未内置服务端（连接远程 NAS 即可）";
+      t.style.color = "var(--muted)";
+      btn.style.display = "none";
+    }
+  } catch (e) {
+    t.textContent = "检测失败：" + e.message;
+  }
+  btn.addEventListener("click", async () => {
+    btn.disabled = true; btn.textContent = "正在启动内置服务…";
+    t.textContent = "正在启动（首次约 3-8 秒）…";
+    try {
+      const r = await api.startBundled();
+      if (r && r.ok) {
+        t.textContent = "已就绪：" + r.base;
+        t.style.color = "var(--ok)";
+        await api.openWorkbench(r.base);
+      } else {
+        t.textContent = "启动失败（端口可能被占用，或杀毒软件拦截了内置服务）";
+        t.style.color = "var(--bad)";
+      }
+    } catch (e) {
+      t.textContent = "启动失败：" + e.message;
+      t.style.color = "var(--bad)";
+    }
+    btn.disabled = false; btn.textContent = "启动内置服务并打开工作台";
+  });
+}
+
 async function waitApi(timeoutMs) {
   const t0 = Date.now();
   while (!window.tvboxlan && Date.now() - t0 < (timeoutMs || 3000)) {
@@ -191,6 +239,7 @@ $("cfg").addEventListener("click", async () => {
 });
 
 boot();
+initBuiltin();
 })();
 </script>
 </body></html>

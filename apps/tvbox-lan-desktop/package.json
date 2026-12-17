@@ -1,7 +1,7 @@
 {
   "name": "tvbox-lan-desktop",
-  "version": "0.1.3",
-  "description": "TVBox-LAN 桌面客户端：内置局域网配置地址，开箱即用",
+  "version": "0.2.0",
+  "description": "TVBox-LAN 一体化桌面客户端：内置完整服务端（管理后台+试播+依赖），开箱即用",
   "main": "main.js",
   "author": "liwei9745",
   "license": "MIT",
@@ -23,7 +23,8 @@
     ],
     "win": {
       "target": "nsis",
-      "artifactName": "TVBox-LAN-${version}-win-${arch}.${ext}"
+      "artifactName": "TVBox-LAN-${version}-win-${arch}.${ext}",
+      "signAndEditExecutable": false
     },
     "mac": {
       "target": "dmg",
@@ -40,7 +41,17 @@
       "maintainer": "liwei9745 <liwei9745@gmail.com>",
       "vendor": "TVBox-LAN",
       "synopsis": "TVBox-LAN desktop client"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "server-dist",
+        "to": "server",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asar": true
   },
   "homepage": "https://github.com/liwei9745/tvbox-lan",
   "repository": {
