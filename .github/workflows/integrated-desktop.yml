@@ -85,11 +85,11 @@ jobs:
             return $null
           }
           function Wait-Api {
-            param($port = 18090, $sec = 60)
+            param($port = 18090, $sec = 60, $path = '/api/state')
             for ($i = 0; $i -lt $sec; $i++) {
               Start-Sleep -Seconds 1
               try {
-                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/state" -TimeoutSec 2 -UseBasicParsing -EA Stop
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port$path" -TimeoutSec 2 -UseBasicParsing -EA Stop
                 if ($r.StatusCode -eq 200) { return $true }
               } catch {}
             }
@@ -127,8 +127,8 @@ jobs:
           $appPage = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
           if ($appPage.StatusCode -ne 200) { throw "/app 状态码异常" }
           Write-Host "SERVER OK: /app 200"
-          if (-not (Wait-Api -port 18091 -sec 10)) { throw "试播服务端 18091 未就绪" }
-          Write-Host "SERVER OK: /api/state (player) 200"
+          if (-not (Wait-Api -port 18091 -sec 10 -path '/health')) { throw "试播服务端 18091 未就绪" }
+          Write-Host "SERVER OK: player/health 200"
           # 停止服务端
           $srvProc | Stop-Process -Force -EA SilentlyContinue
           Start-Sleep -Seconds 2
