@@ -14,7 +14,10 @@ import json
 import os
 import re
 import socket
-import subprocess
+try:
+    import subprocess
+except Exception:  # Android(Chaquopy) 没有子进程
+    subprocess = None
 import sys
 import tempfile
 import threading

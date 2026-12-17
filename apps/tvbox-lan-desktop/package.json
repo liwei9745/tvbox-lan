@@ -1,6 +1,6 @@
 {
   "name": "tvbox-lan-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "TVBox-LAN 一体化桌面客户端：内置完整服务端（管理后台+试播+依赖），开箱即用",
   "main": "main.js",
   "author": "liwei9745",
@@ -24,12 +24,13 @@
     "win": {
       "target": "nsis",
       "artifactName": "TVBox-LAN-${version}-win-${arch}.${ext}",
-      "signAndEditExecutable": false
+      "icon": "assets/icon.ico"
     },
     "mac": {
       "target": "dmg",
       "category": "public.app-category.entertainment",
-      "artifactName": "TVBox-LAN-${version}-mac-${arch}.${ext}"
+      "artifactName": "TVBox-LAN-${version}-mac-${arch}.${ext}",
+      "icon": "assets/icon.png"
     },
     "linux": {
       "target": [
@@ -40,7 +41,8 @@
       "artifactName": "TVBox-LAN-${version}-linux-${arch}.${ext}",
       "maintainer": "liwei9745 <liwei9745@gmail.com>",
       "vendor": "TVBox-LAN",
-      "synopsis": "TVBox-LAN desktop client"
+      "synopsis": "TVBox-LAN desktop client",
+      "icon": "assets/icon.png"
     },
     "extraResources": [
       {
@@ -51,7 +53,18 @@
         ]
       }
     ],
-    "asar": true
+    "asar": true,
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TVBox-LAN",
+      "uninstallDisplayName": "TVBox-LAN",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "include": "installer.nsh"
+    }
   },
   "homepage": "https://github.com/liwei9745/tvbox-lan",
   "repository": {

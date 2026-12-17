@@ -30,10 +30,23 @@ class ServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        try {
+            if (!Python.isStarted()) {
+                Python.start(AndroidPlatform(applicationContext))
+            }
+        } catch (e: Throwable) {
+            lastError = "Python 初始化失败: " + (e.message ?: e.toString())
+            Log.e(TAG, "Python.start failed", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, buildNotification(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
         if (!running) {
             running = true
             Thread({
@@ -66,9 +79,6 @@ class ServerService : Service() {
     }
 
     private fun startPythonServer() {
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(this))
-        }
         val py = Python.getInstance()
         val dataDir = File(filesDir, "tvbox-data")
         dataDir.mkdirs()
@@ -79,24 +89,25 @@ class ServerService : Service() {
     }
 
     private fun extractAssets(target: File) {
+        // 只复制 assets/tvbox/ 到 filesDir/tvbox-res/<相对路径>（admin/, player/, tools/）
         if (File(target, ".ready").exists()) return
         val am = assets
-        fun copyDir(path: String) {
-            val children = am.list(path) ?: return
+        fun copyDir(assetPath: String, outDir: File) {
+            val children = am.list(assetPath) ?: return
             for (name in children) {
-                val full = if (path.isEmpty()) name else path + "/" + name
-                val out = File(target, full)
+                val full = if (assetPath.isEmpty()) name else assetPath + "/" + name
+                val out = File(outDir, name)
                 val kids = am.list(full) ?: emptyArray()
                 if (kids.isNotEmpty()) {
                     out.mkdirs()
-                    copyDir(full)
+                    copyDir(full, out)
                 } else {
                     out.parentFile?.mkdirs()
                     am.open(full).use { input -> out.outputStream().use { output -> input.copyTo(output) } }
                 }
             }
         }
-        copyDir("")
+        copyDir("tvbox", target)
         File(target, ".ready").writeText("ok")
     }
 

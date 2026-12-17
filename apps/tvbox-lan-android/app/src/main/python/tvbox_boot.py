@@ -18,6 +18,9 @@ def boot(res_dir, data_dir, admin_port, player_port):
     os.environ["PLAYER_BASE"] = "http://127.0.0.1:%d" % player_port
     os.environ["LAN_PORT"] = str(admin_port)
     os.environ["HOME"] = data_dir
+    os.environ.setdefault("MEDIA_PROBE", "http://127.0.0.1:9")
+    os.environ.setdefault("ADB_AGENT", "http://127.0.0.1:9")
+    os.environ.setdefault("JS_DEV", "http://127.0.0.1:9")
 
     admin_dir = os.path.join(res_dir, "admin")
     player_dir = os.path.join(res_dir, "player")

@@ -33,6 +33,20 @@ function saveConfig(cfg) {
 let win = null;
 let serverProc = null;
 
+// 单实例：避免多个副本同时跑内置服务、也避免安装器遇到多个同名进程
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+}
+
+
 // ---- 内置服务端定位与启动 ----
 function serverExeIn(dir) {
   const name = process.platform === "win32" ? "tvbox-lan-server.exe" : "tvbox-lan-server";
@@ -107,7 +121,14 @@ async function startBundledServer() {
 
 function stopBundledServer() {
   if (!serverProc) return;
-  try { serverProc.kill(); } catch {}
+  const pid = serverProc.pid;
+  try {
+    if (process.platform === "win32" && pid) {
+      require("node:child_process").execFile("taskkill", ["/F", "/T", "/PID", String(pid)], () => {});
+    } else {
+      serverProc.kill();
+    }
+  } catch {}
   serverProc = null;
 }
 

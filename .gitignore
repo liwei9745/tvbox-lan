@@ -22,3 +22,9 @@ apps/tvbox-lan-desktop/server-dist/
 build/
 dist/
 .ebcache/
+
+# android build artifacts
+apps/tvbox-lan-android/.gradle/
+apps/tvbox-lan-android/build/
+apps/tvbox-lan-android/app/build/
+apps/tvbox-lan-android/app/src/main/assets/tvbox/

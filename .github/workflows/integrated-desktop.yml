@@ -58,6 +58,86 @@ jobs:
         shell: bash
         run: |
           npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
+      - name: Verify installer on Windows (install -> launch -> reinstall while running -> API -> uninstall)
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem "apps/tvbox-lan-desktop/dist/*.exe" | Where-Object { $_.Name -notlike "*uninstaller*" } | Select-Object -First 1
+          Write-Host "Installer: $($installer.FullName)"
+          function Find-InstalledExe {
+            $cands = @(
+              (Join-Path $env:LOCALAPPDATA "Programs\TVBox-LAN"),
+              (Join-Path $env:LOCALAPPDATA "Programs\tvbox-lan-desktop"),
+              (Join-Path $env:ProgramFiles "TVBox-LAN")
+            )
+            foreach ($d in $cands) {
+              $p = Join-Path $d "TVBox-LAN.exe"
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+          function Wait-Api {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:18090/api/state" -TimeoutSec 3 -UseBasicParsing
+                if ($r.StatusCode -eq 200) { return $true }
+              } catch {}
+            }
+            return $false
+          }
+          # 1) 首次静默安装
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          Start-Sleep -Seconds 3
+          $exe = Find-InstalledExe
+          if (-not $exe) { throw "安装后未找到 TVBox-LAN.exe" }
+          Write-Host "Installed exe: $exe"
+          $srv = Join-Path (Split-Path $exe) "resources\server\tvbox-lan-server.exe"
+          if (-not (Test-Path $srv)) { throw "安装目录缺少内置服务端: $srv" }
+          # 2) 启动应用，验证内置服务与工作台
+          Start-Process -FilePath $exe | Out-Null
+          if (-not (Wait-Api)) { throw "应用启动 60 秒后服务端仍未就绪 (18090)" }
+          $appPage = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
+          if ($appPage.StatusCode -ne 200 -or $appPage.Content -notmatch "TVBox") { throw "工作台 /app 异常" }
+          $health = Invoke-WebRequest -Uri "http://127.0.0.1:18091/health" -TimeoutSec 5 -UseBasicParsing
+          if ($health.StatusCode -ne 200) { throw "试播服务 18091 未就绪" }
+          Write-Host "FIRST RUN OK: /api/state /app player/health 全部 200"
+          # 3) 应用仍在运行时再次安装（历史 bug：弹「TVBox-LAN 无法关闭」导致装不上）
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "应用运行中重新安装超时（疑似被『无法关闭』卡住）" }
+          if ($p.ExitCode -ne 0) { throw "应用运行中重新安装失败，退出码 $($p.ExitCode)" }
+          Start-Sleep -Seconds 2
+          Write-Host "REINSTALL WHILE RUNNING OK"
+          # 4) 再次启动应用确认仍可用
+          Start-Process -FilePath $exe | Out-Null
+          if (-not (Wait-Api)) { throw "重装后应用启动失败" }
+          $appPage2 = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
+          if ($appPage2.StatusCode -ne 200) { throw "重装后 /app 异常" }
+          Write-Host "SECOND RUN OK"
+          # 5) 关闭并卸载
+          Get-Process | Where-Object { $_.ProcessName -match "TVBox-LAN|tvbox-lan-server" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $un = Get-ChildItem (Split-Path $exe) -Filter "Uninstall*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($un) {
+            $u = Start-Process -FilePath $un.FullName -ArgumentList "/S" -PassThru
+            if (-not $u.WaitForExit(120000)) { throw "卸载超时" }
+            Write-Host "UNINSTALL OK"
+          } else {
+            Write-Host "WARN: 未找到卸载器（跳过卸载验证）"
+          }
+      - name: Verify package contents (macOS/Linux)
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          set -e
+          ls -la apps/tvbox-lan-desktop/dist
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            test -f apps/tvbox-lan-desktop/dist/*.dmg || (echo "no dmg"; exit 1)
+          else
+            test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo "no AppImage"; exit 1)
+            test -f apps/tvbox-lan-desktop/dist/*.deb || (echo "no deb"; exit 1)
+          fi
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

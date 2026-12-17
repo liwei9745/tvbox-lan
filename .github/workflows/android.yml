@@ -42,6 +42,36 @@ jobs:
         working-directory: apps/tvbox-lan-android
         run: |
           gradle --no-daemon assembleDebug
+      - name: Verify APK contents (python assets + icon + native libs)
+        run: |
+          set -e
+          APK=$(ls apps/tvbox-lan-android/app/build/outputs/apk/debug/*.apk | head -1)
+          echo "APK: $APK"
+          python3 - <<'PY'
+          import zipfile, sys, glob
+          apk = glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/debug/*.apk')[0]
+          z = zipfile.ZipFile(apk)
+          names = z.namelist()
+          need = [
+            'assets/tvbox/admin/admin.py',
+            'assets/tvbox/admin/app.html',
+            'assets/tvbox/admin/assets/img/logo.svg',
+            'assets/tvbox/player/player.py',
+            'assets/tvbox/player/runner.py',
+            'assets/tvbox/tools/catpaw/template.js',
+            'assets/chaquopy/app.imy',
+            'lib/arm64-v8a/libpython3.12.so',
+            'lib/x86_64/libpython3.12.so',
+          ]
+          missing = [n for n in need if n not in names]
+          if missing:
+              print("MISSING:", missing)
+              sys.exit(1)
+          if 'res/mipmap-xxxhdpi-v4/ic_launcher.png' not in names and not any('ic_launcher' in n for n in names):
+              print("MISSING: launcher icon")
+              sys.exit(1)
+          print("APK verified:", len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
+          PY
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

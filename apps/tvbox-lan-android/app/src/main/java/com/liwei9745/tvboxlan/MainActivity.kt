@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        android.util.Log.i("TVBoxLan", "starting ServerService")
         startForegroundService(Intent(this, ServerService::class.java))
         val waiting = "<html><body style='background:#0F172A;color:#E6EDF9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>TVBox-LAN</h2><p>正在启动内置服务端…</p></div></body></html>"
         web.loadDataWithBaseURL(null, waiting, "text/html", "utf-8", null)
