@@ -13,6 +13,37 @@ const fs = require("node:fs");
 const os = require("node:os");
 const dgram = require("node:dgram");
 const http = require("node:http");
+const https = require("node:https");
+
+// ---- 检查更新 ----
+function checkForUpdates() {
+  const pkg = require('./package.json');
+  const curVer = pkg.version;
+  const u = new URL("https://api.github.com/repos/liwei9745/tvbox-lan/releases/latest");
+  const req = https.get({ hostname: u.hostname, path: u.pathname, headers: { "User-Agent": "TVBox-LAN-Desktop" }, timeout: 5000 }, (res) => {
+    let data = "";
+    res.on("data", (c) => { data += c; });
+    res.on("end", () => {
+      try {
+        const j = JSON.parse(data);
+        const latest = (j.tag_name || "").replace(/^app-v/, "");
+        if (latest && latest !== curVer) {
+          const { dialog } = require("electron");
+          dialog.showMessageBox({
+            type: "info",
+            title: "发现新版本",
+            message: `发现新版本 v${latest}（当前 v${curVer}），是否前往下载？`,
+            buttons: ["立即下载", "取消"]
+          }).then(({ response }) => {
+            if (response === 0) shell.openExternal(j.html_url || "https://github.com/liwei9745/tvbox-lan/releases");
+          });
+        }
+      } catch {}
+    });
+  });
+  req.on("error", () => {});
+}
+
 const { spawn } = require("node:child_process");
 
 const LOCAL_ADMIN_PORT = Number(process.env.TVBOX_ADMIN_PORT || 18090);
@@ -270,7 +301,7 @@ function buildMenu() {
       { role: "quit" }
     ] },
     { label: "视图", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" }] },
-    { label: "帮助", submenu: [{ label: "TVBox-LAN 项目主页", click: () => shell.openExternal("https://github.com/liwei9745/tvbox-lan") }] }
+    { label: "帮助", submenu: [{ label: "检查更新...", click: () => checkForUpdates() }, { type: "separator" }, { label: "TVBox-LAN 项目主页", click: () => shell.openExternal("https://github.com/liwei9745/tvbox-lan") }] }
   ]));
 }
 
