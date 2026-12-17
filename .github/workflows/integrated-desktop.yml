@@ -67,8 +67,9 @@ jobs:
           Write-Host "Installer: $($installer.FullName)"
           function Find-InstalledExe {
             $cands = @(
-              (Join-Path $env:LOCALAPPDATA "Programs\TVBox-LAN"),
               (Join-Path $env:LOCALAPPDATA "Programs\tvbox-lan-desktop"),
+              (Join-Path $env:LOCALAPPDATA "Programs\TVBox-LAN"),
+              (Join-Path $env:ProgramFiles "tvbox-lan-desktop"),
               (Join-Path $env:ProgramFiles "TVBox-LAN")
             )
             foreach ($d in $cands) {
