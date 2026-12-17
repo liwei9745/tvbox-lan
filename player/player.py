@@ -57,6 +57,10 @@ SEM = threading.BoundedSemaphore(int(os.environ.get("MAX_WORKERS", "6")))
 SRC_LOCK = threading.Lock()
 SRC_CACHE = {"mtime": 0, "items": {}}
 
+# 内存 TTL 缓存：针对 homeContent 等高频读取方法，避免每次重复拉起子进程
+CALL_CACHE = {}
+CALL_CACHE_LOCK = threading.Lock()
+
 # 可用性检测：真跑一遍 home → 详情 → 播放，找出"打开就没内容/播不了"的源
 PROBE_FILE = os.path.join(DATA, "usability.json")
 PROBE = {"running": False, "done": 0, "total": 0, "started": None,
@@ -148,6 +152,14 @@ def friendly_error(msg):
 
 def call_source(key, method, args, timeout=45, base=None):
     ensure_dirs()
+    # 针对 homeContent 开启 180 秒内存缓存加速
+    cache_key = None
+    if method in ("homeContent", "categoryContent") and len(str(args)) < 120:
+        cache_key = (key, method, str(args))
+        with CALL_CACHE_LOCK:
+            hit = CALL_CACHE.get(cache_key)
+            if hit and time.time() - hit["ts"] < 180:
+                return hit["res"]
     src = load_sources().get(key)
     if not src:
         return {"ok": False, "error": "源不存在或 py 文件缺失"}
@@ -185,6 +197,11 @@ def call_source(key, method, args, timeout=45, base=None):
                 return {"ok": False, "error": "源执行失败: %s" % str(e)[:160],
                         "ms": int((time.time() - started) * 1000)}
         else:
+            if cache_key:
+                with CALL_CACHE_LOCK:
+                    hit = CALL_CACHE.get(cache_key)
+                    if hit and time.time() - hit["ts"] < 180:
+                        return hit["res"]
             if getattr(sys, "frozen", False):
                 runner_cmd = [sys.executable, "--tvbox-runner"]
             else:
@@ -217,6 +234,11 @@ def call_source(key, method, args, timeout=45, base=None):
     data["ms"] = int((time.time() - started) * 1000)
     if not data.get("ok"):
         data["error"] = friendly_error(data.get("error"))
+    elif cache_key and data.get("ok"):
+        with CALL_CACHE_LOCK:
+            if len(CALL_CACHE) > 200:
+                CALL_CACHE.clear()
+            CALL_CACHE[cache_key] = {"ts": time.time(), "res": data}
     return data
 
 

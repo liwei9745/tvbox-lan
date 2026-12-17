@@ -58,6 +58,15 @@ export function toast(msg, isErr){
 /* ---- 全局状态 ---- */
 export const state = { nav:null, gov:null, job:null, shells:[] };
 
+// 电视遥控器 / 键盘导航：当元素获得焦点时自动平滑滚动到视口中心，方便大屏浏览
+document.addEventListener("focusin", (e) => {
+  if (e.target && typeof e.target.scrollIntoView === "function") {
+    try {
+      e.target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    } catch {}
+  }
+});
+
 /* ---- Hash 路由 ---- */
 const routes = new Map();
 export function route(name, handler){ routes.set(name, handler); }

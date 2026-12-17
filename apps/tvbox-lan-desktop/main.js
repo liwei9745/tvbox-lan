@@ -7,7 +7,7 @@
 // 在最顶层清除它，确保始终以 GUI 模式运行。
 delete process.env.ELECTRON_RUN_AS_NODE;
 
-const { app, BrowserWindow, ipcMain, shell, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, nativeImage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -78,6 +78,8 @@ function saveConfig(cfg) {
 
 let win = null;
 let serverProc = null;
+let tray = null;
+let isQuitting = false;
 
 // 单实例：避免多个副本同时跑内置服务、也避免安装器遇到多个同名进程
 const gotLock = app.requestSingleInstanceLock();
@@ -189,6 +191,12 @@ function createWindow() {
     }
   });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  win.on("close", (e) => {
+    if (!isQuitting && !IS_SMOKE) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
   win.on("closed", () => { win = null; });
 }
 
@@ -340,6 +348,35 @@ async function runSmokeTest(serverOk) {
 // ---- 生命周期 ----
 app.whenReady().then(async () => {
   buildMenu();
+  try {
+    const iconPath = path.join(__dirname, "assets", "icon.png");
+    const icon = nativeImage.createFromPath(iconPath);
+    tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+    tray.setToolTip("TVBox-LAN 一体化服务端");
+    const contextMenu = Menu.buildFromTemplate([
+      { label: "打开工作台", click: () => { if (win) { win.show(); win.focus(); } else { createWindow(); loadWorkbench(LOCAL_BASE); } } },
+      { label: "局域网发现/启动页", click: async () => { if (win) { win.show(); win.focus(); } else { createWindow(); } loadLauncher(await pickServer()); } },
+      { type: "separator" },
+      { label: "退出 TVBox-LAN", click: () => { isQuitting = true; app.quit(); } }
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on("click", () => {
+      if (win) {
+        if (win.isVisible()) {
+          if (win.isMinimized()) win.restore();
+          win.focus();
+        } else {
+          win.show();
+          win.focus();
+        }
+      } else {
+        createWindow();
+        loadWorkbench(LOCAL_BASE);
+      }
+    });
+  } catch (e) {
+    console.error("Tray init failed:", e);
+  }
   createWindow();
   const ok = await startBundledServer();
   if (ok) {
