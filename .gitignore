@@ -14,3 +14,11 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# desktop app build artifacts
+apps/tvbox-lan-desktop/node_modules/
+apps/tvbox-lan-desktop/dist/
+apps/tvbox-lan-desktop/server-dist/
+build/
+dist/
+.ebcache/
