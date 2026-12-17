@@ -43,13 +43,16 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          Copy-Item server/start-windows.bat dist/tvbox-lan-server/启动 TVBox-LAN.bat
+          Copy-Item "server/start-windows.bat" "dist/tvbox-lan-server/Start-TVBox-LAN.bat"
       - name: Add launcher scripts (macOS/Linux)
         if: matrix.platform != 'windows'
         run: |
           cp server/start-linux.sh dist/tvbox-lan-server/start-tvbox-lan.sh
           chmod +x dist/tvbox-lan-server/start-tvbox-lan.sh dist/tvbox-lan-server/tvbox-lan-server
-          if [ "${{ matrix.platform }}" = "macos" ]; then cp server/start-macos.command dist/tvbox-lan-server/启动 TVBox-LAN.command; chmod +x "dist/tvbox-lan-server/启动 TVBox-LAN.command"; fi
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            cp server/start-macos.command dist/tvbox-lan-server/Start-TVBox-LAN.command
+            chmod +x dist/tvbox-lan-server/Start-TVBox-LAN.command
+          fi
       - name: Zip (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh

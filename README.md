@@ -99,8 +99,8 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 | 系统 | 压缩包 | 启动方式 |
 | --- | --- | --- |
-| Windows (x64) | `tvbox-lan-server-windows-x64.zip` | 解压后双击 `启动 TVBox-LAN.bat` |
-| macOS (arm64) | `tvbox-lan-server-macos-arm64.zip` | 解压后双击 `启动 TVBox-LAN.command` |
+| Windows (x64) | `tvbox-lan-server-windows-x64.zip` | 解压后双击 `Start-TVBox-LAN.bat` |
+| macOS (arm64) | `tvbox-lan-server-macos-arm64.zip` | 解压后双击 `Start-TVBox-LAN.command` |
 | Linux (x64) | `tvbox-lan-server-linux-x64.zip` | 解压后运行 `./start-tvbox-lan.sh` |
 
 下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
