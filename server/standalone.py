@@ -15,6 +15,18 @@ import time
 import webbrowser
 import argparse
 
+# Windows CI runners use cp1252 by default; force UTF-8 so Chinese chars don't crash
+if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
+    try:
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 
 def _data_root():
     """可写数据目录：优先 TVBOX_DATA；否则用户目录下 .tvbox-lan；再不行用程序同级的 tvbox-lan-data。"""
@@ -158,22 +170,22 @@ def main():
         player_mod = load_mod("tvbox_player", os.path.join(player_dir, "player.py"))
         threading.Thread(target=player_mod.main, daemon=True).start()
     except Exception as e:
-        print("[player] 启动失败:", e, flush=True)
+        print("[player] start failed:", e, flush=True)
 
     try:
         os.environ["PORT"] = str(admin_port)
         admin_mod = load_mod("tvbox_admin", os.path.join(admin_dir, "admin.py"))
     except Exception as e:
-        print("[admin] 加载失败:", e, flush=True)
+        print("[admin] load failed:", e, flush=True)
         raise
 
     # 静态文件：admin 需要的 assets/app.html/qrcode.js 从 res_dir/admin 读取；www 数据从 root_data/www
     # admin 模块里 PORT 已在 import 时读取 os.environ["PORT"]，所以再启动 serve_forever
     url = "http://127.0.0.1:%d/app" % admin_port
     print("TVBox-LAN server starting ...", flush=True)
-    print("  后台地址: %s" % url, flush=True)
-    print("  配置地址: http://127.0.0.1:%d/arcane.json" % admin_port, flush=True)
-    print("  数据目录: %s" % root_data, flush=True)
+    print("  admin: %s" % url, flush=True)
+    print("  config: http://127.0.0.1:%d/arcane.json" % admin_port, flush=True)
+    print("  data: %s" % root_data, flush=True)
     if not args.no_browser:
         open_browser_later(url)
     try:
