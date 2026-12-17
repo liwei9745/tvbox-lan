@@ -25,6 +25,16 @@ const DEFAULT_CANDIDATES = [
 const PROBE_PORT = 18090;
 const PROBE_TIMEOUT = 900;
 
+// --smoke-test：CI 用的 GUI 冒烟模式。启动内置服务 → 加载 /app → 截图 + 写结果 JSON → 退出
+const IS_SMOKE = process.argv.includes("--smoke-test");
+function smokeArg(prefix) {
+  const found = process.argv.find((a) => a.startsWith(prefix + "="));
+  return found ? found.slice(prefix.length + 1) : null;
+}
+const SMOKE_SHOT = smokeArg("--smoke-shot");
+const SMOKE_RESULT = smokeArg("--smoke-result");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const CONFIG_FILE = () => path.join(app.getPath("userData"), "tvbox-lan-desktop.json");
 
 function loadConfig() {
@@ -264,6 +274,38 @@ function buildMenu() {
   ]));
 }
 
+// ---- GUI 冒烟（CI）：--smoke-test ----
+async function runSmokeTest(serverOk) {
+  const result = { ok: false, serverOk: !!serverOk, url: "", title: "", textLen: 0, shotBytes: 0, error: "" };
+  try {
+    if (!serverOk) throw new Error("bundled server not ready");
+    if (!win) throw new Error("window missing");
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      try {
+        result.url = win.webContents.getURL();
+        result.textLen = await win.webContents.executeJavaScript("document.body ? document.body.innerText.length : 0");
+        if (result.url.includes("/app") && result.textLen > 200) break;
+      } catch {}
+      await sleep(500);
+    }
+    if (!result.url.includes("/app") || result.textLen <= 200) throw new Error("workbench did not load: url=" + result.url + " textLen=" + result.textLen);
+    result.title = await win.webContents.executeJavaScript("document.title");
+    const png = (await win.webContents.capturePage()).toPNG();
+    result.shotBytes = png.length;
+    if (SMOKE_SHOT) fs.writeFileSync(SMOKE_SHOT, png);
+    result.ok = result.url.includes("/app") && result.textLen > 200 && result.shotBytes > 5000;
+    if (!result.ok) result.error = "smoke assertion failed";
+  } catch (e) {
+    result.error = String((e && e.stack) || e);
+  }
+  if (SMOKE_RESULT) fs.writeFileSync(SMOKE_RESULT, JSON.stringify(result, null, 2));
+  console.log("TVBOX_GUI_SMOKE " + JSON.stringify(result));
+  stopBundledServer();
+  await sleep(800);
+  app.exit(result.ok ? 0 : 1);
+}
+
 // ---- 生命周期 ----
 app.whenReady().then(async () => {
   buildMenu();
@@ -275,6 +317,7 @@ app.whenReady().then(async () => {
     loadLauncher(await pickServer());
   }
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) { createWindow(); loadWorkbench(LOCAL_BASE); } });
+  if (IS_SMOKE) await runSmokeTest(ok);
 });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("before-quit", () => { stopBundledServer(); });

@@ -108,7 +108,7 @@ jobs:
           Write-Host "Installed: $exe"
 
           # === Step 2: 验证安装包结构 ===
-          # CI 环境无图形界面，不直接启动 Electron；改为验证服务端二进制可独立运行
+          # 先用服务端二进制做 API 验证（快速稳定），随后在 Step 4b 再做 Electron GUI 冒烟
           Write-Host "=== Step 2: Verify server binary ==="
           $srvDir  = Join-Path (Split-Path $exe) "resources\server"
           $srvExe  = Join-Path $srvDir "tvbox-lan-server.exe"
@@ -152,6 +152,27 @@ jobs:
           $srvProc3 | Stop-Process -Force -EA SilentlyContinue
           Start-Sleep -Seconds 2
 
+          # === Step 4b: Electron GUI 冒烟（--smoke-test：拉起内置服务→加载 /app→截图→退出）===
+          Write-Host "=== Step 4b: Electron GUI smoke test ==="
+          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          Write-Host "ELECTRON_RUN_AS_NODE present: $(Test-Path Env:ELECTRON_RUN_AS_NODE)"
+          $shot = Join-Path $env:RUNNER_TEMP "tvboxlan-smoke.png"
+          $resultJson = Join-Path $env:RUNNER_TEMP "tvboxlan-smoke.json"
+          Remove-Item $shot,$resultJson -ErrorAction SilentlyContinue
+          $gui = Start-Process -FilePath $exe -ArgumentList "--smoke-test","--smoke-shot=$shot","--smoke-result=$resultJson" -PassThru
+          if (-not $gui.WaitForExit(180000)) {
+            $gui | Stop-Process -Force -EA SilentlyContinue
+            throw "Electron GUI smoke test timeout (180s)"
+          }
+          Write-Host "GUI smoke exit code: $($gui.ExitCode)"
+          if (Test-Path $resultJson) { Get-Content $resultJson -Raw | Write-Host }
+          if ($gui.ExitCode -ne 0) { throw "Electron GUI smoke test failed (exit $($gui.ExitCode))" }
+          if (-not (Test-Path $shot)) { throw "GUI smoke screenshot missing" }
+          $shotLen = (Get-Item $shot).Length
+          Write-Host "GUI smoke screenshot: $shotLen bytes"
+          if ($shotLen -lt 5000) { throw "GUI smoke screenshot too small" }
+          Write-Host "GUI SMOKE OK: Electron started server, loaded /app, captured screenshot"
+
           # === Step 5: 卸载 ===
           Write-Host "=== Step 5: Uninstall ==="
           Get-Process | Where-Object { $_.ProcessName -match "TVBox-LAN|tvbox-lan-server" } | Stop-Process -Force -EA SilentlyContinue
@@ -185,6 +206,16 @@ jobs:
             apps/tvbox-lan-desktop/dist/*.dmg
             apps/tvbox-lan-desktop/dist/*.AppImage
             apps/tvbox-lan-desktop/dist/*.deb
+          if-no-files-found: error
+
+      - name: Upload GUI smoke screenshot (Windows)
+        if: matrix.platform == 'win'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-gui-smoke-win
+          path: |
+            ${{ runner.temp }}/tvboxlan-smoke.png
+            ${{ runner.temp }}/tvboxlan-smoke.json
           if-no-files-found: error
 
   release:
