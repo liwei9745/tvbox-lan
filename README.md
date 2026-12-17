@@ -93,6 +93,19 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 移动端（Android 手机 / 平板 / 电视）
+
+Android 应用已内置完整服务端（Chaquopy Python 3.12 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
+
+- 下载 `app-debug.apk`（https://github.com/liwei9745/tvbox-lan/releases ）；
+- 支持 Android 手机 / 平板 / **Android TV**（同一 APK，带 leanback 启动入口）；
+- 其他设备（电视/电脑）连 `http://手机IP:18090/arcane.json` 即可使用手机上的源；
+- 也可以不装 App，直接手机/平板浏览器访问 `http://NAS_IP:18090/app`（工作台已响应式适配）。
+
+iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPhone/iPad 直接用 Safari 打开 NAS 工作台（可「添加到主屏幕」）。
+
+详见 `docs/移动端方案.md`。
+
 ## 一体化桌面版（客户端 + 内置服务端）
 
 一个安装包包含**完整的 TVBox-LAN 服务端 + 桌面客户端**，装完双击就自动启动服务并打开工作台，什么都不用配：
