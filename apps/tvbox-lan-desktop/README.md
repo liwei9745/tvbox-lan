@@ -26,9 +26,9 @@ git push origin desktop-v1.0.0
 - macOS：`TVBox-LAN-<版本>-mac-x64.dmg` / `-mac-arm64.dmg`
 - Linux：`TVBox-LAN-<版本>-linux-x64.AppImage` / `.deb`
 
-> 目前版本 **v0.1.2**（2026-12-16 首次三平台构建成功）：
-> https://github.com/liwei9745/tvbox-lan/releases/tag/desktop-v0.1.2
-> 资产：`TVBox-LAN-0.1.2-win-x64.exe` / `-win-arm64.exe`、`-mac-x64.dmg` / `-mac-arm64.dmg`、`-linux-x86_64.AppImage` / `-linux-amd64.deb`（arm64 同）。
+> 目前版本 **v0.1.3**（2026-12-17 修复二维码不显示）：
+> https://github.com/liwei9745/tvbox-lan/releases/tag/desktop-v0.1.3
+> 资产：`TVBox-LAN-0.1.3-win-x64.exe` / `-win-arm64.exe`、`-mac-x64.dmg` / `-mac-arm64.dmg`、`-linux-x86_64.AppImage` / `-linux-amd64.deb`（arm64 同）。
 
 ## 本地开发
 
