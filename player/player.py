@@ -172,22 +172,32 @@ def call_source(key, method, args, timeout=45, base=None):
     if not SEM.acquire(timeout=timeout):
         return {"ok": False, "error": "服务器繁忙，请稍后再试"}
     try:
-        if getattr(sys, "frozen", False):
-            runner_cmd = [sys.executable, "--tvbox-runner"]
+        if os.environ.get("TVBOX_INPROC") == "1":
+            # 移动端（Chaquopy）没有 sys.executable 子进程：直接进程内执行 runner.execute
+            try:
+                import runner as _runner_mod
+                _runner_mod.PLAYER_DIR = PLAYER_DIR
+                _runner_mod.execute(req)
+            except Exception as e:
+                return {"ok": False, "error": "源执行失败: %s" % str(e)[:160],
+                        "ms": int((time.time() - started) * 1000)}
         else:
-            runner_cmd = [sys.executable, "-u", RUNNER]
-        proc = subprocess.Popen(
-            runner_cmd,
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, env=env,
-        )
-        try:
-            proc.communicate(json.dumps(req).encode("utf-8"), timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            return {"ok": False, "error": "执行超时（%ds），该源响应过慢或已失效" % timeout,
-                    "ms": int((time.time() - started) * 1000)}
+            if getattr(sys, "frozen", False):
+                runner_cmd = [sys.executable, "--tvbox-runner"]
+            else:
+                runner_cmd = [sys.executable, "-u", RUNNER]
+            proc = subprocess.Popen(
+                runner_cmd,
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, env=env,
+            )
+            try:
+                proc.communicate(json.dumps(req).encode("utf-8"), timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                return {"ok": False, "error": "执行超时（%ds），该源响应过慢或已失效" % timeout,
+                        "ms": int((time.time() - started) * 1000)}
     finally:
         SEM.release()
     data = None

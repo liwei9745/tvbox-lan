@@ -48,9 +48,8 @@ def _write(out, result):
         pass
 
 
-def main():
-    raw = sys.stdin.buffer.read()
-    req = json.loads(raw.decode("utf-8"))
+def execute(req):
+    """执行一次源调用；req 为 dict（与 stdin JSON 同结构），返回 result dict（也写入 out）。"""
     path = req["file"]
     method = req["method"]
     args = req.get("args") or []
@@ -153,6 +152,13 @@ def main():
             pass
 
     _write(out, result)
+    return result
+
+
+def main():
+    raw = sys.stdin.buffer.read()
+    req = json.loads(raw.decode("utf-8"))
+    execute(req)
 
 
 if __name__ == "__main__":
