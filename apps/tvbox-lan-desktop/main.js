@@ -2,6 +2,11 @@
 // - 内置服务端（PyInstaller 打包，resources/server）：启动时自动拉起（admin 18090 + player 18091），
 //   就绪后直接在内置窗口中打开工作台；用户退出时回收子进程
 // - 保留「启动页」：局域网自动发现、连接远程 NAS、二维码
+
+// CI/DSH 环境可能设置了 ELECTRON_RUN_AS_NODE=1，会让 Electron 以 Node.js 模式启动而不渲染 GUI。
+// 在最顶层清除它，确保始终以 GUI 模式运行。
+delete process.env.ELECTRON_RUN_AS_NODE;
+
 const { app, BrowserWindow, ipcMain, shell, Menu } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
