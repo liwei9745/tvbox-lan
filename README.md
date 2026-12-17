@@ -93,6 +93,22 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 服务端（开箱即用 Docker）
+
+一条命令起全部服务（nginx 静态 + 管理后台 + 试播）：
+
+```bash
+docker run -d --name tvbox-lan \\
+  -p 18080:80 -p 18090:8000 -p 18091:8001 \\
+  -v tvbox-data:/srv/data -v tvbox-www:/srv/www \\
+  --restart unless-stopped \\
+  ghcr.io/liwei9745/tvbox-lan:latest
+```
+
+- 打开 `http://NAS_IP:18080` 即为工作台（80 端口也直接托管工作台/API）
+- 也可以继续用 `docker compose up -d`（原始三容器方式）
+- 镜像由 GitHub Actions 自动构建：推 tag `server-v*` 或 push main 即更新 `ghcr.io/liwei9745/tvbox-lan:latest`（amd64 + arm64）
+
 ## 桌面客户端（开箱即用）
 
 不想手动找 TVBox / OK影视 / 猫源客户端？可以直接下载 TVBox-LAN 桌面客户端：
@@ -105,7 +121,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 下载地址（GitHub Releases）：
 
 ```
-https://github.com/liwei9745/tvbox-lan/releases/tag/desktop-v0.1.2
+https://github.com/liwei9745/tvbox-lan/releases
 ```
 
 发版方式：推 tag `desktop-v*` 触发 GitHub Actions 自动构建三平台安装包（详见 `apps/tvbox-lan-desktop/README.md` 与 `docs/GitHub-Actions-多平台客户端构建方案.md`）。
@@ -116,6 +132,7 @@ https://github.com/liwei9745/tvbox-lan/releases/tag/desktop-v0.1.2
 ├── docker-compose.yml      nginx + admin + player
 ├── nginx.conf              静态托管 + 相对路径改写
 ├── deploy.sh               飞牛/Dein 上一键部署与自检
+├── server/                 全合一服务端 Docker 镜像（nginx+admin+player）
 ├── admin/
 │   ├── admin.py            后台服务（纯标准库）
 │   ├── shells.py           多空壳配置生成 / 导出
