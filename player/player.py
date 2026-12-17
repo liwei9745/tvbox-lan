@@ -172,8 +172,12 @@ def call_source(key, method, args, timeout=45, base=None):
     if not SEM.acquire(timeout=timeout):
         return {"ok": False, "error": "服务器繁忙，请稍后再试"}
     try:
+        if getattr(sys, "frozen", False):
+            runner_cmd = [sys.executable, "--tvbox-runner"]
+        else:
+            runner_cmd = [sys.executable, "-u", RUNNER]
         proc = subprocess.Popen(
-            [sys.executable, "-u", RUNNER],
+            runner_cmd,
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, env=env,
         )

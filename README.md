@@ -93,6 +93,31 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 独立服务端（免安装，下载即用）
+
+不想装 Docker / Python / 任何依赖？下载独立版服务端压缩包，解压后双击启动，浏览器会自动打开工作台。
+
+| 系统 | 压缩包 | 启动方式 |
+| --- | --- | --- |
+| Windows (x64) | `tvbox-lan-server-windows-x64.zip` | 解压后双击 `启动 TVBox-LAN.bat` |
+| macOS (arm64) | `tvbox-lan-server-macos-arm64.zip` | 解压后双击 `启动 TVBox-LAN.command` |
+| Linux (x64) | `tvbox-lan-server-linux-x64.zip` | 解压后运行 `./start-tvbox-lan.sh` |
+
+下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
+
+首次启动会在 `~/.tvbox-lan` 创建数据目录（Windows 为 `C:\Users\<你>\.tvbox-lan`）；默认端口：工作台 `18090`、试播 `18091`。
+常用参数：
+
+```bash
+tvbox-lan-server --port 18090 --player-port 18091   # 改端口
+tvbox-lan-server --data /path/to/data             # 改数据目录
+tvbox-lan-server --no-browser                     # 不自动打开浏览器
+```
+
+- 打包已内置：Python 运行时、requests / bs4 / lxml / pycryptodome / Pillow 等依赖、管理后台前端与资源、试播服务；
+- 构建方式：GitHub Actions（`.github/workflows/server-standalone.yml`），PyInstaller 打包，推 tag `server-standalone-v*` 触发；
+- 说明：Linux 包为 x64，macOS 包为 arm64（GitHub 免费 runner）；其他架构可自行 `pyinstaller server/pyinstaller.spec`。
+
 ## 服务端（开箱即用 Docker）
 
 一条命令起全部服务（nginx 静态 + 管理后台 + 试播）：

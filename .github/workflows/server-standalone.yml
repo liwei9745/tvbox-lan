@@ -1,0 +1,84 @@
+name: Build Standalone Server
+
+on:
+  push:
+    tags:
+      - "server-standalone-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            arch: x64
+          - os: macos-latest
+            platform: macos
+            arch: arm64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r player/requirements.txt pyinstaller
+      - name: Build with PyInstaller
+        run: |
+          pyinstaller --clean --noconfirm server/pyinstaller.spec
+        env:
+          PYTHONIOENCODING: utf-8
+      - name: Add launcher scripts (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          Copy-Item server/start-windows.bat dist/tvbox-lan-server/启动 TVBox-LAN.bat
+      - name: Add launcher scripts (macOS/Linux)
+        if: matrix.platform != 'windows'
+        run: |
+          cp server/start-linux.sh dist/tvbox-lan-server/start-tvbox-lan.sh
+          chmod +x dist/tvbox-lan-server/start-tvbox-lan.sh dist/tvbox-lan-server/tvbox-lan-server
+          if [ "${{ matrix.platform }}" = "macos" ]; then cp server/start-macos.command dist/tvbox-lan-server/启动 TVBox-LAN.command; chmod +x "dist/tvbox-lan-server/启动 TVBox-LAN.command"; fi
+      - name: Zip (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/tvbox-lan-server -DestinationPath dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+      - name: Zip (macOS/Linux)
+        if: matrix.platform != 'windows'
+        run: |
+          cd dist && zip -r tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip tvbox-lan-server
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/server-standalone-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TVBox-LAN 独立服务端 ${{ github.ref_name }}
+          generate_release_notes: true
+          files: dist/**/*

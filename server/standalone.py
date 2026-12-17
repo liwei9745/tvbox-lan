@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""TVBox-LAN 独立服务端入口（PyInstaller 打包用）
+
+用法：
+  tvbox-lan-server.exe                启动服务并打开浏览器
+  tvbox-lan-server.exe --port 18090   指定后台端口（默认 18090）
+  tvbox-lan-server.exe --no-browser   不自动打开浏览器
+  tvbox-lan-server.exe --tvbox-runner 内部：作为单源执行器子进程（供 player.py 调用）
+"""
+import os
+import sys
+import threading
+import time
+import webbrowser
+import argparse
+
+
+def _data_root():
+    """可写数据目录：优先 TVBOX_DATA；否则用户目录下 .tvbox-lan；再不行用程序同级的 tvbox-lan-data。"""
+    candidates = []
+    env = os.environ.get("TVBOX_DATA", "").strip()
+    if env:
+        candidates.append(env)
+    home = os.path.expanduser("~")
+    candidates.append(os.path.join(home, ".tvbox-lan"))
+    here = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+    candidates.append(os.path.join(here, "tvbox-lan-data"))
+    candidates.append(os.path.join(os.getcwd(), "tvbox-lan-data"))
+    for base in candidates:
+        try:
+            os.makedirs(base, exist_ok=True)
+            probe = os.path.join(base, ".write-test")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            return base
+        except Exception:
+            continue
+    raise RuntimeError("no writable data directory (tried: %s)" % ", ".join(candidates))
+
+
+def run_runner():
+    """--tvbox-runner：执行 player/runner.py 的单源调用."""
+    res_dir = getattr(sys, "_MEIPASS", None)
+    if not res_dir:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        _cand = os.path.dirname(_here)
+        res_dir = _cand if os.path.isdir(os.path.join(_cand, "admin")) else _here
+    player_dir = os.path.join(res_dir, "player")
+    if not os.path.isdir(player_dir):
+        player_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "player")
+    sys.path.insert(0, os.path.abspath(player_dir))
+    import runner
+    runner.main()
+
+
+def start_services(admin_port, player_port):
+    # 打包时资源在 _MEIPASS；源码运行时资源在仓库根（server/ 上一级）
+    res_dir = getattr(sys, "_MEIPASS", None)
+    if not res_dir:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        _cand = os.path.dirname(_here)
+        res_dir = _cand if os.path.isdir(os.path.join(_cand, "admin")) else _here
+    root_data = _data_root()
+    os.environ["ROOT"] = root_data
+    os.environ.setdefault("ADMIN_PORT", str(admin_port))
+    os.environ.setdefault("PORT", str(admin_port))
+    os.environ.setdefault("PLAYER_PORT", str(player_port))
+    os.environ.setdefault("PLAYER_INTERNAL", "http://127.0.0.1:%d" % player_port)
+    os.environ.setdefault("LAN_PORT", str(admin_port))
+    os.environ.setdefault("PLAYER_BASE", "http://127.0.0.1:%d" % player_port)
+    os.environ.setdefault("MEDIA_PROBE", "http://127.0.0.1:18098")
+
+    # admin / player 资源目录：打包时在 _MEIPASS
+    admin_dir = os.path.join(res_dir, "admin")
+    player_dir = os.path.join(res_dir, "player")
+    for d in (admin_dir, player_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+
+    import importlib.util
+
+    def load_mod(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+        return m
+
+    # 启动 player（独立线程里的 HTTPServer）
+    player_mod = load_mod("tvbox_player", os.path.join(player_dir, "player.py"))
+    t_player = threading.Thread(target=player_mod.main, daemon=True)
+    t_player.start()
+
+    # 启动 admin：改端口（模块里 PORT 是常量，通过 env 在 import 前设置）
+    admin_mod = load_mod("tvbox_admin", os.path.join(admin_dir, "admin.py"))
+    return admin_mod
+
+
+def open_browser_later(url, delay=2.0):
+    def _go():
+        time.sleep(delay)
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--tvbox-runner":
+        run_runner()
+        return
+    ap = argparse.ArgumentParser(description="TVBox-LAN server")
+    ap.add_argument("--port", type=int, default=0, help="admin port (default 18090)")
+    ap.add_argument("--player-port", type=int, default=0, help="player port (default 18091)")
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--data", default="", help="data dir (default ~/.tvbox-lan)")
+    args = ap.parse_args()
+    if args.data:
+        os.environ["TVBOX_DATA"] = args.data
+    admin_port = args.port or int(os.environ.get("TVBOX_ADMIN_PORT", "18090"))
+    player_port = args.player_port or int(os.environ.get("TVBOX_PLAYER_PORT", "18091"))
+
+    res_dir = getattr(sys, "_MEIPASS", None)
+    if not res_dir:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        _cand = os.path.dirname(_here)
+        res_dir = _cand if os.path.isdir(os.path.join(_cand, "admin")) else _here
+    root_data = _data_root()
+    os.environ["ROOT"] = root_data
+    os.environ["TVBOX_RES_DIR"] = res_dir
+    os.environ["ADMIN_PORT"] = str(admin_port)
+    os.environ["PORT"] = str(admin_port)
+    os.environ["PLAYER_PORT"] = str(player_port)
+    os.environ["PLAYER_INTERNAL"] = "http://127.0.0.1:%d" % player_port
+    os.environ["LAN_PORT"] = str(admin_port)
+    os.environ["PLAYER_BASE"] = "http://127.0.0.1:%d" % player_port
+
+    admin_dir = os.path.join(res_dir, "admin")
+    player_dir = os.path.join(res_dir, "player")
+    for d in (admin_dir, player_dir):
+        if d not in sys.path:
+            sys.path.insert(0, d)
+
+    import importlib.util
+    def load_mod(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+        return m
+
+    # player.py 与 admin.py 都读 PORT 环境变量：分别加载前设置各自端口
+    try:
+        os.environ["PORT"] = str(player_port)
+        player_mod = load_mod("tvbox_player", os.path.join(player_dir, "player.py"))
+        threading.Thread(target=player_mod.main, daemon=True).start()
+    except Exception as e:
+        print("[player] 启动失败:", e, flush=True)
+
+    try:
+        os.environ["PORT"] = str(admin_port)
+        admin_mod = load_mod("tvbox_admin", os.path.join(admin_dir, "admin.py"))
+    except Exception as e:
+        print("[admin] 加载失败:", e, flush=True)
+        raise
+
+    # 静态文件：admin 需要的 assets/app.html/qrcode.js 从 res_dir/admin 读取；www 数据从 root_data/www
+    # admin 模块里 PORT 已在 import 时读取 os.environ["PORT"]，所以再启动 serve_forever
+    url = "http://127.0.0.1:%d/app" % admin_port
+    print("TVBox-LAN server starting ...", flush=True)
+    print("  后台地址: %s" % url, flush=True)
+    print("  配置地址: http://127.0.0.1:%d/arcane.json" % admin_port, flush=True)
+    print("  数据目录: %s" % root_data, flush=True)
+    if not args.no_browser:
+        open_browser_later(url)
+    try:
+        admin_mod.main()
+    except KeyboardInterrupt:
+        print("\nbye", flush=True)
+
+
+if __name__ == "__main__":
+    main()

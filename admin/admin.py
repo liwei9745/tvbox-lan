@@ -37,6 +37,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
 
 ROOT = os.environ.get("ROOT", "/srv")
+# 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
+RES_DIR = os.environ.get("TVBOX_RES_DIR") or getattr(sys, "_MEIPASS", None) or ROOT
+ADMIN_DIR = os.path.join(RES_DIR, "admin") if os.path.isdir(os.path.join(RES_DIR, "admin")) else os.path.join(ROOT, "admin")
 WWW = os.path.join(ROOT, "www")
 PYDIR = os.path.join(WWW, "py")
 # 完整配置放 data/（后台增删改都改它）；www/tvbox.json 是「发布给客户端的视图」
@@ -84,7 +87,7 @@ TVVERIFY_LOCK = threading.Lock()
 SPLIT_FILE = os.path.join(DATA, "split.json")
 PROXY_FILE = os.path.join(DATA, "proxy.json")
 AUDIT = os.path.join(DATA, "audit.log")
-UIFILE = os.path.join(ROOT, "admin", "ui.html")
+UIFILE = os.path.join(ADMIN_DIR, "ui.html")
 APP_VERSION = os.environ.get("APP_VERSION", "2026.12.07")
 REPO_URL = "https://github.com/liwei9745/tvbox-lan"
 PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
@@ -3405,7 +3408,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_text(fh.read(), ctype)
             if path.startswith("/assets/"):
                 rel = path[len("/assets/"):]
-                assets_root = os.path.join(ROOT, "admin", "assets")
+                assets_root = os.path.join(ADMIN_DIR, "assets")
                 target = os.path.normpath(os.path.join(assets_root, rel))
                 if not target.startswith(assets_root) or not os.path.isfile(target):
                     return self.send_json({"error": "not found"}, 404)
@@ -3518,11 +3521,11 @@ class Handler(BaseHTTPRequestHandler):
                 items = records_list(kind, limit)
                 return self.send_json({"items": items, "total": len(items)})
             if path == "/app" or path.startswith("/app/"):
-                p = os.path.join(ROOT, "admin", "app.html")
+                p = os.path.join(ADMIN_DIR, "app.html")
                 with open(p, "r", encoding="utf-8") as fh:
                     return self.send_text(fh.read())
             if path in ("/", "/index.html"):
-                p = os.path.join(ROOT, "admin", "app.html")
+                p = os.path.join(ADMIN_DIR, "app.html")
                 with open(p, "r", encoding="utf-8") as fh:
                     return self.send_text(fh.read())
             if path in ("/legacy", "/legacy/"):
@@ -3532,13 +3535,13 @@ class Handler(BaseHTTPRequestHandler):
                 # 旧版已下线：全部重定向到新版工作台
                 return self.redirect("/app")
             if path == "/qrcode.js":
-                p = os.path.join(ROOT, "admin", "qrcode.js")
+                p = os.path.join(ADMIN_DIR, "qrcode.js")
                 if not os.path.exists(p):
                     return self.send_json({"error": "qrcode.js 未安装"}, 404)
                 with open(p, "rb") as fh:
                     return self.send_text(fh.read(), "application/javascript; charset=utf-8")
             if path == "/hls.js":
-                p = os.path.join(ROOT, "admin", "hls.min.js")
+                p = os.path.join(ADMIN_DIR, "hls.min.js")
                 if not os.path.exists(p):
                     return self.send_json({"error": "hls.js 未安装"}, 404)
                 with open(p, "rb") as f:
@@ -8147,7 +8150,9 @@ def multinode_scan(keys=None, cap=10):
     return {"ok": True, "started": True, "total": len(targets)}
 
 CATPAW_DIR = os.path.join(ROOT, "www", "catpaw")
-CATPAW_TEMPLATE = os.path.join(ROOT, "tools", "catpaw", "template.js")
+CATPAW_TEMPLATE = os.path.join(RES_DIR, "tools", "catpaw", "template.js")
+if not os.path.isfile(CATPAW_TEMPLATE):
+    CATPAW_TEMPLATE = os.path.join(ROOT, "tools", "catpaw", "template.js")
 
 
 def catpaw_sources():

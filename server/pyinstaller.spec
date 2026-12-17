@@ -1,0 +1,73 @@
+# -*- mode: python ; coding: utf-8 -*-
+# TVBox-LAN 独立服务端 PyInstaller spec
+# 用法（在仓库根）：pyinstaller --clean --noconfirm server\pyinstaller.spec
+import os
+from PyInstaller.utils.hooks import collect_submodules
+
+ROOT = os.path.abspath(os.getcwd())
+ADMIN = os.path.join(ROOT, "admin")
+PLAYER = os.path.join(ROOT, "player")
+TOOLS = os.path.join(ROOT, "tools")
+
+datas = [
+    (os.path.join(ADMIN, "admin.py"), "admin"),
+    (os.path.join(ADMIN, "shells.py"), "admin"),
+    (os.path.join(ADMIN, "app.html"), "admin"),
+    (os.path.join(ADMIN, "qrcode.js"), "admin"),
+    (os.path.join(ADMIN, "hls.min.js"), "admin"),
+    (os.path.join(ADMIN, "assets"), "admin/assets"),
+    (os.path.join(ADMIN, "ui.html"), "admin"),
+    (os.path.join(PLAYER, "player.py"), "player"),
+    (os.path.join(PLAYER, "runner.py"), "player"),
+    (os.path.join(PLAYER, "base"), "player/base"),
+    (os.path.join(TOOLS, "catpaw", "template.js"), "tools/catpaw"),
+]
+
+hidden = [
+    "admin", "shells", "player", "runner", "base", "base.spider",
+]
+hidden += collect_submodules("requests")
+hidden += collect_submodules("bs4")
+hidden += collect_submodules("lxml")
+hidden += collect_submodules("Crypto")
+hidden += collect_submodules("cryptography")
+hidden += collect_submodules("PIL")
+hidden += collect_submodules("cssselect")
+hidden += collect_submodules("pyquery")
+
+a = Analysis(
+    [os.path.join(ROOT, "server", "standalone.py")],
+    pathex=[ROOT, ADMIN, PLAYER],
+    binaries=[],
+    datas=[(src, dst) for src, dst in datas if os.path.exists(src)],
+    hiddenimports=hidden,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["tkinter", "matplotlib", "numpy", "pandas", "pytest"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="tvbox-lan-server",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="tvbox-lan-server",
+)
