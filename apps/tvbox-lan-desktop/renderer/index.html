@@ -73,7 +73,11 @@ code{background:#0B1220;border:1px solid var(--line);border-radius:6px;padding:1
 
 <script src="../assets/qrcode.js"></script>
 <script>
-const { tvboxlan } = window;
+window.addEventListener("error", (e) => { window.__err = (e.message || "error") + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno; });
+</script>
+<script>
+(function () {
+let api = window.tvboxlan || null;   // 不声明 const tvboxlan，避免与 contextBridge 全局冲突
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const norm = (v) => String(v || "").trim().replace(/\/+$/, "");
@@ -83,14 +87,19 @@ function makeQr(text, cap) {
   const box = document.createElement("div");
   box.className = "qrcard";
   const canvas = document.createElement("canvas");
+  let err = "";
   try {
-    if (window.qrcode) {
-      const qr = window.qrcode(0, "M");
+    const lib = window.qrcode || (typeof qrcode !== "undefined" ? qrcode : null);
+    if (!lib) {
+      err = "二维码库未加载（qrcode.js）";
+    } else {
+      const qr = lib(0, "M");
       qr.addData(text);
       qr.make();
       const size = 156;
       const n = qr.getModuleCount();
       canvas.width = size; canvas.height = size;
+      canvas.style.width = size + "px"; canvas.style.height = size + "px";
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size);
       ctx.fillStyle = "#04101f";
@@ -99,11 +108,18 @@ function makeQr(text, cap) {
         if (qr.isDark(r, c)) ctx.fillRect(c * cell, r * cell, Math.ceil(cell), Math.ceil(cell));
       }
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) { err = String((e && e.message) || e); }
+  if (err) {
+    const d = document.createElement("div");
+    d.style.cssText = "width:156px;height:156px;display:flex;align-items:center;justify-content:center;background:#fff;color:#c00;font-size:12px;padding:8px;border-radius:8px;text-align:center;word-break:break-all";
+    d.textContent = "二维码生成失败：" + err;
+    box.appendChild(d);
+  } else {
+    box.appendChild(canvas);
+  }
   const capEl = document.createElement("div");
   capEl.className = "cap";
   capEl.textContent = cap;
-  box.appendChild(canvas);
   box.appendChild(capEl);
   return box;
 }
@@ -116,8 +132,18 @@ function paintQr(base) {
   box.appendChild(makeQr(base + "/catpaw/index.js.md5", "猫源订阅 · " + base + "/catpaw/index.js.md5"));
 }
 
+async function waitApi(timeoutMs) {
+  const t0 = Date.now();
+  while (!window.tvboxlan && Date.now() - t0 < (timeoutMs || 3000)) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return window.tvboxlan || null;
+}
 async function boot() {
-  const cfg = await tvboxlan.getConfig();
+  const bridge = await waitApi(3000);
+  if (!bridge) { show("客户端桥接未就绪（tvboxlan）", false); return; }
+  api = bridge;
+  const cfg = await api.getConfig();
   $("srv").value = cfg.server || q.get("url") || "http://192.168.100.5:18090";
   paintQr(norm($("srv").value));
 }
@@ -127,7 +153,7 @@ $("test").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
   show("检测中…");
-  const ok = await tvboxlan.probeServer(u);
+  const ok = await api.probeServer(u);
   show(ok ? "服务在线 ✓" : "连不上这个地址（检查 NAS 是否开机、端口 18090）", ok);
 });
 
@@ -136,7 +162,7 @@ $("discover").addEventListener("click", async () => {
   $("found").innerHTML = "";
   const btn = $("discover"); btn.disabled = true;
   try {
-    const list = await tvboxlan.discoverServers();
+    const list = await api.discoverServers();
     if (!list.length) { show("没找到（确认电视/电脑和 NAS 在同一局域网；也可以手动填地址）", false); return; }
     show("发现 " + list.length + " 个服务，点一下填入：", true);
     for (const url of list) {
@@ -152,18 +178,19 @@ $("discover").addEventListener("click", async () => {
 $("open").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
-  const ok = await tvboxlan.probeServer(u);
+  const ok = await api.probeServer(u);
   if (!ok) { show("服务连不上，先确认地址或网络", false); return; }
-  await tvboxlan.setConfig({ server: u });
-  tvboxlan.openExternal(u + "/app");
+  await api.setConfig({ server: u });
+  api.openExternal(u + "/app");
 });
 
 $("cfg").addEventListener("click", async () => {
   const u = norm($("srv").value);
   if (!/^https?:\/\//.test(u)) { show("请填写 http(s) 地址", false); return; }
-  tvboxlan.openExternal(u + "/arcane.json");
+  api.openExternal(u + "/arcane.json");
 });
 
 boot();
+})();
 </script>
 </body></html>

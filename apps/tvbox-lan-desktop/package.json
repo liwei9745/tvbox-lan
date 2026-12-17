@@ -1,6 +1,6 @@
 {
   "name": "tvbox-lan-desktop",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "TVBox-LAN 桌面客户端：内置局域网配置地址，开箱即用",
   "main": "main.js",
   "author": "liwei9745",
