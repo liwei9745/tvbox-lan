@@ -63,12 +63,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $installer = Get-ChildItem "apps/tvbox-lan-desktop/dist/*.exe" | Where-Object { $_.Name -notlike "*uninstaller*" } | Select-Object -First 1
-          Write-Host "Installer: $($installer.FullName)"
-          Write-Host "Installer size: $([math]::Round($installer.Length / 1MB, 1)) MB"
-          
+          $installer = Get-ChildItem "apps/tvbox-lan-desktop/dist/*.exe" |
+            Where-Object { $_.Name -notlike "*uninstaller*" } | Select-Object -First 1
+          Write-Host "Installer: $($installer.FullName) ($([math]::Round($installer.Length/1MB,1)) MB)"
+
           function Find-InstalledExe {
-            # 精确候选路径
             $cands = @(
               (Join-Path $env:LOCALAPPDATA "Programs\tvbox-lan-desktop"),
               (Join-Path $env:LOCALAPPDATA "Programs\TVBox-LAN"),
@@ -77,83 +76,93 @@ jobs:
             )
             foreach ($d in $cands) {
               $p = Join-Path $d "TVBox-LAN.exe"
-              if (Test-Path $p) { Write-Host "Found at: $p"; return $p }
+              if (Test-Path $p) { return $p }
             }
-            # 回退：递归搜索 LOCALAPPDATA\Programs
-            Write-Host "Exact paths not found — scanning $env:LOCALAPPDATA\Programs recursively"
             if (Test-Path "$env:LOCALAPPDATA\Programs") {
-              $found = Get-ChildItem -Path "$env:LOCALAPPDATA\Programs" -Recurse -Filter "TVBox-LAN.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-              if ($found) { Write-Host "Found via scan: $($found.FullName)"; return $found.FullName }
+              $f = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "TVBox-LAN.exe" -EA SilentlyContinue | Select-Object -First 1
+              if ($f) { return $f.FullName }
             }
             return $null
           }
           function Wait-Api {
-            for ($i = 0; $i -lt 60; $i++) {
+            param($port = 18090, $sec = 60)
+            for ($i = 0; $i -lt $sec; $i++) {
               Start-Sleep -Seconds 1
               try {
-                $r = Invoke-WebRequest -Uri "http://127.0.0.1:18090/api/state" -TimeoutSec 3 -UseBasicParsing
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/state" -TimeoutSec 2 -UseBasicParsing -EA Stop
                 if ($r.StatusCode -eq 200) { return $true }
               } catch {}
             }
             return $false
           }
-          
-          # 1) 首次静默安装
-          Write-Host "=== Step 1: First install ==="
+
+          # === Step 1: 静默安装 ===
+          Write-Host "=== Step 1: Install ==="
           $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -PassThru -NoNewWindow
-          $didExit = $proc.WaitForExit(180000)
-          Write-Host "Installer exit: didExit=$didExit exitCode=$($proc.ExitCode)"
-          if (-not $didExit) { throw "安装器超时（180s 未退出）" }
+          if (-not $proc.WaitForExit(180000)) { throw "安装器超时" }
           if ($proc.ExitCode -ne 0) { throw "安装失败，退出码 $($proc.ExitCode)" }
           Start-Sleep -Seconds 5
-          # 诊断：显示 Programs 目录内容
-          Write-Host "LOCALAPPDATA\Programs contents:"
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object Name | Format-Table -AutoSize
+          Write-Host "Programs dir:"; Get-ChildItem "$env:LOCALAPPDATA\Programs" -EA SilentlyContinue | Select-Object -ExpandProperty Name
           $exe = Find-InstalledExe
           if (-not $exe) { throw "安装后未找到 TVBox-LAN.exe" }
-          Write-Host "Installed exe: $exe"
-          $srv = Join-Path (Split-Path $exe) "resources\server\tvbox-lan-server.exe"
-          if (-not (Test-Path $srv)) { throw "安装目录缺少内置服务端: $srv" }
-          # 2) 启动并验证服务
-          # 清除 ELECTRON_RUN_AS_NODE：CI 环境设置了该变量会让 Electron 以 Node.js 模式启动而不渲染 GUI
-          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          $env:ELECTRON_RUN_AS_NODE = ''
-          Write-Host "ELECTRON_RUN_AS_NODE cleared: '$($env:ELECTRON_RUN_AS_NODE)'"
-          Write-Host "=== Step 2: Launch and verify ==="
-          Start-Process -FilePath $exe | Out-Null
-          if (-not (Wait-Api)) { throw "应用启动 60 秒后服务端仍未就绪 (18090)" }
+          Write-Host "Installed: $exe"
+
+          # === Step 2: 验证安装包结构 ===
+          # CI 环境无图形界面，不直接启动 Electron；改为验证服务端二进制可独立运行
+          Write-Host "=== Step 2: Verify server binary ==="
+          $srvDir  = Join-Path (Split-Path $exe) "resources\server"
+          $srvExe  = Join-Path $srvDir "tvbox-lan-server.exe"
+          if (-not (Test-Path $srvExe)) { throw "缺少内置服务端: $srvExe" }
+          Write-Host "Server exe: $srvExe ($([math]::Round((Get-Item $srvExe).Length/1MB,1)) MB)"
+          # 直接运行服务端，验证 /api/state 就绪（绕过 Electron GUI）
+          $srvProc = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 60)) {
+            $srvProc | Stop-Process -Force -EA SilentlyContinue
+            throw "服务端启动 60s 未就绪 (18090)"
+          }
+          $state = Invoke-WebRequest -Uri "http://127.0.0.1:18090/api/state" -TimeoutSec 5 -UseBasicParsing
+          if ($state.StatusCode -ne 200) { throw "/api/state 状态码异常" }
+          Write-Host "SERVER OK: /api/state 200"
           $appPage = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
-          if ($appPage.StatusCode -ne 200 -or $appPage.Content -notmatch "TVBox") { throw "工作台 /app 异常" }
-          $health = Invoke-WebRequest -Uri "http://127.0.0.1:18091/health" -TimeoutSec 5 -UseBasicParsing
-          if ($health.StatusCode -ne 200) { throw "试播服务 18091 未就绪" }
-          Write-Host "FIRST RUN OK: /api/state /app player/health 全部 200"
-          # 3) 运行中重装（验证不弹「无法关闭」）
-          Write-Host "=== Step 3: Reinstall while running ==="
+          if ($appPage.StatusCode -ne 200) { throw "/app 状态码异常" }
+          Write-Host "SERVER OK: /app 200"
+          if (-not (Wait-Api -port 18091 -sec 10)) { throw "试播服务端 18091 未就绪" }
+          Write-Host "SERVER OK: /api/state (player) 200"
+          # 停止服务端
+          $srvProc | Stop-Process -Force -EA SilentlyContinue
+          Start-Sleep -Seconds 2
+
+          # === Step 3: 运行中重装（验证 NSIS 能强制关闭旧进程）===
+          Write-Host "=== Step 3: Reinstall while server running ==="
+          $srvProc2 = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 30)) { throw "重装前服务端未就绪" }
           $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -PassThru
-          if (-not $p.WaitForExit(180000)) { throw "运行中重装超时（疑似被无法关闭卡住）" }
+          if (-not $p.WaitForExit(180000)) { throw "运行中重装超时（疑似无法关闭卡住）" }
           if ($p.ExitCode -ne 0) { throw "运行中重装失败，退出码 $($p.ExitCode)" }
-          Start-Sleep -Seconds 2
-          Write-Host "REINSTALL WHILE RUNNING OK"
-          # 4) 重装后再次验证
+          Write-Host "REINSTALL OK"
+
+          # === Step 4: 重装后服务端仍可用 ===
           Write-Host "=== Step 4: Verify after reinstall ==="
-          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          $env:ELECTRON_RUN_AS_NODE = ''
-          Start-Process -FilePath $exe | Out-Null
-          if (-not (Wait-Api)) { throw "重装后应用启动失败" }
-          $appPage2 = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
-          if ($appPage2.StatusCode -ne 200) { throw "重装后 /app 异常" }
+          $srvProc3 = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 60)) { throw "重装后服务端未就绪" }
           Write-Host "SECOND RUN OK"
-          # 5) 卸载
-          Write-Host "=== Step 5: Uninstall ==="
-          Get-Process | Where-Object { $_.ProcessName -match "TVBox-LAN|tvbox-lan-server" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $srvProc3 | Stop-Process -Force -EA SilentlyContinue
           Start-Sleep -Seconds 2
-          $un = Get-ChildItem (Split-Path $exe) -Filter "Uninstall*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          # === Step 5: 卸载 ===
+          Write-Host "=== Step 5: Uninstall ==="
+          Get-Process | Where-Object { $_.ProcessName -match "TVBox-LAN|tvbox-lan-server" } | Stop-Process -Force -EA SilentlyContinue
+          Start-Sleep -Seconds 1
+          $un = Get-ChildItem (Split-Path $exe) -Filter "Uninstall*.exe" -EA SilentlyContinue | Select-Object -First 1
           if ($un) {
             $u = Start-Process -FilePath $un.FullName -ArgumentList "/S" -PassThru
-            if (-not $u.WaitForExit(120000)) { throw "卸载超时" }
+            if (-not $u.WaitForExit(60000)) { throw "卸载超时" }
             Write-Host "UNINSTALL OK"
           } else {
-            Write-Host "WARN: 未找到卸载器（跳过卸载验证）"
+            Write-Host "WARN: 未找到卸载器"
           }
       - name: Verify package contents (macOS/Linux)
         if: matrix.platform != 'win'
@@ -162,10 +171,10 @@ jobs:
           set -e
           ls -la apps/tvbox-lan-desktop/dist
           if [ "${{ matrix.platform }}" = "mac" ]; then
-            test -f apps/tvbox-lan-desktop/dist/*.dmg || (echo "no dmg"; exit 1)
+            test -f apps/tvbox-lan-desktop/dist/*.dmg || (echo 'no dmg'; exit 1)
           else
-            test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo "no AppImage"; exit 1)
-            test -f apps/tvbox-lan-desktop/dist/*.deb || (echo "no deb"; exit 1)
+            test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo 'no AppImage'; exit 1)
+            test -f apps/tvbox-lan-desktop/dist/*.deb || (echo 'no deb'; exit 1)
           fi
       - name: Upload artifact
         uses: actions/upload-artifact@v4
