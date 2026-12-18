@@ -1,4 +1,4 @@
-﻿# TVBox-LAN
+# TVBox-LAN
 
 把一批 **TVBox / FongMi 的 Python 源**（`from base.spider import Spider`）变成一台局域网服务端：
 电视端只填一个地址就能用，后台能测活、**网页试播**、批量管理、多格式导入导出，并同时输出 **TVBox / OK影视 / 天光云影 / 猫影视** 四种空壳能吃的配置。
@@ -97,8 +97,9 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 Android 应用已内置完整服务端（Chaquopy Python 3.12 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
 
-- 下载 `app-debug.apk`（https://github.com/liwei9745/tvbox-lan/releases ）；
-- 支持 Android 手机 / 平板 / **Android TV**（同一 APK，带 leanback 启动入口）；
+- 下载 `TVBox-LAN-<版本>-android.apk`（https://github.com/liwei9745/tvbox-lan/releases/latest ）；
+- 支持 Android 手机 / 平板 / **Android TV**（同一 APK，带 leanback 启动入口 + TV banner，无需触摸屏）；
+- 从 v0.3.0 起，Android / Windows / macOS / Linux / 独立服务端共用同一个版本号，全部资产放在同一个 GitHub Release 里。
 - 其他设备（电视/电脑）连 `http://手机IP:18090/arcane.json` 即可使用手机上的源；
 - 也可以不装 App，直接手机/平板浏览器访问 `http://NAS_IP:18090/app`（工作台已响应式适配）。
 
@@ -126,7 +127,7 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 
 下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
 
-构建：`.github/workflows/integrated-desktop.yml`（先 PyInstaller 打包服务端 → 塞进 electron-builder 的 `extraResources/server` → 三平台安装包），推 tag `app-v*` 触发。
+构建：`.github/workflows/release-all.yml`（统一发布：Windows/macOS/Linux 一体化桌面版 + Android APK + 独立服务端），推 tag `v*` 触发。旧的 `.github/workflows/integrated-desktop.yml` 保留用于历史 `app-v*` tag。
 
 ## 独立服务端（免安装，下载即用）
 
@@ -150,7 +151,7 @@ tvbox-lan-server --no-browser                     # 不自动打开浏览器
 ```
 
 - 打包已内置：Python 运行时、requests / bs4 / lxml / pycryptodome / Pillow 等依赖、管理后台前端与资源、试播服务；
-- 构建方式：GitHub Actions（`.github/workflows/server-standalone.yml`），PyInstaller 打包，推 tag `server-standalone-v*` 触发；
+- 构建方式：统一发布工作流 `.github/workflows/release-all.yml`（同一 Release 中包含 `TVBox-LAN-<版本>-server-*.zip`）；旧的 `.github/workflows/server-standalone.yml` 保留用于历史 tag；
 - 说明：Linux 包为 x64，macOS 包为 arm64（GitHub 免费 runner）；其他架构可自行 `pyinstaller server/pyinstaller.spec`。
 
 ## 服务端（开箱即用 Docker）

@@ -22,16 +22,16 @@ export default async function help(root){
         '</div>'
       ) +
 
-      card("📱 各平台客户端下载与版本指引",
+      card("📱 全平台统一下载 · 同一版本同一个 Release（v0.3.0）",
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">' +
           '<div class="card flat" style="border:1px solid var(--line);padding:14px">' +
             '<div style="font-weight:600;font-size:15px;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
               '<svg class="ico" style="width:18px;height:18px"><use href="#i-phone"/></svg> Android 手机 / 电视 (APK)' +
             '</div>' +
-            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">内置完整 Python 3.12 服务端，装完打开即自动启动后台并进入工作台，支持 Android TV 遥控方向键。</p>' +
+            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">内置完整 Python 3.12 服务端，装完打开即自动启动后台并进入工作台。同一 APK 支持手机 / 平板 / Android TV（含 TV banner 与遥控方向键适配）。</p>' +
             '<div class="row" style="gap:8px">' +
-              '<a href="https://github.com/liwei9745/tvbox-lan/releases/tag/android-v0.1.8" target="_blank" class="btn sm primary">下载 v0.1.8 APK</a>' +
-              '<span class="hint" style="font-size:12px">⚠️ 首次安装需卸载旧版</span>' +
+              '<a href="https://github.com/liwei9745/tvbox-lan/releases/latest" target="_blank" class="btn sm primary">下载 Android APK</a>' +
+              '<span class="hint" style="font-size:12px">⚠️ 旧版签名不同请先卸载</span>' +
             '</div>' +
           '</div>' +
 
@@ -39,9 +39,9 @@ export default async function help(root){
             '<div style="font-weight:600;font-size:15px;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
               '<svg class="ico" style="width:18px;height:18px"><use href="#i-tv"/></svg> Windows / macOS / Linux 桌面版' +
             '</div>' +
-            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">一体化客户端：内置完整 PyInstaller 服务端 + Electron 桌面窗口，双击即用，自动托盘后台常驻。</p>' +
+            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">一体化客户端：内置完整 PyInstaller 服务端 + Electron 桌面窗口，双击即用，自动托盘后台常驻。Windows / macOS / Linux 安装包与 Android APK 同在最新统一 Release 中。</p>' +
             '<div class="row" style="gap:8px">' +
-              '<a href="https://github.com/liwei9745/tvbox-lan/releases/tag/app-v0.2.1" target="_blank" class="btn sm primary">下载 v0.2.1 桌面版</a>' +
+              '<a href="https://github.com/liwei9745/tvbox-lan/releases/latest" target="_blank" class="btn sm primary">下载桌面版安装包</a>' +
             '</div>' +
           '</div>' +
 

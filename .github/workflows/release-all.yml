@@ -1,0 +1,424 @@
+name: Unified Release (All Platforms)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            arch: x64
+          - os: macos-latest
+            platform: mac
+            arch: arm64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r player/requirements.txt pyinstaller
+      - name: Build bundled server (PyInstaller)
+        run: pyinstaller --clean --noconfirm server/pyinstaller.spec
+        env:
+          PYTHONIOENCODING: utf-8
+      - name: Copy server into desktop app
+        shell: bash
+        run: |
+          mkdir -p apps/tvbox-lan-desktop/server-dist
+          cp -r dist/tvbox-lan-server/* apps/tvbox-lan-desktop/server-dist/
+      - name: Install Electron deps
+        working-directory: apps/tvbox-lan-desktop
+        run: npm install --no-audit --no-fund
+      - name: Build Electron package (${{ matrix.platform }})
+        working-directory: apps/tvbox-lan-desktop
+        shell: bash
+        run: |
+          npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
+      - name: Verify installer on Windows
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem "apps/tvbox-lan-desktop/dist/*.exe" |
+            Where-Object { $_.Name -notlike "*uninstaller*" } | Select-Object -First 1
+          Write-Host "Installer: $($installer.FullName) ($([math]::Round($installer.Length/1MB,1)) MB)"
+
+          function Find-InstalledExe {
+            $cands = @(
+              (Join-Path $env:LOCALAPPDATA "Programs\tvbox-lan-desktop"),
+              (Join-Path $env:LOCALAPPDATA "Programs\TVBox-LAN"),
+              (Join-Path $env:ProgramFiles "tvbox-lan-desktop"),
+              (Join-Path $env:ProgramFiles "TVBox-LAN")
+            )
+            foreach ($d in $cands) {
+              $p = Join-Path $d "TVBox-LAN.exe"
+              if (Test-Path $p) { return $p }
+            }
+            if (Test-Path "$env:LOCALAPPDATA\Programs") {
+              $f = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "TVBox-LAN.exe" -EA SilentlyContinue | Select-Object -First 1
+              if ($f) { return $f.FullName }
+            }
+            return $null
+          }
+          function Wait-Api {
+            param($port = 18090, $sec = 60, $path = '/api/state')
+            for ($i = 0; $i -lt $sec; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port$path" -TimeoutSec 2 -UseBasicParsing -EA Stop
+                if ($r.StatusCode -eq 200) { return $true }
+              } catch {}
+            }
+            return $false
+          }
+
+          # === Step 1: 静默安装 ===
+          Write-Host "=== Step 1: Install ==="
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -PassThru -NoNewWindow
+          if (-not $proc.WaitForExit(180000)) { throw "安装器超时" }
+          if ($proc.ExitCode -ne 0) { throw "安装失败，退出码 $($proc.ExitCode)" }
+          Start-Sleep -Seconds 5
+          Write-Host "Programs dir:"; Get-ChildItem "$env:LOCALAPPDATA\Programs" -EA SilentlyContinue | Select-Object -ExpandProperty Name
+          $exe = Find-InstalledExe
+          if (-not $exe) { throw "安装后未找到 TVBox-LAN.exe" }
+          Write-Host "Installed: $exe"
+
+          # === Step 2: 验证安装包结构 ===
+          # 先用服务端二进制做 API 验证（快速稳定），随后在 Step 4b 再做 Electron GUI 冒烟
+          Write-Host "=== Step 2: Verify server binary ==="
+          $srvDir  = Join-Path (Split-Path $exe) "resources\server"
+          $srvExe  = Join-Path $srvDir "tvbox-lan-server.exe"
+          if (-not (Test-Path $srvExe)) { throw "缺少内置服务端: $srvExe" }
+          Write-Host "Server exe: $srvExe ($([math]::Round((Get-Item $srvExe).Length/1MB,1)) MB)"
+          # 直接运行服务端，验证 /api/state 就绪（绕过 Electron GUI）
+          $srvProc = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 60)) {
+            $srvProc | Stop-Process -Force -EA SilentlyContinue
+            throw "服务端启动 60s 未就绪 (18090)"
+          }
+          $state = Invoke-WebRequest -Uri "http://127.0.0.1:18090/api/state" -TimeoutSec 5 -UseBasicParsing
+          if ($state.StatusCode -ne 200) { throw "/api/state 状态码异常" }
+          Write-Host "SERVER OK: /api/state 200"
+          $appPage = Invoke-WebRequest -Uri "http://127.0.0.1:18090/app" -TimeoutSec 5 -UseBasicParsing
+          if ($appPage.StatusCode -ne 200) { throw "/app 状态码异常" }
+          Write-Host "SERVER OK: /app 200"
+          if (-not (Wait-Api -port 18091 -sec 10 -path '/health')) { throw "试播服务端 18091 未就绪" }
+          Write-Host "SERVER OK: player/health 200"
+          # 停止服务端
+          $srvProc | Stop-Process -Force -EA SilentlyContinue
+          Start-Sleep -Seconds 2
+
+          # === Step 3: 运行中重装（验证 NSIS 能强制关闭旧进程）===
+          Write-Host "=== Step 3: Reinstall while server running ==="
+          $srvProc2 = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 30)) { throw "重装前服务端未就绪" }
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "运行中重装超时（疑似无法关闭卡住）" }
+          if ($p.ExitCode -ne 0) { throw "运行中重装失败，退出码 $($p.ExitCode)" }
+          Write-Host "REINSTALL OK"
+
+          # === Step 4: 重装后服务端仍可用 ===
+          Write-Host "=== Step 4: Verify after reinstall ==="
+          $srvProc3 = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
+            -WorkingDirectory $srvDir -PassThru -NoNewWindow
+          if (-not (Wait-Api -port 18090 -sec 60)) { throw "重装后服务端未就绪" }
+          Write-Host "SECOND RUN OK"
+          $srvProc3 | Stop-Process -Force -EA SilentlyContinue
+          Start-Sleep -Seconds 2
+
+          # === Step 4b: Electron GUI 冒烟（--smoke-test：拉起内置服务→加载 /app→截图→退出）===
+          Write-Host "=== Step 4b: Electron GUI smoke test ==="
+          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          Write-Host "ELECTRON_RUN_AS_NODE present: $(Test-Path Env:ELECTRON_RUN_AS_NODE)"
+          $shot = Join-Path $env:RUNNER_TEMP "tvboxlan-smoke.png"
+          $resultJson = Join-Path $env:RUNNER_TEMP "tvboxlan-smoke.json"
+          Remove-Item $shot,$resultJson -ErrorAction SilentlyContinue
+          $gui = Start-Process -FilePath $exe -ArgumentList "--smoke-test","--smoke-shot=$shot","--smoke-result=$resultJson" -PassThru
+          if (-not $gui.WaitForExit(180000)) {
+            $gui | Stop-Process -Force -EA SilentlyContinue
+            throw "Electron GUI smoke test timeout (180s)"
+          }
+          Write-Host "GUI smoke exit code: $($gui.ExitCode)"
+          if (Test-Path $resultJson) { Get-Content $resultJson -Raw | Write-Host }
+          if ($gui.ExitCode -ne 0) { throw "Electron GUI smoke test failed (exit $($gui.ExitCode))" }
+          if (-not (Test-Path $shot)) { throw "GUI smoke screenshot missing" }
+          $shotLen = (Get-Item $shot).Length
+          Write-Host "GUI smoke screenshot: $shotLen bytes"
+          if ($shotLen -lt 5000) { throw "GUI smoke screenshot too small" }
+          Write-Host "GUI SMOKE OK: Electron started server, loaded /app, captured screenshot"
+
+          # === Step 5: 卸载 ===
+          Write-Host "=== Step 5: Uninstall ==="
+          Get-Process | Where-Object { $_.ProcessName -match "TVBox-LAN|tvbox-lan-server" } | Stop-Process -Force -EA SilentlyContinue
+          Start-Sleep -Seconds 1
+          $un = Get-ChildItem (Split-Path $exe) -Filter "Uninstall*.exe" -EA SilentlyContinue | Select-Object -First 1
+          if ($un) {
+            $u = Start-Process -FilePath $un.FullName -ArgumentList "/S" -PassThru
+            if (-not $u.WaitForExit(60000)) { throw "卸载超时" }
+            Write-Host "UNINSTALL OK"
+          } else {
+            Write-Host "WARN: 未找到卸载器"
+          }
+      - name: Verify package contents (macOS/Linux)
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          set -e
+          ls -la apps/tvbox-lan-desktop/dist
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            test -f apps/tvbox-lan-desktop/dist/*.dmg || (echo 'no dmg'; exit 1)
+          else
+            test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo 'no AppImage'; exit 1)
+            test -f apps/tvbox-lan-desktop/dist/*.deb || (echo 'no deb'; exit 1)
+          fi
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-integrated-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/tvbox-lan-desktop/dist/*.exe
+            apps/tvbox-lan-desktop/dist/*.dmg
+            apps/tvbox-lan-desktop/dist/*.AppImage
+            apps/tvbox-lan-desktop/dist/*.deb
+          if-no-files-found: error
+
+      - name: Upload GUI smoke screenshot (Windows)
+        if: matrix.platform == 'win'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-gui-smoke-win
+          path: |
+            ${{ runner.temp }}/tvboxlan-smoke.png
+            ${{ runner.temp }}/tvboxlan-smoke.json
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK (preinstalled)
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME" | head -20
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+      - name: Prepare python assets (admin/player/tools)
+        run: |
+          mkdir -p apps/tvbox-lan-android/app/src/main/assets/tvbox
+          cp -r admin apps/tvbox-lan-android/app/src/main/assets/tvbox/admin
+          cp -r player apps/tvbox-lan-android/app/src/main/assets/tvbox/player
+          mkdir -p apps/tvbox-lan-android/app/src/main/assets/tvbox/tools
+          cp -r tools/catpaw apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/catpaw
+          python3 --version
+          python3 -m pip install --upgrade pip
+      - name: Decode Keystore (if provided)
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/tvbox-lan-android/app/release-key.jks
+      - name: Build APK (Release if keystore exists, else Debug)
+        working-directory: apps/tvbox-lan-android
+        env:
+          ANDROID_STORE_FILE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release-key.jks' || '' }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -f "app/release-key.jks" ]; then
+            echo "Building signed RELEASE APK..."
+            gradle --no-daemon assembleRelease
+          else
+            echo "Building DEBUG APK (no keystore secret configured)..."
+            gradle --no-daemon assembleDebug
+          fi
+      - name: Verify APK contents
+        run: |
+          set -e
+          APK=$(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | head -1)
+          echo "APK: $APK"
+          python3 - <<'PY'
+          import zipfile, sys, glob
+          apk = glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True)[0]
+          z = zipfile.ZipFile(apk)
+          names = z.namelist()
+          need = [
+            'assets/tvbox/admin/admin.py',
+            'assets/tvbox/admin/app.html',
+            'assets/tvbox/player/player.py',
+            'assets/chaquopy/app.imy',
+            'lib/arm64-v8a/libpython3.12.so',
+            'lib/x86_64/libpython3.12.so',
+          ]
+          missing = [n for n in need if n not in names]
+          if missing:
+              print("MISSING:", missing)
+              sys.exit(1)
+          if not any('tv_banner' in n for n in names):
+              print("MISSING: tv_banner (Android TV banner)")
+              sys.exit(1)
+          print("Android TV banner present")
+          print("APK verified:", len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
+          PY
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-android
+          path: apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            arch: x64
+          - os: macos-latest
+            platform: macos
+            arch: arm64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r player/requirements.txt pyinstaller
+      - name: Build with PyInstaller
+        run: |
+          pyinstaller --clean --noconfirm server/pyinstaller.spec
+        env:
+          PYTHONIOENCODING: utf-8
+      - name: Add launcher scripts (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          Copy-Item "server/start-windows.bat" "dist/tvbox-lan-server/Start-TVBox-LAN.bat"
+      - name: Add launcher scripts (macOS/Linux)
+        if: matrix.platform != 'windows'
+        run: |
+          cp server/start-linux.sh dist/tvbox-lan-server/start-tvbox-lan.sh
+          chmod +x dist/tvbox-lan-server/start-tvbox-lan.sh dist/tvbox-lan-server/tvbox-lan-server
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            cp server/start-macos.command dist/tvbox-lan-server/Start-TVBox-LAN.command
+            chmod +x dist/tvbox-lan-server/Start-TVBox-LAN.command
+          fi
+      - name: Zip (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/tvbox-lan-server -DestinationPath dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+      - name: Zip (macOS/Linux)
+        if: matrix.platform != 'windows'
+        run: |
+          cd dist && zip -r tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip tvbox-lan-server
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [desktop, android, standalone]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Inspect downloaded artifacts
+        run: find dist -maxdepth 3 -type f -printf '%p %s\n' | sort
+      - name: Normalize artifact names
+        shell: bash
+        run: |
+          set -e
+          VERSION="${GITHUB_REF_NAME#v}"
+          APK=$(find dist -type f -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" "dist/TVBox-LAN-${VERSION}-android.apk"
+          if [ "$APK" != "dist/TVBox-LAN-${VERSION}-android.apk" ]; then rm -f "$APK"; fi
+          for f in dist/tvbox-lan-server-*.zip; do
+            [ -e "$f" ] || continue
+            suffix="${f#dist/tvbox-lan-server-}"
+            mv "$f" "dist/TVBox-LAN-${VERSION}-server-${suffix}"
+          done
+          ls -la dist
+      - name: Create Unified Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TVBox-LAN ${{ github.ref_name }} 全平台一体版
+          make_latest: true
+          body: |
+            ## TVBox-LAN ${{ github.ref_name }} · 全平台一体版
+
+            同一个版本、同一个 Release，全部平台下载都在这里，不用再跨版本找。
+
+            ### 下载哪个？
+            - **Android 手机 / 平板 / Android TV** → `TVBox-LAN-<版本>-android.apk`（同一 APK，内置服务端 + 工作台）
+            - **Windows x64** → `TVBox-LAN-<版本>-win-x64.exe`
+            - **macOS arm64** → `TVBox-LAN-<版本>-mac-arm64.dmg`
+            - **Linux x64** → `TVBox-LAN-<版本>-linux-x86_64.AppImage` 或 `.deb`
+            - **免安装独立服务端** → `TVBox-LAN-<版本>-server-<platform>.zip`
+
+            ### 使用
+            1. 下载对应平台的「一体版」（桌面版 / Android APK 都内置完整服务端）；
+            2. 打开 → 工作台 → 导入源 → 检测中心 → 接口地址；
+            3. 电视空壳（TVBox / OK影视 / 天光云影 / 猫影视）填入接口地址即可。
+
+            ### 注意
+            - Android：手机与 Android TV 共用同一 APK；旧版签名不同无法覆盖安装，请先卸载旧版再装。
+            - Windows：未签名安装包，SmartScreen 请选择「更多信息 → 仍要运行」。
+            - 首次启动内置服务需要几秒，请稍候。
+          files: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.apk
+            dist/*.zip
+
