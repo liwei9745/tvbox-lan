@@ -22,7 +22,7 @@ export default async function help(root){
         '</div>'
       ) +
 
-      card("📱 全平台统一下载 · 同一版本同一个 Release（v0.3.0）",
+      card("📱 全平台统一下载 · 同一版本同一个 Release",
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">' +
           '<div class="card flat" style="border:1px solid var(--line);padding:14px">' +
             '<div style="font-weight:600;font-size:15px;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
