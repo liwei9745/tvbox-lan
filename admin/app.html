@@ -49,7 +49,7 @@
     <nav class="nav-root" aria-label="主导航">
       <div class="nav-group" role="group" aria-labelledby="g-overview">
         <div class="lbl" id="g-overview">概览</div>
-        <nav class="nav"><a href="#/dashboard" data-route="dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-dashboard"/></svg><span>概览</span></a></nav>
+<nav class="nav"><a href="#/dashboard" data-route="dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-dashboard"/></svg><span>概览</span></a><a href="#/help" data-route="help"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tv"/></svg><span>使用指南</span></a></nav>
       </div>
 
       <div class="nav-group" role="group" aria-labelledby="g-ingest">
@@ -153,6 +153,7 @@ import subscribePage from "/assets/pages/subscribe.js";
 import { makeHost } from "/assets/pages/host.js";
 import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
+import helpPage from "/assets/pages/help.js";
 import { initSearch } from "/assets/global-search.js";
 
 route("dashboard", dashboard);
@@ -162,6 +163,7 @@ route("shell", shellPage);
 route("settings", settingsPage);
 route("compat", compatPage);
 route("github", githubPage);
+route("help", helpPage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
@@ -208,6 +210,7 @@ const TITLES = {
   logs:      ["运行日志", "实时 SSE 日志流", "运行"],
   settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
+  help:      ["使用指南", "全平台客户端下载与快速上手说明", "概览"],
   sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
   ops:       ["运行", "检测记录 / 定时任务 / 运行日志 / 单源诊断", "运行"],
   compat:    ["兼容与回滚", "旧版能力对照与兜底入口", "系统"],
