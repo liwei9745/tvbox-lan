@@ -191,3 +191,13 @@
 .help-menu a:hover,.help-menu a:focus-visible{background:var(--surface-3);outline:2px solid var(--ring);outline-offset:-2px}
 .help-menu .ext{color:var(--muted);font-size:12px}
 .help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:11px;color:var(--muted);line-height:1.5}
+
+@media (max-width:600px){
+  .topbar{gap:8px}
+  .topbar h1{font-size:15px;white-space:nowrap}
+  .topbar .sub{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .topbar .meta{gap:5px;font-size:11px;flex-shrink:0}
+  .topbar .meta .icon-btn{padding:5px 8px;font-size:11px;white-space:nowrap;min-height:28px}
+  .topbar .meta .kbd-hint{display:none}
+  .topbar .meta #metaSites{display:none}
+}
