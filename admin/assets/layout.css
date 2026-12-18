@@ -183,3 +183,11 @@
   .bottomnav{display:flex;flex-direction:row;align-items:stretch}
   .bn-item{flex:1 1 0;min-width:0}
 }
+/* 右上角 帮助/关于 菜单 */
+.help-wrap{position:relative}
+.help-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:208px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:70}
+.help-menu[hidden]{display:none}
+.help-menu a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-size:13px;min-height:38px}
+.help-menu a:hover,.help-menu a:focus-visible{background:var(--surface-3);outline:2px solid var(--ring);outline-offset:-2px}
+.help-menu .ext{color:var(--muted);font-size:12px}
+.help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:11px;color:var(--muted);line-height:1.5}

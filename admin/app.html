@@ -125,6 +125,15 @@
       <div class="meta">
         <button class="icon-btn" id="btnSearch" type="button" aria-label="搜索（Ctrl+K）">搜索 ⌘K</button>
         <span id="metaSites">… 源</span>
+        <div class="help-wrap">
+          <button class="icon-btn" id="btnHelp" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="helpMenu" aria-label="帮助与关于">帮助 <span aria-hidden="true">⌄</span></button>
+          <div class="help-menu" id="helpMenu" role="menu" aria-label="帮助与关于" hidden>
+            <a role="menuitem" href="#/help">使用指南</a>
+            <a role="menuitem" href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener">GitHub 仓库 <span class="ext" aria-label="外部链接">↗</span></a>
+            <a role="menuitem" href="https://github.com/liwei9745/tvbox-lan/releases/latest" target="_blank" rel="noopener">检查更新 <span class="ext" aria-label="外部链接">↗</span></a>
+            <div class="help-about" role="note">TVBox-LAN · 局域网 Python 源服务<br>管理台 v2</div>
+          </div>
+        </div>
       </div>
     </header>
     <main class="content" id="page" tabindex="-1"></main>
@@ -233,6 +242,24 @@ render();
 initSearch();
 const btnSearch = $("#btnSearch");
 if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });
+const btnHelp = $("#btnHelp"), helpMenu = $("#helpMenu");
+if(btnHelp && helpMenu){
+  const setHelp = (open) => { helpMenu.hidden = !open; btnHelp.setAttribute("aria-expanded", open ? "true" : "false"); };
+  btnHelp.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = helpMenu.hidden;
+    setHelp(open);
+    if(open){ const first = helpMenu.querySelector("a"); if(first) first.focus(); }
+  });
+  document.addEventListener("click", (e) => {
+    if(!helpMenu.hidden && !e.target.closest(".help-wrap")) setHelp(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if(e.key === "Escape" && !helpMenu.hidden){ setHelp(false); btnHelp.focus(); }
+  });
+  helpMenu.addEventListener("click", (e) => { if(e.target.closest("a")) setHelp(false); });
+}
+
 const bnMore = $("#bnMore");
 if(bnMore) bnMore.addEventListener("click", () => { try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){} });
 function syncBottomNav(){
