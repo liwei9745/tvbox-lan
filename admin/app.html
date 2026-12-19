@@ -65,6 +65,7 @@
         <div class="lbl" id="g-govern">源治理</div>
         <nav class="nav">
           <a href="#/library" data-route="library"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-database"/></svg><span>资源库</span></a>
+          <a href="#/toggles" data-route="toggles"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>源开关</span></a>
           <a href="#/dedupe" data-route="dedupe"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg><span>重复清理</span></a>
         </nav>
       </div>
@@ -163,6 +164,7 @@ import { makeHost } from "/assets/pages/host.js";
 import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
+import togglesPage from "/assets/pages/toggles.js";
 import { initSearch } from "/assets/global-search.js";
 
 route("dashboard", dashboard);
@@ -173,6 +175,7 @@ route("settings", settingsPage);
 route("compat", compatPage);
 route("github", githubPage);
 route("help", helpPage);
+route("toggles", togglesPage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
@@ -220,6 +223,7 @@ const TITLES = {
   settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
   help:      ["使用指南", "全平台客户端下载与快速上手说明", "概览"],
+  toggles:   ["源开关", "像开关面板一样启用或停用每个源", "源治理"],
   sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
   ops:       ["运行", "检测记录 / 定时任务 / 运行日志 / 单源诊断", "运行"],
   compat:    ["兼容与回滚", "旧版能力对照与兜底入口", "系统"],
