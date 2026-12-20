@@ -3546,6 +3546,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "hls.js 未安装"}, 404)
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
+            if path == "/api/update/check":
+                _qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(gh_update_check((_qs.get("asset") or "").strip() or None, _qs.get("force") == "1"))
             if path == "/api/state":
                 with LOCK:
                     cfg = load_cfg()
@@ -8549,6 +8552,195 @@ def api_parsecheck(self, body):
     with PARSECHECK_LOCK:
         total = PARSECHECK["total"]
     return self.send_json({"ok": True, "started": started, "total": total})
+
+
+# ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
+
+APP_VERSION = "0.3.4"
+UPDATE_REPO = "liwei9745/tvbox-lan"
+UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
+UPDATE_MIRRORS = [
+    ("direct", "GitHub 直连", ""),
+    ("ghfast", "ghfast.top", "https://ghfast.top/"),
+    ("ghproxy", "ghproxy.net", "https://ghproxy.net/"),
+    ("ghproxycom", "gh-proxy.com", "https://gh-proxy.com/"),
+    ("moeyy", "github.moeyy.xyz", "https://github.moeyy.xyz/"),
+]
+_UPDATE_LOCK = threading.Lock()
+_UPDATE_CACHE = {"latest_ts": 0.0, "latest": None, "probe": {}}
+
+
+def _up_guess_assets(ver):
+    return [
+        "TVBox-LAN-%s-android.apk" % ver,
+        "TVBox-LAN-%s-win-x64.exe" % ver,
+        "TVBox-LAN-%s-mac-arm64.dmg" % ver,
+        "TVBox-LAN-%s-linux-x86_64.AppImage" % ver,
+        "TVBox-LAN-%s-linux-amd64.deb" % ver,
+        "TVBox-LAN-%s-server-windows-x64.zip" % ver,
+        "TVBox-LAN-%s-server-macos-arm64.zip" % ver,
+        "TVBox-LAN-%s-server-linux-x64.zip" % ver,
+    ]
+
+
+def _up_default_asset(assets):
+    if os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel"):
+        keys = ["android"]
+    elif sys.platform.startswith("win"):
+        keys = ["win-x64"]
+    elif sys.platform == "darwin":
+        keys = ["mac-arm64"]
+    else:
+        keys = ["linux-x86_64.AppImage"]
+    for k in keys:
+        for a in assets:
+            if k in a:
+                return a
+    return assets[0] if assets else ""
+
+
+def _up_atom_latest():
+    try:
+        url = "https://github.com/" + UPDATE_REPO + "/releases.atom"
+        req = Request(url, headers={"User-Agent": UA_FETCH})
+        with urlopen(req, timeout=8) as r:
+            text = r.read(600000).decode("utf-8", "replace")
+        m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", text)
+        if not m:
+            return None
+        tag = m.group(1)
+        ver = tag[1:] if tag.lower().startswith("v") else tag
+        return {"ok": True, "version": ver, "tag": "v" + ver, "assets": _up_guess_assets(ver),
+                "source": "直接 Atom", "source_id": "direct",
+                "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
+                "published_at": None, "notes": ""}
+    except Exception:
+        return None
+
+
+def _up_try_latest(entry, timeout=8):
+    mid, name, prefix = entry
+    try:
+        if mid == "direct":
+            req = Request(UPDATE_API_URL, headers={"User-Agent": UA_FETCH, "Accept": "application/vnd.github+json"})
+            with urlopen(req, timeout=timeout) as r:
+                j = json.loads(r.read(2000000).decode("utf-8", "replace"))
+            tag = str(j.get("tag_name") or "").strip()
+            ver = tag[1:] if tag.lower().startswith("v") else tag
+            if not ver:
+                return None
+            assets = [str(a.get("name")) for a in (j.get("assets") or []) if a.get("name")]
+            return {"ok": True, "version": ver, "tag": tag, "assets": assets or _up_guess_assets(ver),
+                    "source": "直接 API", "source_id": mid, "html_url": j.get("html_url") or "",
+                    "published_at": j.get("published_at"), "notes": (j.get("body") or "")[:1500]}
+        url = (prefix if prefix else "https://") + "github.com/" + UPDATE_REPO + "/releases/latest"
+        req = Request(url, headers={"User-Agent": UA_FETCH})
+        with urlopen(req, timeout=timeout) as r:
+            final = r.geturl() or url
+            html = r.read(600000).decode("utf-8", "replace")
+        text = final + " " + html
+        m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", text)
+        if not m:
+            return None
+        tag = m.group(1)
+        ver = tag[1:] if tag.lower().startswith("v") else tag
+        return {"ok": True, "version": ver, "tag": "v" + ver, "assets": _up_guess_assets(ver),
+                "source": "镜像 " + name, "source_id": mid, "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
+                "published_at": None, "notes": ""}
+    except Exception:
+        if mid == "direct":
+            return _up_atom_latest()
+        return None
+
+
+def _up_latest(force=False):
+    with _UPDATE_LOCK:
+        c = _UPDATE_CACHE.get("latest")
+        if (not force) and c and time.time() - _UPDATE_CACHE.get("latest_ts", 0) < 600:
+            return c
+    found = None
+    try:
+        with ThreadPoolExecutor(max_workers=len(UPDATE_MIRRORS)) as ex:
+            futs = [ex.submit(_up_try_latest, m) for m in UPDATE_MIRRORS]
+            for f in as_completed(futs):
+                try:
+                    r = f.result()
+                except Exception:
+                    r = None
+                if r:
+                    found = r
+                    break
+    except Exception:
+        found = None
+    if not found:
+        return {"ok": False, "error": "无法访问 GitHub API 或任一代理解 (直连/ghfast/ghproxy/gh-proxy/moeyy 均失败)"}
+    with _UPDATE_LOCK:
+        _UPDATE_CACHE["latest"] = found
+        _UPDATE_CACHE["latest_ts"] = time.time()
+    return found
+
+
+def _up_measure(url, timeout=6):
+    t0 = time.time()
+    try:
+        req = Request(url, headers={"User-Agent": UA_FETCH, "Range": "bytes=0-2047"})
+        with urlopen(req, timeout=timeout) as r:
+            code = getattr(r, "status", None) or r.getcode()
+            chunk = r.read(2048)
+            ms = int((time.time() - t0) * 1000)
+            low = chunk[:200].lower()
+            html = (b"<html" in low or b"<!doctype" in low)
+            ok = code in (200, 206) and len(chunk) > 0 and not html
+            return {"ok": ok, "code": code, "ms": ms, "error": ("返回 HTML/非文件" if html else ("" if ok else "HTTP %s" % code))}
+    except Exception as e:
+        return {"ok": False, "ms": int((time.time() - t0) * 1000), "error": str(e)[:160]}
+
+
+def _up_tuple(v):
+    a = [int(x) for x in re.findall(r"\d+", str(v or ""))][:4]
+    return tuple(a + [0] * (4 - len(a)))
+
+
+def gh_update_check(asset=None, force=False):
+    if force:
+        with _UPDATE_LOCK:
+            _UPDATE_CACHE["latest_ts"] = 0.0
+            _UPDATE_CACHE["probe"] = {}
+    latest = _up_latest(force=force)
+    if not latest or not latest.get("ok"):
+        return {"ok": False, "current": APP_VERSION, "error": (latest or {}).get("error") or "无法获取最新版本"}
+    ver = str(latest.get("version") or "")
+    assets = latest.get("assets") or _up_guess_assets(ver)
+    if not asset or asset not in assets:
+        asset = _up_default_asset(assets)
+    exts = ["tvbox-lan"]
+    with _UPDATE_LOCK:
+        c = _UPDATE_CACHE["probe"].get(asset)
+    if c and time.time() - c.get("ts", 0) < 180:
+        sources = c["sources"]
+    else:
+        futs = []
+        with ThreadPoolExecutor(max_workers=len(UPDATE_MIRRORS)) as ex:
+            for mid, name, prefix in UPDATE_MIRRORS:
+                url = (prefix if prefix else "https://") + "github.com/" + UPDATE_REPO + "/releases/download/" + str(latest.get("tag") or ("v" + ver)) + "/" + quote(asset)
+                futs.append((mid, name, url, ex.submit(_up_measure, url)))
+            sources = []
+            for mid, name, url, f in futs:
+                try:
+                    r = f.result()
+                except Exception as e:
+                    r = {"ok": False, "ms": 0, "error": str(e)[:160]}
+                r = dict(r)
+                r["id"] = mid; r["name"] = name; r["url"] = url
+                sources.append(r)
+        sources.sort(key=lambda x: (not x.get("ok"), x.get("ms", 99999)))
+        with _UPDATE_LOCK:
+            _UPDATE_CACHE["probe"][asset] = {"ts": time.time(), "sources": sources}
+    best = next((s for s in sources if s.get("ok")), None)
+    return {"ok": True, "current": APP_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
+            "hasUpdate": _up_tuple(ver) > _up_tuple(APP_VERSION), "assets": assets, "asset": asset,
+            "sources": sources, "best": best, "source": latest.get("source"), "source_id": latest.get("source_id"),
+            "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
 
 def main():

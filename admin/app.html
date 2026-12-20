@@ -91,6 +91,7 @@
         <div class="lbl" id="g-system">系统</div>
         <nav class="nav">
           <a href="#/settings" data-route="settings"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>设置</span></a>
+          <a href="#/update" data-route="update"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>版本更新</span></a>
           <a href="#/backup" data-route="backup"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg><span>备份与回滚</span></a>
           <a href="#/compat" data-route="compat"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span></a>
           <a href="#/github" data-route="github"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-github"/></svg><span>GitHub 推送</span></a>
@@ -131,7 +132,7 @@
           <div class="help-menu" id="helpMenu" role="menu" aria-label="帮助与关于" hidden>
             <a role="menuitem" href="#/help">使用指南</a>
             <a role="menuitem" href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener">GitHub 仓库 <span class="ext" aria-label="外部链接">↗</span></a>
-            <a role="menuitem" href="https://github.com/liwei9745/tvbox-lan/releases/latest" target="_blank" rel="noopener">检查更新 <span class="ext" aria-label="外部链接">↗</span></a>
+            <a role="menuitem" href="#/update">检查更新</a>
             <div class="help-about" role="note">TVBox-LAN · 局域网 Python 源服务<br>管理台 v2</div>
           </div>
         </div>
@@ -142,7 +143,7 @@
 </div>
 
 <script type="module">
-import { render, route, connectEvents, api, $ } from "/assets/core.js";
+import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js";
 import libraryPage from "/assets/pages/library.js";
@@ -165,6 +166,7 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
+import updatePage from "/assets/pages/update.js";
 import { initSearch } from "/assets/global-search.js";
 
 route("dashboard", dashboard);
@@ -176,6 +178,7 @@ route("compat", compatPage);
 route("github", githubPage);
 route("help", helpPage);
 route("toggles", togglesPage);
+route("update", updatePage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
@@ -224,6 +227,7 @@ const TITLES = {
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
   help:      ["使用指南", "全平台客户端下载与快速上手说明", "概览"],
   toggles:   ["源开关", "像开关面板一样启用或停用每个源", "源治理"],
+  update:    ["版本更新", "检测最新版并测量 GitHub 直连 / 代理线路质量", "系统"],
   sites:     ["资源库 · 表格视图", "批量启停与删除", "源治理"],
   ops:       ["运行", "检测记录 / 定时任务 / 运行日志 / 单源诊断", "运行"],
   compat:    ["兼容与回滚", "旧版能力对照与兜底入口", "系统"],
@@ -335,6 +339,19 @@ if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) 
   if(led) led.className = "led " + (running ? "busy" : "on");
   if(txt) txt.textContent = running ? "任务进行中" : "已连接";
 });
+
+/* 自动检测更新：每个浏览器 24h 最多查询一次；发现新版本仅提示（不自动下载/安装）。 */
+setTimeout(async () => {
+  try{
+    const KEY = 'tvbox.updateCheck';
+    let last = 0;
+    try{ last = Number(localStorage.getItem(KEY) || 0); }catch(e){}
+    if(last && Date.now() - last < 24 * 3600 * 1000) return;
+    const st = await api('/api/update/check');
+    try{ localStorage.setItem(KEY, String(Date.now())); }catch(e){}
+    if(st && st.ok && st.hasUpdate){ toast('发现新版本 v' + st.latest + '，到「版本更新」查看', false); }
+  }catch(e){}
+}, 5000);
 </script>
 </body>
 </html>
