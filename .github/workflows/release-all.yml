@@ -220,6 +220,12 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_STORE_FILE: release-key.jks
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -246,27 +252,19 @@ jobs:
           cp -r tools/catpaw apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/catpaw
           python3 --version
           python3 -m pip install --upgrade pip
-      - name: Decode Keystore (if provided)
-        if: env.ANDROID_KEYSTORE_BASE64 != ''
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - name: Decode release keystore
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/tvbox-lan-android/app/release-key.jks
-      - name: Build APK (Release if keystore exists, else Debug)
-        working-directory: apps/tvbox-lan-android
-        env:
-          ANDROID_STORE_FILE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release-key.jks' || '' }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -f "app/release-key.jks" ]; then
-            echo "Building signed RELEASE APK..."
-            gradle --no-daemon assembleRelease
-          else
-            echo "Building DEBUG APK (no keystore secret configured)..."
-            gradle --no-daemon assembleDebug
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing — refusing to build with a throwaway debug key"
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/tvbox-lan-android/app/release-key.jks
+          test -s apps/tvbox-lan-android/app/release-key.jks
+      - name: Build signed RELEASE APK (stable keystore required)
+        working-directory: apps/tvbox-lan-android
+        run: |
+          echo "Building signed RELEASE APK with persistent keystore..."
+          gradle --no-daemon assembleRelease
       - name: Verify APK contents
         run: |
           set -e
@@ -295,6 +293,18 @@ jobs:
           print("Android TV banner present")
           print("APK verified:", len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
           PY
+      - name: Verify APK signing certificate
+        run: |
+          set -e
+          APK=$(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | head -1)
+          APKSIGNER=$(command -v apksigner || true)
+          if [ -z "$APKSIGNER" ]; then APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -1); fi
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
+          grep -q "CN=TVBox-LAN" /tmp/apk-certs.txt
+          ! grep -q "CN=Android Debug" /tmp/apk-certs.txt
+          echo "Stable release certificate verified"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

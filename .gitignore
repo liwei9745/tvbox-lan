@@ -28,3 +28,8 @@ apps/tvbox-lan-android/.gradle/
 apps/tvbox-lan-android/build/
 apps/tvbox-lan-android/app/build/
 apps/tvbox-lan-android/app/src/main/assets/tvbox/
+
+# Android release signing keystore (uploaded to GitHub Secrets only)
+apps/tvbox-lan-android/app/release-key.jks
+*.p12
+*.jks
