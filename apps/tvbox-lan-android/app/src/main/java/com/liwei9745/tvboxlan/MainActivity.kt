@@ -1,10 +1,13 @@
 package com.liwei9745.tvboxlan
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -17,6 +20,11 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    companion object {
+        private const val FILE_CHOOSER_REQUEST = 4101
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,7 +42,36 @@ class MainActivity : AppCompatActivity() {
         web.settings.loadWithOverviewMode = true
         web.settings.useWideViewPort = true
         web.settings.cacheMode = WebSettings.LOAD_DEFAULT
-        web.webChromeClient = WebChromeClient()
+
+        // WebView 内 <input type="file"> 默认点了没反应：必须由宿主接管文件选择器，
+        // 否则「导入源 → 点击选择」在 Android 上无法调起手机本地文件目录。
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                // 同一个 WebView 再次触发时，先取消上一次未完成的选择，避免页面一直等待。
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = callback
+                return try {
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        if (fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent.createChooser(intent, "选择要导入的文件"), FILE_CHOOSER_REQUEST)
+                    true
+                } catch (e: Exception) {
+                    android.util.Log.e("TVBoxLan", "open file chooser failed", e)
+                    this@MainActivity.filePathCallback = null
+                    false
+                }
+            }
+        }
         web.webViewClient = WebViewClient()
 
         val remote = intent?.getStringExtra("url")
@@ -64,6 +101,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }, "wait-ready").start()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_CHOOSER_REQUEST) return
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return
+        if (resultCode != Activity.RESULT_OK) {
+            cb.onReceiveValue(null)
+            return
+        }
+        val uris = ArrayList<Uri>()
+        val clip = data?.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data?.data?.let { uris.add(it) }
+        }
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
     }
 
     private fun probe(url: String): Boolean {
