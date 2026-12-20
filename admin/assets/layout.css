@@ -4,7 +4,7 @@
   border-right:1px solid var(--line);display:flex;flex-direction:column;
   position:sticky;top:0;height:100vh;padding:18px 12px 12px}
 .brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px}
-.brand .logo{width:34px;height:34px;border-radius:11px;display:block;flex:0 0 auto;
+.brand .logo{width:34px;height:34px;border-radius:11px;display:block;flex:0 0 auto;object-fit:contain;
   box-shadow:0 0 0 1px rgba(90,162,255,.18),0 4px 14px -6px rgba(61,139,253,.55)}
 .brand b{display:block;font-size:13.5px;letter-spacing:.2px}
 .brand small{display:block;color:var(--muted);font-size:11px}

@@ -7,6 +7,7 @@ function ft(ts){
 }
 
 export default async function updatePage(root){
+  window.__updCheck = () => check(true, S ? S.asset : "");
   root.innerHTML =
     card("版本更新",
       '<div class="hint" style="line-height:1.6;margin-bottom:10px">' +

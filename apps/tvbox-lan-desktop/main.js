@@ -15,34 +15,22 @@ const dgram = require("node:dgram");
 const http = require("node:http");
 const https = require("node:https");
 
-// ---- 检查更新（走服务端统一更新接口：直连 + GitHub 代理线路质量测试）----
+// ---- 检查更新（打开内置版本更新中心并触发实时测速）----
 async function checkForUpdates() {
-  const { dialog } = require("electron");
-  let r = null;
-  try { r = await httpGetJson(LOCAL_BASE + "/api/update/check", 45000); } catch (e) { r = null; }
-  if (!r || !r.ok) {
-    await dialog.showMessageBox({ type: "warning", title: "检查更新失败",
-      message: "无法获取更新信息", detail: (r && r.error) || "更新源不可达，请检查网络或稍后重试。" });
-    return;
-  }
-  if (!r.hasUpdate) {
-    await dialog.showMessageBox({ type: "info", title: "已是最新版本",
-      message: "当前 v" + r.current + " 已是最新版本", detail: "最新版本: v" + r.latest });
-    return;
-  }
-  const best = r.best || null;
-  const detail = best
-    ? "最佳线路: " + best.name + " (" + best.ms + " ms)" + (r.sources ? "   [" + r.sources.filter(s => s.ok).length + " 条可用线路]" : "")
-    : "所有下载线路均探测失败，可在更新中心查看详情";
-  const buttons = best ? ["立即下载", "查看更新中心", "取消"] : ["查看更新中心", "取消"];
-  const { response } = await dialog.showMessageBox({ type: "info", title: "发现新版本",
-    message: "发现新版本 v" + r.latest + "（当前 v" + r.current + "）", detail: detail, buttons: buttons });
-  if (best && response === 0) { shell.openExternal(best.url); return; }
-  if ((best && response === 1) || (!best && response === 0)) {
-    loadWorkbench(LOCAL_BASE);
-    if (win) win.webContents.once("did-finish-load", () => { win.webContents.executeJavaScript("location.hash='#/update'").catch(() => {}); });
+  loadWorkbench(LOCAL_BASE);
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    win.webContents.once("did-finish-load", () => {
+      win.webContents.executeJavaScript("location.hash='#/update'; if(window.__updCheck) window.__updCheck();").catch(() => {});
+    });
+    // 如果已经加载了工作台，直接切过去并触发刷新
+    try {
+      await win.webContents.executeJavaScript("location.hash='#/update'; if(window.__updCheck) window.__updCheck();");
+    } catch {}
   }
 }
+
 
 const { spawn } = require("node:child_process");
 

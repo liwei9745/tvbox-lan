@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "tvbox-lan-desktop",
-  "version": "0.3.4",
-  "description": "TVBox-LAN 一体化桌面客户端：内置完整服务端（管理后台+试播+依赖），开箱即用",
+  "version": "0.3.5",
+  "description": "TVBox-LAN 涓€浣撳寲妗岄潰瀹㈡埛绔細鍐呯疆瀹屾暣鏈嶅姟绔紙绠＄悊鍚庡彴+璇曟挱+渚濊禆锛夛紝寮€绠卞嵆鐢?,
   "main": "main.js",
   "author": "liwei9745",
   "license": "MIT",
@@ -72,3 +72,4 @@
     "url": "https://github.com/liwei9745/tvbox-lan.git"
   }
 }
+
