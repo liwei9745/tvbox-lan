@@ -8556,7 +8556,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-APP_VERSION = "0.3.4"
+RELEASE_VERSION = "0.3.8"
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_MIRRORS = [
@@ -8708,7 +8708,7 @@ def gh_update_check(asset=None, force=False):
             _UPDATE_CACHE["probe"] = {}
     latest = _up_latest(force=force)
     if not latest or not latest.get("ok"):
-        return {"ok": False, "current": APP_VERSION, "error": (latest or {}).get("error") or "无法获取最新版本"}
+        return {"ok": False, "current": RELEASE_VERSION, "error": (latest or {}).get("error") or "无法获取最新版本"}
     ver = str(latest.get("version") or "")
     assets = latest.get("assets") or _up_guess_assets(ver)
     if not asset or asset not in assets:
@@ -8737,8 +8737,8 @@ def gh_update_check(asset=None, force=False):
         with _UPDATE_LOCK:
             _UPDATE_CACHE["probe"][asset] = {"ts": time.time(), "sources": sources}
     best = next((s for s in sources if s.get("ok")), None)
-    return {"ok": True, "current": APP_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
-            "hasUpdate": _up_tuple(ver) > _up_tuple(APP_VERSION), "assets": assets, "asset": asset,
+    return {"ok": True, "current": RELEASE_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
+            "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION), "assets": assets, "asset": asset,
             "sources": sources, "best": best, "source": latest.get("source"), "source_id": latest.get("source_id"),
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
