@@ -2723,7 +2723,20 @@ UA_FETCH = UA_PROBE if "UA_PROBE" in globals() else "Mozilla/5.0 (Windows NT 10.
 
 
 def fetch_url(url, timeout=25, limit=12 * 1024 * 1024):
-    req = Request(url, headers={"User-Agent": UA_FETCH, "Accept": "*/*"})
+    # 支持 URL 内嵌 basic auth（如 G-box 的 http://alist:alist@host:4567/open）：
+    # urllib 不会自动处理 userinfo，这里转成 Authorization 头并从 URL 里移除。
+    from urllib.parse import unquote as _uq
+    p = urlparse(str(url))
+    headers = {"User-Agent": UA_FETCH, "Accept": "*/*"}
+    clean = str(url)
+    if p.username is not None:
+        tok = base64.b64encode(("%s:%s" % (_uq(p.username or ""), _uq(p.password or ""))).encode()).decode()
+        headers["Authorization"] = "Basic " + tok
+        host = p.hostname or ""
+        if p.port:
+            host += ":" + str(p.port)
+        clean = p._replace(netloc=host).geturl()
+    req = Request(clean, headers=headers)
     with urlopen(req, timeout=timeout) as r:
         return r.read(limit)
 
@@ -2758,7 +2771,48 @@ def _import_live_file(cfg, filename, raw, base):
     return {"file": filename, "status": "imported", "name": name, "reason": "已接入直播源 " + url}
 
 
-def _import_json(cfg, filename, raw, replace_same, base, depth=0):
+def _catvod_ext_sig(ext):
+    try:
+        return json.dumps(ext, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except Exception:
+        return str(ext)
+
+
+def _resolve_relative_refs(v, source_url, depth=0):
+    # 只对字符串 ext 做同源补全；dict/list 形 ext 内的 startPage 等字段保持原样（"/" 有语义，不能瞎改）。
+    if not source_url or not isinstance(v, str):
+        return v
+    t = v.strip()
+    if t.startswith(("./", "../")) or (t.startswith("/") and not t.startswith("//")):
+        try:
+            return urljoin(source_url, t)
+        except Exception:
+            return v
+    return v
+
+
+def _crawl_add_catvod(cfg, name, api, typ, ext, tag=None, orig_key=None, section=None):
+    """CatVod/G-box JS 源：同一个 api 可能靠 ext 区分多个站，去重必须带 ext。"""
+    api = str(api or "").strip()
+    if not api.startswith(("http://", "https://")):
+        return None
+    sig = _catvod_ext_sig(ext)
+    for x in cfg.get("sites") or []:
+        if api_canon(str(x.get("api") or "")) == api_canon(api) and _catvod_ext_sig(x.get("ext")) == sig:
+            return "DUP:" + str(x.get("key"))
+    key = "cat_" + hashlib.sha1((api + "|" + sig + "|" + str(typ)).encode()).hexdigest()[:10]
+    site = {"key": key, "name": str(name or api)[:40], "type": int(typ or 3), "api": api,
+            "searchable": 1, "group": "CatVod/G-box", "stage": "candidate"}
+    if ext is not None:
+        site["ext"] = ext
+    if orig_key:
+        site["catvod_key"] = str(orig_key)[:80]
+    if section:
+        site["catvod_section"] = str(section)
+    cfg["sites"].append(site)
+    return key
+
+def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url=""):
     try:
         data = json.loads(decode_source(raw))
     except Exception as e:
@@ -2771,25 +2825,39 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
         return [{"file": filename, "status": "invalid", "reason": "多仓嵌套过深，已跳过"}]
 
     results = []
+    sites_flat = []
+    for _sec in ("video", "read", "comic", "pan"):
+        _sv = data.get(_sec)
+        if isinstance(_sv, dict) and isinstance(_sv.get("sites"), list):
+            for _s in _sv.get("sites") or []:
+                if isinstance(_s, dict):
+                    _ss = dict(_s); _ss["_catvod_section"] = _sec; sites_flat.append(_ss)
+    for _s in data.get("sites") or []:
+        if isinstance(_s, dict):
+            _ss = dict(_s); _ss.setdefault("_catvod_section", ""); sites_flat.append(_ss)
     for u in (data.get("urls") or [])[:10]:
         try:
             sub = fetch_url(str(u))
-            results.extend(_import_json(cfg, "%s → %s" % (filename, str(u)[:70]), sub, replace_same, base, depth + 1)) 
+            results.extend(_import_json(cfg, "%s → %s" % (filename, str(u)[:70]), sub, replace_same, base, depth + 1, source_url=str(u)))
         except Exception as e:
             results.append({"file": filename, "status": "invalid", "reason": "多仓拉取失败: %s" % e})
 
     py_ok = 0
-    for s in data.get("sites") or []:
-        if not isinstance(s, dict):
-            continue
+    for s in sites_flat:
         api = str(s.get("api") or "").strip()
         name = str(s.get("name") or "").strip() or os.path.basename(api) or "未命名"
         if not api:
             continue
+        if source_url and not api.startswith(("http://", "https://", "file://", "clan://", "assets://", "data:")):
+            try:
+                api = urljoin(source_url, api)
+            except Exception:
+                pass
         if api.startswith(("./", "file://", "clan://", "assets://")):
             results.append({"file": name, "status": "skip", "reason": "本地/相对路径源，不需要导入"})
             continue
         target = api.split("|")[0]
+        ext = _resolve_relative_refs(s.get("ext"), source_url) if source_url else s.get("ext")
         if target.startswith(("http://", "https://")) and target.lower().split("?")[0].endswith(".py"):
             try:
                 content = fetch_url(target)
@@ -2819,8 +2887,13 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0):
                     continue
             if target.startswith(("http://", "https://")):
                 if low.split("?")[0].endswith(".js"):
-                    k = _crawl_add_generic(cfg, name, target, have, typ=3, tag="订阅")
-                    kind = "JS 源"
+                    if source_url:
+                        k = _crawl_add_catvod(cfg, name, target, typ or 3, ext, tag="G-box",
+                                               orig_key=s.get("key"), section=s.get("_catvod_section"))
+                        kind = "CatVod/G-box JS 源"
+                    else:
+                        k = _crawl_add_generic(cfg, name, target, have, typ=3, tag="订阅")
+                        kind = "JS 源"
                 elif typ == 1 or "/api.php" in low or "provide/vod" in low or "json.php" in low:
                     k = _crawl_add_cms(cfg, name, target, have, tag="订阅")
                     kind = "CMS 站"
@@ -2906,7 +2979,7 @@ def _import_tar(cfg, filename, raw, replace_same, base):
     return results or [{"file": filename, "status": "invalid", "reason": "压缩包里没有可导入的 py/json/m3u/txt"}]
 
 
-def import_any(cfg, filename, raw, replace_same=False, base=""):
+def import_any(cfg, filename, raw, replace_same=False, base="", source_url=""):
     fn = str(filename or "upload.bin")
     low = fn.lower()
     if low.endswith(".py"):
@@ -2916,7 +2989,7 @@ def import_any(cfg, filename, raw, replace_same=False, base=""):
     if low.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
         return _import_tar(cfg, fn, raw, replace_same, base)
     if low.endswith(".json"):
-        return _import_json(cfg, fn, raw, replace_same, base)
+        return _import_json(cfg, fn, raw, replace_same, base, source_url=source_url)
     if low.endswith((".m3u", ".m3u8", ".txt")):
         text = decode_source(raw)
         if low.endswith(".txt") and not _is_live_text(text):
@@ -5442,7 +5515,7 @@ $('send').onclick=async function(){
 
 
     def api_import_js(self, body):
-        """导入 JS 爬虫源：远程 URL 直接登记，本地文件存到 www/js/ 后登记。"""
+        """导入 JS 爬虫源：远程 .js 直接登记；index.js.md5 先验 MD5 再下载 JS；本地文件存到 www/js/ 后登记。"""
         import hashlib as _h
         urls = body.get("urls") or []
         files = body.get("files") or []
@@ -5451,11 +5524,45 @@ $('send').onclick=async function(){
             urls = [urls]
         for u in urls[:50]:
             u = str(u or "").strip()
-            if not u.startswith("http") or not u.split("?")[0].endswith(".js"):
-                reason = "不是 http(s) 的 .js 地址"
+            _path, _sep, _qs = u.partition("?")
+            _is_md5 = u.startswith(("http://", "https://")) and _path.lower().endswith(".md5")
+            if not u.startswith("http") or not (_path.lower().endswith(".js") or _is_md5):
+                reason = "不是 http(s) 的 .js 或 index.js.md5 地址"
                 if u.lower().split("?")[0].endswith((".json", ".txt")):
                     reason = "这是订阅配置，请到「订阅识别」页点「识别并导入/爬取并导入」，或在「文件/地址」导入"
                 items.append({"file": u, "status": "invalid", "reason": reason})
+                continue
+            if _is_md5:
+                # CatVodOpen/猫影视 node 接口：url 返回 32 位 MD5；实际 JS 是去掉 .md5 后缀的同路径。
+                try:
+                    mraw = fetch_url(u, timeout=20, limit=4096)
+                    mm = re.search(r"[0-9a-fA-F]{32}", mraw.decode("utf-8", "replace"))
+                    if not mm:
+                        raise ValueError(".md5 文件里没有找到 32 位 MD5")
+                    expect = mm.group(0).lower()
+                    js_url = _path[:-4] + ((_sep + _qs) if _sep else "")
+                    jraw = fetch_url(js_url, timeout=60, limit=20 * 1024 * 1024)
+                    got = _h.md5(jraw).hexdigest()
+                    if got != expect:
+                        raise ValueError("MD5 校验失败（期望 %s，实际 %s）" % (expect, got))
+                    jtext = jraw.decode("utf-8", "replace")
+                    if jtext[:40].startswith(("ENC1:", "ENC2:")):
+                        items.append({"file": u, "status": "skipped", "reason": "加密扩展包（非标准 JS 爬虫）"})
+                        continue
+                    jlow = jtext.lower()
+                    if not any(sig.lower() in jlow for sig in JS_SPIDER_SIGNS):
+                        items.append({"file": u, "status": "skipped", "reason": "MD5 校验通过，但 JS 中没有发现爬虫接口签名"})
+                        continue
+                    os.makedirs(JSDIR, exist_ok=True)
+                    digest = _h.sha1(jraw).hexdigest()[:10]
+                    with open(os.path.join(JSDIR, digest + ".js"), "wb") as fh:
+                        fh.write(jraw)
+                    stem = os.path.splitext(os.path.basename(_path[:-4]))[0] or "index"
+                    items.append({"file": u, "status": "local", "url": "./js/" + digest + ".js",
+                                  "probe": {"kind": "spider", "size": len(jraw), "md5": got, "md5_ok": True},
+                                  "name": ("猫影视Node " + stem)[:40]})
+                except Exception as e:
+                    items.append({"file": u, "status": "invalid", "reason": "index.js.md5 导入失败: %s" % str(e)[:120]})
                 continue
             probe = probe_js(u)
             if probe.get("kind") == "spider":
@@ -5594,7 +5701,7 @@ $('send').onclick=async function(){
                 if not os.path.splitext(name)[1]:
                     name += ".json"
                 try:
-                    res = import_any(cfg, name, raw, replace_same, base)
+                    res = import_any(cfg, name, raw, replace_same, base, source_url=u)
                 except Exception as e:
                     res = [{"file": u, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
@@ -8847,7 +8954,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.15"
+RELEASE_VERSION = "0.3.16"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

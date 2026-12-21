@@ -28,19 +28,30 @@ export default async function importPage(root){
       '<div id="fileList" class="hint" style="margin-top:8px">还没有选择文件</div>') +
     card("从地址导入",
       '<div class="row" style="gap:8px">' +
-        '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / 猫影视 /open / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="impUrlGo">导入</button>' +
         '<button class="btn ghost" id="impInbox">从收件箱导入</button></div>' +
       '<div class="hint" id="inboxHint" style="margin-top:8px;line-height:1.6">收件箱是服务器上的一个文件夹（不是邮箱），正在获取当前环境的目录…</div>') +
     card("JS 爬虫源",
-      '<div class="hint">支持 CatVod/FongMi JS 爬虫（spider.js）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
-      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个）</span>' +
-        '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js"></textarea></div>' +
+      '<div class="hint">支持 .js 爬虫和 CatVodOpen 的 <b>index.js.md5</b> 接口（会先校验 MD5，再下载 JS 存入 www/js/ 并登记）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
+      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5）</span>' +
+        '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js 或 https://…/node/-/index.js.md5"></textarea></div>' +
       '<div class="row" style="margin-top:8px">' +
         '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
         '<span class="hint" id="jsFileName"></span>' +
         '<button class="btn primary sm" id="jsGo" style="margin-left:auto">导入 JS 源</button></div>' +
       '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
+    card("猫影视 / G-box 接口",
+      '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
+        '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext。</div>' +
+      '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个）</span>' +
+        '<textarea id="catUrls" rows="2" placeholder="http://…:4567/open"></textarea></div>' +
+      '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个）</span>' +
+        '<textarea id="catNodeUrls" rows="2" placeholder="http://…:4567/node/-/index.js.md5"></textarea></div>' +
+      '<div class="row" style="margin-top:8px">' +
+        '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
+        '<span class="hint" id="catMsg"></span></div>' +
+      '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
     '<div id="impResult"></div>';
 
   const drop = $("#drop"), input = $("#fileInput");
@@ -165,6 +176,35 @@ export default async function importPage(root){
     }catch(e){ $("#jsMsg").textContent = "失败：" + e.message; }
   });
 
+  const catGo = $("#catGo");
+  if(catGo) catGo.addEventListener("click", async () => {
+    const cfgUrls = ($("#catUrls").value || "").split(/\s+/).filter(Boolean);
+    const nodeUrls = ($("#catNodeUrls").value || "").split(/\s+/).filter(Boolean);
+    if(!cfgUrls.length && !nodeUrls.length) return toast("填猫影视配置接口或 node 接口地址", true);
+    let results = [];
+    let catAdded = 0, nodeAdded = 0;
+    try{
+      if(cfgUrls.length){
+        const r = await api("/api/import-url", { urls: cfgUrls, replaceSameName: $("#impReplace").checked });
+        results = results.concat(r.results || []);
+        catAdded = (r.results || []).filter(x => x.status === "imported" || x.status === "replaced").length;
+      }
+      if(nodeUrls.length){
+        const r = await api("/api/import-js", { urls: nodeUrls });
+        const added = r.added || [];
+        nodeAdded = added.length;
+        const map = {}; added.forEach(a => { map[a.api] = a; });
+        (r.items || []).forEach(it => {
+          const a = map[it.url];
+          results.push({ file: it.file || "", status: a ? "imported" : (it.status || "skipped"),
+                         key: a ? a.key : "", reason: a ? ("已登记为 JS 源：" + (a.name || "")) : (it.reason || "") });
+        });
+      }
+      if(results.length) show(results);
+      $("#catMsg").textContent = "完成：/open 新增 " + catAdded + " 条，index.js.md5 新增 " + nodeAdded + " 个 JS 源";
+      autoCheck(results);
+    }catch(e){ $("#catMsg").textContent = "导入失败：" + e.message; }
+  });
   function show(results){
     const ok = results.filter(x => x.status === "imported" || x.status === "replaced").length;
     $("#impResult").innerHTML = card("导入结果",
