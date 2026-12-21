@@ -5769,7 +5769,7 @@ $('send').onclick=async function(){
                 if isinstance(ext,str) and ext.startswith(("http://","https://")): site["ext"]=item["new"]; changed+=1
             if changed: save_cfg(cfg,"monitor-replace")
             audit("monitor-replace",str(changed))
-            return self.send_json({"ok":True,"changed":changed,"candidates":candidates})
+            return self.send_json({"ok":True,"changed":changed,"keys":[item.get("key") for item in candidates if item.get("key") in _allow],"candidates":candidates})
     def api_source_pack(self, body):
         action = str(body.get("action") or "preview").lower()
         if action == "export":
@@ -9245,7 +9245,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.22"
+RELEASE_VERSION = "0.3.23"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
