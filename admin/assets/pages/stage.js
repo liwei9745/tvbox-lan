@@ -1,6 +1,6 @@
 /* ============ pages/stage.js：检测中心（统一健康状态 + 一键检测 + 高级工具） ============ */
 import { api, esc, fmtTime, toast, $ } from "../core.js";
-import { card, tag, chips, empty, drawer, skeletonRows } from "../ui.js";
+import { tag, empty, drawer, skeletonRows } from "../ui.js";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },
@@ -145,10 +145,9 @@ export default async function stagePage(root){
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
-    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1;min-width:12em;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:44px" id="capRefresh">刷新能力</button></div>' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:44px" id="capRefresh">刷新能力</button></div>' +
       '<div class="row" id="quickBar" role="status" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
         '<span class="spin" id="quickSpin"></span>' +
-        '<div class="ring" id="quickRing" style="--p:0"><span><b id="quickRingPct">0%</b></span></div>' +
         '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
@@ -164,7 +163,7 @@ export default async function stagePage(root){
         '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
         '<button class="btn ghost" id="btnAdv">高级工具</button>' +
       "</div>" +
-      '<div class="row" id="healthChips" style="margin-top:12px;align-items:center"></div>' +
+      '<div id="healthChips" role="group" aria-label="按检测状态筛选" style="margin-top:12px"></div>' +
       '<details id="provFilters"' + (window.matchMedia("(max-width: 768px)").matches ? "" : " open") + '>' +
         '<summary><b>分类筛选</b> <span class="hint" id="provCount"></span></summary>' +
         '<div class="row">' +
@@ -362,7 +361,7 @@ function paintMode(){
   $("#resCard").style.display = engine ? "" : "none";
   $("#adbPane").style.display = engine ? "none" : "";
   $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === MODE));
-  $("#modeHint").textContent = engine ? "统一状态：可用 / 可解析 / 网盘 / 失效 / 未检测" : "接电视做真机检测与控制";
+  $("#modeHint").textContent = engine ? "按状态筛选检测结果" : "接电视做真机检测与控制";
   if(!engine) loadTv();
 }
 
@@ -371,7 +370,7 @@ async function loadSummary(){
     const d = await api("/api/health/summary");
     SUMMARY = d || { items: [], counts: {}, total: 0 };
     paintChips(); paintProvFilters(); paintRows();
-    $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源 · 可播放 " + ((SUMMARY.counts || {}).ok || 0);
+    $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源";
     const ts = SUMMARY.engine_ts ? fmtTime(SUMMARY.engine_ts) : "从未";
     $("#resCount").textContent = "最近检测：" + ts;
   }catch(e){
@@ -381,11 +380,12 @@ async function loadSummary(){
 
 function paintChips(){
   const c = SUMMARY.counts || {};
-  $("#healthChips").innerHTML = chips(FILTERS.map(f => ({
-    id: f.id,
-    label: f.label,
-    count: f.id === "all" ? SUMMARY.total : (c[f.id] || 0)
-  })), FLT, null);
+  $("#healthChips").innerHTML = '<div class="chips">' + FILTERS.map(f => {
+    const count = f.id === "all" ? SUMMARY.total : c[f.id];
+    const selected = f.id === FLT;
+    return '<button type="button" class="chip' + (selected ? ' on' : '') + '" data-chip="' + f.id +
+      '" aria-pressed="' + selected + '"><span>' + esc(f.label) + '</span> <b>' + esc(count || 0) + '</b></button>';
+  }).join("") + '</div>';
   $("#healthChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
     FLT = b.dataset.chip; writeState(); paintChips(); paintRows();
     $("#healthChips .chip.on")?.focus({preventScroll:true});
@@ -580,8 +580,6 @@ async function pollQuick(){
       $("#quickPbar").classList.add("running");
       if($("#quickSpin")) $("#quickSpin").style.display = "";
       $("#quickFill").style.width = pct + "%";
-      if($("#quickRing")) $("#quickRing").style.setProperty("--p", pct);
-      if($("#quickRingPct")) $("#quickRingPct").textContent = pct + "%";
       $("#quickText").textContent = quickPhaseText(st.phase) + " · " + pct + "% · " + (st.done || 0) + " / " + (st.total || 0);
       QUICK_TIMER = setTimeout(pollQuick, 2000);
       return;
@@ -589,8 +587,6 @@ async function pollQuick(){
     $("#quickPbar").classList.remove("running");
     if($("#quickSpin")) $("#quickSpin").style.display = "none";
     $("#quickFill").style.width = "100%";
-    if($("#quickRing")) $("#quickRing").style.setProperty("--p", 100);
-    if($("#quickRingPct")) $("#quickRingPct").textContent = "100%";
     $("#quickText").textContent = "完成 · 100%";
     const finishedBar = $("#quickBar");
     setTimeout(() => { if(finishedBar.isConnected && !$("#quickPbar").classList.contains("running")) finishedBar.style.display = "none"; }, 1200);

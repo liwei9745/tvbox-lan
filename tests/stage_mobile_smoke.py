@@ -18,7 +18,7 @@ SOURCE = {
 OTHER = {"key": "other", "name": "示例脚本源", "sourceType": "js", "status": "ok"}
 
 
-def mock_requests(context, kind, errors):
+def mock_requests(context, kind, errors, busy=False):
     docker = kind == "docker"
     runtime = {"kind": kind, "label": "Docker" if docker else "Android"}
     responses = {
@@ -32,6 +32,17 @@ def mock_requests(context, kind, errors):
         "/api/check/quick": {"running": False},
         "/api/update/check": {"ok": True, "hasUpdate": False},
     }
+    if busy:
+        statuses = ["pan"] * 10 + ["dead"] * 3 + ["untested"] * 185
+        items = [{"key": f"sample_{i}", "name": f"示例源 {i + 1}", "status": status}
+                 for i, status in enumerate(statuses)]
+        responses["/api/state"] = {"sites": items}
+        responses["/api/health/summary"] = {
+            "items": items, "total": len(items), "counts": {s: statuses.count(s) for s in set(statuses)},
+        }
+        responses["/api/check/quick"] = {"state": {
+            "running": True, "phase": "cms-scan", "done": 99, "total": 198,
+        }}
     result = {
         "kind": "api", "status": "ok", "code": "ok", "message": "HTTP 请求成功",
         "dns": "ok", "tls": "ok", "http_status": 200, "elapsed_ms": 25, "redirects": 0,
@@ -65,7 +76,8 @@ def check_width(page, width):
     # The shell hides overflow-x: document.scrollWidth alone misses clipped tables.
     assert page.evaluate("innerWidth") == width, "Mobile viewport meta missing"
     overflow = page.evaluate("""() => {
-        const nodes = document.querySelectorAll(`html, body, #page, #quickCard, #healthChips .chips,
+        const nodes = document.querySelectorAll(`html, body, #page, #quickCard, #quickBar, #healthChips,
+            #healthChips .chips, #healthChips button,
             #provFilters, #provFilters select, #resCard, #resCard .scroll, #resBody,
             #resBody tr, #resBody td, #resBody b, #resBody .tag, #resBody button`);
         return [...nodes].filter(el => {
@@ -75,6 +87,53 @@ def check_width(page, width):
         }).map(el => [el.id || el.className || el.tagName, el.clientWidth, el.scrollWidth]);
     }""")
     assert not overflow, f"Horizontal clipping at {width}px: {overflow}"
+
+
+def check_status_grid(browser, width, height, dpr, zoom):
+    print(f"stage filters: {width}x{height}, DPR {dpr}, text {zoom}%", flush=True)
+    with browser.new_context(viewport={"width": width, "height": height}, is_mobile=width < 1000,
+                             has_touch=width < 1000, device_scale_factor=dpr, reduced_motion="reduce",
+                             service_workers="block") as context:
+        errors = []
+        mock_requests(context, "android", errors, busy=True)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/?nosse=1#/stage")
+        expect(page.locator("#quickText")).to_contain_text("50%")
+        assert page.locator("#quickBar").inner_text().count("%") == 1
+        page.evaluate("zoom => { document.documentElement.style.fontSize = zoom + '%'; }", zoom)
+        if zoom > 100:
+            page.evaluate("document.documentElement.dataset.theme = 'light'")
+        grid = page.locator("#healthChips")
+        buttons = grid.get_by_role("button")
+        expect(buttons).to_have_count(6)
+        columns = buttons.evaluate_all("els => new Set(els.map(el => el.offsetLeft)).size")
+        assert columns == (6 if width >= 1000 else 2 if zoom == 200 else 3), (width, zoom, columns)
+        check_width(page, width)
+        for i, (name, count) in enumerate(zip(("全部", "可用", "可解析", "网盘", "失效", "未检测"),
+                                              (198, 0, 0, 10, 3, 185))):
+            button = buttons.nth(i)
+            expect(button.locator("span")).to_have_text(name)
+            expect(button.locator("b")).to_have_text(str(count))
+            assert button.evaluate("""el => {
+                const b = el.getBoundingClientRect();
+                return b.height >= 44 && b.width >= 44 && [...el.children].every(child => {
+                    const range = document.createRange();
+                    range.selectNodeContents(child);
+                    const r = range.getBoundingClientRect();
+                    return range.getClientRects().length === 1 && r.width > 0 && r.left >= b.left &&
+                        r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom;
+                });
+            }"""), f"Wrapped or clipped {name} at {width}px"
+        if width < 1000:
+            buttons.last.tap()
+        else:
+            buttons.last.press("Enter")
+        expect(buttons.last).to_have_attribute("aria-pressed", "true")
+        expect(buttons.last).to_be_focused()
+        expect(page.locator("#resBody tr")).to_have_count(185)
+        assert "f=untested" in page.url
+        assert not errors, errors
 
 
 def check_mobile(page, width):
@@ -180,7 +239,10 @@ def smoke(browser, width, kind):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome") as browser:
-            for width in (360, 375, 390, 844, 1280):
+            for case in ((320, 640, 3, 100), (320, 640, 3, 200), (360, 800, 3, 130),
+                         (390, 844, 3, 100), (844, 390, 3, 150), (1280, 720, 1, 100)):
+                check_status_grid(browser, *case)
+            for width in (320, 360, 375, 390, 844, 1280):
                 for kind in ("android", "docker"):
                     smoke(browser, width, kind)
     print("Stage smoke checks passed.")

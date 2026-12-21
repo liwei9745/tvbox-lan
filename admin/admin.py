@@ -26,6 +26,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
@@ -3488,51 +3489,84 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- GET
     def api_update_download(self, query):
-        qs = {k: v[0] for k, v in parse_qs(query).items()}
-        asset = (qs.get("asset") or "").strip()
-        source = (qs.get("source") or "auto").strip()
+        qs = parse_qs(query)
+        asset = qs.get("asset", [""])[0]
+        route = qs.get("source", ["auto"])[0]
+        release = gh_update_check(asset or None)
+        if not release.get("ok"):
+            return self.send_json({"error": release.get("error") or "请重新检查版本"}, 502)
+        if asset and asset != release.get("asset"):
+            return self.send_json({"error": "版本或安装包已变化，请重新检测"}, 409)
+        asset = release["asset"]
+        if not re.fullmatch(r"TVBox-LAN-[A-Za-z0-9._+-]+", asset):
+            return self.send_json({"error": "安装包名称无效"}, 400)
+        routes = [s for s in release["sources"] if s.get("ok") and route in ("auto", s["id"])]
+        size = release.get("assetSize") or 0
+        sha = release.get("assetSha256") or ""
+        for src in routes:
+            try:
+                up = urlopen(Request(src["url"], headers={"User-Agent": UA_FETCH,
+                             "Accept-Encoding": "identity"}), timeout=45)
+                try:
+                    length = int(up.headers.get("Content-Length", "0"))
+                    if (up.status != 200 or up.headers.get("Content-Range") or
+                            up.headers.get("Content-Encoding", "identity").lower() != "identity" or
+                            length < 0 or (size and length and size != length)):
+                        raise ValueError("响应不是完整安装包")
+                    first = up.read(2048)
+                    if not _up_is_file(asset, first):
+                        raise ValueError("响应格式与安装包不符")
+                    break
+                except Exception:
+                    up.close()
+                    raise
+            except Exception:
+                continue
+        else:
+            return self.send_json({"error": "未取得完整安装包，请重新检测或更换线路"}, 502)
+        # Delay the last block until size and digest have been verified. Incomplete
+        # chunked transfers must never receive the closing zero-length chunk.
+        total = size or length
         try:
-            res = gh_update_check(asset or None)
-            if not res.get("ok"):
-                return self.send_json({"ok": False, "error": res.get("error") or "更新检查失败"}, 502)
-            if not asset:
-                asset = res.get("asset") or ""
-            src = None
-            if source and source != "auto":
-                src = next((x for x in (res.get("sources") or []) if x.get("id") == source), None)
-                if not src:
-                    return self.send_json({"ok": False, "error": "未知线路：%s" % source}, 400)
-            if not src:
-                src = res.get("best")
-            if not src or not src.get("ok"):
-                return self.send_json({"ok": False, "error": "该线路当前不可用，请重新检测线路质量"}, 502)
-            url = src.get("url") or ""
-            up = urlopen(Request(url, headers={"User-Agent": UA_FETCH}), timeout=60)
-        except Exception as e:
-            return self.send_json({"ok": False, "error": "下载准备失败：%s" % str(e)[:180]}, 502)
-        try:
-            lens = up.headers.get("Content-Length")
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            if lens and str(lens).isdigit():
-                self.send_header("Content-Length", str(int(lens)))
-            self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(asset).replace('"', ''))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-TVBox-Update-Source", str(src.get("id") or ""))
+            if total:
+                self.send_header("Content-Length", str(total))
+            else:
+                self.send_header("Transfer-Encoding", "chunked")
+            if sha:
+                self.send_header("X-TVBox-Update-SHA256", sha)
+            if size:
+                self.send_header("X-TVBox-Update-Size", str(size))
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % asset)
+            self.send_header("Cache-Control", "no-store, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-TVBox-Update-Source", src["id"])
             self.end_headers()
-            while True:
-                chunk = up.read(64 * 1024)
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
+            digest = hashlib.sha256()
+            received = 0
+            block = first
+            while block:
+                digest.update(block)
+                received += len(block)
+                following = up.read(65536)
+                if total and (received > total or (following and received == total)):
+                    raise ValueError("安装包超出声明大小")
+                if not following and ((total and received != total) or (sha and digest.hexdigest() != sha)):
+                    raise ValueError("安装包大小或摘要不一致")
+                if not total:
+                    self.wfile.write(b"%x\r\n" % len(block))
+                self.wfile.write(block)
+                if not total:
+                    self.wfile.write(b"\r\n")
                 self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            return
-        except Exception:
-            return
+                block = following
+            if not total:
+                self.wfile.write(b"0\r\n\r\n")
+        except (OSError, ValueError, http.client.HTTPException):
+            self.close_connection = True
         finally:
-            try: up.close()
-            except Exception: pass
+            up.close()
 
     def api_backup_zip_download(self, query):
         qs = {k: v[0] for k, v in parse_qs(query).items()}
@@ -9383,7 +9417,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.26"
+RELEASE_VERSION = "0.3.27"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -9490,7 +9524,7 @@ def _up_default_asset(assets):
     for a in assets:
         if suffix and suffix in a:
             return a
-    return assets[0] if assets else ""
+    return ""
 
 
 def _up_atom_latest():
@@ -9521,13 +9555,20 @@ def _up_try_latest(entry, timeout=8):
                 j = json.loads(r.read(2000000).decode("utf-8", "replace"))
             tag = str(j.get("tag_name") or "").strip()
             ver = tag[1:] if tag.lower().startswith("v") else tag
-            if not ver:
+            if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", ver) or j.get("prerelease") or j.get("draft"):
                 return None
-            assets = [str(a.get("name")) for a in (j.get("assets") or []) if a.get("name")]
-            return {"ok": True, "version": ver, "tag": tag, "assets": assets or _up_guess_assets(ver),
+            meta = {}
+            for row in j.get("assets") or []:
+                name = row.get("name")
+                if name not in _up_guess_assets(ver):
+                    continue
+                sha = str(row.get("digest") or "").lower()
+                meta[name] = {"size": max(0, int(row.get("size") or 0)),
+                              "sha256": sha[7:] if re.fullmatch("sha256:[a-f0-9]{64}", sha) else ""}
+            return {"ok": True, "version": ver, "tag": tag, "assets": list(meta), "meta": meta,
                     "source": "直接 API", "source_id": mid, "html_url": j.get("html_url") or "",
                     "published_at": j.get("published_at"), "notes": (j.get("body") or "")[:1500]}
-        url = (prefix if prefix else "https://") + "github.com/" + UPDATE_REPO + "/releases/latest"
+        url = prefix + "https://github.com/" + UPDATE_REPO + "/releases/latest"
         req = Request(url, headers={"User-Agent": UA_FETCH})
         with urlopen(req, timeout=timeout) as r:
             final = r.geturl() or url
@@ -9549,29 +9590,31 @@ def _up_try_latest(entry, timeout=8):
 
 def _up_latest(force=False):
     with _UPDATE_LOCK:
-        c = _UPDATE_CACHE.get("latest")
-        if (not force) and c and time.time() - _UPDATE_CACHE.get("latest_ts", 0) < 600:
-            return c
-    found = None
-    try:
-        with ThreadPoolExecutor(max_workers=len(UPDATE_MIRRORS)) as ex:
-            futs = [ex.submit(_up_try_latest, m) for m in UPDATE_MIRRORS]
-            for f in as_completed(futs):
-                try:
-                    r = f.result()
-                except Exception:
-                    r = None
-                if r:
-                    found = r
-                    break
-    except Exception:
-        found = None
+        cached = _UPDATE_CACHE.get("latest")
+        if not force and cached and time.time() - _UPDATE_CACHE["latest_ts"] < 600:
+            return cached
+    # A stale mirror must not win a race against the official release API.
+    direct = _up_try_latest(UPDATE_MIRRORS[0])
+    found = direct
+    if not direct:
+        with ThreadPoolExecutor(max_workers=len(UPDATE_MIRRORS)-1) as pool:
+            results = pool.map(_up_try_latest, UPDATE_MIRRORS[1:])
+            found = max((x for x in results if x), key=lambda x: _up_tuple(x["version"]), default=None)
     if not found:
-        return {"ok": False, "error": "无法访问 GitHub API 或任一代理解 (直连/ghfast/ghproxy/gh-proxy/moeyy 均失败)"}
+        return {"ok": False, "error": "无法连接 GitHub 或备用线路"}
     with _UPDATE_LOCK:
-        _UPDATE_CACHE["latest"] = found
-        _UPDATE_CACHE["latest_ts"] = time.time()
+        _UPDATE_CACHE.update(latest=found, latest_ts=time.time())
     return found
+
+
+def _up_is_file(asset, data):
+    if not data or data.lstrip().lower().startswith((b"<", b"{", b"[")):
+        return False
+    for suffix, magic in ((".apk", b"PK\x03\x04"), (".zip", b"PK\x03\x04"),
+                          (".exe", b"MZ"), (".AppImage", b"\x7fELF"), (".deb", b"!<arch>")):
+        if asset.endswith(suffix):
+            return data.startswith(magic)
+    return True
 
 
 def _up_measure(url, timeout=6):
@@ -9584,8 +9627,8 @@ def _up_measure(url, timeout=6):
             ms = int((time.time() - t0) * 1000)
             low = chunk[:200].lower()
             html = (b"<html" in low or b"<!doctype" in low)
-            ok = code in (200, 206) and len(chunk) > 0 and not html
-            return {"ok": ok, "code": code, "ms": ms, "error": ("返回 HTML/非文件" if html else ("" if ok else "HTTP %s" % code))}
+            ok = code in (200, 206) and not html and _up_is_file(urlparse(url).path, chunk)
+            return {"ok": ok, "code": code, "ms": ms, "error": ("文件格式不匹配" if code in (200, 206) and not ok else ("" if ok else "HTTP %s" % code))}
     except Exception as e:
         return {"ok": False, "ms": int((time.time() - t0) * 1000), "error": str(e)[:160]}
 
@@ -9604,10 +9647,12 @@ def gh_update_check(asset=None, force=False):
     if not latest or not latest.get("ok"):
         return {"ok": False, "current": RELEASE_VERSION, "error": (latest or {}).get("error") or "无法获取最新版本"}
     ver = str(latest.get("version") or "")
-    assets = latest.get("assets") or _up_guess_assets(ver)
+    assets = latest.get("assets", [])
     if not asset or asset not in assets:
         asset = _up_default_asset(assets)
-    exts = ["tvbox-lan"]
+    if not asset:
+        return {"ok": False, "current": RELEASE_VERSION, "error": "该版本未提供当前平台的安装包"}
+    meta = latest.get("meta", {}).get(asset, {})
     with _UPDATE_LOCK:
         c = _UPDATE_CACHE["probe"].get(asset)
     if c and time.time() - c.get("ts", 0) < 180:
@@ -9616,7 +9661,7 @@ def gh_update_check(asset=None, force=False):
         futs = []
         with ThreadPoolExecutor(max_workers=len(UPDATE_MIRRORS)) as ex:
             for mid, name, prefix in UPDATE_MIRRORS:
-                url = (prefix if prefix else "https://") + "github.com/" + UPDATE_REPO + "/releases/download/" + str(latest.get("tag") or ("v" + ver)) + "/" + quote(asset)
+                url = prefix + "https://github.com/" + UPDATE_REPO + "/releases/download/" + str(latest.get("tag") or ("v" + ver)) + "/" + quote(asset)
                 futs.append((mid, name, url, ex.submit(_up_measure, url)))
             sources = []
             for mid, name, url, f in futs:
@@ -9633,6 +9678,7 @@ def gh_update_check(asset=None, force=False):
     best = next((s for s in sources if s.get("ok")), None)
     return {"ok": True, "current": RELEASE_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
             "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION), "assets": assets, "asset": asset,
+            "assetSize": meta.get("size", 0), "assetSha256": meta.get("sha256", ""),
             "sources": sources, "best": best, "runtime": update_runtime(), "source": latest.get("source"), "source_id": latest.get("source_id"),
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 

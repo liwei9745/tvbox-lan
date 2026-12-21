@@ -1,0 +1,34 @@
+/* Version selection, transfer progress and installer actions. */
+#updateCenter, #updateCenter .card, #updateCenter .row > * { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+#updateCenter .card-title { flex-wrap:wrap; }
+#updateCenter select { width:100%; min-height:44px; max-width:100% !important; }
+#updateCenter .btn { min-height:44px; }
+#updateCenter [hidden] { display:none !important; }
+#updateCenter .btn.primary { color:var(--accent-ink); font-weight:600; }
+#updateCenter .btn:focus-visible { outline:3px solid var(--ring); outline-offset:2px; }
+#updProgress { scroll-margin-block:88px; }
+#updProgress:empty { display:none; }
+#updProgress .card { border-color:var(--accent); }
+#updProgress .row { margin-top:10px; }
+#updProgress .row:not(:has(button:not([hidden]))) { margin:0; }
+#updProgress a { display:inline-flex; min-height:44px; align-items:center; }
+#updBar { display:block; width:100%; height:14px; margin-block:10px; accent-color:var(--accent); }
+#updDlText { font-variant-numeric:tabular-nums; line-height:1.6; }
+#updSources .tbl { min-width:0; table-layout:fixed; }
+#updSources th:first-child { width:32%; }
+#updSources td:last-child { overflow-wrap:anywhere; }
+@media (max-width:640px){
+  #updGo, #updCheck, #updProgress .btn { width:100%; }
+  #updateCenter .card-title .hint { margin-left:0; }
+  #updateCenter select { font-size:16px; }
+  #updSources table.tbl { display:block; }
+  #updSources thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  #updSources tbody { display:grid; grid-template-columns:minmax(0,1fr); }
+  #updSources tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+    padding-block:10px; gap:4px 8px; border-bottom:1px solid var(--line); }
+  #updSources td { min-width:0; border:0; padding:0; display:block; }
+  #updSources td:nth-child(3){ color:var(--muted); }
+  #updSources td:last-child { max-width:9em; text-align:right; }
+  #updSources td .tag { white-space:normal; }
+  #updSources td button { min-width:72px; }
+}
