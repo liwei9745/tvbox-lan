@@ -13,11 +13,14 @@ const FILTERS = [
   { id:"all", label:"全部" }, { id:"ok", label:"可用" }, { id:"client", label:"可解析" },
   { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" }
 ];
+const KIND_LABELS = { py:"Python 源", js:"JS 源", cms:"CMS 源", jar:"JAR 源", conflux:"Conflux 扩展", pan:"网盘源", other:"其他源" };
 let MODE = "engine";
 let FLT = "all";
 let Q = "";
 let FLT_DATE = "";
 let FLT_FROM = "";
+let FLT_URL = "";
+let FLT_KIND = "";
 let SUMMARY = { items: [], counts: {}, total: 0 };
 let QUICK_TIMER = null;
 let ADV_OPEN = false;
@@ -29,6 +32,8 @@ function readState(){
   Q = p.get("q") || "";
   FLT_DATE = p.get("date") || "";
   FLT_FROM = p.get("src") || "";
+  FLT_URL = p.get("url") || "";
+  FLT_KIND = p.get("kind") || "";
   ADV_OPEN = p.get("adv") === "1";
 }
 function writeState(){
@@ -38,6 +43,8 @@ function writeState(){
   if(Q) p.set("q", Q);
   if(FLT_DATE) p.set("date", FLT_DATE);
   if(FLT_FROM) p.set("src", FLT_FROM);
+  if(FLT_URL) p.set("url", FLT_URL);
+  if(FLT_KIND) p.set("kind", FLT_KIND);
   if(ADV_OPEN) p.set("adv", "1");
   history.replaceState({}, "", "#/stage" + (p.toString() ? "?" + p.toString() : ""));
 }
@@ -79,7 +86,9 @@ export default async function stagePage(root){
       '<div class="row" id="provFilters" style="margin-top:9px;gap:8px;flex-wrap:wrap;align-items:center">' +
         '<span class="hint"><b>按导入分类</b></span>' +
         '<label class="row hint" style="gap:4px">导入日期 <select id="fltDate" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部日期</option></select></label>' +
-        '<label class="row hint" style="gap:4px">导入接口 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部接口</option></select></label>' +
+        '<label class="row hint" style="gap:4px">导入方式 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部方式</option></select></label>' +
+        '<label class="row hint" style="gap:4px">导入来源 <select id="fltUrl" style="max-width:270px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部来源</option></select></label>' +
+        '<label class="row hint" style="gap:4px">源类型 <select id="fltKind" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部类型</option></select></label>' +
         '<button class="btn ghost sm" id="provReset" type="button">清除分类</button>' +
         '<span class="hint" id="provCount"></span>' +
       '</div>' +
@@ -238,7 +247,9 @@ export default async function stagePage(root){
   $("#resQ").value = Q;
   $("#fltDate").addEventListener("change", () => { FLT_DATE = $("#fltDate").value; writeState(); paintRows(); });
   $("#fltFrom").addEventListener("change", () => { FLT_FROM = $("#fltFrom").value; writeState(); paintRows(); });
-  $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; writeState(); paintRows(); });
+  $("#fltUrl").addEventListener("change", () => { FLT_URL = $("#fltUrl").value; writeState(); paintRows(); });
+  $("#fltKind").addEventListener("change", () => { FLT_KIND = $("#fltKind").value; writeState(); paintRows(); });
+  $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
 
   paintMode();
   await loadSummary();
@@ -293,21 +304,37 @@ function paintChips(){
   $("#resChips").innerHTML = "";
 }
 
+function kindLabel(k){ return KIND_LABELS[k] || k || "其他源"; }
+
 function paintProvFilters(){
-  const dc = {}, fc = {};
+  const dc = {}, fc = {}, uc = {}, ul = {}, kc = {};
   (SUMMARY.items || []).forEach(x => {
     const d = x.importDate || "__none__"; dc[d] = (dc[d] || 0) + 1;
     const f = x.importFrom || "未分类"; fc[f] = (fc[f] || 0) + 1;
+    const u = x.importUrl || "__none__"; uc[u] = (uc[u] || 0) + 1; if(x.importName && !ul[u]) ul[u] = x.importName;
+    const k = x.sourceType || "other"; kc[k] = (kc[k] || 0) + 1;
   });
   const dates = Object.keys(dc).sort((a,b) => a === "__none__" ? 1 : b === "__none__" ? -1 : b.localeCompare(a));
   const froms = Object.keys(fc).sort((a,b) => fc[b] - fc[a] || a.localeCompare(b));
+  const urls = Object.keys(uc).sort((a,b) => a === "__none__" ? 1 : b === "__none__" ? -1 : uc[b] - uc[a] || a.localeCompare(b));
+  const kinds = Object.keys(kc).sort((a,b) => kc[b] - kc[a] || a.localeCompare(b));
   if(FLT_DATE && !dc[FLT_DATE]) FLT_DATE = "";
   if(FLT_FROM && !fc[FLT_FROM]) FLT_FROM = "";
-  $("#fltDate").innerHTML = '<option value="">全部日期（' + (SUMMARY.total || 0) + '）</option>' + dates.map(d =>
+  if(FLT_URL && !uc[FLT_URL]) FLT_URL = "";
+  if(FLT_KIND && !kc[FLT_KIND]) FLT_KIND = "";
+  const total = SUMMARY.total || 0;
+  $("#fltDate").innerHTML = '<option value="">全部日期（' + total + '）</option>' + dates.map(d =>
     '<option value="' + esc(d) + '">' + esc(d === "__none__" ? "日期未记录" : d) + '（' + dc[d] + '）</option>').join("");
-  $("#fltFrom").innerHTML = '<option value="">全部接口（' + (SUMMARY.total || 0) + '）</option>' + froms.map(f =>
+  $("#fltFrom").innerHTML = '<option value="">全部方式（' + total + '）</option>' + froms.map(f =>
     '<option value="' + esc(f) + '">' + esc(f) + '（' + fc[f] + '）</option>').join("");
+  $("#fltUrl").innerHTML = '<option value="">全部来源（' + total + '）</option>' + urls.map(u => {
+    const lab = u === "__none__" ? "来源未记录" : (ul[u] || u);
+    return '<option value="' + esc(u) + '" title="' + esc(u === "__none__" ? "" : u) + '">' + esc(lab) + '（' + uc[u] + '）</option>';
+  }).join("");
+  $("#fltKind").innerHTML = '<option value="">全部类型（' + total + '）</option>' + kinds.map(k =>
+    '<option value="' + esc(k) + '">' + esc(kindLabel(k)) + '（' + kc[k] + '）</option>').join("");
   $("#fltDate").value = FLT_DATE; $("#fltFrom").value = FLT_FROM;
+  $("#fltUrl").value = FLT_URL; $("#fltKind").value = FLT_KIND;
 }
 
 function filtered(){
@@ -315,6 +342,8 @@ function filtered(){
   if(FLT !== "all") items = items.filter(x => x.status === FLT);
   if(FLT_DATE) items = items.filter(x => (x.importDate || "__none__") === FLT_DATE);
   if(FLT_FROM) items = items.filter(x => (x.importFrom || "未分类") === FLT_FROM);
+  if(FLT_URL) items = items.filter(x => (x.importUrl || "__none__") === FLT_URL);
+  if(FLT_KIND) items = items.filter(x => (x.sourceType || "other") === FLT_KIND);
   if(Q) items = items.filter(x => (x.name || "").toLowerCase().includes(Q.toLowerCase()) || (x.key || "").includes(Q));
   return items;
 }
@@ -334,7 +363,8 @@ function paintRows(){
       '<td><div class="row" style="gap:6px"><span class="led ' + (x.status === "ok" ? "on" : x.status === "dead" ? "bad" : "idle") + '"></span>' +
         "<div><b>" + esc(x.name) + "</b>" +
         '<div class="hint mono" style="font-size:11px">' + esc(x.key) + (x.tag ? " · " + esc(x.tag) : "") +
-        (x.importFrom ? " · " + esc(x.importFrom) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
+        (x.importFrom ? " · " + esc(x.importFrom) : "") + " · " + esc(kindLabel(x.sourceType)) +
+        (x.importName ? " · " + esc(x.importName) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + "</td>" +
       '<td><div class="row" style="gap:4px">' +
@@ -368,7 +398,9 @@ function showDetail(key){
     '<div class="kv"><span>电视实测</span><b>' + esc(x.tv || "未测") + "</b></div>" +
     '<div class="kv"><span>来源</span><b>' + esc(x.tag || "手动") + "</b></div>" +
     '<div class="kv"><span>导入时间</span><b>' + esc((x.importDateEst ? "≈ " : "") + (x.importDate || "日期未记录")) + "</b></div>" +
-    '<div class="kv"><span>导入接口</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
+    '<div class="kv"><span>导入方式</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
+    '<div class="kv"><span>源类型</span><b>' + esc(kindLabel(x.sourceType)) + "</b></div>" +
+    '<div class="kv"><span>导入来源</span><b style="word-break:break-all">' + esc(x.importName || x.importUrl || "未记录") + (x.importName && x.importUrl ? '<br><span class="hint">' + esc(x.importUrl) + '</span>' : "") + "</b></div>" +
     '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>');
 }
 

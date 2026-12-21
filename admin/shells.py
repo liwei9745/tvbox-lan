@@ -77,6 +77,9 @@ def _sites(cfg, base=None):
     out = []
     for s in cfg.get("sites") or []:
         it = dict(s)
+        # 这些是后台筛选元数据，绝不能进入给客户端的 tvbox.json（来源 URL 可能带 token）
+        for _k in ("import_url", "import_name", "import_from", "imported_at"):
+            it.pop(_k, None)
         if base:
             it["api"] = _abs_api(it.get("api"), base)
         out.append(it)

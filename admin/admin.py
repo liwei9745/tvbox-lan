@@ -5040,6 +5040,8 @@ $('send').onclick=async function(){
         if not items:
             return self.send_json({"error": "没有可导入的源"}, 400)
         origin = _import_origin(body, "CMS 导入")
+        _src_url = str(body.get("sourceUrl") or body.get("url") or "").strip()
+        _pu = _public_import_url(_src_url); _pn = _import_source_display(_pu)
         with LOCK:
             cfg = load_cfg()
             existing = set()
@@ -5069,6 +5071,11 @@ $('send').onclick=async function(){
                 existing.add(api.rstrip("/"))
                 added.append({"key": key, "name": name})
             if added:
+                if _pu:
+                    _aks = {a.get("key") for a in added}
+                    for _ss in cfg.get("sites") or []:
+                        if _ss.get("key") in _aks:
+                            _ss.setdefault("import_url", _pu); _ss.setdefault("import_name", _pn)
                 _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-cms")
                 audit("import-cms", "导入 %d 个 CMS 源" % len(added))
@@ -5673,12 +5680,21 @@ $('send').onclick=async function(){
                 api = it["url"]
                 if _canon(api) in have:
                     it["status"] = "duplicate"
+                    _f = str(it.get("file") or "")
+                    if _f.startswith(("http://", "https://")):
+                        _pu = _public_import_url(_f); _pn = _import_source_display(_pu)
+                        for _xs in cfg.get("sites") or []:
+                            if _canon(_xs.get("api")) == _canon(api):
+                                _xs.setdefault("import_url", _pu); _xs.setdefault("import_name", _pn)
                     continue
                 key = "js_" + _h.sha1(api.encode()).hexdigest()[:10]
                 site = {"key": key, "name": it.get("name") or key, "type": 3,
                         "api": api, "searchable": 1, "group": "JS",
                         "stage": "promoted", "stage_view": "ok-js",
                         "promoted_at": int(time.time())}
+                _f = str(it.get("file") or "")
+                if _f.startswith(("http://", "https://")):
+                    _pu = _public_import_url(_f); site["import_url"] = _pu; site["import_name"] = _import_source_display(_pu)
                 cfg["sites"].append(site)
                 have.add(_canon(api))
                 added.append({"key": key, "name": site["name"], "api": api})
@@ -5720,6 +5736,12 @@ $('send').onclick=async function(){
                 except Exception as e:
                     res = [{"file": fname, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
+                _newkeys = {r.get("key") for r in res if r.get("status") in ("imported", "replaced", "duplicate") and r.get("key")}
+                if _newkeys:
+                    _pu = _public_import_url(u); _pn = _import_source_display(_pu)
+                    for _ss in cfg.get("sites") or []:
+                        if _ss.get("key") in _newkeys:
+                            _ss.setdefault("import_url", _pu); _ss.setdefault("import_name", _pn)
                 changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
             if body.get("candidate"):
                 for r in results:
@@ -7567,6 +7589,40 @@ def unified_status(site, eng=None, deep=None, tv=None):
     return "untested", "还没有检测过"
 
 
+def _public_import_url(u):
+    """导入来源 URL 的公开版：去掉 user:pass@，避免导出/页面泄露账号密码。"""
+    try:
+        p = urlparse(str(u or "").strip())
+        if p.scheme not in ("http", "https") or not p.netloc:
+            return ""
+        host = p.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = "[" + host + "]"
+        if p.port:
+            host += ":" + str(p.port)
+        return p._replace(netloc=host).geturl()
+    except Exception:
+        return ""
+
+
+def _import_source_display(u):
+    s = str(u or "").strip()
+    if not s:
+        return ""
+    try:
+        p = urlparse(s); host = (p.hostname or "").lower(); path = (p.path or "").strip("/")
+        if p.port:
+            host += ":" + str(p.port)
+        if host.endswith("jsdelivr.net") and path.startswith("gh/"):
+            return path[3:][:70]
+        if host == "raw.githubusercontent.com":
+            ps = path.split("/")
+            if len(ps) > 3:
+                return (host + "/" + ps[0] + "/" + ps[1] + "/" + ps[-1])[:70]
+        return (host + ("/" + path if path else ""))[:70] or s[:70]
+    except Exception:
+        return s[:70]
+
 def _import_origin(body, default):
     try:
         v = str((body or {}).get("origin") or "").strip()
@@ -7616,6 +7672,28 @@ def import_interface_label(site):
     if tag:
         return tag
     return "历史未记录"
+
+
+def source_kind_of(site):
+    api = str(site.get("api") or "").strip()
+    low = api.lower().split("?")[0]
+    group = str(site.get("group") or "")
+    if group == "Conflux":
+        return "conflux"
+    if group == "JAR" or site.get("spider"):
+        return "jar"
+    try:
+        if is_pan_source(str(site.get("name") or "")):
+            return "pan"
+    except Exception:
+        pass
+    if low.endswith(".py"):
+        return "py"
+    if low.endswith(".js") or api.startswith("csp_"):
+        return "js"
+    if str(site.get("type") or "") == "1" or "/api.php" in low or "provide/vod" in low:
+        return "cms"
+    return "other"
 
 def health_summary():
     with LOCK:
@@ -7674,6 +7752,9 @@ def health_summary():
                       "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
                       "importedAt": _imp_ts, "importDate": _imp_date, "importDateEst": _imp_est,
                       "importFrom": import_interface_label(x),
+                      "importUrl": _public_import_url(x.get("import_url") or ""),
+                      "importName": x.get("import_name") or _import_source_display(x.get("import_url") or ""),
+                      "sourceType": source_kind_of(x),
                       "engine_ok": bool((eng.get(k) or {}).get("engine_ok")),
                       "media_ok": bool((eng.get(k) or {}).get("media_ok")),
                       "tier": (deep.get(k) or {}).get("tier") or "",
@@ -9091,7 +9172,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.18"
+RELEASE_VERSION = "0.3.19"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
