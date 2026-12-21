@@ -36,6 +36,7 @@ from urllib.request import HTTPRedirectHandler
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
 import portable_backup  # noqa: E402
+import source_catalog  # noqa: E402
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -3832,6 +3833,10 @@ $('send').onclick=async function(){
                                        "sources": js_sources()})
             if path == "/api/health/summary":
                 return self.send_json(health_summary())
+            if path == "/api/source-catalog":
+                return self.send_json({"presets": source_catalog.PRESETS})
+            if path == "/api/source-monitor":
+                return self.api_source_monitor({})
             if path == "/api/emulator/ctl":
                 qs2 = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 act = str(qs2.get("act") or "status")
@@ -4314,6 +4319,10 @@ $('send').onclick=async function(){
                 return api_l5(self, body)
             if path == "/api/parsecheck":
                 return api_parsecheck(self, body)
+            if path == "/api/source-monitor":
+                return self.api_source_monitor(body)
+            if path == "/api/source-pack":
+                return self.api_source_pack(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -5741,6 +5750,49 @@ $('send').onclick=async function(){
                 save_cfg(cfg, "import")
             return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
+    def api_source_monitor(self, body):
+        url = str(body.get("url") or "https://pan-site-monitor.douer.me/api/data").strip()
+        try:
+            data=json.loads(fetch_url(url,timeout=30,limit=5*1024*1024).decode("utf-8","replace"))
+        except Exception as e: return self.send_json({"ok":False,"error":"监测数据读取失败: "+str(e)[:120]},502)
+        with LOCK:
+            cfg=load_cfg(); candidates=source_catalog.monitor_candidates(cfg,data)
+            if str(body.get("action") or "preview") != "apply": return self.send_json({"ok":True,"candidates":candidates,"timestamp":data.get("timestamp"),"summary":data.get("summary") or {}})
+            if body.get("confirm") is not True: return self.send_json({"ok":False,"error":"应用监测替换需要 confirm=true"},400)
+            backup_cfg("before-monitor-replace"); changed=0
+            for item in candidates:
+                if not item.get("key"): continue
+                site=next((x for x in cfg.get("sites") or [] if x.get("key")==item["key"]),None)
+                if not site: continue
+                ext=site.get("ext")
+                if isinstance(ext,str) and ext.startswith(("http://","https://")): site["ext"]=item["new"]; changed+=1
+            if changed: save_cfg(cfg,"monitor-replace")
+            audit("monitor-replace",str(changed))
+            return self.send_json({"ok":True,"changed":changed,"candidates":candidates})
+    def api_source_pack(self, body):
+        action = str(body.get("action") or "preview").lower()
+        if action == "export":
+            keys = [str(x) for x in (body.get("keys") or [])]
+            with LOCK:
+                cfg = load_cfg()
+                data, manifest = source_catalog.pack_bytes(cfg, ROOT, keys, bool(body.get("includeFiles")), RELEASE_VERSION)
+            return self.send_file(data, "tvbox-lan-source-pack.zip", "application/zip")
+        try:
+            raw = base64.b64decode(str(body.get("data") or ""))
+            pack = source_catalog.inspect_pack(raw)
+        except Exception as e:
+            return self.send_json({"ok":False,"error":str(e)},400)
+        with LOCK:
+            cfg=load_cfg(); preview=source_catalog.merge_preview(cfg, pack["sites"])
+            if action != "apply": return self.send_json({"ok":True,"preview":preview,"manifest":pack["manifest"]})
+            if body.get("confirm") is not True: return self.send_json({"ok":False,"error":"应用源包需要 confirm=true"},400)
+            backup_cfg("before-source-pack")
+            existing={str(x.get("api") or "").rstrip("/"):x for x in cfg.get("sites") or []}; added=0
+            for site in preview["add"]:
+                x=dict(site); x.setdefault("stage","candidate"); cfg["sites"].append(x); added+=1
+            save_cfg(cfg,"source-pack")
+            audit("source-pack", "导入 %d 个源，重复 %d，冲突 %d" % (added,len(preview["duplicate"]),len(preview["conflict"])))
+            return self.send_json({"ok":True,"added":added,"preview":preview})
     def api_import_url(self, body):
         urls = body.get("urls")
         if isinstance(urls, str):
@@ -9192,7 +9244,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.20"
+RELEASE_VERSION = "0.3.21"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

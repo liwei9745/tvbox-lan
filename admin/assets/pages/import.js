@@ -53,9 +53,38 @@ export default async function importPage(root){
         '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
         '<span class="hint" id="catMsg"></span></div>' +
       '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
+    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn primary sm" id="presetImport">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出选中源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
     '<div id="impResult"></div>';
 
   const drop = $("#drop"), input = $("#fileInput");
+  let presetRows = [];
+  api("/api/source-catalog").then(d => {
+    presetRows = d.presets || [];
+    $("#presetList").innerHTML = presetRows.map(x => '<label class="chip" style="cursor:pointer"><input type="checkbox" data-preset="' + esc(x.id) + '" style="margin-right:5px">' + esc(x.name) + ' <span class="hint">' + esc(x.format) + '</span></label>').join("");
+  }).catch(e => { $("#presetList").textContent = "接口目录读取失败：" + e.message; });
+  async function sourcePackRequest(body){
+    const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok||!j.ok) throw Error(j.error||"源包操作失败"); return j;
+  }
+  $("#presetExport").addEventListener("click", async () => {
+    const ids=Array.from(document.querySelectorAll("[data-preset]:checked")).map(x=>x.dataset.preset); const rows=presetRows.filter(x=>ids.includes(x.id));
+    if(!rows.length) return toast("先勾选接口",true);
+    try{ const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"export",keys:[]})}); const b=await r.blob(); const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="tvbox-lan-source-pack.zip"; a.click(); URL.revokeObjectURL(a.href); }catch(e){toast(e.message,true)}
+  });
+  let sourcePackData="";
+  $("#sourcePackPreview").addEventListener("click", async () => {
+    const f=$("#sourcePackFile").files[0]; if(!f) return toast("先选择源包",true);
+    const b64=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(f)}); sourcePackData=b64;
+    try{const r=await sourcePackRequest({data:b64}); $("#sourcePackMsg").textContent="包含 "+(r.preview?.total||0)+" 个源；新增 "+(r.preview?.add?.length||0)+"，重复 "+(r.preview?.duplicate?.length||0)+"，冲突 "+(r.preview?.conflict?.length||0); $("#sourcePackApply").disabled=false;}catch(e){$("#sourcePackMsg").textContent="检查失败："+e.message; $("#sourcePackApply").disabled=true;}
+  });
+  $("#sourcePackApply").addEventListener("click",async()=>{if(!sourcePackData)return; if(!confirm("合并导入源包？新增源进入候选区，重复项跳过。"))return; try{const r=await sourcePackRequest({action:"apply",data:sourcePackData,confirm:true});$("#sourcePackMsg").textContent="已新增 "+r.added+" 个源"; }catch(e){toast(e.message,true)}});
+  $("#presetImport").addEventListener("click", async () => {
+    const ids = Array.from(document.querySelectorAll("[data-preset]:checked")).map(x => x.dataset.preset);
+    const rows = presetRows.filter(x => ids.includes(x.id));
+    if(!rows.length) return toast("先勾选接口", true);
+    let total=0;
+    for(const x of rows){ try{ const r=await api("/api/import-url",{urls:[x.url],origin:"预设接口目录",sourceName:x.name}); total += (r.results||[]).filter(y=>["imported","replaced"].includes(y.status)).length; }catch(e){ toast(x.name+"："+e.message,true); } }
+    toast("预设接口导入完成：新增/更新 " + total + " 条");
+  });
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
   function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
   function renderPicked(){
