@@ -53,9 +53,13 @@ export default async function importPage(root){
         '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
         '<span class="hint" id="catMsg"></span></div>' +
       '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
-    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn primary sm" id="presetImport">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出选中源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
-    '<div id="impResult"></div>';
+    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn primary sm" id="presetImport">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
+    '<div class="card" id="monitorCard"><div class="row"><b>网盘域名监测替换</b><span class="hint">只生成候选，确认后才修改</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div id="monitorList" style="margin-top:8px"></div></div><div id="impResult"></div>';
 
+  let monitorCandidates=[];
+  $("#monitorPreview").addEventListener("click",async()=>{
+    try{const r=await api("/api/source-monitor",{});monitorCandidates=r.candidates||[];$("#monitorList").innerHTML=monitorCandidates.length?monitorCandidates.map((x,i)=>'<label class="row hint" style="gap:7px;padding:7px;border:1px solid var(--line);border-radius:8px"><input type="checkbox" data-mon="'+i+'" checked><span><b>'+esc(x.name)+'</b> · '+esc(x.monitor)+' → <code>'+esc(x.new)+'</code><br><span class="hint">仅按名称匹配，应用前请检查源用途</span></span></label>').join(""):"没有可替换候选";$("#monitorApply").disabled=!monitorCandidates.length;$("#monitorMsg").textContent="候选 "+monitorCandidates.length+" 个";}catch(e){$("#monitorMsg").textContent="读取失败："+e.message;}});
+  $("#monitorApply").addEventListener("click",async()=>{const selected=Array.from(document.querySelectorAll("[data-mon]:checked")).map(x=>monitorCandidates[Number(x.dataset.mon)]);if(!selected.length)return toast("至少选择一个候选",true);if(!confirm("应用选中的网盘域名替换？应用前会自动创建备份。"))return;try{const r=await api("/api/source-monitor",{action:"apply",confirm:true,keys:selected.map(x=>x.key)});$("#monitorMsg").textContent="已应用 "+(r.changed||0)+" 个替换，备份已创建";}catch(e){$("#monitorMsg").textContent="应用失败："+e.message;}});
   const drop = $("#drop"), input = $("#fileInput");
   let presetRows = [];
   api("/api/source-catalog").then(d => {
@@ -66,9 +70,7 @@ export default async function importPage(root){
     const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok||!j.ok) throw Error(j.error||"源包操作失败"); return j;
   }
   $("#presetExport").addEventListener("click", async () => {
-    const ids=Array.from(document.querySelectorAll("[data-preset]:checked")).map(x=>x.dataset.preset); const rows=presetRows.filter(x=>ids.includes(x.id));
-    if(!rows.length) return toast("先勾选接口",true);
-    try{ const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"export",keys:[]})}); const b=await r.blob(); const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="tvbox-lan-source-pack.zip"; a.click(); URL.revokeObjectURL(a.href); }catch(e){toast(e.message,true)}
+    try{ const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"export",keys:[],includeFiles:true})}); const b=await r.blob(); const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="tvbox-lan-source-pack.zip"; a.click(); URL.revokeObjectURL(a.href); }catch(e){toast(e.message,true)}
   });
   let sourcePackData="";
   $("#sourcePackPreview").addEventListener("click", async () => {
@@ -82,7 +84,7 @@ export default async function importPage(root){
     const rows = presetRows.filter(x => ids.includes(x.id));
     if(!rows.length) return toast("先勾选接口", true);
     let total=0;
-    for(const x of rows){ try{ const r=await api("/api/import-url",{urls:[x.url],origin:"预设接口目录",sourceName:x.name}); total += (r.results||[]).filter(y=>["imported","replaced"].includes(y.status)).length; }catch(e){ toast(x.name+"："+e.message,true); } }
+    for(const x of rows){ try{ const endpoint=x.format === "index-js-md5" ? "/api/import-js" : "/api/import-url"; const r=await api(endpoint,{urls:[x.url],origin:"预设接口目录",sourceName:x.name}); total += (r.results||[]).filter(y=>["imported","replaced"].includes(y.status)).length; }catch(e){ toast(x.name+"："+e.message,true); } }
     toast("预设接口导入完成：新增/更新 " + total + " 条");
   });
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }

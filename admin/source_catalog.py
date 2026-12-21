@@ -53,6 +53,15 @@ def pack_bytes(cfg, root, keys=None, include_files=True, app_version=""):
         for rel,data in files.items(): z.writestr(rel,data)
     return bio.getvalue(),manifest
 
+def safe_pack_path(root, rel):
+    rel = str(rel or "").replace("\\", "/")
+    if not rel.startswith("www/") or ".." in rel.split("/"):
+        raise ValueError("源包文件路径不安全")
+    path=os.path.normpath(os.path.join(root, rel))
+    www=os.path.normpath(os.path.join(root, "www"))
+    if not path.startswith(www+os.sep): raise ValueError("源包文件路径越界")
+    return path
+
 def inspect_pack(data):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names=z.namelist()

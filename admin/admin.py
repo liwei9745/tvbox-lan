@@ -5760,8 +5760,9 @@ $('send').onclick=async function(){
             if str(body.get("action") or "preview") != "apply": return self.send_json({"ok":True,"candidates":candidates,"timestamp":data.get("timestamp"),"summary":data.get("summary") or {}})
             if body.get("confirm") is not True: return self.send_json({"ok":False,"error":"应用监测替换需要 confirm=true"},400)
             backup_cfg("before-monitor-replace"); changed=0
+            _allow = set(str(k) for k in (body.get("keys") or []))
             for item in candidates:
-                if not item.get("key"): continue
+                if not item.get("key") or (_allow and str(item.get("key")) not in _allow): continue
                 site=next((x for x in cfg.get("sites") or [] if x.get("key")==item["key"]),None)
                 if not site: continue
                 ext=site.get("ext")
@@ -9244,7 +9245,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.21"
+RELEASE_VERSION = "0.3.22"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
