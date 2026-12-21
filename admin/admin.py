@@ -52,6 +52,7 @@ DATA = os.path.join(ROOT, "data")
 INBOX = os.path.join(DATA, "inbox")
 JSDIR = os.path.join(WWW, "js")
 BACKUPS = os.path.join(DATA, "backups")
+MONITOR_MIGRATIONS_FILE = os.path.join(DATA, "monitor_migrations.json")
 DISABLED = os.path.join(DATA, "disabled.json")
 DELETED = os.path.join(DATA, "deleted")
 LIVEDIR = os.path.join(WWW, "live")
@@ -4321,6 +4322,8 @@ $('send').onclick=async function(){
                 return api_parsecheck(self, body)
             if path == "/api/source-monitor":
                 return self.api_source_monitor(body)
+            if path == "/api/source-monitor/rollback":
+                return self.api_source_monitor_rollback(body)
             if path == "/api/source-pack":
                 return self.api_source_pack(body)
             if path == "/api/import-url":
@@ -5750,6 +5753,37 @@ $('send').onclick=async function(){
                 save_cfg(cfg, "import")
             return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
+    def _monitor_history(self):
+        try:
+            d=json.load(open(MONITOR_MIGRATIONS_FILE,"r",encoding="utf-8"))
+            return d if isinstance(d,list) else (d.get("items") or [])
+        except Exception:
+            return []
+
+    def _save_monitor_history(self, items):
+        atomic_write(MONITOR_MIGRATIONS_FILE,json.dumps({"items":items[-30:]},ensure_ascii=False,indent=2)+chr(10))
+
+    def api_source_monitor_rollback(self, body):
+        with LOCK:
+            hist=self._monitor_history()
+            mid=str(body.get("id") or "")
+            rec=next((x for x in reversed(hist) if (not mid or x.get("id")==mid) and not x.get("rolledBack")),None)
+            if not rec:
+                return self.send_json({"ok":False,"error":"没有可回滚的域名替换"},400)
+            cfg=load_cfg(); by={x.get("key"):x for x in cfg.get("sites") or []}; restored=0
+            for it in rec.get("items") or []:
+                site=by.get(it.get("key")); f=it.get("field")
+                if not site or f not in ("api","ext"): continue
+                if str(site.get(f) or "") != str(it.get("newValue") or ""): continue
+                site[f]=it.get("oldValue") or ""; restored+=1
+            if not restored:
+                return self.send_json({"ok":False,"error":"替换后的字段已再次变化，不能自动回滚"},409)
+            backup_cfg("before-monitor-rollback"); save_cfg(cfg,"monitor-rollback")
+            rec["rolledBack"]=True; rec["rolledAt"]=int(time.time())
+            self._save_monitor_history(hist)
+            audit("monitor-rollback","恢复 %d 个字段（%s）" % (restored,rec.get("id")))
+            return self.send_json({"ok":True,"restored":restored,"id":rec.get("id")})
+
     def api_source_monitor(self, body):
         url = str(body.get("url") or "https://pan-site-monitor.douer.me/api/data").strip()
         try:
@@ -5757,19 +5791,32 @@ $('send').onclick=async function(){
         except Exception as e: return self.send_json({"ok":False,"error":"监测数据读取失败: "+str(e)[:120]},502)
         with LOCK:
             cfg=load_cfg(); candidates=source_catalog.monitor_candidates(cfg,data)
-            if str(body.get("action") or "preview") != "apply": return self.send_json({"ok":True,"candidates":candidates,"timestamp":data.get("timestamp"),"summary":data.get("summary") or {}})
-            if body.get("confirm") is not True: return self.send_json({"ok":False,"error":"应用监测替换需要 confirm=true"},400)
-            backup_cfg("before-monitor-replace"); changed=0
-            _allow = set(str(k) for k in (body.get("keys") or []))
+            last=next((x for x in reversed(self._monitor_history()) if not x.get("rolledBack")),None)
+            if str(body.get("action") or "preview") != "apply":
+                return self.send_json({"ok":True,"candidates":candidates,"timestamp":data.get("timestamp"),"summary":data.get("summary") or {}, "counts":{"total":len(candidates),"replaceable":sum(bool(x.get("canApply")) for x in candidates),"manual":sum(not x.get("canApply") for x in candidates)}, "lastMigration":last})
+            if body.get("confirm") is not True:
+                return self.send_json({"ok":False,"error":"应用监测替换需要 confirm=true"},400)
+            keys=set(str(k) for k in (body.get("keys") or []))
+            if not keys: return self.send_json({"ok":False,"error":"请先选择可替换的候选"},400)
+            applies=[]
             for item in candidates:
-                if not item.get("key") or (_allow and str(item.get("key")) not in _allow): continue
+                if item.get("key") not in keys or not item.get("canApply"): continue
                 site=next((x for x in cfg.get("sites") or [] if x.get("key")==item["key"]),None)
                 if not site: continue
-                ext=site.get("ext")
-                if isinstance(ext,str) and ext.startswith(("http://","https://")): site["ext"]=item["new"]; changed+=1
-            if changed: save_cfg(cfg,"monitor-replace")
-            audit("monitor-replace",str(changed))
-            return self.send_json({"ok":True,"changed":changed,"keys":[item.get("key") for item in candidates if item.get("key") in _allow],"candidates":candidates})
+                field=item.get("field")
+                if field not in ("api","ext"): continue
+                if str(site.get(field) or "") != str(item.get("oldValue") or ""): continue
+                applies.append((site,item,field))
+            if not applies: return self.send_json({"ok":False,"error":"选中项没有可安全应用的字段变化"},400)
+            backup_name=backup_cfg("before-monitor-replace")
+            for site,item,field in applies: site[field]=item["newValue"]
+            save_cfg(cfg,"monitor-replace")
+            hist=self._monitor_history()
+            rec={"id":"mm_%d"%int(time.time()*1000),"ts":int(time.time()),"backup":backup_name,"items":[{"key":item["key"],"name":item["name"],"field":field,"oldValue":item["oldValue"],"newValue":item["newValue"],"monitor":item["monitor"]} for site,item,field in applies]}
+            hist.append(rec); self._save_monitor_history(hist)
+            audit("monitor-replace","应用 %d 个字段替换（%s）" % (len(applies),rec["id"]))
+            return self.send_json({"ok":True,"changed":len(applies),"keys":[item["key"] for site,item,field in applies],"applied":rec["items"],"migration":rec})
+
     def api_source_pack(self, body):
         action = str(body.get("action") or "preview").lower()
         if action == "export":
@@ -9245,7 +9292,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.23"
+RELEASE_VERSION = "0.3.24"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
