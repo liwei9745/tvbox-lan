@@ -173,6 +173,7 @@ def safe_sites(cfg, results=None, include_weak=False, include_unknown=False):
 def build_tvbox(cfg, base=None, player_base=""):
     """TVBox / 影视仓 / OK影视 通用格式"""
     return {
+        "spider": str(cfg.get("spider") or ""),
         "sites": _sites(cfg, base),
         "lives": _clean_lives(cfg),
         "parses": parse_rules(base, player_base),
@@ -224,7 +225,7 @@ def build_catvod(cfg, base=None, player_base=""):
             "ext": "",
         })
     return {
-        "spider": "",
+        "spider": str(cfg.get("spider") or ""),
         "wallpaper": "",
         "logo": "",
         "sites": sites,

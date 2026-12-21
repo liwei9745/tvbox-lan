@@ -2791,6 +2791,23 @@ def _resolve_relative_refs(v, source_url, depth=0):
     return v
 
 
+def _crawl_add_csp(cfg, name, api, ext, have, tag=None):
+    """导入需要全局 spider 的 csp_ class 站点（类型 3，api 不是 URL）。"""
+    api = str(api or "").strip()
+    if not api:
+        return None
+    sig = _catvod_ext_sig(ext)
+    for x in cfg.get("sites") or []:
+        if str(x.get("api") or "") == api and _catvod_ext_sig(x.get("ext")) == sig:
+            return "DUP:" + str(x.get("key"))
+    key = "csp_" + hashlib.sha1((api + "|" + sig).encode()).hexdigest()[:10]
+    site = {"key": key, "name": str(name or api)[:40], "type": 3, "api": api,
+            "searchable": 1, "group": "客户端csp", "stage": "candidate"}
+    if ext is not None:
+        site["ext"] = ext
+    cfg["sites"].append(site)
+    return key
+
 def _crawl_add_catvod(cfg, name, api, typ, ext, tag=None, orig_key=None, section=None):
     """CatVod/G-box JS 源：同一个 api 可能靠 ext 区分多个站，去重必须带 ext。"""
     api = str(api or "").strip()
@@ -2825,6 +2842,17 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
         return [{"file": filename, "status": "invalid", "reason": "多仓嵌套过深，已跳过"}]
 
     results = []
+    _top_spider = str(data.get("spider") or "").strip()
+    if _top_spider:
+        if source_url and not _top_spider.startswith(("http://", "https://")):
+            try:
+                _top_spider = urljoin(source_url, _top_spider)
+            except Exception:
+                pass
+        if cfg.get("spider") != _top_spider:
+            cfg["spider"] = _top_spider
+            results.append({"file": filename, "status": "imported",
+                            "reason": "已设置 TVBox 全局 spider：" + _top_spider[:120]})
     sites_flat = []
     for _sec in ("video", "read", "comic", "pan"):
         _sv = data.get(_sec)
@@ -2848,7 +2876,11 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
         name = str(s.get("name") or "").strip() or os.path.basename(api) or "未命名"
         if not api:
             continue
-        if source_url and not api.startswith(("http://", "https://", "file://", "clan://", "assets://", "data:")):
+        # 只把真正的路径型 api 当相对地址；csp_Xxx 是类名(不依赖 URL)，不能 urljoin 成 jsdelivr 链接。
+        if (source_url and not api.startswith(("http://", "https://", "file://", "clan://", "assets://", "data:"))
+                and not api.startswith("csp_")
+                and (api.startswith(("/", "./", "../")) or "/" in api
+                     or api.lower().split("?")[0].endswith((".js", ".json", ".py", ".m3u", ".txt")))):
             try:
                 api = urljoin(source_url, api)
             except Exception:
@@ -2885,6 +2917,15 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
                     results.append({"file": name, "status": "imported", "key": k,
                                     "reason": "已导入 jar 蜘蛛源（需客户端运行，标记为客户端源）"})
                     continue
+            if typ == 3 and not target.startswith(("http://", "https://")) and cfg.get("spider"):
+                k = _crawl_add_csp(cfg, name, target, ext, have, tag="spider")
+                if isinstance(k, str) and k.startswith("DUP:"):
+                    results.append({"file": name, "status": "duplicate", "key": k[4:],
+                                    "reason": "接口与已有源相同（%s），已跳过" % k[4:]})
+                elif k:
+                    results.append({"file": name, "status": "imported", "key": k,
+                                    "reason": "已导入 csp 类客户端源（需要全局 spider：%s）" % str(cfg.get("spider"))[:80]})
+                continue
             if target.startswith(("http://", "https://")):
                 if low.split("?")[0].endswith(".js"):
                     if source_url:
@@ -2909,8 +2950,13 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
                                 "reason": "已导入 %s（%s）" % (kind, target[:60])})
                 cms_ok = locals().get("cms_ok", 0)
             else:
-                results.append({"file": name, "status": "skip",
-                                "reason": "jar/JS 客户端源（加固 jar 或需网盘登录），服务端无法直接使用；如需保留请在电视端用原始配置"})
+                _same = next((x for x in (cfg.get("sites") or []) if str(x.get("api") or "") == target), None)
+                if _same:
+                    results.append({"file": name, "status": "duplicate", "key": _same.get("key"),
+                                    "reason": "接口已存在（%s），已跳过" % _same.get("key")})
+                else:
+                    results.append({"file": name, "status": "skip",
+                                    "reason": "jar/JS 客户端源（加固 jar 或需网盘登录），服务端无法直接使用；如需保留请在电视端用原始配置"})
 
     live_added = 0
     for l in data.get("lives") or []:
@@ -5541,7 +5587,10 @@ $('send').onclick=async function(){
                         raise ValueError(".md5 文件里没有找到 32 位 MD5")
                     expect = mm.group(0).lower()
                     js_url = _path[:-4] + ((_sep + _qs) if _sep else "")
-                    jraw = fetch_url(js_url, timeout=60, limit=20 * 1024 * 1024)
+                    _jlimit = 64 * 1024 * 1024
+                    jraw = fetch_url(js_url, timeout=120, limit=_jlimit)
+                    if len(jraw) >= _jlimit:
+                        raise ValueError("JS 超过 64MB 上限或下载被截断（MD5 不可信）")
                     got = _h.md5(jraw).hexdigest()
                     if got != expect:
                         raise ValueError("MD5 校验失败（期望 %s，实际 %s）" % (expect, got))
@@ -5562,7 +5611,10 @@ $('send').onclick=async function(){
                                   "probe": {"kind": "spider", "size": len(jraw), "md5": got, "md5_ok": True},
                                   "name": ("猫影视Node " + stem)[:40]})
                 except Exception as e:
-                    items.append({"file": u, "status": "invalid", "reason": "index.js.md5 导入失败: %s" % str(e)[:120]})
+                    _emsg = str(e)[:120]
+                    if getattr(e, "code", None) == 401:
+                        _emsg = "需要 Basic 认证(401)，可把地址写成 https://用户名:密码@主机/... 再试"
+                    items.append({"file": u, "status": "invalid", "reason": "index.js.md5 导入失败: %s" % _emsg})
                 continue
             probe = probe_js(u)
             if probe.get("kind") == "spider":
@@ -8954,7 +9006,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.16"
+RELEASE_VERSION = "0.3.17"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

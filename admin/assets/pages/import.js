@@ -43,7 +43,7 @@ export default async function importPage(root){
       '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
     card("猫影视 / G-box 接口",
       '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
-        '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext。</div>' +
+        '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext；TVBox 配置的顶层 <code>spider</code> 也会写入全局输出配置（csp_ 类源依赖它）。</div>' +
       '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个）</span>' +
         '<textarea id="catUrls" rows="2" placeholder="http://…:4567/open"></textarea></div>' +
       '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个）</span>' +
