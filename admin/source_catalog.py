@@ -83,16 +83,64 @@ def merge_preview(cfg, incoming):
         else: add.append(site)
     return {"add":add,"duplicate":duplicate,"conflict":conflict,"total":len(incoming)}
 
+def _source_type_of(site):
+    api=str(site.get("api") or ""); low=api.lower().split("?")[0]; group=str(site.get("group") or "")
+    if group=="Conflux": return "conflux"
+    if group=="JAR" or api.startswith("csp_"): return "jar"
+    if low.endswith(".py"): return "py"
+    if low.endswith(".js"): return "js"
+    if str(site.get("type") or "")=="1" or "/api.php" in low: return "cms"
+    return "other"
+
+def _origin(url):
+    try:
+        p=urlparse(str(url or "").strip()); return p.scheme+"://"+p.netloc if p.scheme in ("http","https") and p.netloc else ""
+    except Exception: return ""
+
+def _replaced_url(old, best):
+    try:
+        op=urlparse(str(old).strip()); bp=urlparse(str(best).strip())
+        if op.scheme not in ("http","https") or bp.scheme not in ("http","https") or not bp.netloc: return ""
+        return op._replace(scheme=bp.scheme, netloc=bp.netloc).geturl()
+    except Exception: return ""
+
+def _hostset(mon):
+    hs=set()
+    for item in mon.get("urls") or []:
+        h=(urlparse(str(item.get("url") or "")).hostname or "").lower()
+        if h: hs.add(h)
+    return hs
+
 def monitor_candidates(cfg, monitor):
-    sites=monitor.get("sites") or {} if isinstance(monitor,dict) else {}
+    """Field-level preview. Only exact monitored hosts in api/ext are replaceable."""
+    mon_sites=(monitor.get("sites") or {}) if isinstance(monitor,dict) else {}
     out=[]
     for site in cfg.get("sites") or []:
-        blob=json.dumps(site.get("ext"),ensure_ascii=False) if site.get("ext") is not None else ""
-        name=str(site.get("name") or "")
-        for mon in sites.values():
-            mn=str(mon.get("site_name") or "")
-            if not mn or mn not in name: continue
-            best=mon.get("best_url")
-            if mon.get("status") == "success" and best and best not in blob:
-                out.append({"key":site.get("key"),"name":name,"old":blob[:500],"new":best,"monitor":mn,"confidence":"name"})
+        name=str(site.get("name") or ""); key=str(site.get("key") or "")
+        st=_source_type_of(site)
+        for mon in mon_sites.values():
+            mn=str(mon.get("site_name") or ""); best=str(mon.get("best_url") or "")
+            if not mn or mn not in name or mon.get("status")!="success" or not best: continue
+            hosts=_hostset(mon); best_host=(urlparse(best).hostname or "").lower()
+            pairs=[("api",site.get("api")),("ext",site.get("ext"))]
+            url_fields=[(f,v) for f,v in pairs if isinstance(v,str) and v.startswith(("http://","https://"))]
+            if url_fields:
+                made=False; seen_monitored=False
+                for field,val in url_fields:
+                    old_host=(urlparse(val).hostname or "").lower()
+                    if old_host not in hosts: continue
+                    seen_monitored=True
+                    newv=_replaced_url(val,best)
+                    if newv and newv!=val:
+                        out.append({"key":key,"name":name,"sourceType":st,"field":field,"oldValue":val,"newValue":newv,"old":val,"new":newv,"monitor":mn,"confidence":"host-in-monitor","canApply":True,"reason":"旧域名在监测站点 URL 列表中，可替换同一个源配置字段"})
+                        made=True; break
+                if made: break
+                if seen_monitored: break
+                out.append({"key":key,"name":name,"sourceType":st,"field":"api/ext 域名不在监测列表","oldValue":"","newValue":best,"old":"","new":best,"monitor":mn,"confidence":"name","canApply":False,"reason":"名称匹配，但旧域名不在监测站点 URL 列表，不能自动替换"})
+                break
+            if isinstance(site.get("ext"),(dict,list)):
+                out.append({"key":key,"name":name,"sourceType":st,"field":"ext(嵌套)","oldValue":"","newValue":best,"old":"","new":best,"monitor":mn,"confidence":"name","canApply":False,"reason":"ext 是嵌套结构，暂不自动替换，需人工确认字段"})
+            else:
+                out.append({"key":key,"name":name,"sourceType":st,"field":"脚本内部" if st in ("py","js","jar") else "无 URL 字段","oldValue":"","newValue":best,"old":"","new":best,"monitor":mn,"confidence":"name","canApply":False,"reason":"本地脚本或客户端类源，URL 在代码/JAR 内，不能仅靠源配置自动替换"})
+            break
     return out

@@ -54,12 +54,42 @@ export default async function importPage(root){
         '<span class="hint" id="catMsg"></span></div>' +
       '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
     '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn primary sm" id="presetImport">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
-    '<div class="card" id="monitorCard"><div class="row"><b>网盘域名监测替换</b><span class="hint">只生成候选，确认后才修改</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div id="monitorList" style="margin-top:8px"></div></div><div id="impResult"></div>';
+    '<div class="card" id="monitorCard"><div class="row" style="gap:8px;flex-wrap:wrap"><b>网盘域名监测替换</b><span class="hint">只修改已验证的源配置字段，确认后先备份</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button><button class="btn ghost sm" id="monitorRollback" disabled>回滚上次替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div class="scroll" id="monitorList" style="max-height:44vh;overflow:auto;margin-top:8px"></div></div><div id="impResult"></div>';
 
-  let monitorCandidates=[];
+  let monitorCandidates=[]; let lastMonitorMigration=null;
+  function monitorTypeLabel(k){ return ({py:"Python",js:"JS",cms:"CMS",jar:"JAR / csp_",conflux:"Conflux",other:"其他"})[k] || k || "其他"; }
+  function monitorShort(v, n){ v=String(v||""); return v.length>n ? v.slice(0,n)+"…" : v; }
+  function monitorRender(r){
+    monitorCandidates=r.candidates||[]; lastMonitorMigration=r.lastMigration||null;
+    const c=r.counts||{};
+    $("#monitorMsg").textContent="候选 "+monitorCandidates.length+" 个，可自动替换 "+(c.replaceable||0)+" 个，仅提示 "+(c.manual||0)+" 个"+(lastMonitorMigration?" · 尚可回滚上一次替换":"");
+    $("#monitorApply").disabled=!(c.replaceable>0); $("#monitorRollback").disabled=!lastMonitorMigration;
+    if(!monitorCandidates.length){ $("#monitorList").innerHTML="<div class=hint>没有匹配候选</div>"; return; }
+    $("#monitorList").innerHTML='<table class="tbl"><thead><tr><th>选择</th><th>源 / 类型</th><th>字段</th><th>旧值</th><th>新值</th><th>判定</th></tr></thead><tbody>'+monitorCandidates.map((x,i)=>{
+      const ok=x.canApply===true;
+      return '<tr><td><input type="checkbox" data-mon="'+i+'"'+(ok?" checked":" disabled")+'></td>' +
+        '<td><b>'+esc(x.name)+'</b><div class="hint mono">'+esc(x.key)+'</div><div class="hint">'+esc(monitorTypeLabel(x.sourceType))+'</div></td>' +
+        '<td class="mono">'+esc(x.field||"-")+'</td>' +
+        '<td class="hint mono" style="max-width:230px;word-break:break-all" title="'+esc(x.oldValue||"")+'">'+esc(monitorShort(x.oldValue||"-",60))+'</td>' +
+        '<td class="hint mono" style="max-width:230px;word-break:break-all" title="'+esc(x.newValue||"")+'">'+esc(monitorShort(x.newValue||"-",60))+'</td>' +
+        '<td>'+(ok?'<span class="tag ok">可自动替换</span>':'<span class="tag warn">仅提示</span>')+'<div class="hint">'+esc(x.reason||"")+'</div></td></tr>';
+    }).join("")+'</tbody></table>';
+  }
   $("#monitorPreview").addEventListener("click",async()=>{
-    try{const r=await api("/api/source-monitor",{});monitorCandidates=r.candidates||[];$("#monitorList").innerHTML=monitorCandidates.length?monitorCandidates.map((x,i)=>'<label class="row hint" style="gap:7px;padding:7px;border:1px solid var(--line);border-radius:8px"><input type="checkbox" data-mon="'+i+'" checked><span><b>'+esc(x.name)+'</b> · '+esc(x.monitor)+' → <code>'+esc(x.new)+'</code><br><span class="hint">仅按名称匹配，应用前请检查源用途</span></span></label>').join(""):"没有可替换候选";$("#monitorApply").disabled=!monitorCandidates.length;$("#monitorMsg").textContent="候选 "+monitorCandidates.length+" 个";}catch(e){$("#monitorMsg").textContent="读取失败："+e.message;}});
-  $("#monitorApply").addEventListener("click",async()=>{const selected=Array.from(document.querySelectorAll("[data-mon]:checked")).map(x=>monitorCandidates[Number(x.dataset.mon)]);if(!selected.length)return toast("至少选择一个候选",true);if(!confirm("应用选中的网盘域名替换？应用前会自动创建备份。"))return;try{const r=await api("/api/source-monitor",{action:"apply",confirm:true,keys:selected.map(x=>x.key)});$("#monitorMsg").textContent="已应用 "+(r.changed||0)+" 个替换，备份已创建，正在检测…"; if(r.keys&&r.keys.length) await api("/api/stage",{action:"check",keys:r.keys});}catch(e){$("#monitorMsg").textContent="应用失败："+e.message;}});
+    $("#monitorMsg").textContent="正在读取监测站点...";
+    try{const r=await api("/api/source-monitor",{});monitorRender(r);}catch(e){$("#monitorMsg").textContent="读取失败："+e.message;}
+  });
+  $("#monitorApply").addEventListener("click",async()=>{
+    const selected=Array.from(document.querySelectorAll("[data-mon]:checked")).map(x=>monitorCandidates[Number(x.dataset.mon)]).filter(x=>x&&x.canApply);
+    if(!selected.length) return toast("至少选择一个可自动替换的候选",true);
+    if(!confirm("应用选中的 "+selected.length+" 个字段替换？会先自动备份。"))return;
+    try{const r=await api("/api/source-monitor",{action:"apply",confirm:true,keys:selected.map(x=>x.key)}); lastMonitorMigration=r.migration||null; $("#monitorMsg").textContent="已应用 "+(r.changed||0)+" 个字段替换，备份已创建，正在检测…"; document.querySelectorAll("[data-mon]").forEach(x=>x.disabled=true); $("#monitorRollback").disabled=!lastMonitorMigration; if(r.keys&&r.keys.length) await api("/api/stage",{action:"check",keys:r.keys});}catch(e){$("#monitorMsg").textContent="应用失败："+e.message;}
+  });
+  $("#monitorRollback").addEventListener("click",async()=>{
+    if(!lastMonitorMigration) return;
+    if(!confirm("回滚上次域名替换？会恢复替换前的字段值并保存回滚记录。"))return;
+    try{const r=await api("/api/source-monitor/rollback",{id:lastMonitorMigration.id}); $("#monitorMsg").textContent="已回滚 "+(r.restored||0)+" 个字段"; $("#monitorRollback").disabled=true; lastMonitorMigration=null;}catch(e){$("#monitorMsg").textContent="回滚失败："+e.message;}
+  });
   const drop = $("#drop"), input = $("#fileInput");
   let presetRows = [];
   api("/api/source-catalog").then(d => {
