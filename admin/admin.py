@@ -37,6 +37,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
 import portable_backup  # noqa: E402
 import source_catalog  # noqa: E402
+import runtime_checks
+import source_network
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -2297,7 +2299,7 @@ def api_library(qs):
         if c and c.get("ok") and status == "client":
             _reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
         m = mn.get(k)
-        if m and not e.get("engine_ok"):
+        if m and not (e or {}).get("engine_ok"):
             if m.get("ok", 0) > 0:
                 status = "client"
                 _reason = "外部节点可达 %d/%d（本机不可达，地区/网络限制）" % (m.get("ok", 0), m.get("total", 0))
@@ -3937,7 +3939,9 @@ $('send').onclick=async function(){
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
             if path == "/api/runtime":
-                return self.send_json(update_runtime())
+                runtime = update_runtime()
+                runtime["capabilities"] = detection_capabilities(runtime)
+                return self.send_json(runtime)
             if path == "/api/update/check":
                 _qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(gh_update_check((_qs.get("asset") or "").strip() or None, _qs.get("force") == "1"))
@@ -4295,6 +4299,8 @@ $('send').onclick=async function(){
                 audit("rollout", "auto=%s days=%s perDay=%s" % (cur["auto"], cur["days"], cur["per_day"]))
                 return self.send_json({"ok": True, "config": cur})
             if path == "/api/deepscan":
+                if not runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player"):
+                    return self.send_json({"error": "试播服务未就绪，未运行深度复核"}, 503)
                 keys = body.get("keys")
                 keys = [str(k) for k in keys] if isinstance(keys, list) else None
                 started = start_deepscan(keys, force=bool(body.get("force")))
@@ -4490,6 +4496,8 @@ $('send').onclick=async function(){
                 except Exception as e:
                     return self.send_json({"ok": False, "error": str(e)[:100]}, 502)
             if path == "/api/tvverify":
+                if update_runtime()["kind"] == "android" or not runtime_checks.ready(ADB_AGENT, "tvbox-adb"):
+                    return self.send_json({"error": "外部电视控制服务未就绪"}, 503)
                 host = str(body.get("host") or "192.168.100.158")
                 keys = body.get("keys")
                 if not isinstance(keys, list):
@@ -4793,6 +4801,10 @@ $('send').onclick=async function(){
             if path == "/api/notify/test":
                 r = tg_send("【TVBox-LAN】测试消息：Telegram 通知已连通 ✅")
                 return self.send_json(r)
+            if path == "/api/source/network":
+                return self.api_source_network(body)
+            if path in ("/api/js/scan", "/api/js/test", "/api/js/batch") and not node_ready():
+                return self.send_json({"error": "Node 执行器未就绪，未执行 JS"}, 503)
             if path == "/api/import-js":
                 return self.api_import_js(body)
             if path == "/api/check/quick":
@@ -5577,6 +5589,24 @@ $('send').onclick=async function(){
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
 
 
+    def api_source_network(self, body):
+        if (not isinstance(body, dict) or set(body) != {"key"} or
+                not isinstance(body["key"], str) or not body["key"].strip()):
+            return self.send_json({"error": "请选择一个已登记的源"}, 400)
+        with LOCK:
+            site = next((s for s in load_cfg()["sites"] if s.get("key") == body["key"]), None)
+        if not site:
+            return self.send_json({"error": "源已删除或不存在"}, 404)
+        if not _NETWORK_SLOTS.acquire(blocking=False):
+            return self.send_json({"error": "网络检查繁忙，请稍后重试"}, 429)
+        try:
+            result = source_network.check_site(site, ROOT)
+            runtime = update_runtime()
+            result["runtime"] = {k: runtime[k] for k in ("kind", "label")}
+            return self.send_json(result)
+        finally:
+            _NETWORK_SLOTS.release()
+
     def api_import_js(self, body):
         """导入 JS 爬虫源：远程 .js 直接登记；index.js.md5 先验 MD5 再下载 JS；本地文件存到 www/js/ 后登记。"""
         import hashlib as _h
@@ -5707,7 +5737,7 @@ $('send').onclick=async function(){
                 _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-js")
                 audit("import-js", "%d 个 JS 源" % len(added))
-                if body.get("precheck", True):
+                if body.get("precheck", True) and update_runtime()["kind"] != "android":
                     new_keys = [a.get("key") for a in added]
 
                     def _precheck():
@@ -7044,17 +7074,20 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
     return out
 
 
+def _player_site(site):
+    return source_kind_of(site) == "py" and _source_location(site) == "local"
+
+
 def start_deepscan(keys=None, workers=4, force=False):
     d0 = load_deep()
     if not force and not keys and d0.get("updated") and time.time() - int(d0["updated"]) < 600:
         return "cooldown"
     with LOCK:
         cfg = load_cfg()
-    allkeys = [x.get("key") for x in cfg["sites"] if x.get("key")]
-    if keys:
-        targets = [k for k in keys if k in allkeys]
-    else:
-        targets = allkeys
+    allkeys = [x.get("key") for x in cfg["sites"] if x.get("key") and _player_site(x)]
+    targets = [k for k in keys if k in allkeys] if keys else allkeys
+    if not targets:
+        return False
     with DEEP_LOCK:
         if DEEP["running"]:
             return False
@@ -7869,7 +7902,7 @@ def health_summary():
         if c and c.get("ok") and st == "client":
             reason = "扩展可用（%d 条），需客户端播放" % int(c.get("items") or 0)
         m = mn.get(k)
-        if m and not e.get("engine_ok"):
+        if m and not (e or {}).get("engine_ok"):
             if m.get("ok", 0) > 0:
                 st = "client"
                 reason = "外部节点可达 %d/%d（本机不可达，地区/网络限制）" % (m.get("ok", 0), m.get("total", 0))
@@ -7932,8 +7965,22 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
         tv_host = str(tvcfg.get("host") or "")
     if tv_check and tv_host and ":" not in tv_host:
         tv_host += ":5555"
-    QUICK.update(running=True, phase="engine", done=0, total=total, started=now(),
-                 finished=None, result={}, stop=False)
+    caps = detection_capabilities(update_runtime(), tv_host)
+    skipped = []
+    if js_check and not caps["nodeRunner"]:
+        skipped.append("JS 与 Conflux：Node 执行器未就绪")
+        js_check = False
+    if tv_check and not caps["devicePlaybackTest"]:
+        skipped.append("电视实测：配置的设备未连接")
+        tv_check = False
+    if deep_scan and not caps["pythonRuntime"]:
+        skipped.append("深度复核：试播服务未就绪")
+        deep_scan = False
+    with LOCK:
+        if QUICK.get("running"):
+            return False
+        QUICK.update(running=True, phase="cms-scan", done=0, total=total, started=now(),
+                     finished=None, result={}, skipped=skipped, stop=False)
 
     def worker():
         summary = {}
@@ -7955,7 +8002,7 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
                 with LOCK:
                     cfg2 = load_cfg()
                 need = [x.get("key") for x in cfg2["sites"]
-                        if not ((eng_res.get(x.get("key")) or {}).get("media_ok"))]
+                        if _player_site(x) and not (eng_res.get(x.get("key")) or {}).get("media_ok")]
                 need = [k for k in need if k][:200]
                 if need:
                     QUICK["phase"] = "deep"
@@ -8012,18 +8059,21 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
             if js_check:
                 QUICK["phase"] = "js"
                 try:
-                    jr = js_scan(promote=bool(auto_promote) and bool(body_js_deep), deep=bool(body_js_deep), demote_bad=False)
+                    jr = js_scan(promote=bool(auto_promote and js_deep), deep=js_deep, demote_bad=False)
+                    if not jr.get("ok"):
+                        summary["js_error"] = "JS 预检未完成"
                     summary["js_total"] = jr.get("total", 0)
                     summary["js_ok"] = jr.get("okCount", 0)
                 except Exception as e:
                     summary["js_error"] = str(e)[:120]
-            # 3.8) Conflux 扩展检测
-            try:
-                cf = conflux_scan()
-                summary["conflux_total"] = cf.get("total", 0)
-                summary["conflux_ok"] = cf.get("okCount", 0)
-            except Exception:
-                pass
+            if js_check:
+                # 3.8) Conflux 扩展检测
+                try:
+                    cf = conflux_scan()
+                    summary["conflux_total"] = cf.get("total", 0)
+                    summary["conflux_ok"] = cf.get("okCount", 0)
+                except Exception:
+                    pass
             # 4) 自动转正可用源
             if auto_promote:
                 QUICK["phase"] = "promote"
@@ -8064,6 +8114,8 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
 
 
 def js_dev_call(path, payload, timeout=120):
+    if update_runtime()["kind"] == "android":
+        raise RuntimeError("Android 端未内置 Node 执行器")
     data = json.dumps(payload).encode("utf-8")
     req = Request(JS_DEV + path, data=data,
                   headers={"Content-Type": "application/json", "User-Agent": "tvbox-admin"})
@@ -8172,6 +8224,8 @@ def js_batch(urls, deep=False, proxy=None):
 
 def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
+    if not node_ready():
+        return {"ok": False, "error": "Node 执行器未就绪", "skipped": True}
     sites = js_sources()
     if isinstance(keys, list) and keys:
         want = set(keys)
@@ -8498,6 +8552,8 @@ def conflux_import(catalog_url="https://maxbo718.github.io/conflux-subscribe/cat
 
 def conflux_scan(keys=None):
     """对扩展源跑 list 入口检测，结果写 data/conflux_probe.json。"""
+    if not node_ready():
+        return {"ok": False, "error": "Node 执行器未就绪", "skipped": True}
     with LOCK:
         cfg = load_cfg()
     targets = [x for x in cfg["sites"] if x.get("conflux") or str(x.get("crawl_tag") or "") == "conflux扩展"]
@@ -9157,6 +9213,8 @@ def api_stage(self, body):
         cfg = load_cfg()
     by_key = {x.get("key"): x for x in cfg["sites"]}
     if act == "check":
+        if not runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player"):
+            return self.send_json({"error": "试播服务未就绪，未运行源检测"}, 503)
         started = start_stage_check(keys)
         with STAGE_LOCK:
             total = STAGE["total"]
@@ -9325,7 +9383,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.25"
+RELEASE_VERSION = "0.3.26"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -9368,6 +9426,19 @@ def _is_docker_env():
     return False
 
 
+_NETWORK_SLOTS = threading.BoundedSemaphore(3)
+
+
+def detection_capabilities(runtime, host=""):
+    if not host:
+        host = str((load_settings().get("tv") or {}).get("host") or "").strip()
+    return runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, JS_DEV, ADB_AGENT, host)
+
+
+def node_ready():
+    return update_runtime()["kind"] != "android" and runtime_checks.ready(JS_DEV, "tvbox-jsdev")
+
+
 def update_runtime():
     """当前运行环境：给更新页自动选对平台资产，并给 Docker / 收件箱提示提供真实路径。"""
     try:
@@ -9376,7 +9447,8 @@ def update_runtime():
     except Exception:
         arch = ""
     if os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel"):
-        kind = "android"; label = "Android 手机 / 平板 / TV"; suffix = "-android.apk"
+        kind = "android"; suffix = "-android.apk"
+        label = "Android TV" if os.environ.get("TVBOX_ANDROID_TV") == "1" else "Android 手机 / 平板"
     elif os.environ.get("TVBOX_DESKTOP") == "1":
         if sys.platform.startswith("win"):
             kind = "desktop-windows"; label = "Windows 桌面版"; suffix = "-win-x64.exe"

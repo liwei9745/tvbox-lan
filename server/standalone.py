@@ -30,6 +30,9 @@ if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
 
 def _data_root():
     """可写数据目录：优先 TVBOX_DATA；否则用户目录下 .tvbox-lan；再不行用程序同级的 tvbox-lan-data。"""
+    # Desktop and standalone installations do not use the Docker bridge.
+    os.environ.setdefault("JS_DEV", "http://127.0.0.1:18097")
+    os.environ.setdefault("ADB_AGENT", "http://127.0.0.1:18099")
     candidates = []
     env = os.environ.get("TVBOX_DATA", "").strip()
     if env:

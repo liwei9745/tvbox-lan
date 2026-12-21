@@ -101,6 +101,75 @@ body{overflow-x:hidden}
 .gs-foot{padding:8px 16px;border-top:1px solid var(--line)}
 body.gs-open{overflow:hidden}
 
+/* 检测中心：只覆盖本页的横滚表格和筛选条，其他页面保持原样 */
+#quickBar[hidden]{display:none!important}
+#provFilters{margin-top:8px;border-top:1px solid var(--line)}
+#provFilters summary{padding:10px 0;cursor:pointer;color:var(--text-2)}
+#provFilters summary:hover,#provFilters summary:active{color:var(--accent)}
+#provCount{margin-left:6px;display:inline-block}
+#provFilters label{min-width:0;max-width:100%;flex-wrap:nowrap;white-space:nowrap}
+#provFilters select{min-width:0;max-width:270px;text-overflow:ellipsis}
+#healthChips .chips{width:100%;flex-wrap:wrap;overflow:visible;padding:0}
+#healthChips .chip,#resBody .tag,#resBody .btn{white-space:nowrap}
+#healthChips .chip.on,#resBody .btn.primary{color:var(--accent-ink)}
+html[data-theme="light"] #resBody .tag{color:var(--text)}
+#resQ{width:200px;max-width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
+#resCount{margin-left:auto}
+#resChips:empty{display:none}
+#resCard .scroll{margin-top:10px;max-height:62vh;scroll-padding-top:44px}
+#resCard table.tbl{min-width:0;table-layout:fixed}
+#resCard th:first-child{width:36%}
+#resCard th:nth-child(2){width:84px}
+#resCard th:last-child{width:240px}
+#resBody td{overflow-wrap:anywhere;word-break:break-word}
+#resBody td:first-child>.row{align-items:flex-start;flex-wrap:nowrap}
+#resBody .led{flex:none;margin-top:6px}
+#resBody td:first-child>.row>div{min-width:0}
+#resBody td:nth-child(4) .btn{min-width:44px;min-height:36px;padding-inline:8px}
+#modeSeg button:focus,#quickCard :focus,#resCard :focus,#advCard :focus{
+  outline:3px solid var(--ring);outline-offset:2px;scroll-margin-block:80px}
+#resBody tr:focus-within{background:var(--surface-2)}
+
+/* 同一组四列在窄屏排成卡片，保留表头语义与原有操作顺序 */
+@media (max-width:900px){
+  #resCard .scroll{max-height:none;overflow:visible}
+  #resCard table.tbl{display:block}
+  #resCard thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #resBody{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+  #resBody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;
+    padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg)}
+  #resBody td{display:block;min-width:0;padding:0;border:0}
+  #resBody td:nth-child(n+3),#resBody td[colspan]{grid-column:1/-1}
+  #resBody td:nth-child(3):empty{display:none}
+  #resBody td:nth-child(4)>.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(48px,1fr));gap:8px!important}
+  #resBody td:nth-child(4) .btn{min-height:44px;font-size:13px;padding-inline:4px;background-color:var(--surface-2)}
+  #resBody td:first-child b{font-size:15px}
+  #resBody .tag{font-size:12px}
+  #resQ{order:1;width:100%;min-height:44px;font-size:16px}
+}
+
+@media (max-width:768px){
+  #healthChips .chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #healthChips .chip{justify-content:center;flex-wrap:wrap;gap:2px 4px;min-height:44px;padding:4px}
+  #quickBar{display:grid;grid-template-columns:auto minmax(0,1fr);position:sticky;top:var(--bar-top,64px);
+    z-index:12;background:var(--surface);padding:10px 12px;border-radius:var(--r);border:1px solid var(--line)}
+  #quickRing{display:none}
+  #quickPbar{grid-row:2;grid-column:1/-1;height:6px}
+  #quickText{grid-column:2;overflow-wrap:anywhere}
+  #provFilters summary,#provFilters select,#quickCard .btn,#modeSeg button{min-height:44px}
+  #provFilters label{width:100%;display:grid;grid-template-columns:5em minmax(0,1fr)}
+  #provFilters select{width:100%;max-width:none!important;font-size:16px}
+  #provReset{width:100%}
+  #quickCard>.row:first-child{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  #quickCard>.row:first-child>span:empty{display:none}
+  #healthMsg{grid-column:2/-1;text-align:right}
+  #quickCard>.row:first-child>label{min-height:44px;flex-wrap:nowrap}
+  #quickCard>.row:first-child>.btn{grid-column:span 2}
+}
+@media (max-width:520px){
+  #quickCard>.row:first-child>label{grid-column:span 2}
+}
+
 /* 进度条（一键检测/引擎扫描） */
 .pbar{height:8px;border-radius:999px;background:var(--surface-3);overflow:hidden;position:relative}
 .pbar>i{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#8db4ff);transition:width var(--dur-2) var(--ease)}

@@ -5,11 +5,12 @@ import sys
 import threading
 
 
-def boot(res_dir, data_dir, admin_port, player_port):
+def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
     """启动 admin + player（进程内线程）。res_dir 含 admin/player/tools，data_dir 可写。"""
     os.environ["ROOT"] = data_dir
     os.environ["TVBOX_RES_DIR"] = res_dir
     os.environ["TVBOX_INPROC"] = "1"
+    os.environ["TVBOX_ANDROID_TV"] = "1" if is_tv else "0"
     os.environ["TVBOX_DATA"] = data_dir
     os.environ["ADMIN_PORT"] = str(admin_port)
     os.environ["PORT"] = str(admin_port)
