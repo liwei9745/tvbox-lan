@@ -5071,11 +5071,7 @@ $('send').onclick=async function(){
                 existing.add(api.rstrip("/"))
                 added.append({"key": key, "name": name})
             if added:
-                if _pu:
-                    _aks = {a.get("key") for a in added}
-                    for _ss in cfg.get("sites") or []:
-                        if _ss.get("key") in _aks:
-                            _ss.setdefault("import_url", _pu); _ss.setdefault("import_name", _pn)
+                _record_import_source(cfg, {a.get("key") for a in added}, _src_url, body.get("sourceName"))
                 _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-cms")
                 audit("import-cms", "导入 %d 个 CMS 源" % len(added))
@@ -5673,6 +5669,7 @@ $('send').onclick=async function(){
                             + (("?" + _ue(q)) if q else ""))
                 except Exception:
                     return str(u)
+            metadata_changed = False
             have = {_canon(x.get("api")) for x in cfg["sites"]}
             for it in items:
                 if it.get("status") not in ("remote", "local") or not it.get("url"):
@@ -5680,24 +5677,20 @@ $('send').onclick=async function(){
                 api = it["url"]
                 if _canon(api) in have:
                     it["status"] = "duplicate"
-                    _f = str(it.get("file") or "")
-                    if _f.startswith(("http://", "https://")):
-                        _pu = _public_import_url(_f); _pn = _import_source_display(_pu)
-                        for _xs in cfg.get("sites") or []:
-                            if _canon(_xs.get("api")) == _canon(api):
-                                _xs.setdefault("import_url", _pu); _xs.setdefault("import_name", _pn)
+                    _existing = {x.get("key") for x in cfg["sites"] if _canon(x.get("api")) == _canon(api)}
+                    metadata_changed = _record_import_source(cfg, _existing, it.get("file"), body.get("sourceName")) or metadata_changed
                     continue
                 key = "js_" + _h.sha1(api.encode()).hexdigest()[:10]
                 site = {"key": key, "name": it.get("name") or key, "type": 3,
                         "api": api, "searchable": 1, "group": "JS",
                         "stage": "promoted", "stage_view": "ok-js",
                         "promoted_at": int(time.time())}
-                _f = str(it.get("file") or "")
-                if _f.startswith(("http://", "https://")):
-                    _pu = _public_import_url(_f); site["import_url"] = _pu; site["import_name"] = _import_source_display(_pu)
                 cfg["sites"].append(site)
+                _record_import_source(cfg, {key}, it.get("file"), body.get("sourceName"))
                 have.add(_canon(api))
                 added.append({"key": key, "name": site["name"], "api": api})
+            if metadata_changed and not added:
+                save_cfg(cfg, "import-js-metadata")
             if added:
                 _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-js")
@@ -5736,12 +5729,6 @@ $('send').onclick=async function(){
                 except Exception as e:
                     res = [{"file": fname, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
-                _newkeys = {r.get("key") for r in res if r.get("status") in ("imported", "replaced", "duplicate") and r.get("key")}
-                if _newkeys:
-                    _pu = _public_import_url(u); _pn = _import_source_display(_pu)
-                    for _ss in cfg.get("sites") or []:
-                        if _ss.get("key") in _newkeys:
-                            _ss.setdefault("import_url", _pu); _ss.setdefault("import_name", _pn)
                 changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
             if body.get("candidate"):
                 for r in results:
@@ -5786,6 +5773,8 @@ $('send').onclick=async function(){
                 except Exception as e:
                     res = [{"file": u, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
                 results.extend(res)
+                _src_keys = {r.get("key") for r in res if r.get("status") in ("imported", "replaced", "duplicate") and r.get("key")}
+                changed = _record_import_source(cfg, _src_keys, u, body.get("sourceName")) or changed
                 changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
             if body.get("candidate"):
                 for r in results:
@@ -7600,7 +7589,7 @@ def _public_import_url(u):
             host = "[" + host + "]"
         if p.port:
             host += ":" + str(p.port)
-        return p._replace(netloc=host).geturl()
+        return p._replace(netloc=host, query="", fragment="").geturl()
     except Exception:
         return ""
 
@@ -7622,6 +7611,39 @@ def _import_source_display(u):
         return (host + ("/" + path if path else ""))[:70] or s[:70]
     except Exception:
         return s[:70]
+
+def _record_import_source(cfg, keys, url, name=""):
+    """Keep many-to-many provenance; credentials and query values never enter display metadata."""
+    public = _public_import_url(url)
+    if not keys or not public:
+        return False
+    p = urlparse(str(url))
+    identity = p._replace(netloc=p.netloc.rsplit("@", 1)[-1].lower(), fragment="").geturl()
+    sid = hashlib.sha256(identity.encode()).hexdigest()[:24]
+    entry = {"id": sid, "url": public, "name": str(name or "").strip()[:80] or _import_source_display(public)}
+    changed = False
+    for site in cfg.get("sites") or []:
+        if site.get("key") not in keys:
+            continue
+        entries = site.setdefault("import_sources", [])
+        old = next((x for x in entries if x.get("id") == sid), None)
+        if old is None:
+            entries.append(dict(entry)); changed = True
+        elif name and old != entry:
+            old.update(entry); changed = True
+        if not site.get("import_url"):
+            site["import_url"] = public; site["import_name"] = entry["name"]; changed = True
+    return changed
+
+
+def _source_location(site):
+    api = str(site.get("api") or "")
+    if api.startswith(("./", "file://", "clan://", "assets://")):
+        return "local"
+    if api.startswith(("http://", "https://")):
+        return "remote"
+    return "client"
+
 
 def _import_origin(body, default):
     try:
@@ -7682,14 +7704,11 @@ def source_kind_of(site):
         return "conflux"
     if group == "JAR" or site.get("spider"):
         return "jar"
-    try:
-        if is_pan_source(str(site.get("name") or "")):
-            return "pan"
-    except Exception:
-        pass
     if low.endswith(".py"):
         return "py"
-    if low.endswith(".js") or api.startswith("csp_"):
+    if api.startswith("csp_"):
+        return "jar"
+    if low.endswith(".js"):
         return "js"
     if str(site.get("type") or "") == "1" or "/api.php" in low or "provide/vod" in low:
         return "cms"
@@ -7754,7 +7773,8 @@ def health_summary():
                       "importFrom": import_interface_label(x),
                       "importUrl": _public_import_url(x.get("import_url") or ""),
                       "importName": x.get("import_name") or _import_source_display(x.get("import_url") or ""),
-                      "sourceType": source_kind_of(x),
+                      "sourceType": source_kind_of(x), "sourceLocation": _source_location(x),
+                      "importSources": x.get("import_sources") or [],
                       "engine_ok": bool((eng.get(k) or {}).get("engine_ok")),
                       "media_ok": bool((eng.get(k) or {}).get("media_ok")),
                       "tier": (deep.get(k) or {}).get("tier") or "",
@@ -9172,7 +9192,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.19"
+RELEASE_VERSION = "0.3.20"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

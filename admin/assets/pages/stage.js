@@ -21,6 +21,7 @@ let FLT_DATE = "";
 let FLT_FROM = "";
 let FLT_URL = "";
 let FLT_KIND = "";
+let FLT_LOCATION = "";
 let SUMMARY = { items: [], counts: {}, total: 0 };
 let QUICK_TIMER = null;
 let ADV_OPEN = false;
@@ -34,6 +35,7 @@ function readState(){
   FLT_FROM = p.get("src") || "";
   FLT_URL = p.get("url") || "";
   FLT_KIND = p.get("kind") || "";
+  FLT_LOCATION = p.get("location") || "";
   ADV_OPEN = p.get("adv") === "1";
 }
 function writeState(){
@@ -45,6 +47,7 @@ function writeState(){
   if(FLT_FROM) p.set("src", FLT_FROM);
   if(FLT_URL) p.set("url", FLT_URL);
   if(FLT_KIND) p.set("kind", FLT_KIND);
+  if(FLT_LOCATION) p.set("location", FLT_LOCATION);
   if(ADV_OPEN) p.set("adv", "1");
   history.replaceState({}, "", "#/stage" + (p.toString() ? "?" + p.toString() : ""));
 }
@@ -89,6 +92,7 @@ export default async function stagePage(root){
         '<label class="row hint" style="gap:4px">导入方式 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部方式</option></select></label>' +
         '<label class="row hint" style="gap:4px">导入来源 <select id="fltUrl" style="max-width:270px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部来源</option></select></label>' +
         '<label class="row hint" style="gap:4px">源类型 <select id="fltKind" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部类型</option></select></label>' +
+        '<label class="row hint" style="gap:4px">存储位置 <select id="fltLocation" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部位置</option><option value="local">本地文件</option><option value="remote">远程地址</option><option value="client">客户端类源</option></select></label>' +
         '<button class="btn ghost sm" id="provReset" type="button">清除分类</button>' +
         '<span class="hint" id="provCount"></span>' +
       '</div>' +
@@ -249,7 +253,8 @@ export default async function stagePage(root){
   $("#fltFrom").addEventListener("change", () => { FLT_FROM = $("#fltFrom").value; writeState(); paintRows(); });
   $("#fltUrl").addEventListener("change", () => { FLT_URL = $("#fltUrl").value; writeState(); paintRows(); });
   $("#fltKind").addEventListener("change", () => { FLT_KIND = $("#fltKind").value; writeState(); paintRows(); });
-  $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
+  $("#fltLocation").addEventListener("change", () => { FLT_LOCATION = $("#fltLocation").value; writeState(); paintRows(); });
+  $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; FLT_LOCATION = ""; $("#fltLocation").value = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
 
   paintMode();
   await loadSummary();
@@ -304,6 +309,11 @@ function paintChips(){
   $("#resChips").innerHTML = "";
 }
 
+function sourceEntries(x){
+  if(x.importSources && x.importSources.length) return x.importSources;
+  return x.importUrl ? [{id:x.importUrl, url:x.importUrl, name:x.importName || x.importUrl}] : [];
+}
+
 function kindLabel(k){ return KIND_LABELS[k] || k || "其他源"; }
 
 function paintProvFilters(){
@@ -311,7 +321,10 @@ function paintProvFilters(){
   (SUMMARY.items || []).forEach(x => {
     const d = x.importDate || "__none__"; dc[d] = (dc[d] || 0) + 1;
     const f = x.importFrom || "未分类"; fc[f] = (fc[f] || 0) + 1;
-    const u = x.importUrl || "__none__"; uc[u] = (uc[u] || 0) + 1; if(x.importName && !ul[u]) ul[u] = x.importName;
+    const sources = sourceEntries(x);
+    (sources.length ? sources : [{id:"__none__"}]).forEach(e => {
+      const u = e.id; uc[u] = (uc[u] || 0) + 1; ul[u] = e.name || e.url;
+    });
     const k = x.sourceType || "other"; kc[k] = (kc[k] || 0) + 1;
   });
   const dates = Object.keys(dc).sort((a,b) => a === "__none__" ? 1 : b === "__none__" ? -1 : b.localeCompare(a));
@@ -335,6 +348,7 @@ function paintProvFilters(){
     '<option value="' + esc(k) + '">' + esc(kindLabel(k)) + '（' + kc[k] + '）</option>').join("");
   $("#fltDate").value = FLT_DATE; $("#fltFrom").value = FLT_FROM;
   $("#fltUrl").value = FLT_URL; $("#fltKind").value = FLT_KIND;
+  $("#fltLocation").value = FLT_LOCATION;
 }
 
 function filtered(){
@@ -342,7 +356,8 @@ function filtered(){
   if(FLT !== "all") items = items.filter(x => x.status === FLT);
   if(FLT_DATE) items = items.filter(x => (x.importDate || "__none__") === FLT_DATE);
   if(FLT_FROM) items = items.filter(x => (x.importFrom || "未分类") === FLT_FROM);
-  if(FLT_URL) items = items.filter(x => (x.importUrl || "__none__") === FLT_URL);
+  if(FLT_URL) items = items.filter(x => FLT_URL === "__none__" ? !sourceEntries(x).length : sourceEntries(x).some(e => e.id === FLT_URL));
+  if(FLT_LOCATION) items = items.filter(x => x.sourceLocation === FLT_LOCATION);
   if(FLT_KIND) items = items.filter(x => (x.sourceType || "other") === FLT_KIND);
   if(Q) items = items.filter(x => (x.name || "").toLowerCase().includes(Q.toLowerCase()) || (x.key || "").includes(Q));
   return items;
@@ -400,7 +415,7 @@ function showDetail(key){
     '<div class="kv"><span>导入时间</span><b>' + esc((x.importDateEst ? "≈ " : "") + (x.importDate || "日期未记录")) + "</b></div>" +
     '<div class="kv"><span>导入方式</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
     '<div class="kv"><span>源类型</span><b>' + esc(kindLabel(x.sourceType)) + "</b></div>" +
-    '<div class="kv"><span>导入来源</span><b style="word-break:break-all">' + esc(x.importName || x.importUrl || "未记录") + (x.importName && x.importUrl ? '<br><span class="hint">' + esc(x.importUrl) + '</span>' : "") + "</b></div>" +
+    '<div class="kv"><span>导入来源</span><b style="word-break:break-all">' + (sourceEntries(x).map(e => esc(e.name || e.url) + '<br><span class="hint">' + esc(e.url) + '</span>').join("<br>") || "未记录") + "</b></div>" +
     '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>');
 }
 

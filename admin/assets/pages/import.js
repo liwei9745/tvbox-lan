@@ -27,6 +27,7 @@ export default async function importPage(root){
       "</div>" +
       '<div id="fileList" class="hint" style="margin-top:8px">还没有选择文件</div>') +
     card("从地址导入",
+      '<label class="field" for="sourceName">来源名称（可选）<input id="sourceName" maxlength="80" placeholder="例如 SikROo 4K；留空按网址生成名称"></label><div class="hint">用于本页下方的远程地址、JS 和猫影视接口导入；同一名称不会合并不同网址。</div>' +
       '<div class="row" style="gap:8px">' +
         '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / 猫影视 /open / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="impUrlGo">导入</button>' +
@@ -125,7 +126,7 @@ export default async function importPage(root){
     const urls = ($("#impUrl").value || "").split(/\s+/).filter(Boolean);
     if(!urls.length) return toast("先填地址", true);
     try{
-      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked, origin: "从地址导入" });
+      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked, origin: "从地址导入", sourceName:$("#sourceName").value.trim() });
       show(r.results || []);
       autoCheck(r.results || []);
     }catch(e){ toast(e.message, true); }
@@ -169,7 +170,7 @@ export default async function importPage(root){
     }
     if(!urls.length && !files.length) return toast("填 JS 地址或选择文件", true);
     try{
-      const r = await api("/api/import-js", { urls, files, origin: "JS 爬虫源" });
+      const r = await api("/api/import-js", { urls, files, origin: "JS 爬虫源", sourceName:$("#sourceName").value.trim() });
       const added = (r.added || []);
       $("#jsMsg").textContent = "导入完成：" + added.length + " 个 JS 源" + (added.length ? "（" + added.map(x => x.name).slice(0,3).join("、") + "…）" : "");
       toast("已导入 " + added.length + " 个 JS 源");
@@ -185,12 +186,12 @@ export default async function importPage(root){
     let catAdded = 0, nodeAdded = 0;
     try{
       if(cfgUrls.length){
-        const r = await api("/api/import-url", { urls: cfgUrls, replaceSameName: $("#impReplace").checked, origin: "猫影视 / G-box /open" });
+        const r = await api("/api/import-url", { urls: cfgUrls, replaceSameName: $("#impReplace").checked, origin: "猫影视 / G-box /open", sourceName:$("#sourceName").value.trim() });
         results = results.concat(r.results || []);
         catAdded = (r.results || []).filter(x => x.status === "imported" || x.status === "replaced").length;
       }
       if(nodeUrls.length){
-        const r = await api("/api/import-js", { urls: nodeUrls, origin: "猫影视 node 接口" });
+        const r = await api("/api/import-js", { urls: nodeUrls, origin: "猫影视 node 接口", sourceName:$("#sourceName").value.trim() });
         const added = r.added || [];
         nodeAdded = added.length;
         const map = {}; added.forEach(a => { map[a.api] = a; });
