@@ -11,6 +11,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import time
 import zipfile
@@ -24,14 +25,33 @@ from urllib.request import Request, urlopen
 FORMAT = "tvbox-lan-backup"
 SCHEMA = 1
 
-# 只备份设置字段（不含源）
-SETTINGS_FILES = ["data/settings.json", "data/publish.json", "data/split.json", "data/views.json",
-                   "data/bases.json", "data/proxy.json", "data/tasks.json", "data/rollout.json"]
-# 源与检测/筛选有关的配置；py/js/live 资源另由 SOURCE_DIRS 带出
-SOURCE_FILES = ["data/sites.json", "data/disabled.json", "data/web_sources.json", "data/staging.json",
-                "data/extensions.json", "data/bundles.json"]
 SOURCE_DIRS = ["www/py", "www/js", "www/live", "www/catpaw"]
 
+# 备份内容分组：前端逐项勾选，每一项都说明用途
+GROUP_SPECS = {
+    "sites": {"name": "源配置",
+              "desc": "TVBox 站点列表、解析规则、直播源总清单（data/sites.json）",
+              "files": ["data/sites.json"], "dirs": []},
+    "scripts": {"name": "源脚本（Python / JS / 直播）",
+                "desc": "Python 爬虫、JS 爬虫、直播文件和 catpaw 工具（www/py、www/js、www/live、www/catpaw）",
+                "files": [], "dirs": SOURCE_DIRS},
+    "settings": {"name": "设置与发布策略",
+                 "desc": "系统设置 / 代理 / 发布筛选 / 分域 / 任务调度 / 视图 / 基线 / 回滚策略",
+                 "files": ["data/settings.json", "data/publish.json", "data/split.json", "data/views.json",
+                           "data/bases.json", "data/proxy.json", "data/tasks.json", "data/rollout.json"], "dirs": []},
+    "states": {"name": "停用源 / 候选 / 在线源 / 扩展",
+               "desc": "已停用源、候选区、在线源识别结果、扩展包与 bundles",
+               "files": ["data/disabled.json", "data/web_sources.json", "data/staging.json",
+                         "data/extensions.json", "data/bundles.json"], "dirs": []},
+    "history": {"name": "检测与历史数据",
+                "desc": "所有其余检测记录、健康结果、样本、抓取状态数据（不含备份快照 / 缓存 / APK / 收件箱）",
+                "files": None, "dirs": []},
+    "secrets": {"name": "凭据（可选）",
+                "desc": "GitHub token、源站 Cookie、WebDAV 密码 - 分享给他人前请注意安全",
+                "files": ["data/creds.json", "data/github.json", "data/webdav.json"], "dirs": []},
+}
+ALL_GROUPS = ["sites", "scripts", "settings", "states", "history"]
+ALL_GROUPS_WITH_SECRETS = ALL_GROUPS + ["secrets"]
 # 全量备份排除：体积大的 APK 缓存、备份快照、收件箱和临时缓存
 FULL_EXCLUDE_PREFIXES = (
     "data/backups/", "data/versions/", "data/apk/", "data/inbox/", "data/cache/",
@@ -48,7 +68,6 @@ class BackupError(ValueError):
 
 class WebDAVError(RuntimeError):
     pass
-
 
 def _norm_scope(scope):
     s = str(scope or "full").strip().lower()
@@ -73,18 +92,82 @@ def _all_rel_files(root):
     return out
 
 
-def select_files(root, scope="full", include_secrets=False):
+def normalize_groups(scope="full", groups=None, include_secrets=False):
+    if groups:
+        if isinstance(groups, str):
+            groups = [x.strip() for x in groups.split(",") if x.strip()]
+        gs = []
+        for g in groups:
+            if g not in GROUP_SPECS:
+                raise BackupError("未知备份内容：%s" % g)
+            if g not in gs:
+                gs.append(g)
+        if not gs:
+            raise BackupError("请至少勾选一项备份内容")
+        return gs
     scope = _norm_scope(scope)
+    if scope == "settings":
+        return ["settings"]
+    if scope == "sources":
+        return ["sites", "scripts", "states"]
+    return list(ALL_GROUPS)
+
+
+def select_files(root, scope="full", include_secrets=False, groups=None):
+    gs = normalize_groups(scope, groups, include_secrets)
     allrel = _all_rel_files(root)
-    if scope == "full":
-        sel = [r for r in allrel if not r.startswith(FULL_EXCLUDE_PREFIXES)]
-    elif scope == "settings":
-        sel = [r for r in allrel if r in SETTINGS_FILES]
-    else:
-        sel = [r for r in allrel if r in SOURCE_FILES or any(r == d or r.startswith(d + "/") for d in SOURCE_DIRS)]
-    if not include_secrets:
+    # exact files covered by non-history groups
+    known = set()
+    for g in ALL_GROUPS_WITH_SECRETS:
+        if g == "history":
+            continue
+        sp = GROUP_SPECS.get(g) or {}
+        for f in (sp.get("files") or []):
+            known.add(f)
+        for d in (sp.get("dirs") or []):
+            known.update(r for r in allrel if r == d or r.startswith(d + "/"))
+    sel = []
+    for g in gs:
+        sp = GROUP_SPECS[g]
+        if g == "history":
+            sel += [r for r in allrel if r not in known and not r.startswith(FULL_EXCLUDE_PREFIXES)]
+        else:
+            for f in (sp.get("files") or []):
+                if f in allrel:
+                    sel.append(f)
+            for d in (sp.get("dirs") or []):
+                sel += [r for r in allrel if r == d or r.startswith(d + "/")]
+    if not include_secrets and "secrets" not in gs:
+        sel = [r for r in sel if r not in SECRET_FILES]
+    if "secrets" in gs and not include_secrets:
         sel = [r for r in sel if r not in SECRET_FILES]
     return sorted(set(sel))
+
+
+
+
+def normalize_webdav_url(protocol, address, path=""):
+    """协议下拉 + 可只填 IP / 完整 URL + 文件夹路径 → 最终 WebDAV 目录 URL。"""
+    addr = str(address or "").strip()
+    proto = str(protocol or "https").strip().lower()
+    if proto not in ("http", "https"):
+        proto = "https"
+    if not addr:
+        raise WebDAVError("请填写 WebDAV 地址或主机名")
+    m = re.match(r"^(https?)://(.*)$", addr, re.I)
+    if m:
+        proto = m.group(1).lower()
+        addr = m.group(2)
+    addr = addr.strip().strip("/")
+    if not addr or any(c.isspace() for c in addr):
+        raise WebDAVError("WebDAV 地址格式不正确")
+    addr_host = addr.split("/", 1)[0]
+    addr_path = addr.split("/", 1)[1] if "/" in addr else ""
+    path = str(path or "").strip().strip("/") or addr_path.strip("/")
+    if "://" in path:
+        raise WebDAVError("路径请输入文件夹路径，不要包含协议")
+    url = proto + "://" + addr_host + ("/" + path if path else "") + "/"
+    return url
 
 
 def _sha256_file(path):
@@ -98,9 +181,9 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def build_backup(root, version="", scope="full", include_secrets=False):
-    scope = _norm_scope(scope)
-    rels = select_files(root, scope, include_secrets)
+def build_backup(root, version="", scope="full", include_secrets=False, groups=None):
+    gs = normalize_groups(scope, groups, include_secrets)
+    rels = select_files(root, scope, include_secrets, groups=groups)
     if not rels:
         raise BackupError("没有可备份的文件（%s）" % scope)
     entries = []
@@ -124,7 +207,8 @@ def build_backup(root, version="", scope="full", include_secrets=False):
     manifest = {
         "format": FORMAT, "schema": SCHEMA,
         "createdAt": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "appVersion": str(version or ""), "scope": scope,
+        "appVersion": str(version or ""), "scope": "custom" if groups else _norm_scope(scope),
+        "groups": gs,
         "includeSecrets": bool(include_secrets),
         "sourcePlatform": {"system": platform.system(), "machine": platform.machine(), "python": platform.python_version()},
         "summary": {"files": len(entries), "bytes": total, "sites": site_count},
@@ -203,6 +287,7 @@ def inspect_backup(data):
     return {
         "ok": True, "format": FORMAT, "schema": SCHEMA,
         "appVersion": m.get("appVersion") or "", "scope": m.get("scope") or "",
+        "groups": m.get("groups") or [],
         "createdAt": m.get("createdAt") or "", "includeSecrets": bool(m.get("includeSecrets")),
         "summary": m.get("summary") or {"files": len(files)},
         "sourcePlatform": m.get("sourcePlatform") or {},

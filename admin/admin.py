@@ -3415,8 +3415,11 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in parse_qs(query).items()}
         scope = qs.get("scope") or "full"
         include = qs.get("secrets") == "1"
+        groups = [x.strip() for x in (qs.get("groups") or "").split(",") if x.strip()] or None
+        if groups and "secrets" in groups:
+            include = True
         try:
-            data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, scope, include)
+            data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, scope, include, groups=groups)
         except Exception as e:
             return self.send_json({"ok": False, "error": str(e)}, 400)
         audit("backup-zip", "%s (%d entries, %d bytes)" % (scope, manifest.get("summary", {}).get("files", 0), len(data)))
@@ -3478,7 +3481,9 @@ class Handler(BaseHTTPRequestHandler):
                 items = [x for x in portable_backup.webdav_list(cfg) if (x.get("name") or "").lower().endswith(".zip")]
                 return self.send_json({"ok": True, "items": items})
             if action == "upload":
-                data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, str(body.get("scope") or "full"), bool(body.get("includeSecrets")))
+                ug = body.get("groups") or None
+                uinc = bool(body.get("includeSecrets")) or (isinstance(ug, list) and "secrets" in ug)
+                data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, str(body.get("scope") or "full"), uinc, groups=ug)
                 r = portable_backup.webdav_put(cfg, name, data)
                 audit("webdav-upload", "%s (%d bytes)" % (name, len(data)))
                 return self.send_json({"ok": True, "name": name, "size": len(data), "summary": manifest.get("summary") or {}})
@@ -3503,7 +3508,121 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": False, "error": str(e)[:200]}, 400)
 
 
+    def api_backup_webdav_pair(self, body):
+        action = str(body.get("action") or "").lower()
+        nowt = time.time()
+        with WEBDAV_PAIR_LOCK:
+            for k in list(WEBDAV_PAIRS):
+                if nowt - float(WEBDAV_PAIRS[k].get("ts") or 0) > 900:
+                    WEBDAV_PAIRS.pop(k, None)
+            if action == "start":
+                token = os.urandom(18).hex()
+                WEBDAV_PAIRS[token] = {"ts": nowt, "done": False, "delivered": False, "config": None}
+        if action == "start":
+            base = self.admin_base()
+            host = urlparse(base).hostname or ""
+            if host in ("localhost", "127.0.0.1", "::1"):
+                try:
+                    import socket as _sock
+                    sk = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+                    sk.connect(("223.5.5.5", 80)); ip = sk.getsockname()[0]; sk.close()
+                    if ip and not ip.startswith("127."):
+                        base = "http://%s:%s" % (ip, os.environ.get("ADMIN_PORT", "18090"))
+                except Exception:
+                    pass
+            return self.send_json({"ok": True, "id": token, "url": base.rstrip("/") + "/backup-webdav-pair?id=" + token, "ttl": 900})
+        if action == "status":
+            pid = str(body.get("id") or "")
+            with WEBDAV_PAIR_LOCK:
+                e = WEBDAV_PAIRS.get(pid)
+                if not e:
+                    return self.send_json({"ok": True, "status": "expired"})
+                if not e.get("done"):
+                    return self.send_json({"ok": True, "status": "pending"})
+                if e.get("delivered"):
+                    return self.send_json({"ok": True, "status": "delivered"})
+                e["delivered"] = True
+                c = dict(e.get("config") or {})
+            return self.send_json({"ok": True, "status": "done", "config": {"url": c.get("url") or "", "username": c.get("username") or "", "password": c.get("password") or "", "dir": c.get("dir") or ""}})
+        return self.send_json({"ok": False, "error": "未知扫码配对动作"}, 400)
+
+    def webdav_pair_submit(self, body):
+        pid = str(body.get("id") or "")
+        with WEBDAV_PAIR_LOCK:
+            e = WEBDAV_PAIRS.get(pid)
+        if not e or e.get("done"):
+            return self.send_json({"ok": False, "error": "二维码已过期或已使用，请在设备端重新生成"}, 400)
+        try:
+            url = portable_backup.normalize_webdav_url(body.get("protocol") or "https", body.get("address") or "", body.get("path") or "")
+        except Exception as ex:
+            return self.send_json({"ok": False, "error": str(ex)}, 400)
+        c = {"url": url, "username": str(body.get("username") or ""), "password": str(body.get("password") or ""), "dir": ""}
+        atomic_write(WEBDAV_FILE, json.dumps(c, ensure_ascii=False, indent=2) + "\n")
+        try: os.chmod(WEBDAV_FILE, 0o600)
+        except Exception: pass
+        with WEBDAV_PAIR_LOCK:
+            e["done"] = True; e["delivered"] = False; e["config"] = c
+        audit("webdav-pair", url[:120])
+        return self.send_json({"ok": True, "url": url})
+
+    def webdav_pair_form(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        pid = str(qs.get("id") or "")
+        with WEBDAV_PAIR_LOCK:
+            e = WEBDAV_PAIRS.get(pid)
+        if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
+            return self.send_text("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;padding:24px'><h2>二维码已过期</h2><p>请回到 TVBox-LAN 的 WebDAV 页面重新点击「手机扫码填写」。</p></body>", "text/html; charset=utf-8", 404)
+        html = '''<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机填写 WebDAV · TVBox-LAN</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e6edf9}main{max-width:560px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:16px 0 8px}.muted,.preview{color:#9fb0cc;font-size:13px;line-height:1.6}
+label{display:block;margin:12px 0 4px;font-size:13px;color:#c7d6ec}input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #34445e;background:#17233a;color:#e6edf9;font-size:16px}
+#preview{margin:14px 0;word-break:break-all}button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;color:white;font-size:16px;font-weight:600}
+#msg{margin-top:14px;line-height:1.6;white-space:pre-wrap}#msg.ok{color:#9bebc0}#msg.err{color:#ffb3ae}
+</style></head><body><main>
+<h1>📱 手机填写 WebDAV</h1>
+<p class="muted">在电视 / 电脑端点了「手机扫码填写」后，在这里填好并发送，设备端会自动填入并保存。</p>
+<label for="proto">协议</label><select id="proto"><option value="https">https://</option><option value="http">http://</option></select>
+<label for="address">地址（只填 IP，或粘贴完整地址都可以）</label><input id="address" placeholder="192.168.100.5 或 http://192.168.100.5" autocomplete="off">
+<label for="path">路径（文件夹）</label><input id="path" placeholder="/dav/tvbox-backup/" autocomplete="off">
+<label for="username">用户名</label><input id="username" autocomplete="username">
+<label for="password">密码 / 应用密码</label><input id="password" type="password" autocomplete="current-password">
+<div id="preview" class="preview"></div>
+<button id="send">发送到设备</button><div id="msg"></div>
+<script>
+(function(){
+var ID=''' + pid + ''';
+var $=function(x){return document.getElementById(x)};
+function makeUrl(){
+  var a=$('address').value.trim(); if(!a) throw new Error('请填写地址');
+  var proto=$('proto').value, m=a.match(/^(https?):\\/\\/(.*)$/i);
+  if(m){ proto=m[1].toLowerCase(); a=m[2]; }
+  a=a.replace(/\\/+$/,''); if(!a) throw new Error('地址不能为空');
+  var p=$('path').value.trim().replace(/^\\/+|\\/+$/g,'');
+  return proto+'://'+a+(p?'/'+p:'')+'/';
+}
+function show(){ try{ $('preview').textContent='最终地址：'+makeUrl(); }catch(e){ $('preview').textContent=''; } }
+['address','path','proto'].forEach(function(id){ $(id).addEventListener('input',show); $(id).addEventListener('change',show); });
+show();
+$('send').onclick=async function(){
+  var msg=$('msg'); msg.className=''; msg.textContent='正在发送…';
+  try{
+    var u=makeUrl();
+    var r=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ID,protocol:$('proto').value,address:$('address').value,path:$('path').value,username:$('username').value,password:$('password').value})});
+    var j=await r.json();
+    if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+    msg.className='ok'; msg.textContent='✅ 已发送到设备：'+j.url+'\n请回到电视 / 电脑上的 TVBox-LAN 页面查看。';
+    $('send').disabled=true;
+  }catch(e){ msg.className='err'; msg.textContent='发送失败：'+e.message; }
+};
+})();
+</script></main></body></html>'''
+        return self.send_text(html, "text/html; charset=utf-8")
+
     def do_GET(self):
+        if urlparse(self.path).path == "/backup-webdav-pair":
+            return self.webdav_pair_form(urlparse(self.path).query)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path
@@ -3695,6 +3814,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_update_download(urlparse(self.path).query)
             if path == "/api/backup/zip":
                 return self.api_backup_zip_download(urlparse(self.path).query)
+            if path == "/api/backup/groups":
+                return self.send_json({"ok": True, "groups": [{"id": g, "name": portable_backup.GROUP_SPECS[g]["name"], "desc": portable_backup.GROUP_SPECS[g]["desc"]} for g in portable_backup.ALL_GROUPS_WITH_SECRETS], "core": portable_backup.ALL_GROUPS})
             if path == "/api/backup/webdav":
                 c = _read_json(WEBDAV_FILE, {}) or {}
                 return self.send_json({"ok": True, "config": {"url": c.get("url") or "", "username": c.get("username") or "", "password": c.get("password") or "", "dir": c.get("dir") or ""}})
@@ -3989,6 +4110,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- POST
     def do_POST(self):
+        _ppath = urlparse(self.path).path
+        if _ppath == "/backup-webdav-pair":
+            try:
+                _pbody = self.body_json()
+            except Exception:
+                return self.send_json({"ok": False, "error": "请求体解析失败"}, 400)
+            return self.webdav_pair_submit(_pbody)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path
@@ -4101,6 +4229,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_backup_zip_restore(body)
             if path == "/api/backup/webdav":
                 return self.api_backup_webdav(body)
+            if path == "/api/backup/webdav/pair":
+                return self.api_backup_webdav_pair(body)
             if path == "/api/check":
                 with LOCK:
                     cfg = load_cfg()
@@ -8711,8 +8841,10 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.13"
+RELEASE_VERSION = "0.3.14"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
+WEBDAV_PAIR_LOCK = threading.Lock()
+WEBDAV_PAIRS = {}
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_MIRRORS = [
@@ -8779,6 +8911,8 @@ def update_runtime():
     out = {"kind": kind, "label": label, "assetSuffix": suffix, "arch": arch,
            "osFamily": "windows" if sys.platform.startswith("win") else ("macos" if sys.platform == "darwin" else ("android" if kind == "android" else "linux")),
            "cwd": os.getcwd(), "root": ROOT, "data": DATA, "inbox": INBOX,
+           "dataRel": os.path.relpath(DATA, ROOT).replace(os.sep, "/"),
+           "inboxRel": os.path.relpath(INBOX, ROOT).replace(os.sep, "/"),
            "isDocker": kind == "docker"}
     if kind == "docker":
         out["dockerUpdate"] = {

@@ -120,8 +120,9 @@ export default async function updatePage(root){
       dbox.innerHTML = '<div class="card flat" style="border-color:var(--warn-line)">' +
         '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' + tag("Docker 容器更新方式", "warn") + '</div>' +
         '<div class="hint" style="margin-top:8px;line-height:1.6">' +
-          '当前容器工作目录：<code>' + esc(rt.cwd || d.cwd || "-") + '</code><br>' +
-          'ROOT / 数据目录：<code>' + esc(rt.root || "-") + '</code> · <code>' + esc(rt.data || "-") + '</code><br>' +
+          '容器内工作目录：<code>' + esc(rt.cwd || d.cwd || "-") + '</code><br>' +
+          '数据目录（相对 ROOT）：<code>' + esc(rt.dataRel || "data") + '</code> · 收件箱（相对 ROOT）：<code>' + esc(rt.inboxRel || "data/inbox") + '</code><br>' +
+          'ROOT 实际路径：<code>' + esc(rt.root || "-") + '</code> · 程序按 ROOT 自动解析，可用普通用户运行（只要 data 可写）<br>' +
           esc(d.composeHint || "") +
         '</div>' +
         '<pre style="margin:8px 0 0;padding:8px 10px;overflow:auto;border-radius:8px;background:var(--surface-2);font-size:12px;white-space:pre-wrap">' +
