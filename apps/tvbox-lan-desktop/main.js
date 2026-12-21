@@ -7,7 +7,7 @@
 // 在最顶层清除它，确保始终以 GUI 模式运行。
 delete process.env.ELECTRON_RUN_AS_NODE;
 
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, nativeImage } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, nativeImage, dialog, utilityProcess } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -17,18 +17,46 @@ const https = require("node:https");
 
 // ---- 检查更新（打开内置版本更新中心并触发实时测速）----
 async function checkForUpdates() {
-  loadWorkbench(LOCAL_BASE);
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-    win.webContents.once("did-finish-load", () => {
-      win.webContents.executeJavaScript("location.hash='#/update'; if(window.__updCheck) window.__updCheck();").catch(() => {});
-    });
-    // 如果已经加载了工作台，直接切过去并触发刷新
-    try {
-      await win.webContents.executeJavaScript("location.hash='#/update'; if(window.__updCheck) window.__updCheck();");
-    } catch {}
+  if (!win) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  const url = LOCAL_BASE + "/app#/update";
+  if (win.webContents.getURL() === url) {
+    await win.webContents.executeJavaScript("window.__updCheck?.()");
+  } else if (await startBundledServer()) {
+    await win.loadURL(url);
+  } else {
+    dialog.showErrorBox("无法检查更新", "内置服务未启动，请重启应用后再试。");
   }
+}
+
+// This diagnostics-only process never accepts imported scripts or starts an HTTP listener.
+let demoTask;
+function checkOfflineDemo() {
+  if (demoTask) return demoTask;
+  demoTask = new Promise((resolve, reject) => {
+    const script = app.isPackaged ? path.join(process.resourcesPath, "js-demo", "offline-demo.cjs")
+                                  : path.join(__dirname, "offline-demo.cjs");
+    const child = utilityProcess.fork(script, [], {serviceName:"TVBox offline demo", stdio:"ignore"});
+    const timer = setTimeout(() => { child.kill(); reject(new Error("内置样例自检超时")); }, 10000);
+    child.once("message", result => {
+      clearTimeout(timer);
+      if (result?.ok && result.profile === "offline-demo" && result.checks === 5) resolve(result);
+      else reject(new Error("样例结果无效"));
+      child.kill();
+    });
+    child.once("exit", () => { clearTimeout(timer); reject(new Error("样例进程已退出")); });
+  }).finally(() => { demoTask = null; });
+  return demoTask;
+}
+
+async function showOfflineDemo() {
+  try {
+    const result = await checkOfflineDemo();
+    await dialog.showMessageBox(win, {type:"info", title:"JS 离线自检",
+      message:`内置样例 5 项通过 · Node ${result.node}`,
+      detail:"首页、分类、搜索、详情和播放地址解析正常。未联网、未运行外部源，不代表真实播放成功。"});
+  } catch (err) { dialog.showErrorBox("JS 离线自检失败", err.message); }
 }
 
 
@@ -297,7 +325,7 @@ function buildMenu() {
       { role: "quit" }
     ] },
     { label: "视图", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "togglefullscreen" }] },
-    { label: "帮助", submenu: [{ label: "检查更新...", click: () => checkForUpdates() }, { type: "separator" }, { label: "TVBox-LAN 项目主页", click: () => shell.openExternal("https://github.com/liwei9745/tvbox-lan") }] }
+    { label: "帮助", submenu: [{ label: "检查更新...", click: () => checkForUpdates().catch(e => dialog.showErrorBox("检查更新失败", e.message)) }, { label: "JS 离线自检", click: showOfflineDemo }, { type: "separator" }, { label: "TVBox-LAN 项目主页", click: () => shell.openExternal("https://github.com/liwei9745/tvbox-lan") }] }
   ]));
 }
 
@@ -318,6 +346,7 @@ async function runSmokeTest(serverOk) {
     }
     if (!result.url.includes("/app") || result.textLen <= 200) throw new Error("workbench did not load: url=" + result.url + " textLen=" + result.textLen);
     result.title = await win.webContents.executeJavaScript("document.title");
+    result.jsDemo = await checkOfflineDemo();
     const png = (await win.webContents.capturePage()).toPNG();
     result.shotBytes = png.length;
     if (SMOKE_SHOT) fs.writeFileSync(SMOKE_SHOT, png);

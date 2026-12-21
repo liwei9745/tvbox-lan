@@ -10,7 +10,8 @@
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/components.css">
 <link rel="stylesheet" href="/assets/layout.css">
-<link rel="stylesheet" href="/assets/pages.css">
+<link rel="stylesheet" href="/assets/pages.css?v=0.3.27">
+<link rel="stylesheet" href="/assets/update.css?v=0.3.27">
 </head>
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
@@ -145,7 +146,7 @@
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
-import stagePage from "/assets/pages/stage.js";
+import stagePage from "/assets/pages/stage.js?v=0.3.27";
 import libraryPage from "/assets/pages/library.js";
 import clientsPage from "/assets/pages/clients.js";
 import shellPage from "/assets/pages/shell.js";
@@ -166,7 +167,7 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
-import updatePage from "/assets/pages/update.js";
+import updatePage from "/assets/pages/update.js?v=0.3.27";
 import { initSearch } from "/assets/global-search.js";
 
 route("dashboard", dashboard);
@@ -346,9 +347,9 @@ setTimeout(async () => {
     const KEY = 'tvbox.updateCheck';
     let last = 0;
     try{ last = Number(localStorage.getItem(KEY) || 0); }catch(e){}
-    if(last && Date.now() - last < 24 * 3600 * 1000) return;
+    if(location.hash.includes("update") || (last && Date.now() - last < 24 * 3600 * 1000)) return;
     const st = await api('/api/update/check');
-    try{ localStorage.setItem(KEY, String(Date.now())); }catch(e){}
+    if(st?.ok){ try{ localStorage.setItem(KEY, String(Date.now())); }catch(e){} }
     if(st && st.ok && st.hasUpdate){ toast('发现新版本 v' + st.latest + '，到「版本更新」查看', false); }
   }catch(e){}
 }, 5000);

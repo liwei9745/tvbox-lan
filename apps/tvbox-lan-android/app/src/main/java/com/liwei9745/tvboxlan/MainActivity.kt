@@ -20,6 +20,7 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private var updates: UpdateBridge? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     companion object {
@@ -72,41 +73,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        // 更新页在页面内显示下载进度；完成后调用本桥接，把 HTTP 下载地址交给系统浏览器保存 APK。
-        // Android WebView 对 blob: 下载支持不可靠，交给浏览器下载可获得系统下载进度与安装流程。
-        web.addJavascriptInterface(object {
-            @android.webkit.JavascriptInterface
-            fun openDownload(url: String) {
-                if (!url.startsWith("http://") && !url.startsWith("https://")) return
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (e: Exception) {
-                    android.util.Log.e("TVBoxLan", "open download failed", e)
-                    android.widget.Toast.makeText(this@MainActivity, "未找到可用浏览器，请手动打开 " + url, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
-        }, "TVBoxAndroid")
-        web.webViewClient = WebViewClient()
 
         val remote = intent?.getStringExtra("url")
         if (!remote.isNullOrBlank()) {
+            web.webViewClient = WebViewClient()
             web.loadUrl(remote + "/app")
             return
         }
 
+        updates = UpdateBridge(this, web, savedInstanceState)
         android.util.Log.i("TVBoxLan", "starting ServerService")
-        startForegroundService(Intent(this, ServerService::class.java))
+        val service = Intent(this, ServerService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service)
+        else startService(service)
         val waiting = "<html><body style='background:#0F172A;color:#E6EDF9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>TVBox-LAN</h2><p>正在启动内置服务端…</p></div></body></html>"
         web.loadDataWithBaseURL(null, waiting, "text/html", "utf-8", null)
 
         Thread({
-            val base = "http://127.0.0.1:" + ServerService.ADMIN_PORT
+            val base = ADMIN_ORIGIN
             var ok = false
             for (i in 0 until 40) {
                 if (probe(base + "/api/state")) { ok = true; break }
                 Thread.sleep(500)
             }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (ok) {
                     web.loadUrl(base + "/app")
                 } else {
@@ -115,6 +106,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }, "wait-ready").start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updates?.onResume()
+    }
+
+    override fun onPause() {
+        updates?.onPause()
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        updates?.save(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        updates?.close()
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
