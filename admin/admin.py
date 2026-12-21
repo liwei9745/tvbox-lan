@@ -3437,9 +3437,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             raw = base64.b64decode(str(body.get("data") or ""))
             preview = portable_backup.inspect_backup(raw)
+            _mode = str(body.get("mode") or "overwrite").lower()
+            if _mode not in ("overwrite", "merge"):
+                return self.send_json({"ok": False, "error": "未知恢复模式"}, 400)
             with LOCK:
                 backup_cfg("before-portable-restore")
-                res = portable_backup.restore_backup(raw, ROOT)
+                res = portable_backup.restore_backup(raw, ROOT, mode=_mode)
                 try:
                     publish(load_cfg())
                 except Exception:
@@ -3493,9 +3496,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": False, "error": "远程备份文件名不合法"}, 400)
                 data = portable_backup.webdav_get(cfg, name)
                 preview = portable_backup.inspect_backup(data)
+                _mode = str(body.get("mode") or "overwrite").lower()
+                if _mode not in ("overwrite", "merge"):
+                    return self.send_json({"ok": False, "error": "未知恢复模式"}, 400)
                 with LOCK:
                     backup_cfg("before-webdav-restore")
-                    res = portable_backup.restore_backup(data, ROOT)
+                    res = portable_backup.restore_backup(data, ROOT, mode=_mode)
                     try:
                         publish(load_cfg())
                     except Exception:
@@ -8841,7 +8847,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.14"
+RELEASE_VERSION = "0.3.15"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -8918,8 +8924,9 @@ def update_runtime():
         out["dockerUpdate"] = {
             "cwd": os.getcwd(), "root": ROOT, "data": DATA,
             "composeHint": "宿主机进入 docker-compose.yml 所在目录（通常就是挂载到容器 /srv 的目录）",
-            "commands": ["git pull", "docker compose up -d --force-recreate"],
-            "imageCommands": ["docker pull ghcr.io/liwei9745/tvbox-lan:latest", "docker compose up -d --force-recreate"],
+            "enterCommands": ["cd <docker-compose.yml 所在目录>", "git pull   # 仅源码 bind-mount 方式需要；镜像方式可跳过"],
+            "commands": ["# --- 停止与清理 ---", "docker compose down               # 停止并删除容器、网络（默认保留数据卷）", "# 1. 从远程仓库拉取 docker-compose.yml 中定义的所有最新镜像", "docker compose pull", "# 2. 拉取完成后，在后台重新启动服务（会自动使用刚拉取的新镜像）", "docker compose up -d"],
+            "imageCommands": ["docker compose down", "docker compose pull", "docker compose up -d"],
             "note": "更新后刷新本页；容器内 /srv 对应的宿主机目录可通过 docker inspect 查看。",
         }
     return out

@@ -296,20 +296,79 @@ def inspect_backup(data):
     }
 
 
-def restore_backup(data, root):
+def _merge_key(x):
+    if isinstance(x, dict):
+        for k in ("key", "id", "url", "name"):
+            if x.get(k) not in (None, ""):
+                return k + ":" + str(x.get(k))
+    return None
+
+
+def _merge_obj(cur, bak):
+    if isinstance(cur, dict) and isinstance(bak, dict):
+        out = dict(cur)
+        for k, v in bak.items():
+            if k in out and isinstance(out[k], dict) and isinstance(v, dict):
+                out[k] = _merge_obj(out[k], v)
+            elif k in out and isinstance(out[k], list) and isinstance(v, list):
+                out[k] = _merge_obj(out[k], v)
+            else:
+                out[k] = v
+        return out
+    if isinstance(cur, list) and isinstance(bak, list):
+        out = list(cur)
+        idx = {}
+        for i, x in enumerate(out):
+            k = _merge_key(x)
+            if k:
+                idx[k] = i
+        for x in bak:
+            k = _merge_key(x)
+            if k and k in idx:
+                i = idx[k]
+                out[i] = _merge_obj(out[i], x) if isinstance(out[i], dict) and isinstance(x, dict) else x
+            else:
+                out.append(x)
+                if k:
+                    idx[k] = len(out) - 1
+        return out
+    return bak
+
+
+def restore_backup(data, root, mode="overwrite"):
+    mode = "merge" if str(mode or "").lower() in ("merge", "update", "更新") else "overwrite"
     z, m = _open_zip(data)
     # 先校验所有 checksum，再写盘，避免半恢复
     inspect_backup(data)
     restored = 0
+    merged_files = []
     for name in z.namelist():
         if name in ("manifest.json", "README.txt"):
             continue
         dest = os.path.join(root, *name.split("/"))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if mode == "merge" and name in ("data/sites.json", "data/disabled.json") and os.path.exists(dest):
+            try:
+                old = json.load(open(dest, "r", encoding="utf-8-sig"))
+                new = json.loads(z.read(name).decode("utf-8-sig"))
+                merged = _merge_obj(old, new)
+                tmp = dest + ".merge.tmp"
+                atomic = open(tmp, "w", encoding="utf-8", newline="\n")
+                try:
+                    atomic.write(json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
+                finally:
+                    atomic.close()
+                os.replace(tmp, dest)
+                merged_files.append(name)
+                restored += 1
+                continue
+            except Exception:
+                pass
         with z.open(name) as src, open(dest, "wb") as dst:
             shutil.copyfileobj(src, dst)
         restored += 1
-    return {"ok": True, "restored": restored, "scope": m.get("scope") or "",
+    return {"ok": True, "mode": mode, "restored": restored, "mergedFiles": merged_files,
+            "scope": m.get("scope") or "", "groups": m.get("groups") or [],
             "createdAt": m.get("createdAt") or "", "appVersion": m.get("appVersion") or ""}
 
 

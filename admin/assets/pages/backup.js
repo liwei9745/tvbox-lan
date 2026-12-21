@@ -81,7 +81,12 @@ export default async function backupPage(root){
       '<input type="file" id="zipFile" accept=".zip" style="max-width:300px">' +
       '<button class="btn ghost sm" id="zipInspect" type="button">检查备份</button>' +
       '<button class="btn primary sm" id="zipRestore" type="button" disabled>恢复这个 ZIP</button>' +
+      '<label class="field" style="min-width:260px"><span>ZIP 恢复方式</span><select id="restoreMode">' +
+        '<option value="overwrite">覆盖恢复 — 同名配置/脚本按备份覆盖</option>' +
+        '<option value="merge">更新恢复 — sites/disabled 按 key 合并，保留当前多出的源/脚本</option>' +
+      '</select></label>' +
     '</div>' +
+    '<div class="hint" style="margin-top:6px"><b>覆盖恢复</b>：把备份中的同名文件写回当前（站点配置变回备份状态）。<b>更新恢复</b>：按 key 合并 sites.json / disabled.json（备份同名项更新、当前多出的源保留），其它文件照备份写回且不删除当前额外脚本。两种恢复前都会自动保留 sites 旧 JSON。</div>' +
     '<div id="zipInfo" class="hint" style="margin-top:8px">先选择一份 TVBox-LAN 可移植备份 ZIP，检查后再恢复。恢复前会自动保留 sites 旧 JSON。</div>');
 
   $("#cDav").innerHTML = card("WebDAV 在线备份 / 恢复",
@@ -230,10 +235,12 @@ export default async function backupPage(root){
   $("#zipFile").addEventListener("change", () => { $("#zipRestore").disabled = true; zipData = null; zipInfo = null; $("#zipInfo").textContent = "文件已选，请点「检查备份」。"; });
   $("#zipRestore").addEventListener("click", async () => {
     if(!zipData) return;
-    if(!confirm("恢复这份 ZIP 备份？将覆盖对应的 data/www 文件（会自动保留 sites 旧备份）。")) return;
+    const mode = $("#restoreMode").value;
+    const ml = mode === "merge" ? "更新恢复（按 key 合并 sites/disabled，保留当前额外内容）" : "覆盖恢复（按备份覆盖当前同名配置/脚本）";
+    if(!confirm(ml + "。确认恢复这份 ZIP 备份？恢复前会自动保留 sites 旧备份。")) return;
     try{
-      const r = await api("/api/backup/zip/restore", { data: zipData });
-      toast("恢复完成：" + r.restored + " 个文件，正在刷新…");
+      const r = await api("/api/backup/zip/restore", { data: zipData, mode });
+      toast(ml + "完成：" + r.restored + " 个文件，正在刷新…");
       setTimeout(() => location.reload(), 900);
     }catch(e){ toast(e.message, true); }
   });
@@ -307,16 +314,19 @@ export default async function backupPage(root){
         ? '<div class="scroll" style="overflow:auto;max-height:30vh"><table class="tbl"><thead><tr><th>远程 ZIP</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>' +
           items.map(x => '<tr><td class="mono hint" style="word-break:break-all">' + esc(x.name) + '</td><td>' + fmtSize(x.size) + '</td>' +
             '<td class="mono" style="white-space:nowrap">' + esc(x.modified || '-') + '</td>' +
-            '<td><button class="btn ghost sm" data-davrestore="' + esc(x.name) + '">在线恢复</button></td></tr>').join("") +
+            '<td><button class="btn ghost sm" data-davrestore="' + esc(x.name) + '" data-davmode="overwrite">覆盖恢复</button> ' +
+              '<button class="btn ghost sm" data-davrestore="' + esc(x.name) + '" data-davmode="merge">更新恢复</button></td></tr>').join("") +
           '</tbody></table></div>'
         : empty("远程目录没有 ZIP 备份", "上传一个或检查地址是否正确");
       $("#davListBox").querySelectorAll("[data-davrestore]").forEach(b => b.addEventListener("click", async () => {
         const name = b.dataset.davrestore;
-        if(!confirm("从 WebDAV 下载并恢复 " + name + "？将覆盖对应的 data/www 文件。")) return;
-        davMsg("正在下载并恢复 " + name + "…");
+        const mode = b.dataset.davmode || "overwrite";
+        const ml = mode === "merge" ? "更新恢复（按 key 合并 sites/disabled，保留当前额外内容）" : "覆盖恢复（按备份覆盖当前同名配置/脚本）";
+        if(!confirm("从 WebDAV 下载 " + name + " 并执行【" + ml + "】？恢复前会自动保留 sites 旧备份。")) return;
+        davMsg("正在下载并" + ml + " ：" + name + "…");
         try{
-          await api("/api/backup/webdav", { action:"restore", name });
-          toast("WebDAV 备份恢复完成，正在刷新…");
+          const r = await api("/api/backup/webdav", { action:"restore", name, mode });
+          toast("WebDAV " + ml + "完成：" + r.restored + " 个文件，正在刷新…");
           setTimeout(() => location.reload(), 900);
         }catch(e){ davMsg("恢复失败：" + e.message, true); }
       }));
@@ -359,12 +369,18 @@ export default async function backupPage(root){
       const qr = window.qrcode(0, "M");
       qr.addData(st.url); qr.make();
       $("#davPairBox").innerHTML = '<div class="card flat">' +
-        '<b>用手机扫码填写 WebDAV</b>' +
+        '<div class="row" style="align-items:center"><b>用手机扫码填写 WebDAV</b>' +
+          '<button class="btn ghost sm" id="davPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
         '<div class="hint" style="margin-top:4px">手机扫下面的二维码 → 填地址、路径、账号密码 → 点「发送到设备」。</div>' +
         '<div id="davQr" style="margin:10px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5, 8) + '</div>' +
         '<div class="hint" style="word-break:break-all">' + esc(st.url) + '</div>' +
         '<div id="davPairMsg" class="hint" style="margin-top:6px">等待手机填写…（二维码 15 分钟内有效）</div>' +
       '</div>';
+      $("#davPairClose").addEventListener("click", () => {
+        if(pairTimer) clearTimeout(pairTimer);
+        pairTimer = null;
+        $("#davPairBox").innerHTML = '';
+      });
       awaitPair(st.id, st.id);
     }catch(e){ $("#davPairBox").textContent = "生成二维码失败：" + e.message; }
   });

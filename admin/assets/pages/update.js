@@ -125,7 +125,12 @@ export default async function updatePage(root){
           'ROOT 实际路径：<code>' + esc(rt.root || "-") + '</code> · 程序按 ROOT 自动解析，可用普通用户运行（只要 data 可写）<br>' +
           esc(d.composeHint || "") +
         '</div>' +
-        '<pre style="margin:8px 0 0;padding:8px 10px;overflow:auto;border-radius:8px;background:var(--surface-2);font-size:12px;white-space:pre-wrap">' +
+        '<div class="hint" style="margin-top:8px">① 在宿主机进入 docker-compose.yml 所在目录；源码挂载部署需先 git pull（镜像部署可跳过）：</div>' +
+        '<pre style="margin:6px 0 0;padding:8px 10px;overflow:auto;border-radius:8px;background:var(--surface-2);font-size:12px;white-space:pre-wrap">' +
+          esc((d.enterCommands || []).join("\n")) +
+        '</pre>' +
+        '<div class="hint" style="margin-top:8px">② 三条命令完成更新（docker compose down 默认保留数据卷，不要加 -v）：</div>' +
+        '<pre style="margin:6px 0 0;padding:8px 10px;overflow:auto;border-radius:8px;background:var(--surface-2);font-size:12px;white-space:pre-wrap">' +
           esc((d.commands || []).join("\n")) +
         '</pre>' +
         '<div class="hint" style="margin-top:6px">镜像方式：<code>' + esc((d.imageCommands || []).join(" && ")) + '</code></div>' +
