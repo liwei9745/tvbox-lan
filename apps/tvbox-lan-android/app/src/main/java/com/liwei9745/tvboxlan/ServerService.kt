@@ -85,7 +85,9 @@ class ServerService : Service() {
         val resDir = File(filesDir, "tvbox-res")
         extractAssets(resDir)
         val boot = py.getModule("tvbox_boot")
-        boot.callAttr("boot", resDir.absolutePath, dataDir.absolutePath, ADMIN_PORT, PLAYER_PORT)
+        val tv = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        boot.callAttr("boot", resDir.absolutePath, dataDir.absolutePath, ADMIN_PORT, PLAYER_PORT, tv)
     }
 
     private fun extractAssets(target: File) {

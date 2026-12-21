@@ -25,6 +25,7 @@ datas = [
 
 hidden = [
     "admin", "shells", "player", "runner", "base", "base.spider",
+    "source_network", "runtime_checks", "source_catalog", "portable_backup",
 ]
 hidden += collect_submodules("requests")
 hidden += collect_submodules("bs4")

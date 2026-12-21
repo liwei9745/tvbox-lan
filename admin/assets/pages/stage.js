@@ -57,46 +57,126 @@ function stageText(st){
   return st === "promoted" ? "已转正" : st === "candidate" ? "候选" : st === "rejected" ? "已拒绝" : "普通";
 }
 
+let runtime = {};
+function executionLabel(rt){
+  const label = rt.label || "运行端未知";
+  return rt.kind === "android" ? label + " 内置服务" : label + " 服务端";
+}
+
+function setCapabilities(rt, initial){
+  runtime = rt;
+  const caps = rt.capabilities || {};
+  const adb = $('[data-mode="adb"]');
+  adb.disabled = !caps.adbControl;
+  if(adb.disabled && MODE === "adb"){ MODE = "engine"; writeState(); }
+  for(const [id, enabled] of Object.entries({
+    optJs:caps.nodeRunner, optTv:caps.devicePlaybackTest, optDeep:caps.pythonRuntime,
+    btnJsScan:caps.nodeRunner, optJsDeep:caps.nodeRunner, optJsPromote:caps.nodeRunner,
+    jsBatchRun:caps.nodeRunner, btnDeepAll:caps.pythonRuntime, btnScanAll:caps.cmsDirect
+  })){
+    const el = $("#" + id);
+    el.disabled = !enabled;
+    if(el.type === "checkbox"){
+      if(!enabled) el.checked = false;
+      else if(initial && ["optDeep", "optJs", "optJsPromote"].includes(id)) el.checked = true;
+    }
+  }
+  const notes = [];
+  if(!rt.capabilities) notes.push("能力读取失败，请刷新重试");
+  else {
+    if(!caps.pythonRuntime) notes.push("试播服务未就绪");
+    if(!caps.nodeRunner) notes.push(rt.kind === "android" ? "未内置 Node，JS 仅做静态与校验检查" : "Node 未就绪，跳过 JS 执行");
+    if(!caps.devicePlaybackTest) notes.push(caps.adbControl ? "外部电视未连接" : "无外部电视控制服务");
+  }
+  $("#capInfo").textContent = "检测端：" + executionLabel(rt) + (notes.length ? " · " + notes.join(" · ") : " · 检测服务就绪");
+  $("#btnQuick").disabled = !caps.cmsDirect || $("#quickPbar").classList.contains("running");
+  paintMode();
+}
+
+async function refreshCapabilities(initial = false){
+  const control = $("#capRefresh");
+  control.disabled = true;
+  let info;
+  try{ info = await api("/api/runtime"); }catch(e){ info = {}; }
+  if(!control.isConnected) return;
+  setCapabilities(info, initial);
+  control.disabled = false;
+  if(!initial) paintRows();
+}
+
+async function networkCheck(button){
+  const key = button.dataset.network;
+  const site = (SUMMARY.items || []).find(x => x.key === key);
+  const panel = drawer({title:"网络检查 · " + (site?.name || key), body:"正在检查已登记的地址…"});
+  const close = panel.el.querySelector("[data-close]");
+  close.setAttribute("aria-label", "关闭网络检查");
+  close.focus();
+  panel.body.setAttribute("role", "status");
+  button.disabled = true;
+  try{
+    const result = await api("/api/source/network", {key});
+    const state = v => ({ok:"通过", error:"失败"})[v] || "未检查";
+    const rows = [["检测端", executionLabel(result.runtime || runtime)],
+      ["检查对象", ({api:"远程接口", js_md5:"本地 JS 与远程 index.js.md5"})[result.kind] || "本地或客户端源"],
+      ["DNS", state(result.dns)], ["TLS 证书", state(result.tls)],
+      ["HTTP 状态", result.http_status ?? "未收到响应"], ["重定向", result.redirects + " 次"],
+      ["总耗时", result.elapsed_ms + " ms"]];
+    if(result.kind === "js_md5" || result.static_signature != null){
+      rows.push(["MD5 校验", result.md5_match == null ? "未完成" : result.md5_match ? "一致" : "不一致"],
+        ["JS 静态特征", result.static_signature == null ? "未检查" : result.static_signature ? "已发现" : "未发现"]);
+    }
+    panel.body.innerHTML = tag(({ok:"检查通过", error:"检查未通过"})[result.status] || "不适用",
+      result.status === "ok" ? "ok" : result.status === "error" ? "warn" : "") +
+      "<p>" + esc(result.message) + "</p>" + rows.map(([label, value]) =>
+        '<div class="kv"><span>' + esc(label) + "</span><b>" + esc(value) + "</b></div>").join("") +
+      '<p class="hint">仅检查公网连通性或文件一致性，不执行脚本，不验证播放，不改变源状态。检查从上方检测端发出，不从浏览器发出。</p>';
+  }catch(e){ panel.body.textContent = "网络检查失败：" + e.message; }
+  finally{ button.disabled = false; }
+}
+
 export default async function stagePage(root){
+  clearTimeout(QUICK_TIMER);
   readState();
   root.innerHTML =
     '<div class="row" style="gap:10px;flex-wrap:wrap">' +
       '<div class="seg" id="modeSeg">' +
         '<button class="seg-btn" data-mode="engine">源检测</button>' +
-        '<button class="seg-btn" data-mode="adb">电视真机</button>' +
+        '<button class="seg-btn" data-mode="adb" disabled>电视真机</button>' +
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
-    '<div class="card" id="quickCard">' +
-      '<div class="row" style="gap:8px">' +
-        "<b>一键检测</b>" +
-        '<span class="hint" id="healthMsg">读取中…</span>' +
-        '<span style="margin-left:auto"></span>' +
-        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" checked>深度复核</label>' +
-        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
-        '<label class="row hint" style="gap:5px" title="需要先在设置里配置电视或模拟器地址"><input type="checkbox" id="optTv">电视实测</label>' +
-        '<label class="row hint" style="gap:5px" title="Node 执行器跑 JS 源 homeContent，ESM 自动打包"><input type="checkbox" id="optJs" checked>JS 预检</label>' +
-        '<button class="btn primary" id="btnQuick">一键检测</button>' +
-        '<button class="btn ghost" id="btnAdv">高级工具</button>' +
-      "</div>" +
-      '<div class="row" id="quickBar" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1;min-width:12em;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:44px" id="capRefresh">刷新能力</button></div>' +
+      '<div class="row" id="quickBar" role="status" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
         '<span class="spin" id="quickSpin"></span>' +
         '<div class="ring" id="quickRing" style="--p:0"><span><b id="quickRingPct">0%</b></span></div>' +
         '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
+    '<div class="card" id="quickCard">' +
+      '<div class="row" style="gap:8px">' +
+        "<b>一键检测</b>" +
+        '<span class="hint" id="healthMsg">读取中…</span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" disabled>深度复核</label>' +
+        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
+        '<label class="row hint" style="gap:5px" title="需要先在设置里配置电视或模拟器地址"><input type="checkbox" id="optTv" disabled>电视实测</label>' +
+        '<label class="row hint" style="gap:5px" title="Node 执行器跑 JS 源 homeContent，ESM 自动打包"><input type="checkbox" id="optJs" disabled>JS 预检</label>' +
+        '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
+        '<button class="btn ghost" id="btnAdv">高级工具</button>' +
+      "</div>" +
       '<div class="row" id="healthChips" style="margin-top:12px;align-items:center"></div>' +
-      '<div class="row" id="provFilters" style="margin-top:9px;gap:8px;flex-wrap:wrap;align-items:center">' +
-        '<span class="hint"><b>按导入分类</b></span>' +
+      '<details id="provFilters"' + (window.matchMedia("(max-width: 768px)").matches ? "" : " open") + '>' +
+        '<summary><b>分类筛选</b> <span class="hint" id="provCount"></span></summary>' +
+        '<div class="row">' +
         '<label class="row hint" style="gap:4px">导入日期 <select id="fltDate" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部日期</option></select></label>' +
         '<label class="row hint" style="gap:4px">导入方式 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部方式</option></select></label>' +
         '<label class="row hint" style="gap:4px">导入来源 <select id="fltUrl" style="max-width:270px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部来源</option></select></label>' +
         '<label class="row hint" style="gap:4px">源类型 <select id="fltKind" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部类型</option></select></label>' +
         '<label class="row hint" style="gap:4px">存储位置 <select id="fltLocation" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部位置</option><option value="local">本地文件</option><option value="remote">远程地址</option><option value="client">客户端类源</option></select></label>' +
         '<button class="btn ghost sm" id="provReset" type="button">清除分类</button>' +
-        '<span class="hint" id="provCount"></span>' +
-      '</div>' +
-      '<div class="hint" style="margin-top:8px">一键检测会先跑引擎扫描，再对未通过的源做深度复核，最后自动转正可用的源；高级动作放在「高级工具」里。</div>' +
+        '</div>' +
+      '</details>' +
+      '<div class="hint" style="margin-top:8px">一键检测从 CMS 直连开始，按勾选项复核。单条「网络」只检查连通性或本地 JS 摘要，不代表可播放。</div>' +
     "</div>" +
     '<div class="card" id="advCard" style="display:none">' +
       '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
@@ -130,15 +210,14 @@ export default async function stagePage(root){
         '<table class="tbl"><thead><tr><th>源</th><th>结论</th><th>节点结果</th></tr></thead><tbody id="mnBody"></tbody></table></div>' +
     "</div>" +
     '<div class="card" id="resCard">' +
-      '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+      '<div class="row">' +
         "<b>检测结果</b>" +
-        '<input type="search" id="resQ" placeholder="搜索源名…" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);width:200px">' +
+        '<input type="search" id="resQ" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
         '<span class="hint" id="resCount"></span>' +
-        '<span style="margin-left:auto"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
-      '<div class="scroll" style="overflow:auto;max-height:62vh;margin-top:10px">' +
-        '<table class="tbl"><thead><tr><th style="width:42%">源</th><th>状态</th><th>说明</th><th style="width:190px">操作</th></tr></thead>' +
+      '<div class="scroll">' +
+        '<table class="tbl" aria-label="检测结果"><thead><tr><th scope="col">源</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">操作</th></tr></thead>' +
         '<tbody id="resBody"></tbody></table>' +
       "</div>" +
     "</div>" +
@@ -170,6 +249,7 @@ export default async function stagePage(root){
         "</div></div>" +
     "</div>";
 
+  $("#quickBar").style.setProperty("--bar-top", ($(".topbar")?.offsetHeight || 64) + "px");
   wireAdb();
   if(ADV_OPEN){ $("#advCard").style.display = ""; }
   $("#btnAdv").addEventListener("click", () => {
@@ -256,17 +336,19 @@ export default async function stagePage(root){
   $("#fltLocation").addEventListener("change", () => { FLT_LOCATION = $("#fltLocation").value; writeState(); paintRows(); });
   $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; FLT_LOCATION = ""; $("#fltLocation").value = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
 
-  paintMode();
+  $("#capRefresh").addEventListener("click", () => refreshCapabilities());
+  await refreshCapabilities(true);
+  if(!root.querySelector("#capInfo")) return;
   await loadSummary();
   attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
-  if(hp.get("js") === "1"){
+  if(hp.get("js") === "1" && runtime.capabilities?.nodeRunner){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
   }
   if(hp.get("run") === "1") setTimeout(() => $("#btnQuick").click(), 800);
   if(hp.get("mn") === "1") setTimeout(() => $("#btnMulti").click(), 900);
-  if(hp.get("batch") === "1"){
+  if(hp.get("batch") === "1" && runtime.capabilities?.nodeRunner){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();
   }
@@ -275,6 +357,7 @@ export default async function stagePage(root){
 function paintMode(){
   const engine = MODE === "engine";
   $("#quickCard").style.display = engine ? "" : "none";
+  $("#quickBar").hidden = !engine;
   $("#advCard").style.display = engine && ADV_OPEN ? "" : "none";
   $("#resCard").style.display = engine ? "" : "none";
   $("#adbPane").style.display = engine ? "none" : "";
@@ -305,6 +388,7 @@ function paintChips(){
   })), FLT, null);
   $("#healthChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
     FLT = b.dataset.chip; writeState(); paintChips(); paintRows();
+    $("#healthChips .chip.on")?.focus({preventScroll:true});
   }));
   $("#resChips").innerHTML = "";
 }
@@ -363,6 +447,35 @@ function filtered(){
   return items;
 }
 
+function canRun(x){
+  const caps = runtime.capabilities || {};
+  if(x.sourceType === "cms") return caps.cmsDirect;
+  if(x.sourceType === "js") return caps.nodeRunner;
+  return x.sourceType === "py" && x.sourceLocation === "local" && caps.pythonRuntime;
+}
+
+async function runOne(button){
+  const key = button.dataset.check;
+  const item = SUMMARY.items.find(x => x.key === key);
+  if(!item || !canRun(item)) return;
+  button.disabled = true;
+  try{
+    if(item.sourceType === "cms"){
+      const r = await api("/api/cms/scan", {keys:[key]});
+      toast(r.total ? "CMS 直连检测完成" : "没有匹配的 CMS 接口", !r.total);
+      await loadSummary();
+    }else if(item.sourceType === "js"){
+      const r = await api("/api/js/scan", {keys:[key], promote:false, demote_bad:false});
+      if(!r.ok) throw new Error(r.error || "预检失败");
+      toast(r.okCount ? "JS 首页预检通过，尚未验证播放" : "JS 首页预检未通过", !r.okCount);
+    }else{
+      const r = await api("/api/stage", {action:"check", keys:[key]});
+      toast(r.started ? "已开始单源检测" : "检测未启动", !r.started);
+    }
+  }catch(e){ toast(e.message, true); }
+  finally{ button.disabled = false; }
+}
+
 function paintRows(){
   const items = filtered();
   const pc = $("#provCount");
@@ -382,18 +495,15 @@ function paintRows(){
         (x.importName ? " · " + esc(x.importName) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + "</td>" +
-      '<td><div class="row" style="gap:4px">' +
-        '<button class="btn ghost sm" data-check="' + esc(x.key) + '">检测</button>' +
+      '<td><div class="row">' +
+        '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
+        '<button class="btn ghost sm" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
         '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +
         (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm" data-promote="' + esc(x.key) + '">转正</button>' : "") +
       "</div></td></tr>";
   }).join("");
-  body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", async () => {
-    try{
-      const r = await api("/api/stage", { action:"check", keys:[b.dataset.check] });
-      toast(r.started ? "已开始检测这 1 个源" : "检测未启动", !r.started);
-    }catch(e){ toast(e.message, true); }
-  }));
+  body.querySelectorAll("[data-network]").forEach(b => b.addEventListener("click", () => networkCheck(b)));
+  body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", () => runOne(b)));
   body.querySelectorAll("[data-promote]").forEach(b => b.addEventListener("click", async () => {
     try{ await api("/api/stage", { action:"promote", keys:[b.dataset.promote], view:"ok-manual" }); toast("已转正"); loadSummary(); }
     catch(e){ toast(e.message, true); }
@@ -403,7 +513,7 @@ function paintRows(){
 
 function showDetail(key){
   const x = (SUMMARY.items || []).find(i => i.key === key) || { key };
-  drawer("源详情：" + (x.name || key),
+  drawer({title:"源详情：" + (x.name || key), body:
     '<div class="kv"><span>Key</span><b class="mono">' + esc(x.key) + "</b></div>" +
     '<div class="kv"><span>统一状态</span><b>' + esc((STATUS[x.status] || STATUS.untested).label) + "</b></div>" +
     '<div class="kv"><span>说明</span><b>' + esc(x.reason || "") + "</b></div>" +
@@ -416,7 +526,7 @@ function showDetail(key){
     '<div class="kv"><span>导入方式</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
     '<div class="kv"><span>源类型</span><b>' + esc(kindLabel(x.sourceType)) + "</b></div>" +
     '<div class="kv"><span>导入来源</span><b style="word-break:break-all">' + (sourceEntries(x).map(e => esc(e.name || e.url) + '<br><span class="hint">' + esc(e.url) + '</span>').join("<br>") || "未记录") + "</b></div>" +
-    '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>');
+    '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>'});
 }
 
 async function startQuick(){
@@ -426,9 +536,11 @@ async function startQuick(){
   const js = $("#optJs").checked;
   if(tv && !confirm("电视实测会用配置好的电视/模拟器逐个打开源验证，速度较慢，确定继续？")) return;
   try{
-    const r = await api("/api/check/quick", { deep, auto_promote: auto, tv, js });
-    if(!r.started){ toast(r.error || "已有检测在运行", true); return; }
     $("#btnQuick").disabled = true;
+    const r = await api("/api/check/quick", { deep, auto_promote: auto, tv, js });
+    if(!r.started){ toast(r.error || "已有检测在运行", true); pollQuick(); return; }
+    $("#btnQuick").disabled = true;
+    if(r.state?.skipped?.length) $("#healthMsg").textContent = "已跳过：" + r.state.skipped.join("；");
     $("#quickBar").style.display = "";
     $("#quickFill").style.width = "0%";
     $("#quickPbar").classList.add("running");
@@ -436,7 +548,7 @@ async function startQuick(){
     $("#quickText").textContent = "准备中… 0%";
 
     pollQuick();
-  }catch(e){ toast(e.message, true); }
+  }catch(e){ if($("#btnQuick")) $("#btnQuick").disabled = false; toast(e.message, true); }
 }
 
 async function attachQuickProgress(){
@@ -480,18 +592,22 @@ async function pollQuick(){
     if($("#quickRing")) $("#quickRing").style.setProperty("--p", 100);
     if($("#quickRingPct")) $("#quickRingPct").textContent = "100%";
     $("#quickText").textContent = "完成 · 100%";
-    setTimeout(() => { if($("#quickBar")) $("#quickBar").style.display = "none"; }, 1200);
-    $("#btnQuick").disabled = false;
+    const finishedBar = $("#quickBar");
+    setTimeout(() => { if(finishedBar.isConnected && !$("#quickPbar").classList.contains("running")) finishedBar.style.display = "none"; }, 1200);
+    $("#btnQuick").disabled = !runtime.capabilities?.cmsDirect;
     if(st.finished && st.result && st.result.total !== undefined){
       SUMMARY = st.result;
-      paintChips(); paintRows();
+      paintChips(); paintProvFilters(); paintRows();
       $("#healthMsg").textContent = "检测完成 · 共 " + SUMMARY.total + " 个源 · 可用 " + ((SUMMARY.counts || {}).ok || 0);
+      if(st.result.js_error) $("#healthMsg").textContent += " · JS 预检未完成";
+      if(st.skipped?.length) $("#healthMsg").textContent += " · 已跳过：" + st.skipped.join("；");
       toast("检测完成" + (st.result.promoted ? "，自动转正 " + st.result.promoted + " 个" : ""));
     }else{
       await loadSummary();
     }
   }catch(e){
-    $("#btnQuick").disabled = false;
+    if(!$("#btnQuick")) return;
+    $("#quickText").textContent = "进度连接中断，正在重试…";
     QUICK_TIMER = setTimeout(pollQuick, 4000);
   }
 }
@@ -549,6 +665,7 @@ function wireAdb(){
     adbSet(r.ok ? "已连接" : "连接失败", r.ok ? "on" : "bad");
     const out = $("#adbOut"); if(out){ out.style.display = "block"; out.textContent = (r.raw || r.error || "").slice(0, 400); }
     toast(r.ok ? "连接成功" : "连接失败", !r.ok);
+    if(r.ok) await refreshCapabilities();
   });
   on("#adbDev", async () => {
     const r = await adbCall("devices"); if(!r) return;
