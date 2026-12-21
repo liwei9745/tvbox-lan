@@ -5772,6 +5772,19 @@ $('send').onclick=async function(){
                 return self.send_json({"ok":False,"error":"没有可回滚的域名替换"},400)
             cfg=load_cfg(); by={x.get("key"):x for x in cfg.get("sites") or []}; restored=0
             for it in rec.get("items") or []:
+                f=it.get("field")
+                if f=="script":
+                    try:
+                        fp=os.path.normpath(os.path.join(ROOT,it.get("scriptFile") or ""))
+                        bk=os.path.normpath(os.path.join(BACKUPS,os.path.basename(it.get("backupFile") or "")))
+                        if not fp.startswith(os.path.join(ROOT,"www")+os.sep) or not bk.startswith(BACKUPS+os.sep) or not os.path.isfile(bk): continue
+                        raw=open(bk,"rb").read()
+                        if hashlib.sha256(open(fp,"rb").read()).hexdigest()!=it.get("newFileHash"): continue
+                        tmp=fp+".monitor-rollback.tmp"
+                        with open(tmp,"wb") as fh: fh.write(raw)
+                        os.replace(tmp,fp); restored+=1
+                    except Exception: continue
+                    continue
                 site=by.get(it.get("key")); f=it.get("field")
                 if not site or f not in ("api","ext"): continue
                 if str(site.get(f) or "") != str(it.get("newValue") or ""): continue
@@ -5790,7 +5803,7 @@ $('send').onclick=async function(){
             data=json.loads(fetch_url(url,timeout=30,limit=5*1024*1024).decode("utf-8","replace"))
         except Exception as e: return self.send_json({"ok":False,"error":"监测数据读取失败: "+str(e)[:120]},502)
         with LOCK:
-            cfg=load_cfg(); candidates=source_catalog.monitor_candidates(cfg,data)
+            cfg=load_cfg(); candidates=source_catalog.monitor_candidates(cfg,data,ROOT)
             last=next((x for x in reversed(self._monitor_history()) if not x.get("rolledBack")),None)
             if str(body.get("action") or "preview") != "apply":
                 return self.send_json({"ok":True,"candidates":candidates,"timestamp":data.get("timestamp"),"summary":data.get("summary") or {}, "counts":{"total":len(candidates),"replaceable":sum(bool(x.get("canApply")) for x in candidates),"manual":sum(not x.get("canApply") for x in candidates)}, "lastMigration":last})
@@ -5798,24 +5811,44 @@ $('send').onclick=async function(){
                 return self.send_json({"ok":False,"error":"应用监测替换需要 confirm=true"},400)
             keys=set(str(k) for k in (body.get("keys") or []))
             if not keys: return self.send_json({"ok":False,"error":"请先选择可替换的候选"},400)
-            applies=[]
+            cfg_applies=[]; script_applies=[]
             for item in candidates:
                 if item.get("key") not in keys or not item.get("canApply"): continue
                 site=next((x for x in cfg.get("sites") or [] if x.get("key")==item["key"]),None)
                 if not site: continue
                 field=item.get("field")
-                if field not in ("api","ext"): continue
-                if str(site.get(field) or "") != str(item.get("oldValue") or ""): continue
-                applies.append((site,item,field))
-            if not applies: return self.send_json({"ok":False,"error":"选中项没有可安全应用的字段变化"},400)
+                if field in ("api","ext"):
+                    if str(site.get(field) or "") == str(item.get("oldValue") or ""): cfg_applies.append((site,item,field))
+                elif field=="script":
+                    try:
+                        fp=os.path.normpath(os.path.join(ROOT,item.get("scriptFile") or ""))
+                        if not fp.startswith(os.path.join(ROOT,"www")+os.sep) or not os.path.isfile(fp): continue
+                        raw=open(fp,"rb").read()
+                        if hashlib.sha256(raw).hexdigest()!=item.get("fileHash"): continue
+                        text=raw.decode("utf-8")
+                        for rep in item.get("replacements") or []:
+                            text=text.replace(rep["old"],rep["new"])
+                        newraw=text.encode("utf-8")
+                        if newraw!=raw: script_applies.append((fp,item,raw,newraw))
+                    except Exception: continue
+            if not cfg_applies and not script_applies: return self.send_json({"ok":False,"error":"选中项没有可安全应用的字段变化"},400)
+            mid="mm_%d"%int(time.time()*1000)
             backup_name=backup_cfg("before-monitor-replace")
-            for site,item,field in applies: site[field]=item["newValue"]
-            save_cfg(cfg,"monitor-replace")
-            hist=self._monitor_history()
-            rec={"id":"mm_%d"%int(time.time()*1000),"ts":int(time.time()),"backup":backup_name,"items":[{"key":item["key"],"name":item["name"],"field":field,"oldValue":item["oldValue"],"newValue":item["newValue"],"monitor":item["monitor"]} for site,item,field in applies]}
+            for site,item,field in cfg_applies: site[field]=item["newValue"]
+            if cfg_applies: save_cfg(cfg,"monitor-replace")
+            recitems=[]
+            for site,item,field in cfg_applies: recitems.append({"key":item["key"],"name":item["name"],"field":field,"oldValue":item["oldValue"],"newValue":item["newValue"],"monitor":item["monitor"]})
+            for fp,item,raw,newraw in script_applies:
+                bname="source-%s-%s"%(mid,os.path.basename(fp))
+                shutil.copy2(fp,os.path.join(BACKUPS,bname))
+                tmp=fp+".monitor-replace.tmp"
+                with open(tmp,"wb") as fh: fh.write(newraw)
+                os.replace(tmp,fp)
+                recitems.append({"key":item["key"],"name":item["name"],"field":"script","scriptFile":item["scriptFile"],"oldValue":item["oldValue"],"newValue":item["newValue"],"monitor":item["monitor"],"backupFile":bname,"oldFileHash":hashlib.sha256(raw).hexdigest(),"newFileHash":hashlib.sha256(newraw).hexdigest()})
+            hist=self._monitor_history(); rec={"id":mid,"ts":int(time.time()),"backup":backup_name,"items":recitems}
             hist.append(rec); self._save_monitor_history(hist)
-            audit("monitor-replace","应用 %d 个字段替换（%s）" % (len(applies),rec["id"]))
-            return self.send_json({"ok":True,"changed":len(applies),"keys":[item["key"] for site,item,field in applies],"applied":rec["items"],"migration":rec})
+            audit("monitor-replace","应用 %d 个字段替换（%s）" % (len(recitems),mid))
+            return self.send_json({"ok":True,"changed":len(recitems),"keys":[x["key"] for x in recitems],"applied":recitems,"migration":rec})
 
     def api_source_pack(self, body):
         action = str(body.get("action") or "preview").lower()
@@ -9292,7 +9325,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.24"
+RELEASE_VERSION = "0.3.25"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

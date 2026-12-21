@@ -111,8 +111,24 @@ def _hostset(mon):
         if h: hs.add(h)
     return hs
 
-def monitor_candidates(cfg, monitor):
-    """Field-level preview. Only exact monitored hosts in api/ext are replaceable."""
+def _local_py_text(site, root):
+    api=str(site.get("api") or "")
+    if not root or not api.startswith("./") or not api.lower().split("?")[0].endswith(".py"): return None
+    base=os.path.normpath(os.path.join(root,"www")); p=os.path.normpath(os.path.join(base,api[2:].split("?")[0]))
+    if not p.startswith(base+os.sep) or not os.path.isfile(p): return None
+    raw=open(p,"rb").read(); return p,os.path.relpath(p,root).replace(os.sep,"/"),raw,raw.decode("utf-8","replace")
+
+def _script_replacements(text, mon, best_origin):
+    hosts=_hostset(mon); out=[]; seen=set()
+    for item in mon.get("urls") or []:
+        origin=_origin(item.get("url")); h=(urlparse(origin).hostname or "").lower()
+        if not origin or h not in hosts or origin in seen or h==(urlparse(best_origin).hostname or "").lower(): continue
+        seen.add(origin); cnt=text.count(origin)
+        if cnt: out.append({"old":origin,"new":best_origin,"count":cnt})
+    return out
+
+def monitor_candidates(cfg, monitor, root=None):
+    """Field-level preview. Only exact monitored hosts in api/ext or local py text are replaceable."""
     mon_sites=(monitor.get("sites") or {}) if isinstance(monitor,dict) else {}
     out=[]
     for site in cfg.get("sites") or []:
@@ -121,7 +137,7 @@ def monitor_candidates(cfg, monitor):
         for mon in mon_sites.values():
             mn=str(mon.get("site_name") or ""); best=str(mon.get("best_url") or "")
             if not mn or mn not in name or mon.get("status")!="success" or not best: continue
-            hosts=_hostset(mon); best_host=(urlparse(best).hostname or "").lower()
+            hosts=_hostset(mon); best_origin=_origin(best); best_host=(urlparse(best_origin).hostname or "").lower()
             pairs=[("api",site.get("api")),("ext",site.get("ext"))]
             url_fields=[(f,v) for f,v in pairs if isinstance(v,str) and v.startswith(("http://","https://"))]
             if url_fields:
@@ -129,8 +145,7 @@ def monitor_candidates(cfg, monitor):
                 for field,val in url_fields:
                     old_host=(urlparse(val).hostname or "").lower()
                     if old_host not in hosts: continue
-                    seen_monitored=True
-                    newv=_replaced_url(val,best)
+                    seen_monitored=True; newv=_replaced_url(val,best)
                     if newv and newv!=val:
                         out.append({"key":key,"name":name,"sourceType":st,"field":field,"oldValue":val,"newValue":newv,"old":val,"new":newv,"monitor":mn,"confidence":"host-in-monitor","canApply":True,"reason":"旧域名在监测站点 URL 列表中，可替换同一个源配置字段"})
                         made=True; break
@@ -138,6 +153,14 @@ def monitor_candidates(cfg, monitor):
                 if seen_monitored: break
                 out.append({"key":key,"name":name,"sourceType":st,"field":"api/ext 域名不在监测列表","oldValue":"","newValue":best,"old":"","new":best,"monitor":mn,"confidence":"name","canApply":False,"reason":"名称匹配，但旧域名不在监测站点 URL 列表，不能自动替换"})
                 break
+            if st=="py" and root:
+                rec=_local_py_text(site,root)
+                if rec:
+                    path,rel,raw,text=rec; reps=_script_replacements(text,mon,best_origin)
+                    if reps:
+                        out.append({"key":key,"name":name,"sourceType":st,"field":"script","oldValue":" | ".join("%s×%d"%(r["old"],r["count"]) for r in reps),"newValue":best_origin,"old":reps[0]["old"],"new":best_origin,"monitor":mn,"confidence":"script-host-in-monitor","canApply":True,"scriptFile":rel,"fileHash":__import__("hashlib").sha256(raw).hexdigest(),"replacements":reps,"reason":"本地 Python 脚本中存在监测站点列出的旧域名，可替换这些 URL 主机"})
+                        break
+                    if best_origin in text: break
             if isinstance(site.get("ext"),(dict,list)):
                 out.append({"key":key,"name":name,"sourceType":st,"field":"ext(嵌套)","oldValue":"","newValue":best,"old":"","new":best,"monitor":mn,"confidence":"name","canApply":False,"reason":"ext 是嵌套结构，暂不自动替换，需人工确认字段"})
             else:
