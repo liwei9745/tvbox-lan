@@ -69,7 +69,7 @@ export default async function importPage(root){
       const ok=x.canApply===true;
       return '<tr><td><input type="checkbox" data-mon="'+i+'"'+(ok?" checked":" disabled")+'></td>' +
         '<td><b>'+esc(x.name)+'</b><div class="hint mono">'+esc(x.key)+'</div><div class="hint">'+esc(monitorTypeLabel(x.sourceType))+'</div></td>' +
-        '<td class="mono">'+esc(x.field||"-")+'</td>' +
+        '<td class="mono">'+esc(x.field==="script" ? ("Python脚本: "+(x.scriptFile||"")) : (x.field||"-"))+'</td>' +
         '<td class="hint mono" style="max-width:230px;word-break:break-all" title="'+esc(x.oldValue||"")+'">'+esc(monitorShort(x.oldValue||"-",60))+'</td>' +
         '<td class="hint mono" style="max-width:230px;word-break:break-all" title="'+esc(x.newValue||"")+'">'+esc(monitorShort(x.newValue||"-",60))+'</td>' +
         '<td>'+(ok?'<span class="tag ok">可自动替换</span>':'<span class="tag warn">仅提示</span>')+'<div class="hint">'+esc(x.reason||"")+'</div></td></tr>';
