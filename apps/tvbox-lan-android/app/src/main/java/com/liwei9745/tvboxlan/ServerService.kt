@@ -90,7 +90,13 @@ class ServerService : Service() {
 
     private fun extractAssets(target: File) {
         // 只复制 assets/tvbox/ 到 filesDir/tvbox-res/<相对路径>（admin/, player/, tools/）
-        if (File(target, ".ready").exists()) return
+        // 旧逻辑只判断 .ready 存在：升级 APK 后永远用旧的前端/脚本，新功能看不到。
+        // 改为用当前 versionName 作为版本戳，每次安装新版本强制重新解包；tvbox-data 用户数据目录不受影响。
+        val stamp = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        val ready = File(target, ".ready")
+        if (stamp.isNotEmpty() && ready.exists() && ready.readText().trim() == stamp) return
+        if (target.exists()) target.deleteRecursively()
+        target.mkdirs()
         val am = assets
         fun copyDir(assetPath: String, outDir: File) {
             val children = am.list(assetPath) ?: return
@@ -108,7 +114,7 @@ class ServerService : Service() {
             }
         }
         copyDir("tvbox", target)
-        File(target, ".ready").writeText("ok")
+        ready.writeText(stamp.ifEmpty { "ok" })
     }
 
     override fun onDestroy() {

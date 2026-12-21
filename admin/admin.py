@@ -8711,7 +8711,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.12"
+RELEASE_VERSION = "0.3.13"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
