@@ -35,6 +35,7 @@ from urllib.request import HTTPRedirectHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shells  # noqa: E402
+import portable_backup  # noqa: E402
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -3363,6 +3364,145 @@ class Handler(BaseHTTPRequestHandler):
         return url
 
     # ---- GET
+    def api_update_download(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        asset = (qs.get("asset") or "").strip()
+        source = (qs.get("source") or "auto").strip()
+        try:
+            res = gh_update_check(asset or None)
+            if not res.get("ok"):
+                return self.send_json({"ok": False, "error": res.get("error") or "更新检查失败"}, 502)
+            if not asset:
+                asset = res.get("asset") or ""
+            src = None
+            if source and source != "auto":
+                src = next((x for x in (res.get("sources") or []) if x.get("id") == source), None)
+                if not src:
+                    return self.send_json({"ok": False, "error": "未知线路：%s" % source}, 400)
+            if not src:
+                src = res.get("best")
+            if not src or not src.get("ok"):
+                return self.send_json({"ok": False, "error": "该线路当前不可用，请重新检测线路质量"}, 502)
+            url = src.get("url") or ""
+            up = urlopen(Request(url, headers={"User-Agent": UA_FETCH}), timeout=60)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": "下载准备失败：%s" % str(e)[:180]}, 502)
+        try:
+            lens = up.headers.get("Content-Length")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if lens and str(lens).isdigit():
+                self.send_header("Content-Length", str(int(lens)))
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(asset).replace('"', ''))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-TVBox-Update-Source", str(src.get("id") or ""))
+            self.end_headers()
+            while True:
+                chunk = up.read(64 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            return
+        finally:
+            try: up.close()
+            except Exception: pass
+
+    def api_backup_zip_download(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        scope = qs.get("scope") or "full"
+        include = qs.get("secrets") == "1"
+        try:
+            data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, scope, include)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)}, 400)
+        audit("backup-zip", "%s (%d entries, %d bytes)" % (scope, manifest.get("summary", {}).get("files", 0), len(data)))
+        return self.send_file(data, name, "application/zip")
+
+    def api_backup_zip_inspect(self, body):
+        try:
+            raw = base64.b64decode(str(body.get("data") or ""))
+            info = portable_backup.inspect_backup(raw)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)[:200]}, 400)
+        return self.send_json(info)
+
+    def api_backup_zip_restore(self, body):
+        try:
+            raw = base64.b64decode(str(body.get("data") or ""))
+            preview = portable_backup.inspect_backup(raw)
+            with LOCK:
+                backup_cfg("before-portable-restore")
+                res = portable_backup.restore_backup(raw, ROOT)
+                try:
+                    publish(load_cfg())
+                except Exception:
+                    pass
+                audit("restore-zip", "%s (%s files)" % (preview.get("scope"), res.get("restored")))
+            res["ok"] = True
+            res["scope"] = preview.get("scope")
+            res["appVersion"] = preview.get("appVersion")
+            return self.send_json(res)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)[:200]}, 400)
+
+    def api_backup_webdav(self, body):
+        action = str(body.get("action") or "get").lower()
+        cfg = _read_json(WEBDAV_FILE, {}) or {}
+        def view_cfg(c):
+            return {"url": c.get("url") or "", "username": c.get("username") or "",
+                    "password": c.get("password") or "", "dir": c.get("dir") or ""}
+        if action == "get":
+            return self.send_json({"ok": True, "config": view_cfg(cfg)})
+        if action == "save":
+            c = {"url": str(body.get("url") or "").strip(), "username": str(body.get("username") or ""),
+                 "password": str(body.get("password") or ""), "dir": str(body.get("dir") or "")}
+            if c["url"] and not c["url"].lower().startswith(("http://", "https://")):
+                return self.send_json({"ok": False, "error": "WebDAV 地址必须以 http:// 或 https:// 开头"}, 400)
+            try:
+                atomic_write(WEBDAV_FILE, json.dumps(c, ensure_ascii=False, indent=2) + "\n")
+                os.chmod(WEBDAV_FILE, 0o600)
+            except Exception:
+                pass
+            audit("webdav-config", "saved")
+            return self.send_json({"ok": True, "config": view_cfg(c)})
+        try:
+            if action == "test":
+                if not (cfg.get("url") or ""):
+                    return self.send_json({"ok": False, "error": "先填写并保存 WebDAV 地址"}, 400)
+                return self.send_json(dict(portable_backup.webdav_test(cfg), ok=True))
+            if action == "list":
+                items = [x for x in portable_backup.webdav_list(cfg) if (x.get("name") or "").lower().endswith(".zip")]
+                return self.send_json({"ok": True, "items": items})
+            if action == "upload":
+                data, name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, str(body.get("scope") or "full"), bool(body.get("includeSecrets")))
+                r = portable_backup.webdav_put(cfg, name, data)
+                audit("webdav-upload", "%s (%d bytes)" % (name, len(data)))
+                return self.send_json({"ok": True, "name": name, "size": len(data), "summary": manifest.get("summary") or {}})
+            if action == "restore":
+                name = os.path.basename(str(body.get("name") or ""))
+                if not name.lower().endswith(".zip"):
+                    return self.send_json({"ok": False, "error": "远程备份文件名不合法"}, 400)
+                data = portable_backup.webdav_get(cfg, name)
+                preview = portable_backup.inspect_backup(data)
+                with LOCK:
+                    backup_cfg("before-webdav-restore")
+                    res = portable_backup.restore_backup(data, ROOT)
+                    try:
+                        publish(load_cfg())
+                    except Exception:
+                        pass
+                    audit("webdav-restore", "%s (%s files)" % (name, res.get("restored")))
+                res.update({"ok": True, "name": name, "scope": preview.get("scope"), "appVersion": preview.get("appVersion")})
+                return self.send_json(res)
+            return self.send_json({"ok": False, "error": "未知 WebDAV 动作"}, 400)
+        except Exception as e:
+            return self.send_json({"ok": False, "error": str(e)[:200]}, 400)
+
+
     def do_GET(self):
         if not self.authed():
             return self.need_auth()
@@ -3546,9 +3686,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "hls.js 未安装"}, 404)
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
+            if path == "/api/runtime":
+                return self.send_json(update_runtime())
             if path == "/api/update/check":
                 _qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                 return self.send_json(gh_update_check((_qs.get("asset") or "").strip() or None, _qs.get("force") == "1"))
+            if path == "/api/update/download":
+                return self.api_update_download(urlparse(self.path).query)
+            if path == "/api/backup/zip":
+                return self.api_backup_zip_download(urlparse(self.path).query)
+            if path == "/api/backup/webdav":
+                c = _read_json(WEBDAV_FILE, {}) or {}
+                return self.send_json({"ok": True, "config": {"url": c.get("url") or "", "username": c.get("username") or "", "password": c.get("password") or "", "dir": c.get("dir") or ""}})
             if path == "/api/state":
                 with LOCK:
                     cfg = load_cfg()
@@ -3946,6 +4095,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True, "name": name})
             if path == "/api/restore":
                 return self.api_restore(body)
+            if path == "/api/backup/zip/inspect":
+                return self.api_backup_zip_inspect(body)
+            if path == "/api/backup/zip/restore":
+                return self.api_backup_zip_restore(body)
+            if path == "/api/backup/webdav":
+                return self.api_backup_webdav(body)
             if path == "/api/check":
                 with LOCK:
                     cfg = load_cfg()
@@ -8556,7 +8711,8 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.11"
+RELEASE_VERSION = "0.3.12"
+WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_MIRRORS = [
@@ -8583,19 +8739,66 @@ def _up_guess_assets(ver):
     ]
 
 
-def _up_default_asset(assets):
+def _is_docker_env():
+    try:
+        if os.path.exists("/.dockerenv"):
+            return True
+        if os.path.exists("/proc/1/cgroup"):
+            cg = open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore").read().lower()
+            if ("docker" in cg) or ("kubepods" in cg) or ("containerd" in cg):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def update_runtime():
+    """当前运行环境：给更新页自动选对平台资产，并给 Docker / 收件箱提示提供真实路径。"""
+    try:
+        import platform as _pl
+        arch = _pl.machine()
+    except Exception:
+        arch = ""
     if os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel"):
-        keys = ["android"]
+        kind = "android"; label = "Android 手机 / 平板 / TV"; suffix = "-android.apk"
+    elif os.environ.get("TVBOX_DESKTOP") == "1":
+        if sys.platform.startswith("win"):
+            kind = "desktop-windows"; label = "Windows 桌面版"; suffix = "-win-x64.exe"
+        elif sys.platform == "darwin":
+            kind = "desktop-macos"; label = "macOS 桌面版"; suffix = "-mac-arm64.dmg"
+        else:
+            kind = "desktop-linux"; label = "Linux 桌面版"; suffix = "-linux-x86_64.AppImage"
+    elif _is_docker_env():
+        kind = "docker"; label = "Docker 容器"; suffix = "-server-linux-x64.zip"
     elif sys.platform.startswith("win"):
-        keys = ["win-x64"]
+        kind = "server-windows"; label = "Windows 独立服务端"; suffix = "-server-windows-x64.zip"
     elif sys.platform == "darwin":
-        keys = ["mac-arm64"]
+        kind = "server-macos"; label = "macOS 独立服务端"; suffix = "-server-macos-arm64.zip"
     else:
-        keys = ["linux-x86_64.AppImage"]
-    for k in keys:
-        for a in assets:
-            if k in a:
-                return a
+        kind = "server-linux"; label = "Linux 独立服务端"; suffix = "-server-linux-x64.zip"
+    out = {"kind": kind, "label": label, "assetSuffix": suffix, "arch": arch,
+           "osFamily": "windows" if sys.platform.startswith("win") else ("macos" if sys.platform == "darwin" else ("android" if kind == "android" else "linux")),
+           "cwd": os.getcwd(), "root": ROOT, "data": DATA, "inbox": INBOX,
+           "isDocker": kind == "docker"}
+    if kind == "docker":
+        out["dockerUpdate"] = {
+            "cwd": os.getcwd(), "root": ROOT, "data": DATA,
+            "composeHint": "宿主机进入 docker-compose.yml 所在目录（通常就是挂载到容器 /srv 的目录）",
+            "commands": ["git pull", "docker compose up -d --force-recreate"],
+            "imageCommands": ["docker pull ghcr.io/liwei9745/tvbox-lan:latest", "docker compose up -d --force-recreate"],
+            "note": "更新后刷新本页；容器内 /srv 对应的宿主机目录可通过 docker inspect 查看。",
+        }
+    return out
+
+
+def _up_default_asset(assets):
+    suffix = update_runtime().get("assetSuffix") or ""
+    for a in assets:
+        if suffix and a.endswith(suffix):
+            return a
+    for a in assets:
+        if suffix and suffix in a:
+            return a
     return assets[0] if assets else ""
 
 
@@ -8739,7 +8942,7 @@ def gh_update_check(asset=None, force=False):
     best = next((s for s in sources if s.get("ok")), None)
     return {"ok": True, "current": RELEASE_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
             "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION), "assets": assets, "asset": asset,
-            "sources": sources, "best": best, "source": latest.get("source"), "source_id": latest.get("source_id"),
+            "sources": sources, "best": best, "runtime": update_runtime(), "source": latest.get("source"), "source_id": latest.get("source_id"),
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
 

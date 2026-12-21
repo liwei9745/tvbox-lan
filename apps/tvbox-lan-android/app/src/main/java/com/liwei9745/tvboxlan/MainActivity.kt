@@ -72,6 +72,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        // 更新页在页面内显示下载进度；完成后调用本桥接，把 HTTP 下载地址交给系统浏览器保存 APK。
+        // Android WebView 对 blob: 下载支持不可靠，交给浏览器下载可获得系统下载进度与安装流程。
+        web.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun openDownload(url: String) {
+                if (!url.startsWith("http://") && !url.startsWith("https://")) return
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: Exception) {
+                    android.util.Log.e("TVBoxLan", "open download failed", e)
+                    android.widget.Toast.makeText(this@MainActivity, "未找到可用浏览器，请手动打开 " + url, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "TVBoxAndroid")
         web.webViewClient = WebViewClient()
 
         val remote = intent?.getStringExtra("url")

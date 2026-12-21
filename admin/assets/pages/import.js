@@ -13,8 +13,9 @@ export default async function importPage(root){
     card("上传导入",
       '<div id="drop" class="drop">' +
         '<div class="drop-ico">⇪</div>' +
-        '<div><b>拖文件到这里</b>，或 <label class="link">点击选择<input type="file" id="fileInput" multiple hidden></label></div>' +
+        '<div><b>拖文件到这里</b>，或 <label class="link">点击选择<input type="file" id="fileInput" multiple accept=".py,.zip,.json,.m3u,.txt,.js" hidden></label></div>' +
         '<div class="hint">支持 .py / .zip / .json / .m3u / .txt（单文件 ≤ 20MB）</div>' +
+        '<div class="hint">手机 / 平板 / TV 可多选；若系统选择器一次只选了一个，再点一次「点击选择」就能继续追加（最多 50 个）。</div>' +
       "</div>" +
       '<div class="row" style="margin-top:10px">' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impReplace">同名替换</label>' +
@@ -29,8 +30,8 @@ export default async function importPage(root){
       '<div class="row" style="gap:8px">' +
         '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<button class="btn primary" id="impUrlGo">导入</button>' +
-        '<button class="btn ghost" id="impInbox">导入收件箱</button></div>' +
-      '<div class="hint" style="margin-top:8px">收件箱目录：NAS 上 data/inbox（可 sftp 上传后一键导入）</div>') +
+        '<button class="btn ghost" id="impInbox">从收件箱导入</button></div>' +
+      '<div class="hint" id="inboxHint" style="margin-top:8px;line-height:1.6">收件箱是服务器上的一个文件夹（不是邮箱），正在获取当前环境的目录…</div>') +
     card("JS 爬虫源",
       '<div class="hint">支持 CatVod/FongMi JS 爬虫（spider.js）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
       '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个）</span>' +
@@ -44,12 +45,44 @@ export default async function importPage(root){
 
   const drop = $("#drop"), input = $("#fileInput");
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
-  function pick(list){
-    files = Array.from(list || []).slice(0, 50);
-    $("#fileList").innerHTML = files.length
-      ? files.map(f => tag(f.name) + ' <span class="hint">' + human(f.size) + "</span>").join(" ")
-      : "还没有选择文件";
+  function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
+  function renderPicked(){
+    const box = $("#fileList");
+    if(!files.length){ box.textContent = "还没有选择文件"; return; }
+    box.innerHTML = files.map((f, i) =>
+      '<span class="chip" style="margin:2px 4px 2px 0">' + esc(f.name) +
+      ' <span class="hint">' + human(f.size) + '</span>' +
+      '<button type="button" class="btn ghost sm" data-rm="' + i + '" title="移除">×</button></span>'
+    ).join("");
   }
+  function pick(list){
+    const incoming = Array.from(list || []);
+    let added = 0;
+    for(const f of incoming){
+      if(files.length >= 50) break;
+      if(files.some(x => fileKey(x) === fileKey(f))) continue;
+      files.push(f); added++;
+    }
+    input.value = "";
+    renderPicked();
+    if(incoming.length && !added) toast("这些文件已经在列表里（没有新增）");
+    else if(files.length >= 50 && incoming.length) toast("最多选择 50 个文件");
+  }
+  function setInboxHint(){
+    api("/api/runtime").then(rt => {
+      const p = (rt && rt.inbox) || "data/inbox";
+      $("#inboxHint").innerHTML = '收件箱是<b>当前服务端上的一个文件夹</b>（不是邮箱）：<code>' + esc(p) + '</code>。把 .py / .zip / .json / .m3u / .txt 放进去后，点「从收件箱导入」即可；当前环境：' + esc(rt.label || "-") + '。<br>手机 / 平板 / TV 建议直接用上方「点击选择」，支持多选或多次追加。';
+    }).catch(() => {
+      $("#inboxHint").textContent = "收件箱是当前服务端上的一个文件夹（不是邮箱）；目录显示需要连接服务器。";
+    });
+  }
+  setInboxHint();
+  $("#fileList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rm]");
+    if(!b) return;
+    files.splice(Number(b.dataset.rm), 1);
+    renderPicked();
+  });
   input.addEventListener("change", () => pick(input.files));
   ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("on"); }));
   ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("on"); }));

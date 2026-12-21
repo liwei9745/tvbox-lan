@@ -145,7 +145,7 @@ async function startBundledServer() {
       cwd: dir,
       stdio: "ignore",
       windowsHide: true,
-      env: Object.assign({}, process.env, { TVBOX_DATA: dataDir })
+      env: Object.assign({}, process.env, { TVBOX_DATA: dataDir, TVBOX_DESKTOP: "1" })
     });
   } catch (e) {
     serverProc = null;
