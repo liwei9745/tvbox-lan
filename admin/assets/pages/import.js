@@ -114,7 +114,7 @@ export default async function importPage(root){
     }
     try{
       const r = await api("/api/import", { files: list,
-        replaceSameName: $("#impReplace").checked, candidate: $("#impCand").checked });
+        replaceSameName: $("#impReplace").checked, candidate: $("#impCand").checked, origin: "上传文件" });
       const results = r.results || [];
       show(results);
       autoCheck(results);
@@ -125,13 +125,13 @@ export default async function importPage(root){
     const urls = ($("#impUrl").value || "").split(/\s+/).filter(Boolean);
     if(!urls.length) return toast("先填地址", true);
     try{
-      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked });
+      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked, origin: "从地址导入" });
       show(r.results || []);
       autoCheck(r.results || []);
     }catch(e){ toast(e.message, true); }
   });
   $("#impInbox").addEventListener("click", async () => {
-    try{ const r = await api("/api/import-inbox", {}); show(r.results || []); autoCheck(r.results || []); }
+    try{ const r = await api("/api/import-inbox", { origin: "收件箱" }); show(r.results || []); autoCheck(r.results || []); }
     catch(e){ toast(e.message, true); }
   });
 
@@ -169,7 +169,7 @@ export default async function importPage(root){
     }
     if(!urls.length && !files.length) return toast("填 JS 地址或选择文件", true);
     try{
-      const r = await api("/api/import-js", { urls, files });
+      const r = await api("/api/import-js", { urls, files, origin: "JS 爬虫源" });
       const added = (r.added || []);
       $("#jsMsg").textContent = "导入完成：" + added.length + " 个 JS 源" + (added.length ? "（" + added.map(x => x.name).slice(0,3).join("、") + "…）" : "");
       toast("已导入 " + added.length + " 个 JS 源");
@@ -185,12 +185,12 @@ export default async function importPage(root){
     let catAdded = 0, nodeAdded = 0;
     try{
       if(cfgUrls.length){
-        const r = await api("/api/import-url", { urls: cfgUrls, replaceSameName: $("#impReplace").checked });
+        const r = await api("/api/import-url", { urls: cfgUrls, replaceSameName: $("#impReplace").checked, origin: "猫影视 / G-box /open" });
         results = results.concat(r.results || []);
         catAdded = (r.results || []).filter(x => x.status === "imported" || x.status === "replaced").length;
       }
       if(nodeUrls.length){
-        const r = await api("/api/import-js", { urls: nodeUrls });
+        const r = await api("/api/import-js", { urls: nodeUrls, origin: "猫影视 node 接口" });
         const added = r.added || [];
         nodeAdded = added.length;
         const map = {}; added.forEach(a => { map[a.api] = a; });

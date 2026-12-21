@@ -16,6 +16,8 @@ const FILTERS = [
 let MODE = "engine";
 let FLT = "all";
 let Q = "";
+let FLT_DATE = "";
+let FLT_FROM = "";
 let SUMMARY = { items: [], counts: {}, total: 0 };
 let QUICK_TIMER = null;
 let ADV_OPEN = false;
@@ -25,6 +27,8 @@ function readState(){
   MODE = p.get("mode") === "adb" ? "adb" : "engine";
   FLT = FILTERS.some(f => f.id === p.get("f")) ? p.get("f") : "all";
   Q = p.get("q") || "";
+  FLT_DATE = p.get("date") || "";
+  FLT_FROM = p.get("src") || "";
   ADV_OPEN = p.get("adv") === "1";
 }
 function writeState(){
@@ -32,6 +36,8 @@ function writeState(){
   if(MODE !== "engine") p.set("mode", MODE);
   if(FLT !== "all") p.set("f", FLT);
   if(Q) p.set("q", Q);
+  if(FLT_DATE) p.set("date", FLT_DATE);
+  if(FLT_FROM) p.set("src", FLT_FROM);
   if(ADV_OPEN) p.set("adv", "1");
   history.replaceState({}, "", "#/stage" + (p.toString() ? "?" + p.toString() : ""));
 }
@@ -70,6 +76,13 @@ export default async function stagePage(root){
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
       '<div class="row" id="healthChips" style="margin-top:12px;align-items:center"></div>' +
+      '<div class="row" id="provFilters" style="margin-top:9px;gap:8px;flex-wrap:wrap;align-items:center">' +
+        '<span class="hint"><b>按导入分类</b></span>' +
+        '<label class="row hint" style="gap:4px">导入日期 <select id="fltDate" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部日期</option></select></label>' +
+        '<label class="row hint" style="gap:4px">导入接口 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部接口</option></select></label>' +
+        '<button class="btn ghost sm" id="provReset" type="button">清除分类</button>' +
+        '<span class="hint" id="provCount"></span>' +
+      '</div>' +
       '<div class="hint" style="margin-top:8px">一键检测会先跑引擎扫描，再对未通过的源做深度复核，最后自动转正可用的源；高级动作放在「高级工具」里。</div>' +
     "</div>" +
     '<div class="card" id="advCard" style="display:none">' +
@@ -223,6 +236,9 @@ export default async function stagePage(root){
   $("#jsClose").addEventListener("click", () => { $("#jsCard").style.display = "none"; });
   $("#resQ").addEventListener("input", () => { Q = $("#resQ").value.trim(); writeState(); paintRows(); });
   $("#resQ").value = Q;
+  $("#fltDate").addEventListener("change", () => { FLT_DATE = $("#fltDate").value; writeState(); paintRows(); });
+  $("#fltFrom").addEventListener("change", () => { FLT_FROM = $("#fltFrom").value; writeState(); paintRows(); });
+  $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; writeState(); paintRows(); });
 
   paintMode();
   await loadSummary();
@@ -255,7 +271,7 @@ async function loadSummary(){
   try{
     const d = await api("/api/health/summary");
     SUMMARY = d || { items: [], counts: {}, total: 0 };
-    paintChips(); paintRows();
+    paintChips(); paintProvFilters(); paintRows();
     $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源 · 可播放 " + ((SUMMARY.counts || {}).ok || 0);
     const ts = SUMMARY.engine_ts ? fmtTime(SUMMARY.engine_ts) : "从未";
     $("#resCount").textContent = "最近检测：" + ts;
@@ -277,15 +293,36 @@ function paintChips(){
   $("#resChips").innerHTML = "";
 }
 
+function paintProvFilters(){
+  const dc = {}, fc = {};
+  (SUMMARY.items || []).forEach(x => {
+    const d = x.importDate || "__none__"; dc[d] = (dc[d] || 0) + 1;
+    const f = x.importFrom || "未分类"; fc[f] = (fc[f] || 0) + 1;
+  });
+  const dates = Object.keys(dc).sort((a,b) => a === "__none__" ? 1 : b === "__none__" ? -1 : b.localeCompare(a));
+  const froms = Object.keys(fc).sort((a,b) => fc[b] - fc[a] || a.localeCompare(b));
+  if(FLT_DATE && !dc[FLT_DATE]) FLT_DATE = "";
+  if(FLT_FROM && !fc[FLT_FROM]) FLT_FROM = "";
+  $("#fltDate").innerHTML = '<option value="">全部日期（' + (SUMMARY.total || 0) + '）</option>' + dates.map(d =>
+    '<option value="' + esc(d) + '">' + esc(d === "__none__" ? "日期未记录" : d) + '（' + dc[d] + '）</option>').join("");
+  $("#fltFrom").innerHTML = '<option value="">全部接口（' + (SUMMARY.total || 0) + '）</option>' + froms.map(f =>
+    '<option value="' + esc(f) + '">' + esc(f) + '（' + fc[f] + '）</option>').join("");
+  $("#fltDate").value = FLT_DATE; $("#fltFrom").value = FLT_FROM;
+}
+
 function filtered(){
   let items = SUMMARY.items || [];
   if(FLT !== "all") items = items.filter(x => x.status === FLT);
+  if(FLT_DATE) items = items.filter(x => (x.importDate || "__none__") === FLT_DATE);
+  if(FLT_FROM) items = items.filter(x => (x.importFrom || "未分类") === FLT_FROM);
   if(Q) items = items.filter(x => (x.name || "").toLowerCase().includes(Q.toLowerCase()) || (x.key || "").includes(Q));
   return items;
 }
 
 function paintRows(){
   const items = filtered();
+  const pc = $("#provCount");
+  if(pc) pc.textContent = "当前筛选：" + items.length + " / " + (SUMMARY.total || 0) + " 个源";
   const body = $("#resBody");
   if(!items.length){
     body.innerHTML = '<tr><td colspan="4">' + empty("没有匹配的源", "换个筛选或搜索词试试") + "</td></tr>";
@@ -296,7 +333,8 @@ function paintRows(){
     return "<tr>" +
       '<td><div class="row" style="gap:6px"><span class="led ' + (x.status === "ok" ? "on" : x.status === "dead" ? "bad" : "idle") + '"></span>' +
         "<div><b>" + esc(x.name) + "</b>" +
-        '<div class="hint mono" style="font-size:11px">' + esc(x.key) + (x.tag ? " · " + esc(x.tag) : "") + "</div></div></div></td>" +
+        '<div class="hint mono" style="font-size:11px">' + esc(x.key) + (x.tag ? " · " + esc(x.tag) : "") +
+        (x.importFrom ? " · " + esc(x.importFrom) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + "</td>" +
       '<td><div class="row" style="gap:4px">' +
@@ -329,6 +367,8 @@ function showDetail(key){
     '<div class="kv"><span>深度</span><b>' + esc(x.tier || "未做") + "</b></div>" +
     '<div class="kv"><span>电视实测</span><b>' + esc(x.tv || "未测") + "</b></div>" +
     '<div class="kv"><span>来源</span><b>' + esc(x.tag || "手动") + "</b></div>" +
+    '<div class="kv"><span>导入时间</span><b>' + esc((x.importDateEst ? "≈ " : "") + (x.importDate || "日期未记录")) + "</b></div>" +
+    '<div class="kv"><span>导入接口</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
     '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>');
 }
 

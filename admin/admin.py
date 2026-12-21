@@ -5039,6 +5039,7 @@ $('send').onclick=async function(){
                                       "type": int(it.get("type") or 1)})
         if not items:
             return self.send_json({"error": "没有可导入的源"}, 400)
+        origin = _import_origin(body, "CMS 导入")
         with LOCK:
             cfg = load_cfg()
             existing = set()
@@ -5068,6 +5069,7 @@ $('send').onclick=async function(){
                 existing.add(api.rstrip("/"))
                 added.append({"key": key, "name": name})
             if added:
+                _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-cms")
                 audit("import-cms", "导入 %d 个 CMS 源" % len(added))
         scanned = False
@@ -5563,6 +5565,7 @@ $('send').onclick=async function(){
     def api_import_js(self, body):
         """导入 JS 爬虫源：远程 .js 直接登记；index.js.md5 先验 MD5 再下载 JS；本地文件存到 www/js/ 后登记。"""
         import hashlib as _h
+        origin = _import_origin(body, "JS 爬虫源")
         urls = body.get("urls") or []
         files = body.get("files") or []
         items = []
@@ -5680,6 +5683,7 @@ $('send').onclick=async function(){
                 have.add(_canon(api))
                 added.append({"key": key, "name": site["name"], "api": api})
             if added:
+                _stamp_imported(cfg, added, origin)
                 save_cfg(cfg, "import-js")
                 audit("import-js", "%d 个 JS 源" % len(added))
                 if body.get("precheck", True):
@@ -5698,6 +5702,7 @@ $('send').onclick=async function(){
     def api_import(self, body):
         files = body.get("files") or []
         replace_same = bool(body.get("replaceSameName"))
+        origin = _import_origin(body, "上传文件")
         base = self.client_base()
         results = []
         changed = False
@@ -5723,6 +5728,7 @@ $('send').onclick=async function(){
                             if site.get("key") == r["key"]:
                                 site["stage"] = "candidate"
             if changed:
+                _stamp_imported(cfg, results, origin)
                 save_cfg(cfg, "import")
             return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
@@ -5734,6 +5740,7 @@ $('send').onclick=async function(){
         if not urls:
             return self.send_json({"error": "请填写配置地址"}, 400)
         replace_same = bool(body.get("replaceSameName"))
+        origin = _import_origin(body, "从地址导入")
         base = self.client_base()
         results = []
         changed = False
@@ -5765,12 +5772,14 @@ $('send').onclick=async function(){
                             if site.get("key") == r["key"]:
                                 site["stage"] = "candidate"
             if changed:
+                _stamp_imported(cfg, results, origin)
                 save_cfg(cfg, "import-url")
             return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
     def api_import_inbox(self, body):
         results = []
         changed = False
+        origin = _import_origin(body, "收件箱")
         base = self.client_base()
         with LOCK:
             cfg = load_cfg()
@@ -5799,6 +5808,7 @@ $('send').onclick=async function(){
                 except OSError:
                     pass
             if changed:
+                _stamp_imported(cfg, results, origin)
                 save_cfg(cfg, "inbox")
             return self.send_json({"results": results, "stats": stats(cfg)})
 
@@ -7557,6 +7567,56 @@ def unified_status(site, eng=None, deep=None, tv=None):
     return "untested", "还没有检测过"
 
 
+def _import_origin(body, default):
+    try:
+        v = str((body or {}).get("origin") or "").strip()
+    except Exception:
+        v = ""
+    return (v or default)[:50]
+
+
+def _stamp_imported(cfg, results, origin):
+    keys = set()
+    for r in results or []:
+        if r.get("key") and (not r.get("status") or r.get("status") in ("imported", "replaced")):
+            keys.add(r["key"])
+    if not keys:
+        return
+    ts = int(time.time())
+    for site in cfg.get("sites") or []:
+        if site.get("key") in keys:
+            site.setdefault("imported_at", ts)
+            site.setdefault("import_from", origin)
+
+
+def import_interface_label(site):
+    v = str(site.get("import_from") or "").strip()
+    if v:
+        return v
+    g = str(site.get("group") or "").strip()
+    tag = str(site.get("crawl_tag") or "").strip()
+    if tag == "订阅":
+        return "订阅识别"
+    if g == "CatVod/G-box":
+        return "猫影视 / G-box /open"
+    if g == "客户端csp":
+        return "TVBox csp 类"
+    if g == "JS":
+        return "JS 爬虫源"
+    if g == "CMS":
+        return "CMS 订阅"
+    if g == "Conflux":
+        return "Conflux 扩展"
+    if g == "JAR":
+        return "JAR 客户端"
+    if g == "爬取":
+        return "订阅爬取"
+    if g == "听书":
+        return "听书"
+    if tag:
+        return tag
+    return "历史未记录"
+
 def health_summary():
     with LOCK:
         cfg = load_cfg()
@@ -7587,8 +7647,33 @@ def health_summary():
                 st = "dead"
                 reason = "外部节点也不可达（%d 个节点全失败）" % m.get("total", 0)
         counts[st] += 1
+        _imp_ts = int(x.get("imported_at") or 0)
+        _imp_date = ""
+        _imp_est = False
+        if not _imp_ts:
+            # 旧源没有导入时间：本地文件用 mtime 估算；外部依赖用首次转正时间估算
+            _api = str(x.get("api") or "")
+            if _api.startswith("./"):
+                try:
+                    _fp = os.path.normpath(os.path.join(WWW, _api[2:].split("?")[0]))
+                    if _fp.startswith(WWW + os.sep) and os.path.isfile(_fp):
+                        _imp_ts = int(os.path.getmtime(_fp)); _imp_est = True
+                except Exception:
+                    pass
+            if not _imp_ts and x.get("promoted_at"):
+                try:
+                    _imp_ts = int(x.get("promoted_at") or 0); _imp_est = True
+                except Exception:
+                    pass
+        if _imp_ts:
+            try:
+                _imp_date = datetime.fromtimestamp(_imp_ts).strftime("%Y-%m-%d")
+            except Exception:
+                _imp_date = ""
         items.append({"key": k, "name": x.get("name") or k, "status": st, "reason": reason,
                       "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
+                      "importedAt": _imp_ts, "importDate": _imp_date, "importDateEst": _imp_est,
+                      "importFrom": import_interface_label(x),
                       "engine_ok": bool((eng.get(k) or {}).get("engine_ok")),
                       "media_ok": bool((eng.get(k) or {}).get("media_ok")),
                       "tier": (deep.get(k) or {}).get("tier") or "",
@@ -9006,7 +9091,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.17"
+RELEASE_VERSION = "0.3.18"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

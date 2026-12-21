@@ -201,21 +201,21 @@ export default async function subscribePage(root){
     const url = ($("#subUrl").value || "").trim();
     try{
       if(d.format === "tvbox_json"){
-        const r = await api("/api/import-url", { urls:[url], replaceSameName:false });
+        const r = await api("/api/import-url", { urls:[url], replaceSameName:false, origin:"订阅识别" });
         toast("导入完成：" + countOk(r) + " 项");
         autoCheck(r.results || []);
       }else if(d.format === "multi_repo"){
         let ok = 0;
         for(const it of (d.items || []).slice(0, 8)){
           try{
-            const r = await api("/api/import-url", { urls:[it.name], replaceSameName:false });
+            const r = await api("/api/import-url", { urls:[it.name], replaceSameName:false, origin:"订阅识别" });
             ok += countOk(r);
           }catch(e){}
         }
         toast("多仓导入完成：" + ok + " 项");
       }else if(d.format === "libretv"){
         const items = (d.items || []).filter(x => x.url).map(x => ({ name:x.name || x.url, url:x.url, type:1 }));
-        const r = await api("/api/import-cms", { items, scan:true });
+        const r = await api("/api/import-cms", { items, scan:true, origin:"订阅识别" });
         toast("CMS 导入 " + ((r.added || []).length) + " 个" + (r.scan ? "，检测中" : ""));
       }else if(d.format === "conflux"){
         const packages = (d.items || []).map(x => ({ id:x.id, title:x.name, version:x.version, url:x.url, md5:x.md5 }));
