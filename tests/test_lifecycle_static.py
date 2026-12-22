@@ -95,5 +95,6 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn('data-route="devices"', app); self.assertIn("设备连接测试（仅本机）", page)
         self.assertIn("/api/device-connections", page)
         self.assertIn("配对码", page); self.assertIn("SSH 密码", page)
+        self.assertIn("测试这条连接", page); self.assertIn("已保存 ", page)
 
 if __name__ == "__main__": unittest.main()

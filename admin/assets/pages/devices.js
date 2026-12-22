@@ -20,14 +20,14 @@ export default async function devicesPage(root){
           (p.hasPassword ? " · 已保存密码" : "") + (p.hasPairCode ? " · 已保存配对码" : "") + '</div>' +
         '<div class="hint" style="margin-top:6px">' + (last ? tag(last.ok ? "通过" : "失败", last.ok ? "ok" : "bad") + " " + esc(last.message || "") + " · " + esc(stamp(last.ts)) : "尚未测试") + '</div>' +
         '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
-          '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试连接</button>' +
+          '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试这条连接</button>' +
           '<button class="btn ghost sm" data-dev-edit="' + esc(p.id) + '" type="button">编辑</button>' +
           '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">删除</button>' +
         '</div></div>';
     }).join("");
-    $("#devList").innerHTML = card("设备连接测试（仅本机）",
-      '<div class="hint" style="line-height:1.6">只在运行管理台的 Windows 本机打开：<code>http://127.0.0.1:18090/#/devices</code>。连接凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；测试仅运行固定只读诊断命令。</div>' +
-      (rows || empty("还没有连接", "在右侧填写 SSH 或 ADB 连接信息")));
+    $("#devList").innerHTML = card("设备连接测试（仅本机）" + (profiles.length ? " · 已保存 " + profiles.length + " 条" : ""),
+      '<div class="hint" style="line-height:1.6">只在运行管理台的 Windows 本机打开：<code>' + esc(location.origin + "/#/devices") + '</code>。已保存的连接逐条显示，每条都有独立“测试这条连接”按钮；凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；测试仅运行固定只读诊断命令。</div>' +
+      (rows || empty("还没有连接", "在下方表单中添加第一条，保存后会出现在这里")));
     root.querySelectorAll("[data-dev-test]").forEach(b => b.addEventListener("click", async () => {
       const old = b.textContent; b.disabled = true; b.textContent = "测试中…";
       try{ const r = await api("/api/device-connections/test", {id:b.dataset.devTest}); toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
@@ -52,7 +52,7 @@ export default async function devicesPage(root){
 
   function renderForm(p){
     editing = p ? p.id : null;
-    $("#devForm").innerHTML = card(p ? "编辑设备连接" : "新增设备连接",
+    $("#devForm").innerHTML = card(p ? "编辑设备连接" : "添加设备连接",
       '<label class="field"><span>连接类型</span><select id="devKind"><option value="adb">Android ADB（手机 / TV）</option><option value="ssh">Linux SSH（飞牛OS / iStoreOS / VPS）</option></select></label>' +
       '<label class="field"><span>名称</span><input id="devName" maxlength="60" autocomplete="off" placeholder="例如：Android 15 手机"></label>' +
       '<label class="field"><span>主机地址（只填 IP 或域名）</span><input id="devHost" autocomplete="off" placeholder="192.168.1.50"></label>' +
@@ -91,14 +91,14 @@ export default async function devicesPage(root){
       if(kind === "adb"){ payload.pairPort = $("#devPairPort").value.trim(); payload.pairCode = $("#devPairCode").value.trim(); }
       else { payload.username = $("#devUser").value.trim(); payload.password = $("#devPassword").value; payload.keyPath = $("#devKeyPath").value.trim(); payload.passphrase = $("#devPassphrase").value; }
       if($("#devClearSecrets").checked) payload.clearSecrets = true;
-      try{ const r = await api("/api/device-connections/save", payload); toast("设备连接已保存"); await load(); const found = profiles.find(x => x.id === r.profile.id) || r.profile; renderForm(found); }
+      try{ await api("/api/device-connections/save", payload); await load(); renderForm(null); toast("设备连接已保存，可继续添加下一条"); }
       catch(e){ $("#devFormMsg").textContent = e.message; toast(e.message, true); }
     });
   }
 
   async function load(){
     try{ const r = await api("/api/device-connections"); profiles = r.profiles || []; allowed = true; renderList(); }
-    catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>http://127.0.0.1:18090/#/devices</code>。</div>'); $("#devForm").innerHTML = ""; }
+    catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc(location.origin + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = ""; }
   }
 
   await load();
