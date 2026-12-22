@@ -10,6 +10,11 @@ export default async function importPage(root){
       '<a class="btn ghost sm" href="#/subscribe">订阅识别</a>' +
       '<a class="btn ghost sm" href="#/web">在线源</a>' +
     '</div>' +
+    '<div class="row" style="gap:6px;margin-bottom:8px;align-items:center">' +
+      '<button class="btn ghost sm" id="importPairBtn" type="button">📱 手机扫码填写源地址</button>' +
+      '<span class="hint">TV 用手机扫码粘贴源地址；收到后自动填入下方输入区</span>' +
+    '</div>' +
+    '<div id="importPairBox" style="margin-bottom:8px"></div>' +
     card("上传导入",
       '<div id="drop" class="drop">' +
         '<div class="drop-ico">⇪</div>' +
@@ -53,10 +58,71 @@ export default async function importPage(root){
         '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
         '<span class="hint" id="catMsg"></span></div>' +
       '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
-    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn primary sm" id="presetImport">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
+    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="presetAll" type="button" aria-pressed="false">全选</button><button class="btn primary sm" id="presetImport" type="button">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div id="presetMsg" class="hint" role="status" style="margin-top:6px"></div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
     '<div class="card" id="monitorCard"><div class="row" style="gap:8px;flex-wrap:wrap"><b>网盘域名监测替换</b><span class="hint">只修改已验证的源配置字段，确认后先备份</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button><button class="btn ghost sm" id="monitorRollback" disabled>回滚上次替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div class="scroll" id="monitorList" style="max-height:44vh;overflow:auto;margin-top:8px"></div></div><div id="impResult"></div>';
 
   let monitorCandidates=[]; let lastMonitorMigration=null;
+  function ensureQrLib(){
+    return new Promise((resolve,reject)=>{
+      if(window.qrcode) return resolve();
+      const s=document.createElement("script"); s.src="/qrcode.js";
+      s.onload=()=> window.qrcode ? resolve() : reject(new Error("qrcode.js 加载失败"));
+      s.onerror=()=> reject(new Error("qrcode.js 加载失败"));
+      document.head.appendChild(s);
+    });
+  }
+  let importPairTimer = null, importPairSeq = 0;
+  function stopImportPair(){
+    importPairSeq++;
+    if(importPairTimer){ clearTimeout(importPairTimer); importPairTimer = null; }
+  }
+  async function pollImportPair(id, seq){
+    if(seq !== importPairSeq) return;
+    try{
+      const r = await api("/api/import-pair", {action:"status", id});
+      if(seq !== importPairSeq) return;
+      if(r.status === "done"){
+        const text = String(r.text || "").trim();
+        const parts = text.split(/\s+/).filter(Boolean);
+        const js = parts.filter(x => /\.(?:js|md5)(?:\?.*)?$/i.test(x));
+        const other = parts.filter(x => !js.includes(x));
+        if(other.length) $("#impUrl").value = other.join("\n");
+        if(js.length) $("#jsUrls").value = js.join("\n");
+        const box = $("#importPairBox");
+        box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址：普通地址 ' + other.length + ' 个已填入“从地址导入”，JS/md5 ' + js.length + ' 个已填入“JS 爬虫源”。请检查后点对应“导入”按钮。</div>';
+        stopImportPair();
+        toast("已收到手机填写，已填入源地址");
+        const targetBtn = document.querySelector(other.length ? "#impUrlGo" : "#jsGo");
+        if(targetBtn) setTimeout(() => targetBtn.focus({preventScroll:true}), 50);
+        return;
+      }
+      if(r.status === "pending"){ importPairTimer = setTimeout(() => pollImportPair(id, seq), 1500); return; }
+      $("#importPairBox").innerHTML = '<div class="hint">扫码填写已过期，请重新点“手机扫码填写源地址”。</div>';
+      importPairSeq++; importPairTimer = null;
+    }catch(e){
+      if(seq === importPairSeq) importPairTimer = setTimeout(() => pollImportPair(id, seq), 2000);
+    }
+  }
+  $("#importPairBtn").addEventListener("click", async () => {
+    stopImportPair();
+    const seq = ++importPairSeq;
+    const box = $("#importPairBox");
+    box.innerHTML = '<div class="hint">正在生成二维码…</div>';
+    try{
+      await ensureQrLib();
+      const st = await api("/api/import-pair", {action:"start"});
+      if(seq !== importPairSeq) return;
+      const qr = window.qrcode(0, "M"); qr.addData(st.url); qr.make();
+      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>手机扫码填写源地址</b>' +
+        '<button class="btn ghost sm" id="importPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
+        '<div class="hint">用手机扫下面的二维码 → 粘贴源地址（每行一个）→ 点“发送到设备”。TV/电脑页面会自动填入。</div>' +
+        '<div style="margin:8px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5,8) + '</div>' +
+        '<div class="hint" style="word-break:break-all">手机打不开相机时，可直接复制链接打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>' +
+        '<div id="importPairMsg" class="hint" style="margin-top:6px">等待手机填写…（二维码 15 分钟内有效）</div></div>';
+      $("#importPairClose").addEventListener("click", () => { stopImportPair(); box.innerHTML = ""; });
+      pollImportPair(st.id, seq);
+    }catch(e){ box.innerHTML = '<div class="hint">生成二维码失败：' + esc(e.message) + '</div>'; }
+  });
   function monitorTypeLabel(k){ return ({py:"Python",js:"JS",cms:"CMS",jar:"JAR / csp_",conflux:"Conflux",other:"其他"})[k] || k || "其他"; }
   function monitorShort(v, n){ v=String(v||""); return v.length>n ? v.slice(0,n)+"…" : v; }
   function monitorRender(r){
@@ -92,9 +158,24 @@ export default async function importPage(root){
   });
   const drop = $("#drop"), input = $("#fileInput");
   let presetRows = [];
+  const presetBoxes = () => Array.from(document.querySelectorAll("[data-preset]"));
+  function syncPresetAll(){
+    const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
+    const b = $("#presetAll"); if(b){ b.textContent = all ? "取消全选" : "全选"; b.setAttribute("aria-pressed", all ? "true" : "false"); }
+  }
+  async function refreshSourceMeta(){
+    try{ if(typeof window.refreshSourceMeta === "function") return await window.refreshSourceMeta(); }catch(_){}
+    return null;
+  }
+  $("#presetList").addEventListener("change", e => { if(e.target && e.target.matches("[data-preset]")) syncPresetAll(); });
+  $("#presetAll").addEventListener("click", () => {
+    const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
+    boxes.forEach(x => { x.checked = !all; }); syncPresetAll();
+  });
   api("/api/source-catalog").then(d => {
     presetRows = d.presets || [];
     $("#presetList").innerHTML = presetRows.map(x => '<label class="chip" style="cursor:pointer"><input type="checkbox" data-preset="' + esc(x.id) + '" style="margin-right:5px">' + esc(x.name) + ' <span class="hint">' + esc(x.format) + '</span></label>').join("");
+    syncPresetAll();
   }).catch(e => { $("#presetList").textContent = "接口目录读取失败：" + e.message; });
   async function sourcePackRequest(body){
     const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok||!j.ok) throw Error(j.error||"源包操作失败"); return j;
@@ -113,9 +194,37 @@ export default async function importPage(root){
     const ids = Array.from(document.querySelectorAll("[data-preset]:checked")).map(x => x.dataset.preset);
     const rows = presetRows.filter(x => ids.includes(x.id));
     if(!rows.length) return toast("先勾选接口", true);
-    let total=0;
-    for(const x of rows){ try{ const endpoint=x.format === "index-js-md5" ? "/api/import-js" : "/api/import-url"; const r=await api(endpoint,{urls:[x.url],origin:"预设接口目录",sourceName:x.name}); total += (r.results||[]).filter(y=>["imported","replaced"].includes(y.status)).length; }catch(e){ toast(x.name+"："+e.message,true); } }
-    toast("预设接口导入完成：新增/更新 " + total + " 条");
+    const btn = $("#presetImport"); btn.disabled = true; btn.textContent = "正在导入…";
+    const results = [];
+    try{
+      for(let i=0;i<rows.length;i++){
+        const x=rows[i]; const msg=$("#presetMsg"); if(msg) msg.textContent="正在导入 "+(i+1)+"/"+rows.length+"："+x.name;
+        try{
+          if(x.format === "index-js-md5"){
+            const r=await api("/api/import-js",{urls:[x.url],origin:"预设接口目录",sourceName:x.name});
+            const added=r.added||[];
+            const seen=new Set(added.map(a=>a.api));
+            for(const a of added) results.push({file:a.api||a.name||x.url,status:"imported",key:a.key,reason:"已新增 JS 源："+(a.name||"")});
+            for(const it of (r.items||[])){
+              if(it.status==="local"||it.status==="remote") continue;
+              if(it.status==="duplicate") results.push({file:it.file||x.url,status:"duplicate",reason:it.reason||"源已存在，已跳过"});
+              else results.push({file:it.file||x.url,status:it.status||"skipped",reason:it.reason||""});
+            }
+          } else {
+            const r=await api("/api/import-url",{urls:[x.url],origin:"预设接口目录",sourceName:x.name});
+            for(const y of (r.results||[])) results.push(Object.assign({},y,{file:y.file||x.url}));
+          }
+        }catch(e){ results.push({file:x.name+"（"+x.url+"）",status:"invalid",reason:e.message||String(e)}); }
+      }
+      const ok=results.filter(y=>["imported","replaced"].includes(y.status)).length;
+      const dup=results.filter(y=>y.status==="duplicate").length;
+      const bad=results.length-ok-dup;
+      if(results.length) show(results);
+      const totalSites=await refreshSourceMeta();
+      const msg=$("#presetMsg"); if(msg) msg.textContent="导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条，失败 "+bad+" 条"+(totalSites!==null?"；当前共 "+totalSites+" 个源":"");
+      autoCheck(results);
+      toast("预设接口导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条", !ok && bad>0);
+    } finally { btn.disabled=false; btn.textContent="导入选中接口"; }
   });
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
   function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
@@ -235,6 +344,7 @@ export default async function importPage(root){
       const added = (r.added || []);
       $("#jsMsg").textContent = "导入完成：" + added.length + " 个 JS 源" + (added.length ? "（" + added.map(x => x.name).slice(0,3).join("、") + "…）" : "");
       toast("已导入 " + added.length + " 个 JS 源");
+      refreshSourceMeta();
     }catch(e){ $("#jsMsg").textContent = "失败：" + e.message; }
   });
 
@@ -279,5 +389,6 @@ export default async function importPage(root){
           "<td class='hint'>" + esc(x.reason || x.key || "") + "</td></tr>").join("")
           : '<tr><td colspan="3">' + empty("没有结果") + "</td></tr>") +
         "</tbody></table></div>");
+    refreshSourceMeta();
   }
 }

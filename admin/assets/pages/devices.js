@@ -9,23 +9,45 @@ export default async function devicesPage(root){
   let profiles = [];
   let editing = null;
   let allowed = false;
+  let pendingDelete = null;
 
   function renderList(){
     const rows = profiles.map(p => {
       const last = p.lastTest;
       const mismatch = !!(last && last.hostKeyMismatch);
+      const details = (last && last.details) || {};
+      const pending = pendingDelete === p.id;
       const addr = esc(p.host) + ":" + esc(p.port||"");
+      const mismatchBlock = mismatch ? (
+        '<div style="margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)">' +
+          '<div><b>需要你确认主机密钥</b></div>' +
+          '<div class="hint">先在 Windows 本机核对下面两行。若这台 IP 确实是你自己的设备，例如刚重装过系统，再点确认；不确定请点取消或不要操作。</div>' +
+          '<div class="hint mono" style="word-break:break-all;margin-top:4px">当前设备指纹（SHA256）：' + esc(details.hostKeySha256 || "未取得") + '</div>' +
+          '<div class="hint mono" style="word-break:break-all">Windows 旧记录：' + esc(details.expectedHostKeySha256 || "无") + '</div>' +
+          '<div class="hint">确认后会保存当前设备的主机密钥，并只用它验证后续连接。</div>' +
+        '</div>'
+      ) : '';
+      const deleteBlock = pending ? (
+        '<div style="margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px">' +
+          '<div><b>确认删除「' + esc(p.name || p.host) + '」？</b></div>' +
+          '<div class="hint">会删除此连接及本机保存的密码、口令、私钥配置，不能撤销。</div>' +
+          '<div class="row" style="gap:6px;margin-top:6px"><button class="btn primary sm" data-dev-del-yes="' + esc(p.id) + '" type="button">确认删除</button><button class="btn ghost sm" data-dev-del-no="' + esc(p.id) + '" type="button">取消</button></div>' +
+        '</div>'
+      ) : '';
       return '<div class="card flat" style="margin-top:10px">' +
         '<div class="row" style="gap:6px;flex-wrap:wrap">' + tag(p.kind === "adb" ? "Android ADB" : "Linux SSH") + '<b>' + esc(p.name || p.host) + '</b></div>' +
         '<div class="hint mono" style="margin-top:4px;word-break:break-all">' + addr + (p.username ? " · " + esc(p.username) : "") +
           (p.hasPassword ? " · 已保存密码" : "") + (p.hasPairCode ? " · 已保存配对码" : "") + '</div>' +
         '<div class="hint" style="margin-top:6px">' + (last ? tag(last.ok ? "通过" : "失败", last.ok ? "ok" : "bad") + " " + esc(last.message || "") + " · " + esc(stamp(last.ts)) : "尚未测试") + '</div>' +
+        mismatchBlock +
         '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
-          (mismatch ? '<button class="btn ghost sm" data-dev-trust="' + esc(p.id) + '" type="button">确认更新主机密钥并重试</button>' : '') +
+          (mismatch ? '<button class="btn ghost sm" data-dev-trust="' + esc(p.id) + '" type="button">我已确认指纹，更新主机密钥并重试</button>' : '') +
           '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试这条连接</button>' +
           '<button class="btn ghost sm" data-dev-edit="' + esc(p.id) + '" type="button">编辑</button>' +
-          '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">删除</button>' +
-        '</div></div>';
+          '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">' + (pending ? "取消删除" : "删除") + '</button>' +
+        '</div>' +
+        deleteBlock +
+        '</div>';
     }).join("");
     $("#devList").innerHTML = card("设备连接测试（仅本机）" + (profiles.length ? " · 已保存 " + profiles.length + " 条" : ""),
       '<div class="hint" style="line-height:1.6">只在运行管理台的 Windows 本机打开：<code>' + esc(location.origin + "/#/devices") + '</code>。已保存的连接逐条显示，每条都有独立“测试这条连接”按钮；凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；测试仅运行固定只读诊断命令。</div>' +
@@ -37,20 +59,22 @@ export default async function devicesPage(root){
     }));
     root.querySelectorAll("[data-dev-trust]").forEach(b => b.addEventListener("click", async () => {
       const p = profiles.find(x => x.id === b.dataset.devTrust); if(!p) return;
-      const d = (p.lastTest && p.lastTest.details) || {};
-      const oldfp = String(d.expectedHostKeySha256 || "").slice(0,16), newfp = String(d.hostKeySha256 || "").slice(0,16);
-      if(!confirm("SSH 主机密钥与旧记录不一致。\n旧指纹：" + oldfp + "\n新指纹：" + newfp + "\n如果确认这是你的设备（例如重装过系统），就更新并重新测试。")) return;
-      const old=b.textContent; b.disabled=true; b.textContent="正在更新并重试…";
+      const old = b.textContent; b.disabled = true; b.textContent = "正在更新并重试…";
       try{ const r = await api("/api/device-connections/test", {id:p.id, trustHostKey:true}); toast(r.ok ? "主机密钥已更新，连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
-      catch(e){ toast(e.message,true); b.disabled=false; b.textContent=old; }
+      catch(e){ toast(e.message, true); b.disabled = false; b.textContent = old; }
     }));
     root.querySelectorAll("[data-dev-edit]").forEach(b => b.addEventListener("click", () => {
       const p = profiles.find(x => x.id === b.dataset.devEdit) || null; editing = p ? p.id : null; renderForm(p);
     }));
-    root.querySelectorAll("[data-dev-del]").forEach(b => b.addEventListener("click", async () => {
-      const p = profiles.find(x => x.id === b.dataset.devDel); if(!p || !confirm("删除连接「" + (p.name || p.host) + "」及其本机保存的凭据？")) return;
-      try{ await api("/api/device-connections/delete", {id:p.id}); if(editing === p.id){ editing = null; renderForm(null); } await load(); }
-      catch(e){ toast(e.message, true); }
+    root.querySelectorAll("[data-dev-del]").forEach(b => b.addEventListener("click", () => {
+      pendingDelete = pendingDelete === b.dataset.devDel ? null : b.dataset.devDel; renderList();
+    }));
+    root.querySelectorAll("[data-dev-del-no]").forEach(b => b.addEventListener("click", () => { pendingDelete = null; renderList(); }));
+    root.querySelectorAll("[data-dev-del-yes]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.dataset.devDelYes; const p = profiles.find(x => x.id === id); if(!p) return;
+      b.disabled = true; b.textContent = "正在删除…";
+      try{ await api("/api/device-connections/delete", {id:p.id}); if(editing === p.id){ editing = null; renderForm(null); } pendingDelete = null; await load(); }
+      catch(e){ toast(e.message, true); b.disabled = false; b.textContent = "确认删除"; }
     }));
   }
 

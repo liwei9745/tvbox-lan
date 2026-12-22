@@ -3786,10 +3786,107 @@ $('send').onclick=async function(){
 })();
 </script></main></body></html>'''
         return self.send_text(html, "text/html; charset=utf-8")
+    def api_import_pair(self, body):
+        action = str(body.get("action") or "").lower()
+        nowt = time.time()
+        with IMPORT_PAIR_LOCK:
+            for k in list(IMPORT_PAIRS):
+                if nowt - float(IMPORT_PAIRS[k].get("ts") or 0) > 900:
+                    IMPORT_PAIRS.pop(k, None)
+            if action == "start":
+                token = os.urandom(18).hex()
+                IMPORT_PAIRS[token] = {"ts": nowt, "done": False, "delivered": False, "text": ""}
+        if action == "start":
+            base = self.admin_base()
+            host = urlparse(base).hostname or ""
+            if host in ("localhost", "127.0.0.1", "::1"):
+                try:
+                    import socket as _sock
+                    sk = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+                    sk.connect(("223.5.5.5", 80)); ip = sk.getsockname()[0]; sk.close()
+                    if ip and not ip.startswith("127."):
+                        port = os.environ.get("ADMIN_PORT") or os.environ.get("PORT") or "18090"
+                        base = "http://%s:%s" % (ip, port)
+                except Exception:
+                    pass
+            return self.send_json({"ok": True, "id": token, "url": base.rstrip("/") + "/import-pair?id=" + token, "ttl": 900})
+        if action == "status":
+            pid = str(body.get("id") or "")
+            with IMPORT_PAIR_LOCK:
+                e = IMPORT_PAIRS.get(pid)
+                if not e:
+                    return self.send_json({"ok": True, "status": "expired"})
+                if not e.get("done"):
+                    return self.send_json({"ok": True, "status": "pending"})
+                if e.get("delivered"):
+                    return self.send_json({"ok": True, "status": "delivered"})
+                e["delivered"] = True
+                text = e.get("text") or ""
+            return self.send_json({"ok": True, "status": "done", "text": text})
+        return self.send_json({"ok": False, "error": "未知扫码输入动作"}, 400)
+
+    def import_pair_submit(self, body):
+        pid = str(body.get("id") or "")
+        with IMPORT_PAIR_LOCK:
+            e = IMPORT_PAIRS.get(pid)
+        if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
+            return self.send_json({"ok": False, "error": "二维码已过期或已使用，请在设备端重新生成"}, 400)
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return self.send_json({"ok": False, "error": "请填写至少一个源地址"}, 400)
+        if len(text) > 200000:
+            return self.send_json({"ok": False, "error": "内容过长（最多 200000 字符）"}, 400)
+        with IMPORT_PAIR_LOCK:
+            e["done"] = True; e["delivered"] = False; e["text"] = text
+        audit("import-pair", "%d chars" % len(text))
+        return self.send_json({"ok": True, "chars": len(text)})
+
+    def import_pair_form(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        pid = str(qs.get("id") or "")
+        with IMPORT_PAIR_LOCK:
+            e = IMPORT_PAIRS.get(pid)
+        if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
+            return self.send_text("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;padding:24px'><h2>二维码已过期</h2><p>请回到 TVBox-LAN 导入源页面，重新点“手机扫码填写”。</p></body>", "text/html; charset=utf-8", 404)
+        html = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机填写源地址 · TVBox-LAN</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e6edf9}main{max-width:620px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:16px 0 8px}.muted{color:#9fb0cc;font-size:13px;line-height:1.6}
+label{display:block;margin:14px 0 5px;font-size:13px;color:#c7d6ec}textarea{width:100%;min-height:190px;padding:11px 12px;border-radius:10px;border:1px solid #34445e;background:#17233a;color:#e6edf9;font-size:16px;line-height:1.5}
+button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;color:white;font-size:16px;font-weight:600}#msg{margin-top:14px;line-height:1.6;white-space:pre-wrap}#msg.ok{color:#9bebc0}#msg.err{color:#ffb3ae}
+</style></head><body><main>
+<h1>📱 手机填写源地址</h1>
+<p class="muted">在 TV / 电脑端的导入源页面点了“手机扫码填写”后，在这里粘贴源地址（每行一个），点发送。TV 页面会自动填入。</p>
+<label for="text">源地址（TVBox JSON / 订阅 / CMS / m3u / .js / index.js.md5）</label>
+<textarea id="text" autocomplete="off" placeholder="https://example.com/tvbox.json&#10;https://example.com/index.js.md5"></textarea>
+<button id="send" type="button">发送到设备</button><div id="msg"></div>
+<script>
+(function(){
+  var ID = new URLSearchParams(location.search).get('id') || '';
+  var $=function(x){return document.getElementById(x)};
+  $('send').onclick = async function(){
+    var msg=$('msg'); msg.className=''; msg.textContent='正在发送…';
+    var text=$('text').value.trim();
+    if(!text){ msg.className='err'; msg.textContent='请填写至少一个源地址'; return; }
+    try{
+      var r=await fetch('/import-pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ID,text:text})});
+      var j=await r.json();
+      if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+      msg.className='ok'; msg.textContent='✅ 已发送到设备（共 '+j.chars+' 个字符）。请回到 TV / 电脑上的 TVBox-LAN 页面确认。';
+      $('send').disabled=true;
+    }catch(e){ msg.className='err'; msg.textContent='发送失败：'+e.message; }
+  };
+})();
+</script></main></body></html>"""
+        return self.send_text(html, "text/html; charset=utf-8")
+
 
     def do_GET(self):
         if urlparse(self.path).path == "/backup-webdav-pair":
             return self.webdav_pair_form(urlparse(self.path).query)
+        if urlparse(self.path).path == "/import-pair":
+            return self.import_pair_form(urlparse(self.path).query)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path
@@ -4004,6 +4101,7 @@ $('send').onclick=async function(){
             if path == "/api/runtime":
                 runtime = update_runtime()
                 runtime["capabilities"] = detection_capabilities(runtime)
+                runtime["tvMode"] = os.environ.get("TVBOX_ANDROID_TV") == "1"
                 return self.send_json(runtime)
             if path == "/api/update/check":
                 _qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -4315,6 +4413,12 @@ $('send').onclick=async function(){
             except Exception:
                 return self.send_json({"ok": False, "error": "请求体解析失败"}, 400)
             return self.webdav_pair_submit(_pbody)
+        if _ppath == "/import-pair":
+            try:
+                _pbody = self.body_json()
+            except Exception:
+                return self.send_json({"ok": False, "error": "请求体解析失败"}, 400)
+            return self.import_pair_submit(_pbody)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path
@@ -4326,6 +4430,8 @@ $('send').onclick=async function(){
         try:
             if path == "/api/import":
                 return self.api_import(body)
+            if path == "/api/import-pair":
+                return self.api_import_pair(body)
             if path == "/api/split":
                 return self.api_split(body)
             if path == "/api/proxy":
@@ -5035,7 +5141,7 @@ $('send').onclick=async function(){
             host = host.split("]")[0] + "]"
         elif ":" in host:
             host = host.rsplit(":", 1)[0]
-        return "http://%s:%s" % (host, os.environ.get("ADMIN_PORT", "18090"))
+        return "http://%s:%s" % (host, os.environ.get("ADMIN_PORT") or os.environ.get("PORT") or "18090")
 
     def shell_rows(self):
         base = self.client_base()
@@ -9587,6 +9693,8 @@ RELEASE_VERSION = "0.3.30"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
+IMPORT_PAIR_LOCK = threading.Lock()
+IMPORT_PAIRS = {}
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
 UPDATE_MIRRORS = [

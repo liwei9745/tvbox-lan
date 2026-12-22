@@ -41,7 +41,17 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         web = WebView(this)
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
         setContentView(web)
+        web.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun showKeyboard() {
+                runOnUiThread {
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                    imm.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }, "TVBoxHost")
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(web) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())

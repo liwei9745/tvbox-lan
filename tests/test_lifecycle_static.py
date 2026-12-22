@@ -119,4 +119,20 @@ class LifecycleStaticTests(unittest.TestCase):
                 segment = text if wf.name == "android.yml" else text.split("\n  android:\n",1)[1]
                 self.assertIn("lib/armeabi-v7a/libpython3.11.so", segment); self.assertIn("lib/arm64-v8a/libpython3.11.so", segment); self.assertIn("lib/x86_64/libpython3.11.so", segment)
 
+    def test_device_confirmations_are_inline_and_import_qr_is_wired(self):
+        page = (ROOT / "admin/assets/pages/devices.js").read_text(encoding="utf-8")
+        self.assertNotIn("confirm(", page)
+        self.assertIn("data-dev-del-yes", page); self.assertIn("data-dev-del-no", page)
+        self.assertIn("当前设备指纹（SHA256）", page)
+        imp = (ROOT / "admin/assets/pages/import.js").read_text(encoding="utf-8")
+        app = (ROOT / "admin/app.html").read_text(encoding="utf-8")
+        self.assertIn("presetAll", imp); self.assertIn("presetMsg", imp); self.assertIn("r.added||[]", imp.replace(" ",""))
+        self.assertIn("refreshSourceMeta", app); self.assertIn("importPairBtn", imp); self.assertIn("/api/import-pair", imp)
+        self.assertIn("importPairBox", imp); self.assertIn("pollImportPair", imp)
+        tv = (ROOT / "admin/assets/tv-nav.js").read_text(encoding="utf-8")
+        self.assertIn("initTvNav", app); self.assertIn("tv-nav.js", app)
+        self.assertIn("ArrowUp", tv); self.assertIn("dataset.tvInit", tv); self.assertIn("showKeyboard", tv)
+        self.assertIn("tvMode", (ROOT / "admin/admin.py").read_text(encoding="utf-8"))
+        self.assertIn("TVBoxHost", (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8"))
+
 if __name__ == "__main__": unittest.main()

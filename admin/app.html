@@ -171,6 +171,7 @@ import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
 import updatePage from "/assets/pages/update.js?v=0.3.27";
 import { initSearch } from "/assets/global-search.js";
+import { initTvNav } from "/assets/tv-nav.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -253,6 +254,7 @@ window.addEventListener("hashchange", () => { syncTitle(); render(); });
 syncTitle();
 render();
 initSearch();
+initTvNav();
 const btnSearch = $("#btnSearch");
 if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });
 const btnHelp = $("#btnHelp"), helpMenu = $("#helpMenu");
@@ -287,10 +289,13 @@ syncBottomNav();
 if(new URLSearchParams(location.search).get("gs") === "open" && window.__gsOpen) setTimeout(() => window.__gsOpen(), 400);
 
 /* 顶栏源数 */
-api("/api/state").then(st => {
+window.refreshSourceMeta = async function(){
+  const st = await api("/api/state");
   const m = $("#metaSites");
   if(m) m.textContent = ((st.sites || []).length) + " 源";
-}).catch(() => {});
+  return (st.sites || []).length;
+};
+window.refreshSourceMeta().catch(() => {});
 
 /* ---- 侧栏折叠（桌面）与抽屉（移动端） ---- */
 const sideNav = $("#sideNav"), navMask = $("#navMask"), navToggle = $("#navToggle"), navOpen = $("#navOpen");

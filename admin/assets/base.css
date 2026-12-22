@@ -19,3 +19,10 @@ button{cursor:pointer}
 @media (prefers-reduced-motion: reduce){
   *{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
 }
+
+
+/* Android TV remote focus: strong visible ring and whole-chip highlight */
+.tv-mode :focus { outline:3px solid var(--ring) !important; outline-offset:3px; border-radius:10px; scroll-margin-block:80px; }
+.tv-mode label.btn:focus, .tv-mode label.link:focus { background:var(--surface-3); }
+.tv-mode .chip:focus-within { outline:3px solid var(--ring); outline-offset:3px; background:rgba(90,162,255,.18); border-radius:10px; }
+.tv-mode input[readonly][data-tv-init] { cursor:pointer; }
