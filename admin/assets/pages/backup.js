@@ -102,7 +102,7 @@ export default async function backupPage(root){
     '<label class="field" style="margin-top:8px"><span>同步范围</span><select id="syncScope"><option value="settings">仅设置（settings）</option><option value="sources">源配置与脚本（sources）</option><option value="settings+sources">设置 + 源配置与脚本</option></select></label>' +
     '<label class="field" style="margin-top:8px"><span>NAS 管理密码（若管理台已设密码）</span><input id="syncPass" type="password" autocomplete="current-password" placeholder="只随本次同步请求发送，不保存"></label>' +
     '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="syncCheck" type="button">检查同步源</button><button class="btn ghost sm" id="syncStatus" type="button">刷新状态</button><button class="btn primary sm" id="syncApply" type="button" disabled>确认合并同步</button></div>' +
-    '<div id="syncInfo" class="hint" role="status" style="margin-top:8px">先选择范围并检查同步源。冲突时需再次确认；应用前会为所选范围创建本地回滚 ZIP。密码不保存。</div>');
+    '<div id="syncInfo" class="hint" role="status" style="margin-top:8px">先选择范围并检查同步源。冲突时需再次确认；应用前会为所选范围创建本地回滚 ZIP。密码不保存。</div>' + '\n    <div id="syncBackups" class="hint" style="margin-top:8px"></div>');
   $("#syncCheck").addEventListener("click", async () => {
     const url = $("#syncPeer").value.trim();
     if(!url) return toast("请输入 NAS 地址", true);
@@ -136,6 +136,7 @@ export default async function backupPage(root){
     try{
       const r = await api("/api/sync/apply", {url, password:$("#syncPass").value, scope, confirm:true, mode:"merge", hash:syncPreview.hash, force:conflict});
       $("#syncInfo").textContent = "同步完成 · 范围 " + (SYNC_LABELS[scope] || scope) + " · 文件 " + (r.result?.restored || 0) + " · 合并 " + ((r.result?.mergedFiles || []).length) + (r.preSyncBackup ? " · 回滚 ZIP：" + r.preSyncBackup : "");
+      loadSyncBackups();
       invalidateSyncPreview();
       toast("配置同步完成");
     }catch(e){ $("#syncInfo").textContent = "未应用同步：" + e.message; }
@@ -146,6 +147,14 @@ export default async function backupPage(root){
     try{ const r = await api("/api/sync/status"); $("#syncInfo").textContent = "已记录设备 " + ((r.peers || []).length) + " 台 · 最近同步 " + (r.last?.result || "尚无"); }
     catch(e){ $("#syncInfo").textContent = "同步状态读取失败：" + e.message; }
   });
+
+  async function loadSyncBackups(){
+    try{
+      const r = await api("/api/sync/backups"); const el = $("#syncBackups"); if(!el) return;
+      const items = r.items || [];
+      el.innerHTML = items.length ? "最近同步前回滚备份：" + items.slice(0,5).map(x => '<a href="/api/sync/backup?name=' + encodeURIComponent(x.name) + '">' + esc(x.name) + '</a>').join(" · ") : "尚无同步前回滚备份。";
+    }catch(e){}
+  }
 
   $("#cDav").innerHTML = card("WebDAV 在线备份 / 恢复",
     '<div class="hint" style="line-height:1.6;margin-bottom:10px">' +
@@ -176,6 +185,7 @@ export default async function backupPage(root){
 
   await load();
   await loadDavConfig();
+  await loadSyncBackups();
 
   function checkedGroups(){
     return Array.from(document.querySelectorAll("[data-bk-grp]:checked")).map(x => x.dataset.bkGrp);

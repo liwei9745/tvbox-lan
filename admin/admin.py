@@ -3882,6 +3882,23 @@ $('send').onclick=async function(){
                 return self.api_device_connections("list", {})
             if path == "/api/sync/status":
                 return self.send_json({"ok": True, **service_sync.public_status(ROOT)})
+            if path == "/api/sync/backups":
+                items = []
+                try:
+                    for name in os.listdir(BACKUPS):
+                        full = service_sync.rollback_backup_path(BACKUPS, name)
+                        if full: items.append({"name": name, "size": os.path.getsize(full), "mtime": int(os.path.getmtime(full))})
+                except OSError:
+                    pass
+                items.sort(key=lambda x: x["mtime"], reverse=True)
+                return self.send_json({"ok": True, "items": items[:12]})
+            if path == "/api/sync/backup":
+                qs = parse_qs(urlparse(self.path).query)
+                name = (qs.get("name") or [""])[0]
+                full = service_sync.rollback_backup_path(BACKUPS, name)
+                if not full: return self.send_json({"error": "回滚备份不存在"}, 404)
+                with open(full, "rb") as fh: data = fh.read()
+                return self.send_file(data, name, "application/zip")
             if path == "/api/service/preferences":
                 return self.send_json({"ok": True, **service_policy.service_settings()})
             if path == "/api/source-monitor":

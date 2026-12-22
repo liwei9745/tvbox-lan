@@ -1,5 +1,5 @@
 """Explicit, authenticated NAS backup exchange metadata."""
-import base64, os, json, hashlib, time
+import base64, os, json, hashlib, re, time
 import portable_backup
 
 # Explicitly allowed sync scopes. "secrets" and "history" must never be pulled by sync.
@@ -18,6 +18,14 @@ def _backup_query(scope):
     if scope == "sources":
         return "scope=sources"
     return "groups=" + ",".join(SYNC_SCOPES[scope])
+
+def rollback_backup_path(backups_dir, name):
+    name = str(name or "")
+    if not re.fullmatch(r"sync-before-[A-Za-z0-9_.-]+\.zip", name):
+        return ""
+    base = os.path.abspath(backups_dir)
+    path = os.path.abspath(os.path.join(base, name))
+    return path if os.path.dirname(path) == base and os.path.isfile(path) else ""
 
 def _path(root): return os.path.join(root, "data", "sync.json")
 def load(root):

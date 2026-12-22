@@ -211,6 +211,9 @@ class ServiceAPITests(unittest.TestCase):
                     self.assertFalse((local / "data" / "settings.json").exists())
                     backup = Path(self.mod.BACKUPS, applied["preSyncBackup"])
                     self.assertTrue(backup.is_file())
+                    self.assertEqual(Path(self.mod.service_sync.rollback_backup_path(self.mod.BACKUPS, applied["preSyncBackup"])), backup)
+                    self.assertEqual(self.mod.service_sync.rollback_backup_path(self.mod.BACKUPS, "../admin.py"), "")
+                    self.assertEqual(self.mod.service_sync.rollback_backup_path(self.mod.BACKUPS, "sync-before-missing.zip"), "")
                     with zipfile.ZipFile(backup) as z:
                         self.assertIn("www/py/demo.py", z.namelist())
                         self.assertEqual(z.read("www/py/demo.py"), old_bytes)

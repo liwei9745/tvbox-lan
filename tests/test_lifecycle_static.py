@@ -83,6 +83,8 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn('value="settings"', backup); self.assertIn('value="sources"', backup); self.assertIn('value="settings+sources"', backup)
         self.assertIn("SYNC_SCOPES", sync); self.assertIn('"settings+sources"', sync)
         self.assertIn("preSyncBackup", backup)
+        self.assertIn("/api/sync/backup", (ROOT / "admin/admin.py").read_text(encoding="utf-8"))
+        self.assertIn("loadSyncBackups", backup)
         self.assertIn("auth_headers", sync); self.assertIn("Authorization", sync)
         self.assertNotIn("password", sync.split("def public_status",1)[1].split("def record",1)[0])
 
