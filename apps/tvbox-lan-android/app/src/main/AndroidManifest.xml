@@ -46,6 +46,7 @@
         </provider>
         <service
             android:name=".ServerService"
+            android:process=":server"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
     </application>
