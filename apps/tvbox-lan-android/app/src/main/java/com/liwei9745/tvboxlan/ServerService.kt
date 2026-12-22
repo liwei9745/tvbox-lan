@@ -1,6 +1,7 @@
 package com.liwei9745.tvboxlan
 
 import android.app.*
+import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
@@ -8,6 +9,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntent
 import com.chaquo.python.Python
+import com.chaquo.python.PyObject
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
 
@@ -20,7 +22,7 @@ class ServerService : Service() {
         const val ADMIN_PORT=18090; const val PLAYER_PORT=18091
         @Volatile var running=false; @Volatile var lastError:String?=null
     }
-    private var bootModule:Any?=null
+    private var bootModule:PyObject?=null
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){ super.onCreate(); createChannel(); try{ if(!Python.isStarted()) Python.start(AndroidPlatform(applicationContext)) }catch(e:Throwable){ lastError="Python 初始化失败: "+(e.message?:e.toString());Log.e(TAG,"Python.start failed",e)} }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
