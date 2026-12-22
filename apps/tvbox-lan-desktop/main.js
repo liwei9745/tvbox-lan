@@ -14,6 +14,7 @@ const os = require("node:os");
 const dgram = require("node:dgram");
 const http = require("node:http");
 const https = require("node:https");
+const desktopBoot = require("./boot-startup");
 
 // ---- 检查更新（打开内置版本更新中心并触发实时测速）----
 async function checkForUpdates() {
@@ -96,6 +97,28 @@ let win = null;
 let serverProc = null;
 let tray = null;
 let isQuitting = false;
+
+// ---- Desktop boot preference ----
+function desktopBootStatus() {
+  try {
+    if (process.platform === "win32") {
+      const s = app.getLoginItemSettings({ path: process.execPath, args: ["--hidden"] });
+      return { supported: true, enabled: !!s.openAtLogin };
+    }
+    if (process.platform === "linux") return { supported: true, enabled: desktopBoot.linuxAutostartEnabled() };
+    return { supported: false, enabled: false };
+  } catch (_) { return { supported: false, enabled: false }; }
+}
+function setDesktopBoot(enabled) {
+  if (process.platform === "win32") {
+    app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args: ["--hidden"] });
+  } else if (process.platform === "linux") {
+    desktopBoot.setLinuxAutostart(!!enabled);
+  } else {
+    return desktopBootStatus();
+  }
+  const cfg = loadConfig(); cfg.startAtBoot = !!enabled; saveConfig(cfg); return desktopBootStatus();
+}
 
 // 单实例：避免多个副本同时跑内置服务、也避免安装器遇到多个同名进程
 const gotLock = app.requestSingleInstanceLock();
@@ -307,6 +330,8 @@ ipcMain.handle("server:start", async () => {
   const ok = await startBundledServer();
   return { ok, base: LOCAL_BASE };
 });
+ipcMain.handle("boot:status", () => desktopBootStatus());
+ipcMain.handle("boot:set", (_e, enabled) => setDesktopBoot(enabled));
 ipcMain.handle("server:stop", () => { stopBundledServer(); return true; });
 ipcMain.handle("app:ladder", async () => { loadLauncher(await pickServer()); return true; });
 ipcMain.handle("app:workbench", async (_e, base) => { loadWorkbench(base || LOCAL_BASE); return true; });
@@ -396,7 +421,12 @@ app.whenReady().then(async () => {
   }
   createWindow();
   const ok = await startBundledServer();
-  if (ok) {
+  const launchedByBoot = process.argv.includes("--hidden");
+  if (launchedByBoot) {
+    // Keep the server alive in the tray; the workbench can be loaded from tray.
+    win.hide();
+    if (ok) win.loadURL(LOCAL_BASE + "/app");
+  } else if (ok) {
     loadWorkbench(LOCAL_BASE);
   } else {
     loadLauncher(await pickServer());

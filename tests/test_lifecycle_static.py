@@ -1,0 +1,86 @@
+"""Static offline lifecycle boundary checks."""
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+ROOT = Path(__file__).resolve().parents[1]
+ANDROID = ROOT / "apps/tvbox-lan-android/app/src/main"
+DESKTOP = ROOT / "apps/tvbox-lan-desktop"
+class LifecycleStaticTests(unittest.TestCase):
+    def test_android_manifest_opt_in_boot_receiver(self):
+        root = ET.parse(ANDROID / "AndroidManifest.xml").getroot()
+        ns = "{http://schemas.android.com/apk/res/android}"
+        receiver = next(x for x in root.iter("receiver") if x.get(ns+"name") == ".BootReceiver")
+        self.assertEqual(receiver.get(ns+"exported"), "false")
+        action = next(x.get(ns+"name") for x in receiver.iter("action"))
+        self.assertEqual(action, "android.intent.action.BOOT_COMPLETED")
+    def test_boot_receiver_respects_manual_stop(self):
+        text = (ANDROID / "java/com/liwei9745/tvboxlan/BootReceiver.kt").read_text(encoding="utf-8")
+        self.assertIn("start_at_boot", text)
+        self.assertIn("stopped", text)
+        self.assertIn("catch", text)
+    def test_android_health_is_shared_across_server_process(self):
+        text = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        main = (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("HEALTH_FILE", text); self.assertIn("readHealth", text); self.assertIn("scheduleHealthRefresh", text)
+        self.assertNotIn("ServerService.healthSnapshot()", main)
+        self.assertIn("ServerService.readHealth(this)", main)
+
+    def test_android15_timeout_stops_and_no_sticky_restart(self):
+        text = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        self.assertIn("override fun onTimeout", text)
+        self.assertIn("START_NOT_STICKY", text)
+        self.assertIn("retry_count", text)
+        gradle = (ROOT / "apps/tvbox-lan-android/app/build.gradle").read_text(encoding="utf-8")
+        self.assertIn("compileSdk 35", gradle); self.assertIn("targetSdk 35", gradle)
+        main = (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", main)
+        self.assertIn("WindowInsetsCompat.Type.displayCutout()", main)
+    def test_service_panel_avoids_duplicate_dialogs(self):
+        panel = (ANDROID / "java/com/liwei9745/tvboxlan/ServicePanel.kt").read_text(encoding="utf-8")
+        self.assertIn("dialog?.isShowing == true) return", panel)
+        self.assertIn("d.listView?.let", panel)
+        self.assertIn("list.requestFocus()", panel)
+        self.assertNotIn("BUTTON_POSITIVE", panel)
+    def test_service_ui_exposes_opt_in_docker_controls(self):
+        settings = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
+        self.assertIn("data-sv-docker", settings)
+        self.assertIn("/api/service/docker", settings)
+        self.assertIn("Docker 控制未开启", settings)
+        self.assertIn("sv.dockerControl", settings)
+
+    def test_desktop_boot_ipc_has_platform_guard(self):
+        text = (DESKTOP / "main.js").read_text(encoding="utf-8")
+        self.assertIn("setLoginItemSettings", text)
+        self.assertIn("getLoginItemSettings", text)
+        self.assertIn("win32", text)
+        self.assertIn("linux", text)
+    def test_service_status_polling_is_non_disruptive_and_label_fixed(self):
+        s = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
+        self.assertIn("refreshServiceStatus", s); self.assertIn("svHealthText", s); self.assertIn("svLifeStat", s)
+        self.assertIn("运行时长：", s); self.assertNotIn("运行短时：", s)
+        self.assertIn("setInterval(async () =>", s)
+
+    def test_android15_boot_toggle_is_blocked_with_explanation(self):
+        main = (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        boot = (ANDROID / "java/com/liwei9745/tvboxlan/BootReceiver.kt").read_text(encoding="utf-8")
+        self.assertIn("Android 15+ 不允许从开机广播启动此类型前台服务", main)
+        self.assertIn("Build.VERSION.SDK_INT >= 35", boot)
+        self.assertIn("Android 15+ 不允许从开机广播启动 dataSync 前台服务", (ROOT / "admin/service_policy.py").read_text(encoding="utf-8"))
+
+    def test_android_recovery_reads_ui_saved_service_json(self):
+        svc = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        self.assertIn("recoverySettings()", svc)
+        self.assertIn("data/service.json", svc)
+        self.assertIn("optInt(\"max_retries\"", svc)
+        self.assertIn("policy.first && !manual", svc)
+
+    def test_sync_password_is_ephemeral_and_settings_only(self):
+        backup = (ROOT / "admin/assets/pages/backup.js").read_text(encoding="utf-8")
+        sync = (ROOT / "admin/service_sync.py").read_text(encoding="utf-8")
+        self.assertIn("id=\"syncPass\"", backup)
+        self.assertIn('password:$("#syncPass").value', backup)
+        self.assertIn("仅同步设置（settings）", backup)
+        self.assertIn("auth_headers", sync); self.assertIn("Authorization", sync)
+        self.assertNotIn("password", sync.split("def public_status",1)[1].split("def record",1)[0])
+
+if __name__ == "__main__": unittest.main()

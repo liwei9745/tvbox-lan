@@ -4,12 +4,13 @@ apply plugin: 'com.chaquo.python'
 
 android {
     namespace 'com.liwei9745.tvboxlan'
-    compileSdk 34
+    compileSdk 35
+    buildToolsVersion "35.0.0"
 
     defaultConfig {
         applicationId "com.liwei9745.tvboxlan"
         minSdk 24
-        targetSdk 34
+        targetSdk 35
         versionCode 34
         versionName "0.3.30"
         ndk {

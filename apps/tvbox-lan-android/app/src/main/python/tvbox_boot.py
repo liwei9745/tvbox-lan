@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """Android 端 Python 启动器（Chaquopy 内运行）。服务对象由 stop() 关闭。"""
-import os, sys, threading
+import os, sys, threading, time
 
 _SERVERS = []
 _THREADS = []
+_STARTED = None
+_RESTARTS = 0
+_LAST_ERROR = ""
+_STOPPED_BY_USER = False
 
 
 def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
@@ -53,3 +57,38 @@ def stop():
         if t.is_alive(): t.join(timeout=2)
     _SERVERS, _THREADS = [], []
     return True
+
+def health():
+    """Report listener health without starting anything."""
+    global _STARTED
+    if _STARTED is None and _SERVERS:
+        _STARTED = time.time()
+    return {"running": active(), "started_at": _STARTED, "restarts": _RESTARTS, "last_error": _LAST_ERROR, "stopped_by_user": _STOPPED_BY_USER, "uptime_ms": max(0, int((time.time() - _STARTED) * 1000)) if _STARTED else 0}
+
+
+def mark_user_stop():
+    global _STOPPED_BY_USER
+    _STOPPED_BY_USER = True
+
+
+def clear_user_stop():
+    global _STOPPED_BY_USER
+    _STOPPED_BY_USER = False
+
+
+def mark_restart():
+    global _RESTARTS
+    _RESTARTS += 1
+
+def listener_health():
+    """Independently report each listener thread and user-stop state."""
+    return {"running": active(), "admin": bool(_THREADS and _THREADS[0].is_alive()),
+            "player": bool(_THREADS and len(_THREADS) > 1 and _THREADS[1].is_alive()),
+            "stopped_by_user": _STOPPED_BY_USER, "restarts": _RESTARTS,
+            "last_error": _LAST_ERROR, "uptime_ms": health()["uptime_ms"]}
+
+
+def stop_by_user():
+    """Stop intentionally and remember it across app relaunches."""
+    mark_user_stop()
+    return stop()

@@ -28,7 +28,7 @@ function ensureQrLib(){
 }
 
 export default async function backupPage(root){
-  root.innerHTML = '<div id="cZip"></div><div id="cDav"></div>' +
+  root.innerHTML = '<div id="cZip"></div><div id="cDav"></div><div id="cSync"></div>' +
     '<div class="settings-grid"><div id="cVersions"></div><div id="cFiles"></div></div>';
 
   let zipData = null, zipInfo = null;
@@ -88,6 +88,38 @@ export default async function backupPage(root){
     '</div>' +
     '<div class="hint" style="margin-top:6px"><b>覆盖恢复</b>：把备份中的同名文件写回当前（站点配置变回备份状态）。<b>更新恢复</b>：按 key 合并 sites.json / disabled.json（备份同名项更新、当前多出的源保留），其它文件照备份写回且不删除当前额外脚本。两种恢复前都会自动保留 sites 旧 JSON。</div>' +
     '<div id="zipInfo" class="hint" style="margin-top:8px">先选择一份 TVBox-LAN 可移植备份 ZIP，检查后再恢复。恢复前会自动保留 sites 旧 JSON。</div>');
+
+  $("#cSync").innerHTML = card("NAS / 设备配置同步",
+    '<div class="hint" style="line-height:1.6">输入已验证的 NAS 管理台地址，先读取备份预览与哈希；不会自动覆盖当前源库。</div>' +
+    '<label class="field" style="margin-top:8px"><span>NAS 管理台地址</span><input id="syncPeer" type="url" inputmode="url" autocomplete="off" placeholder="https://nas.example:18090"></label>' +
+    '<label class="field" style="margin-top:8px"><span>NAS 管理密码（若管理台已设密码）</span><input id="syncPass" type="password" autocomplete="current-password" placeholder="只随本次同步请求发送，不保存"></label>' +
+    '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="syncCheck" type="button">检查同步源</button><button class="btn ghost sm" id="syncStatus" type="button">刷新状态</button><button class="btn primary sm" id="syncApply" type="button" disabled>确认合并同步</button></div>' +
+    '<div id="syncInfo" class="hint" role="status" style="margin-top:8px">仅同步设置（settings）。密码只随本次请求发送，不保存；不会自动覆盖源库。</div>');
+  $("#syncCheck").addEventListener("click", async () => {
+    const url = $("#syncPeer").value.trim();
+    if(!url) return toast("请输入 NAS 地址", true);
+    $("#syncApply").disabled = true;
+    window.__syncPreviewHash = "";
+    $("#syncInfo").textContent = "正在检查同步源…";
+    try{ const r = await api("/api/sync/check", {url, password:$("#syncPass").value}); window.__syncPreviewHash = r.hash || ""; const cmp = r.compare || {}; $("#syncApply").disabled = !!cmp.conflict; $("#syncInfo").textContent = "远端备份可读 · 范围 " + (r.preview?.scope || "-") + " · 文件 " + (r.preview?.summary?.files || 0) + " · SHA-256 " + String(r.hash || "").slice(0,12) + "… · 本机需更新 " + ((cmp.changed || []).length) + " · 新增 " + ((cmp.new || []).length) + " · 冲突 " + ((cmp.removed || []).length) + (cmp.conflict ? "，请先备份再处理" : ""); }
+    catch(e){ $("#syncApply").disabled = true; $("#syncInfo").textContent = "同步检查失败：" + e.message; }
+  });
+  $("#syncApply").addEventListener("click", async () => {
+    const url = $("#syncPeer").value.trim();
+    if(!url) return toast("请输入 NAS 地址", true);
+    if(!confirm("同步前会自动备份本机配置，合并远端同名项。确认继续？")) return;
+    $("#syncInfo").textContent = "正在应用同步…";
+    try{
+      const r = await api("/api/sync/apply", {url, password:$("#syncPass").value, confirm:true, mode:"merge", hash:window.__syncPreviewHash});
+      $("#syncInfo").textContent = "同步完成 · 文件 " + (r.result?.restored || 0) + " · 合并 " + ((r.result?.mergedFiles || []).length);
+      toast("配置同步完成");
+    }catch(e){ $("#syncInfo").textContent = "未应用同步：" + e.message; }
+  });
+  ["#syncPeer", "#syncPass"].forEach(sel => $(sel).addEventListener("input", () => { window.__syncPreviewHash = ""; $("#syncApply").disabled = true; }));
+  $("#syncStatus").addEventListener("click", async () => {
+    try{ const r = await api("/api/sync/status"); $("#syncInfo").textContent = "已记录设备 " + ((r.peers || []).length) + " 台 · 最近同步 " + (r.last?.result || "尚无"); }
+    catch(e){ $("#syncInfo").textContent = "同步状态读取失败：" + e.message; }
+  });
 
   $("#cDav").innerHTML = card("WebDAV 在线备份 / 恢复",
     '<div class="hint" style="line-height:1.6;margin-bottom:10px">' +

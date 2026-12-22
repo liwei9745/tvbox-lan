@@ -40,6 +40,9 @@ import portable_backup  # noqa: E402
 import source_catalog  # noqa: E402
 import runtime_checks
 import source_network
+import service_policy
+import service_state
+import service_sync
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -3872,6 +3875,12 @@ $('send').onclick=async function(){
                 return self.send_json(health_summary())
             if path == "/api/source-catalog":
                 return self.send_json({"presets": source_catalog.PRESETS})
+            if path == "/api/service/status":
+                return self.api_service_status()
+            if path == "/api/sync/status":
+                return self.send_json({"ok": True, **service_sync.public_status(ROOT)})
+            if path == "/api/service/preferences":
+                return self.send_json({"ok": True, **service_policy.service_settings()})
             if path == "/api/source-monitor":
                 return self.api_source_monitor({})
             if path == "/api/emulator/ctl":
@@ -4837,6 +4846,16 @@ $('send').onclick=async function(){
                 return self.send_json(r)
             if path == "/api/source/network":
                 return self.api_source_network(body)
+            if path == "/api/service/docker":
+                return self.api_service_docker(body)
+            if path == "/api/sync/check":
+                return self.api_sync_check(body)
+            if path == "/api/sync/apply":
+                return self.api_sync_apply(body)
+
+            if path == "/api/service/preferences":
+                return self.api_service_preferences(body)
+
             if path in ("/api/js/scan", "/api/js/test", "/api/js/batch") and not node_ready():
                 return self.send_json({"error": "Node 执行器未就绪，未执行 JS"}, 503)
             if path == "/api/import-js":
@@ -5622,6 +5641,84 @@ $('send').onclick=async function(){
         except Exception as e:
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
 
+
+    def api_service_status(self, body=None):
+        runtime = update_runtime()
+        actions = service_policy.service_actions(runtime)
+        svc = service_policy.service_status({"runtime": {"kind": runtime["kind"], "label": runtime["label"]}, "actions": actions})
+        svc["state"] = "running" if runtime["kind"] != "docker" else "container"
+        svc["health"] = {"admin": True, "player": bool(runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player"))}
+        svc["dockerControl"] = service_policy.docker_control_available()
+        sdk = int(getattr(sys, "getandroidapilevel", lambda: 0)()) if hasattr(sys, "getandroidapilevel") else 34
+        svc["androidFgs"] = service_policy.android_fgs_policy(sdk)
+        return self.send_json({"ok": True, **svc})
+
+    def api_service_preferences(self, body):
+        clean = service_policy.validate_service_settings(body)
+        if clean is None: return self.send_json({"error": "服务设置参数无效"}, 400)
+        return self.send_json({"ok": True, **service_policy.save_service_settings(clean)})
+
+    def api_service_docker(self, body):
+        action = str(body.get("action") or "status")
+        cmd = service_policy.docker_command(action)
+        if not cmd: return self.send_json({"error": "Docker 服务控制未开启或动作不在白名单"}, 403)
+        import subprocess
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            ok = result.returncode == 0
+            detail = (result.stdout or "").strip()[:800]
+            err = "" if ok else ((result.stderr or "").strip()[:240] or "docker 返回非零状态")
+            return self.send_json({"ok": ok, "action": action, "returncode": result.returncode, "detail": detail, "error": err})
+        except Exception as e: return self.send_json({"ok": False, "error": "Docker 操作失败：%s" % str(e)[:120]}, 502)
+
+    def api_sync_check(self, body):
+        raw_url = str(body.get("url") or "").strip()
+        if "@" in raw_url:
+            return self.send_json({"error": "同步地址不得包含账号密码，只允许 http(s)"}, 400)
+        peer = service_sync.normalize_peer(raw_url)
+        if not peer: return self.send_json({"error": "同步地址需为 http(s) 且不含凭据"}, 400)
+        password = str(body.get("password") or "")
+        if len(password) > 512: return self.send_json({"error": "管理密码过长"}, 400)
+        try: raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password)
+        except Exception as e: return self.send_json({"error": "同步检查失败：%s" % str(e)[:100]}, 502)
+        compare = service_sync.compare_digests(service_sync.manifest_digests(info.get("manifest")), ROOT, groups=(info.get("manifest") or {}).get("groups"))
+        return self.send_json({"ok": True, "peer": peer, "preview": info, "hash": service_sync.fingerprint(raw), "compare": compare})
+
+    def api_sync_apply(self, body):
+        if not isinstance(body, dict) or body.get("confirm") is not True:
+            return self.send_json({"error": "应用同步需要 confirm=true，并先检查差异"}, 400)
+        raw_url = str(body.get("url") or "").strip()
+        if "@" in raw_url:
+            return self.send_json({"error": "同步地址不得包含账号密码，只允许 http(s)"}, 400)
+        peer = service_sync.normalize_peer(raw_url)
+        if not peer: return self.send_json({"error": "同步地址需为 http(s) 且不含凭据"}, 400)
+        expected = str(body.get("hash") or "")
+        if not re.fullmatch(r"[a-f0-9]{64}", expected):
+            return self.send_json({"error": "请先检查同步源并提交预览哈希"}, 409)
+        password = str(body.get("password") or "")
+        if len(password) > 512: return self.send_json({"error": "管理密码过长"}, 400)
+        try:
+            raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password)
+            compare = service_sync.compare_digests(service_sync.manifest_digests(info.get("manifest")), ROOT, groups=(info.get("manifest") or {}).get("groups"))
+        except Exception as e: return self.send_json({"error": "同步读取失败：%s" % str(e)[:100]}, 502)
+        if service_sync.fingerprint(raw) != expected:
+            return self.send_json({"error": "远端备份已变化，请重新检查同步源"}, 409)
+        if compare.get("conflict") and body.get("force") is not True:
+            return self.send_json({"error": "检测到本机差异，需先备份并 force=true", "compare": compare}, 409)
+        mode = str(body.get("mode") or "merge").lower()
+        if mode not in ("merge", "overwrite"): return self.send_json({"error": "同步恢复模式无效"}, 400)
+        try:
+            with LOCK:
+                backup_cfg("before-sync-apply")
+                result = portable_backup.restore_backup(raw, ROOT, mode=mode)
+                try: publish(load_cfg())
+                except Exception: pass
+            service_sync.record(ROOT, peer, service_sync.fingerprint(raw), result.get("restored", 0), "ok")
+            audit("sync-apply", "%s (%s)" % (peer, mode))
+            return self.send_json({"ok": True, "mode": mode, "result": result, "compare": compare})
+        except Exception as e:
+            service_sync.record(ROOT, peer, "", 0, "error")
+            return self.send_json({"error": "同步应用失败：%s" % str(e)[:160]}, 500)
 
     def api_source_network(self, body):
         if (not isinstance(body, dict) or set(body) != {"key"} or
@@ -9684,10 +9781,6 @@ def gh_update_check(asset=None, force=False):
 
 
 def start_server():
-    start_monitor()
-    threading.Thread(target=engine_loop, daemon=True, name="admin-engine").start()
-    threading.Thread(target=crawl_loop, daemon=True, name="admin-crawl").start()
-    threading.Thread(target=jscheck_loop, daemon=True, name="admin-jscheck").start()
     ensure_dirs()
     try:
         regen_configs(load_cfg())
@@ -9695,16 +9788,60 @@ def start_server():
         pass
     load_liveness()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    try:
+        start_monitor()
+        threading.Thread(target=engine_loop, daemon=True, name="admin-engine").start()
+        threading.Thread(target=crawl_loop, daemon=True, name="admin-crawl").start()
+        threading.Thread(target=jscheck_loop, daemon=True, name="admin-jscheck").start()
+    except Exception:
+        srv.server_close()
+        raise
     print(f"tvbox-admin listening on {HOST}:{PORT}, upstream={UPSTREAM}, auth={'on' if PASSWORD else 'off'}", flush=True)
     return srv
 
 
 def main():
-    srv = start_server()
-    try:
-        srv.serve_forever()
-    finally:
-        srv.server_close()
+    service_state.load_counter(ROOT)
+    service_state.clear_failures()
+    restarted = False
+    while True:
+        srv = None
+        try:
+            srv = start_server()
+            service_state.mark_started("restart" if restarted else "start")
+            service_state.save_counter(ROOT)
+            service_state.clear_failures()
+            restarted = True
+            srv.serve_forever()
+            service_state.mark_stopped("shutdown")
+            return
+        except KeyboardInterrupt:
+            service_state.mark_stopped("manual")
+            return
+        except Exception as e:
+            service_state.mark_error(e)
+            settings = service_policy.service_settings()
+            decision = service_state.record_failure(
+                int(settings.get("max_retries", 3)),
+                bool(settings.get("auto_recover", True)),
+                error=str(e),
+            )
+            if decision != "retry":
+                raise
+            restarted = True
+            failures = service_state.status().get("last_failures", 1)
+            print("tvbox-admin 运行异常，已按策略重试：%s（第 %d 次）" % (e, failures), flush=True)
+            try:
+                time.sleep(service_state.wait_before_retry(failures))
+            except KeyboardInterrupt:
+                service_state.mark_stopped("manual")
+                return
+        finally:
+            if srv is not None:
+                try:
+                    srv.server_close()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.view.KeyEvent
 import android.webkit.ValueCallback
@@ -14,6 +16,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -37,6 +42,12 @@ class MainActivity : AppCompatActivity() {
         }
         web = WebView(this)
         setContentView(web)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(web) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
@@ -119,6 +130,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updates?.onResume()
+        if (panel?.showing == true) showServicePanel()
     }
 
     override fun onPause() {
@@ -172,17 +184,32 @@ class MainActivity : AppCompatActivity() {
         when(action){
             "start" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", false).apply(); val i=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_START); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i) }
             "open" -> web.loadUrl(ADMIN_ORIGIN + "/app")
-            "restart" -> { val i=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_RESTART); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i) }
+            "restart" -> { val i=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_RESTART); startService(i); Handler(Looper.getMainLooper()).postDelayed({ val s=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_START); if(Build.VERSION.SDK_INT>=26) startForegroundService(s) else startService(s); Toast.makeText(this,"正在重启本机服务",Toast.LENGTH_SHORT).show() }, 700) }
             "stop" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", true).apply(); stopService(Intent(this,ServerService::class.java)); Toast.makeText(this,"服务已停止，可重新启动",Toast.LENGTH_SHORT).show() }
             "exit" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", true).apply(); stopService(Intent(this,ServerService::class.java)); finish() }
             "background" -> moveTaskToBack(true)
+            "background-settings" -> openBackgroundSettings()
+            "boot-toggle" -> { val pref=getSharedPreferences("tvbox-service",0); if(Build.VERSION.SDK_INT >= 35){ pref.edit().putBoolean("start_at_boot",false).apply(); Toast.makeText(this,"Android 15+ 不允许从开机广播启动此类型前台服务，请打开应用后手动启动",Toast.LENGTH_LONG).show() } else { val on=!pref.getBoolean("start_at_boot",false); pref.edit().putBoolean("start_at_boot",on).apply(); Toast.makeText(this, if(on) "已启用开机自启（系统仍可能限制）" else "已关闭开机自启", Toast.LENGTH_LONG).show() } }
         }
     }
+    private fun showServicePanel(exit: Boolean = false) {
+        panel?.show(exit)
+        Thread({ val health = ServerService.readHealth(this); runOnUiThread { val phase=if(health.admin||health.player) "服务运行中" else "服务未运行"; panel?.render(phase, health.message, health.admin, health.player, health.uptimeMs, health.retries) } }, "service-health").start()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && !web.canGoBack()) { panel?.show(true); return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK && !web.canGoBack()) { showServicePanel(true); return true }
         if (keyCode == KeyEvent.KEYCODE_BACK && web.canGoBack()) {
             web.goBack(); return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+    private fun openBackgroundSettings() {
+        val candidates = listOf(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")), Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), Intent(android.provider.Settings.ACTION_SETTINGS))
+        var opened = false
+        for (intent in candidates) {
+            try { startActivity(intent); opened = true; break } catch (_: Exception) {}
+        }
+        Toast.makeText(this, if (opened) "请按厂商设置允许后台运行、自启动和关闭电池优化；系统可能限制常驻" else "无法打开系统设置，请手动进入应用电池设置", Toast.LENGTH_LONG).show()
     }
 }

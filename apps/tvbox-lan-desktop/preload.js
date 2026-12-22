@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld("tvboxlan", {
   probeServer: (url) => ipcRenderer.invoke("server:probe", url),
   discoverServers: () => ipcRenderer.invoke("server:discover"),
   localCandidates: () => ipcRenderer.invoke("server:local"),
+  bootStatus: () => ipcRenderer.invoke("boot:status"),
+  setBoot: (enabled) => ipcRenderer.invoke("boot:set", !!enabled),
   openExternal: (url) => ipcRenderer.invoke("open:external", url),
   bundledInfo: () => ipcRenderer.invoke("server:bundled"),
   startBundled: () => ipcRenderer.invoke("server:start"),

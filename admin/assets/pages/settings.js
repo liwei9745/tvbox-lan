@@ -22,6 +22,7 @@ function setTab(){
 }
 export default async function settingsPage(root){
   const curTab = setTab();
+  let svTimer = null;
   root.innerHTML =
     '<div class="subtabs" id="setTabs" role="tablist">' +
       SET_TABS.map(t => '<button class="subtab' + (t.id === curTab ? " on" : "") + '" role="tab" aria-selected="' + (t.id === curTab) + '" data-set="' + t.id + '">' + t.label + "</button>").join("") +
@@ -31,7 +32,7 @@ export default async function settingsPage(root){
       '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div><div id="cTv"></div></div>' +
       '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
       '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
-      '<div class="set-group" data-g="maint"><div id="cMaint"></div></div>' +
+      '<div class="set-group" data-g="maint"><div id="cService"></div><div id="cMaint"></div></div>' +
     "</div>";
   function applySetTab(id){
     const q = new URLSearchParams((location.hash.split("?")[1] || ""));
@@ -48,7 +49,20 @@ export default async function settingsPage(root){
   applySetTab(curTab);
   await load();
 
+  async function refreshServiceStatus(){
+    const healthEl=document.getElementById("svHealthText"), lifeEl=document.getElementById("svLifeStat");
+    if(!healthEl || !lifeEl) return false;
+    try{
+      const resp=await fetch("/api/service/status", {cache:"no-store"}); const r=await resp.json();
+      if(resp.ok && r.ok){
+        healthEl.textContent="管理端 "+(r.health?.admin?"正常":"未就绪")+" · 播放端 "+(r.health?.player?"正常":"未就绪");
+        lifeEl.textContent="运行时长："+Math.floor((r.uptime_ms||0)/60000)+" 分钟 · 重启次数 "+(r.restarts||0);
+      }
+    }catch(_){}
+    return true;
+  }
   async function load(){
+    if(svTimer){ clearInterval(svTimer); svTimer=null; }
     let st = {}, state = {}, pub = {}, creds = [], ro = {};
     try{ st = await api("/api/settings"); }catch(e){}
     try{ state = await api("/api/state"); }catch(e){}
@@ -175,6 +189,61 @@ export default async function settingsPage(root){
         ((maint.backups || []).length ? (maint.backups || []).slice(0, 3).map(esc).join("<br>") : "暂无") + "</div>" +
       '<div class="row" style="margin-top:12px"><button class="btn danger sm" id="btnPrune">清理失效源</button>' +
         '<a class="btn ghost sm" href="#/backup" style="margin-left:auto">备份中心</a></div>');
+
+    const svResult = await api("/api/service/status").catch(() => ({ok:false}));
+    const sv = svResult.ok === false ? {ok:false}: (svResult.ok ? svResult : {ok:false});
+    const svPref = sv.ok ? Object.assign({}, sv) : {};
+    $("#cService").innerHTML = card("服务与后台",
+      '<div class="row" style="gap:6px">' + tag(sv.ok ? (sv.runtime?.label || "当前服务") : "服务状态不可读", sv.ok ? "ok" : "bad") +
+      '<span class="hint" id="svHealthText">' + (sv.ok ? "管理端 " + (sv.health?.admin ? "正常" : "未就绪") + " · 播放端 " + (sv.health?.player ? "正常" : "未就绪") : "稍后刷新") + "</span></div>" +
+      '<div class="hint" id="svLifeStat" style="margin-top:8px">运行时长：' + esc(Math.floor((sv.uptime_ms || 0) / 60000)) + " 分钟 · 重启次数 " + esc(sv.restarts || 0) + "</div>" +
+      '<label class="row hint" style="margin-top:10px;gap:6px"><input id="svAuto" type="checkbox"' + (svPref.auto_recover !== false ? " checked" : "") + ">异常退出有限自动恢复</label>" +
+      '<label class="field" style="margin-top:8px"><span>最多连续尝试</span><input id="svRetries" type="number" min="0" max="5" value="' + esc(svPref.max_retries ?? 3) + '"></label>' +
+      '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="svRefresh">刷新状态</button><button class="btn primary sm" id="svSave" style="margin-left:auto">保存</button></div>' +
+      '<div class="hint" style="margin-top:8px">' + esc(sv.actions?.reason || "服务启停需使用对应平台入口") + "</div>" +
+      '<div class="hint" style="margin-top:6px">' + (sv.androidFgs?.limited ? "Android 15：前台服务 24 小时内最多 6 小时后需手动重启；不支持从开机广播自动启动，请手动打开应用启动服务" : "") + "</div>");
+    if(window.tvboxlan?.bootStatus){
+      window.tvboxlan.bootStatus().then(b => {
+        const row = document.createElement("label"); row.className = "row hint"; row.style.marginTop = "10px"; row.style.gap = "6px";
+        row.innerHTML = '<input id="svBoot" type="checkbox"' + (b.enabled ? " checked" : "") + (b.supported ? "" : " disabled") + ">Windows/Linux 开机启动" + (b.supported ? "" : "（当前平台不支持）");
+        $("#cService .card")?.appendChild(row);
+        $("#svBoot")?.addEventListener("change", async e => { const want=e.target.checked; try{ const r=await window.tvboxlan.setBoot(want); e.target.checked=!!r.enabled; if(!!r.enabled===want) toast(want ? "已开启开机启动" : "已关闭开机启动"); else toast("开机启动设置未生效，请检查系统登录项权限", true); }catch(err){ toast(err.message, true); e.target.checked=!want; } });
+      }).catch(()=>{});
+    }
+    if(sv.dockerControl){
+      $("#cService .card")?.insertAdjacentHTML("beforeend",
+        '<div style="margin-top:12px"><div class="hint">Docker 服务控制（仅白名单容器）</div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">' +
+        '<button class="btn ghost sm" data-sv-docker="status" type="button">查看状态</button>' +
+        '<button class="btn ghost sm" data-sv-docker="start" type="button">启动</button>' +
+        '<button class="btn ghost sm" data-sv-docker="restart" type="button">重启</button>' +
+        '<button class="btn ghost sm" data-sv-docker="stop" type="button">停止</button></div>' +
+        '<div id="svDockerInfo" class="hint" role="status" style="margin-top:6px">控制对象：tvbox-admin、tvbox-player</div></div>');
+      $("#cService").querySelectorAll("[data-sv-docker]").forEach(btn => btn.addEventListener("click", async () => {
+        const action = btn.getAttribute("data-sv-docker");
+        if((action === "stop" || action === "restart") && !confirm("将" + (action === "stop" ? "停止" : "重启") + " tvbox-admin 和 tvbox-player 容器，管理页可能暂时断开。继续？")) return;
+        const box = $("#svDockerInfo");
+        box.textContent = "正在请求 Docker…";
+        try{
+          const r = await api("/api/service/docker", {action});
+          if(!r.ok) throw new Error(r.error || ("docker 返回 " + r.returncode));
+          box.textContent = "Docker：" + action + (r.detail ? " · " + r.detail.replace(/\n/g, " / ") : "");
+          toast("Docker 操作完成");
+          if(action === "start" || action === "restart") setTimeout(() => load(), 1500);
+        }catch(e){ box.textContent = "Docker 操作失败：" + e.message; toast(e.message, true); }
+      }));
+    } else if(sv.runtime?.kind === "docker"){
+      $("#cService .card")?.insertAdjacentHTML("beforeend", '<div class="hint" style="margin-top:8px">Docker 控制未开启：需要挂载 /var/run/docker.sock，并设置环境变量 TVBOX_DOCKER_CONTROL=1。</div>');
+    }
+    svTimer=setInterval(async () => {
+      if(!document.getElementById("svLifeStat")){ clearInterval(svTimer); svTimer=null; return; }
+      await refreshServiceStatus();
+    }, 5000);
+    $("#svRefresh").addEventListener("click", () => load());
+    $("#svSave").addEventListener("click", async () => {
+      try{ await api("/api/service/preferences", {auto_recover: $("#svAuto").checked, max_retries: Number($("#svRetries").value)}); toast("服务策略已保存"); load(); }
+      catch(e){ toast(e.message, true); }
+    });
 
     /* 事件 */
     $("#btnSaveNet").addEventListener("click", async () => {
