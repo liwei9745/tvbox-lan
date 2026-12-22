@@ -1,4 +1,5 @@
 """QR import pair relay: one-time token, mobile form, text delivery, port fallback."""
+import base64
 import importlib.util
 import os
 import tempfile
@@ -55,5 +56,36 @@ class ImportPairTests(unittest.TestCase):
         env["PORT"] = "18097"
         with patch.dict(os.environ, env, clear=True):
             self.assertTrue(self.h.admin_base().endswith(":18097"))
+
+    def test_file_upload_pair_writes_inbox_and_is_one_time(self):
+        code, st = self.h.api_import_pair({"action":"start", "kind":"file"})
+        self.assertEqual(code, 200); self.assertEqual(st["kind"], "file"); self.assertIn("/import-upload?id=" + st["id"], st["url"])
+        self.h.import_upload_form("id=" + st["id"]); form = self.sent[-1][2]
+        self.assertIn("type=\"file\"", form); self.assertIn("手机上传源文件", form)
+        b64 = base64.b64encode(b'{"sites": []}').decode()
+        code, sub = self.h.import_upload_submit({"id":st["id"], "files":[{"name":"local-source.json", "b64":b64}]})
+        self.assertEqual(code, 200); self.assertTrue(sub["ok"]); self.assertEqual(sub["count"], 1)
+        saved = self.mod.INBOX + "/" + sub["files"][0]["name"]
+        self.assertEqual(open(saved, "rb").read(), b'{"sites": []}')
+        code, got = self.h.api_import_pair({"action":"status", "id":st["id"]})
+        self.assertEqual(got["status"], "done"); self.assertEqual(got["kind"], "file"); self.assertEqual(len(got["files"]), 1)
+        code, again = self.h.api_import_pair({"action":"status", "id":st["id"]})
+        self.assertEqual(again["status"], "delivered")
+        code, bad = self.h.import_upload_submit({"id":st["id"], "files":[{"name":"x.exe", "b64":b64}]})
+        self.assertEqual(code, 400)
+
+    def test_file_upload_rejects_wrong_kind_type_and_oversize(self):
+        code, st = self.h.api_import_pair({"action":"start", "kind":"file"})
+        code, bad = self.h.import_pair_submit({"id":st["id"], "text":"https://x"})
+        self.assertEqual(code, 400)
+        code, bad = self.h.import_upload_submit({"id":st["id"], "files":[{"name":"a.exe", "b64":base64.b64encode(b"x").decode()}]})
+        self.assertEqual(code, 400)
+        code, bad = self.h.import_upload_submit({"id":st["id"], "files":[{"name":"a.json", "b64":""}]})
+        self.assertEqual(code, 400)
+        code, bad = self.h.import_upload_submit({"id":st["id"], "files":[]})
+        self.assertEqual(code, 400)
+        code, st2 = self.h.api_import_pair({"action":"start", "kind":"text"})
+        code, bad = self.h.import_upload_submit({"id":st2["id"], "files":[{"name":"a.json", "b64":base64.b64encode(b"x").decode()}]})
+        self.assertEqual(code, 400)
 
 if __name__ == "__main__": unittest.main()

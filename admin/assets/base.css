@@ -21,8 +21,26 @@ button{cursor:pointer}
 }
 
 
-/* Android TV remote focus: strong visible ring and whole-chip highlight */
-.tv-mode :focus { outline:3px solid var(--ring) !important; outline-offset:3px; border-radius:10px; scroll-margin-block:80px; }
+/* Android TV remote focus: accent halo + subtle spring lift (design/motion skill vetted; never a white blocker box). */
+.tv-mode a[href], .tv-mode button, .tv-mode input, .tv-mode select, .tv-mode textarea,
+.tv-mode label.btn, .tv-mode label.link, .tv-mode .chip {
+  transition: transform 200ms cubic-bezier(.34,1.56,.64,1), box-shadow 200ms cubic-bezier(0,0,.2,1), background-color 200ms cubic-bezier(.4,0,.2,1), border-color 200ms cubic-bezier(.4,0,.2,1);
+}
+.tv-mode :focus {
+  outline: 0 !important;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(90,162,255,.20), 0 10px 24px rgba(4,12,30,.35) !important;
+  transform: translateY(-1px) scale(1.012);
+  scroll-margin-block: 80px;
+}
 .tv-mode label.btn:focus, .tv-mode label.link:focus { background:var(--surface-3); }
-.tv-mode .chip:focus-within { outline:3px solid var(--ring); outline-offset:3px; background:rgba(90,162,255,.18); border-radius:10px; }
+.tv-mode .chip:focus-within {
+  background: rgba(90,162,255,.16);
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(90,162,255,.20), 0 8px 20px rgba(4,12,30,.28) !important;
+  transform: translateY(-1px) scale(1.025);
+}
+.tv-mode .chip:focus-within input:focus { outline:0 !important; box-shadow:none !important; transform:none; }
+.tv-mode .switch input:focus-visible + i { outline:0 !important; box-shadow:0 0 0 2px var(--accent), 0 0 0 6px rgba(90,162,255,.20); }
 .tv-mode input[readonly][data-tv-init] { cursor:pointer; }
+@media (prefers-reduced-motion: reduce) {
+  .tv-mode :focus, .tv-mode .chip:focus-within { transform:none; }
+}

@@ -22,6 +22,10 @@ export default async function importPage(root){
         '<div class="hint">支持 .py / .zip / .json / .m3u / .txt（单文件 ≤ 20MB）</div>' +
         '<div class="hint">手机 / 平板 / TV 可多选；若系统选择器一次只选了一个，再点一次「点击选择」就能继续追加（最多 50 个）。</div>' +
       "</div>" +
+      '<div class="row" style="margin-top:8px;align-items:center">' +
+        '<button class="btn ghost sm" id="importPhoneUploadBtn" type="button">📱 手机扫码上传本地源</button>' +
+        '<span class="hint">TV：手机扫码从文件管理器选文件上传；手机：直接打开文件管理器</span>' +
+      '</div>' +
       '<div class="row" style="margin-top:10px">' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impReplace">同名替换</label>' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impCand">进候选区</label>' +
@@ -35,12 +39,13 @@ export default async function importPage(root){
       '<label class="field" for="sourceName">来源名称（可选）<input id="sourceName" maxlength="80" placeholder="例如 SikROo 4K；留空按网址生成名称"></label><div class="hint">用于本页下方的远程地址、JS 和猫影视接口导入；同一名称不会合并不同网址。</div>' +
       '<div class="row" style="gap:8px">' +
         '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / 猫影视 /open / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn ghost sm" type="button" data-scan-target="impUrl">扫码</button>' +
         '<button class="btn primary" id="impUrlGo">导入</button>' +
         '<button class="btn ghost" id="impInbox">从收件箱导入</button></div>' +
       '<div class="hint" id="inboxHint" style="margin-top:8px;line-height:1.6">收件箱是服务器上的一个文件夹（不是邮箱），正在获取当前环境的目录…</div>') +
     card("JS 爬虫源",
       '<div class="hint">支持 .js 爬虫和 CatVodOpen 的 <b>index.js.md5</b> 接口（会先校验 MD5，再下载 JS 存入 www/js/ 并登记）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
-      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5）</span>' +
+      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5） <button class="btn ghost sm" type="button" data-scan-target="jsUrls">扫码</button></span>' +
         '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js 或 https://…/node/-/index.js.md5"></textarea></div>' +
       '<div class="row" style="margin-top:8px">' +
         '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
@@ -50,9 +55,9 @@ export default async function importPage(root){
     card("猫影视 / G-box 接口",
       '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
         '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext；TVBox 配置的顶层 <code>spider</code> 也会写入全局输出配置（csp_ 类源依赖它）。</div>' +
-      '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个）</span>' +
+      '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catUrls">扫码</button></span>' +
         '<textarea id="catUrls" rows="2" placeholder="http://…:4567/open"></textarea></div>' +
-      '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个）</span>' +
+      '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catNodeUrls">扫码</button></span>' +
         '<textarea id="catNodeUrls" rows="2" placeholder="http://…:4567/node/-/index.js.md5"></textarea></div>' +
       '<div class="row" style="margin-top:8px">' +
         '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
@@ -72,57 +77,135 @@ export default async function importPage(root){
     });
   }
   let importPairTimer = null, importPairSeq = 0;
+  const pairFieldLabels = {impUrl:"从地址导入", jsUrls:"JS 地址", catUrls:"猫影视配置接口", catNodeUrls:"猫影视 node 配置接口"};
   function stopImportPair(){
     importPairSeq++;
     if(importPairTimer){ clearTimeout(importPairTimer); importPairTimer = null; }
   }
-  async function pollImportPair(id, seq){
+  function fillTargetField(targetId, text){
+    const el = document.getElementById(targetId); if(!el) return false;
+    const incoming = text.split(/\s+/).filter(Boolean).join("\n"); if(!incoming) return false;
+    const cur = String(el.value || "").trim();
+    el.value = cur ? cur + "\n" + incoming : incoming;
+    try{ el.scrollIntoView({block:"center"}); }catch(_){}
+    const go = {impUrl:"impUrlGo", jsUrls:"jsGo", catUrls:"catGo", catNodeUrls:"catGo"}[targetId];
+    if(go){ const btn = document.getElementById(go); if(btn) setTimeout(() => btn.focus({preventScroll:true}), 100); }
+    return true;
+  }
+  function handleTextPayload(text, targetId){
+    const box = $("#importPairBox");
+    if(targetId){
+      const ok = fillTargetField(targetId, text);
+      const label = pairFieldLabels[targetId] || targetId;
+      const n = text.split(/\s+/).filter(Boolean).length;
+      if(box) box.innerHTML = '<div class="hint">' + (ok ? ('已从手机收到 ' + n + ' 个地址，已填入“' + esc(label) + '”。请检查后点旁边“导入”按钮。') : '目标输入框不存在。') + '</div>';
+      toast(ok ? ('已填入手机扫码地址：' + label) : '没有找到目标输入框', !ok);
+      return;
+    }
+    const parts = text.split(/\s+/).filter(Boolean);
+    const js = parts.filter(x => /\.(?:js|md5)(?:\?.*)?$/i.test(x));
+    const other = parts.filter(x => !js.includes(x));
+    if(other.length) $("#impUrl").value = other.join("\n");
+    if(js.length) $("#jsUrls").value = js.join("\n");
+    if(box) box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址：普通地址 ' + other.length + ' 个已填入“从地址导入”，JS/md5 ' + js.length + ' 个已填入“JS 爬虫源”。请检查后点对应“导入”按钮。</div>';
+    toast("已收到手机填写，已填入源地址");
+    const targetBtn = document.querySelector(other.length ? "#impUrlGo" : "#jsGo");
+    if(targetBtn) setTimeout(() => targetBtn.focus({preventScroll:true}), 50);
+  }
+  async function pollImportPair(id, seq, targetId, kind){
     if(seq !== importPairSeq) return;
     try{
       const r = await api("/api/import-pair", {action:"status", id});
       if(seq !== importPairSeq) return;
       if(r.status === "done"){
-        const text = String(r.text || "").trim();
-        const parts = text.split(/\s+/).filter(Boolean);
-        const js = parts.filter(x => /\.(?:js|md5)(?:\?.*)?$/i.test(x));
-        const other = parts.filter(x => !js.includes(x));
-        if(other.length) $("#impUrl").value = other.join("\n");
-        if(js.length) $("#jsUrls").value = js.join("\n");
-        const box = $("#importPairBox");
-        box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址：普通地址 ' + other.length + ' 个已填入“从地址导入”，JS/md5 ' + js.length + ' 个已填入“JS 爬虫源”。请检查后点对应“导入”按钮。</div>';
         stopImportPair();
-        toast("已收到手机填写，已填入源地址");
-        const targetBtn = document.querySelector(other.length ? "#impUrlGo" : "#jsGo");
-        if(targetBtn) setTimeout(() => targetBtn.focus({preventScroll:true}), 50);
+        if((r.kind || kind) === "file" || Array.isArray(r.files)){
+          const files = r.files || [];
+          if(!files.length){ $("#importPairBox").innerHTML = '<div class="hint">手机没有选择文件。</div>'; return; }
+          try{
+            const imp = await api("/api/import-inbox", {only:files.map(f => f.name), origin:"手机扫码上传"});
+            const rs = imp.results || [];
+            if(rs.length) show(rs);
+            autoCheck(rs);
+            await refreshSourceMeta();
+            const ok = rs.filter(y => y.status === "imported" || y.status === "replaced").length;
+            const names = files.map(f => f.original || f.name).join("、");
+            $("#importPairBox").innerHTML = '<div class="hint">手机已上传 ' + files.length + ' 个文件（' + esc(names) + '），已导入：成功 ' + ok + ' 条，共 ' + rs.length + ' 条。</div>';
+            toast("手机文件已导入：" + ok + " 条", ok === 0);
+          }catch(e){
+            $("#importPairBox").innerHTML = '<div class="hint">手机文件已上传，但导入失败：' + esc(e.message) + '</div>';
+            toast("手机文件导入失败：" + e.message, true);
+          }
+          return;
+        }
+        handleTextPayload(String(r.text || "").trim(), targetId || null);
         return;
       }
-      if(r.status === "pending"){ importPairTimer = setTimeout(() => pollImportPair(id, seq), 1500); return; }
-      $("#importPairBox").innerHTML = '<div class="hint">扫码填写已过期，请重新点“手机扫码填写源地址”。</div>';
+      if(r.status === "pending"){ importPairTimer = setTimeout(() => pollImportPair(id, seq, targetId, kind), 1500); return; }
+      $("#importPairBox").innerHTML = '<div class="hint">扫码已过期，请重新点扫码按钮。</div>';
       importPairSeq++; importPairTimer = null;
     }catch(e){
-      if(seq === importPairSeq) importPairTimer = setTimeout(() => pollImportPair(id, seq), 2000);
+      if(seq === importPairSeq) importPairTimer = setTimeout(() => pollImportPair(id, seq, targetId, kind), 2000);
     }
   }
-  $("#importPairBtn").addEventListener("click", async () => {
+  async function startTextPair(targetId){
     stopImportPair();
     const seq = ++importPairSeq;
     const box = $("#importPairBox");
     box.innerHTML = '<div class="hint">正在生成二维码…</div>';
+    try{ box.scrollIntoView({block:"start"}); }catch(_){}
     try{
       await ensureQrLib();
-      const st = await api("/api/import-pair", {action:"start"});
+      const st = await api("/api/import-pair", {action:"start", kind:"text"});
       if(seq !== importPairSeq) return;
+      const label = targetId ? pairFieldLabels[targetId] : "";
       const qr = window.qrcode(0, "M"); qr.addData(st.url); qr.make();
-      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>手机扫码填写源地址</b>' +
+      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>' + (targetId ? '手机扫码填写：' + esc(label) : '手机扫码填写源地址') + '</b>' +
         '<button class="btn ghost sm" id="importPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
-        '<div class="hint">用手机扫下面的二维码 → 粘贴源地址（每行一个）→ 点“发送到设备”。TV/电脑页面会自动填入。</div>' +
+        '<div class="hint">用手机扫下面的二维码 → ' + (targetId ? '粘贴源地址' : '粘贴源地址（每行一个）') + ' → 点“发送到设备”。' + (targetId ? '会填入“' + esc(label) + '”输入框。' : 'TV/电脑页面会自动填入。') + '</div>' +
         '<div style="margin:8px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5,8) + '</div>' +
         '<div class="hint" style="word-break:break-all">手机打不开相机时，可直接复制链接打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>' +
         '<div id="importPairMsg" class="hint" style="margin-top:6px">等待手机填写…（二维码 15 分钟内有效）</div></div>';
       $("#importPairClose").addEventListener("click", () => { stopImportPair(); box.innerHTML = ""; });
-      pollImportPair(st.id, seq);
+      pollImportPair(st.id, seq, targetId || null, "text");
     }catch(e){ box.innerHTML = '<div class="hint">生成二维码失败：' + esc(e.message) + '</div>'; }
+  }
+  async function startUploadPair(){
+    stopImportPair();
+    const seq = ++importPairSeq;
+    const box = $("#importPairBox");
+    box.innerHTML = '<div class="hint">正在准备手机上传二维码…</div>';
+    try{ box.scrollIntoView({block:"start"}); }catch(_){}
+    try{
+      await ensureQrLib();
+      const st = await api("/api/import-pair", {action:"start", kind:"file"});
+      if(seq !== importPairSeq) return;
+      const qr = window.qrcode(0, "M"); qr.addData(st.url); qr.make();
+      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>手机扫码上传本地源</b>' +
+        '<button class="btn ghost sm" id="importPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
+        '<div class="hint">手机扫码 → 从手机文件管理器选择已下载的源文件 → 点“上传到设备”。上传完成后 TV 会自动导入这些文件。</div>' +
+        '<div style="margin:8px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5,8) + '</div>' +
+        '<div class="hint" style="word-break:break-all">手机打不开相机时，可直接复制链接打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>' +
+        '<div id="importPairMsg" class="hint" style="margin-top:6px">等待手机上传源文件…（二维码 15 分钟内有效）</div></div>';
+      $("#importPairClose").addEventListener("click", () => { stopImportPair(); box.innerHTML = ""; });
+      pollImportPair(st.id, seq, null, "file");
+    }catch(e){ box.innerHTML = '<div class="hint">生成上传二维码失败：' + esc(e.message) + '</div>'; }
+  }
+  $("#importPairBtn").addEventListener("click", () => startTextPair(null));
+  document.querySelectorAll("[data-scan-target]").forEach(b => b.addEventListener("click", () => startTextPair(b.dataset.scanTarget)));
+  let pageRuntime = {};
+  const runtimeReady = api("/api/runtime").then(rt => {
+    pageRuntime = rt || {};
+    const ub = $("#importPhoneUploadBtn");
+    if(ub && pageRuntime.kind === "android" && !pageRuntime.tvMode) ub.textContent = "📂 打开手机文件管理器上传";
+    return pageRuntime;
+  }).catch(() => pageRuntime);
+  $("#importPhoneUploadBtn").addEventListener("click", async () => {
+    if(!pageRuntime.kind) await runtimeReady;
+    if(pageRuntime.kind === "android" && !pageRuntime.tvMode){ $("#fileInput").click(); return; }
+    startUploadPair();
   });
+
   function monitorTypeLabel(k){ return ({py:"Python",js:"JS",cms:"CMS",jar:"JAR / csp_",conflux:"Conflux",other:"其他"})[k] || k || "其他"; }
   function monitorShort(v, n){ v=String(v||""); return v.length>n ? v.slice(0,n)+"…" : v; }
   function monitorRender(r){
@@ -222,6 +305,7 @@ export default async function importPage(root){
       if(results.length) show(results);
       const totalSites=await refreshSourceMeta();
       const msg=$("#presetMsg"); if(msg) msg.textContent="导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条，失败 "+bad+" 条"+(totalSites!==null?"；当前共 "+totalSites+" 个源":"");
+      if(msg && results.some(y => /CERTIFICATE_VERIFY_FAILED|certificate is not yet valid|certificate has expired/i.test(String(y.reason || "")))) msg.textContent += "；检测到设备系统时间不正确，HTTPS 证书尚未生效。请到 Android 设置 → 日期和时间，开启自动设置时间后再试。";
       autoCheck(results);
       toast("预设接口导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条", !ok && bad>0);
     } finally { btn.disabled=false; btn.textContent="导入选中接口"; }

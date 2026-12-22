@@ -3795,7 +3795,8 @@ $('send').onclick=async function(){
                     IMPORT_PAIRS.pop(k, None)
             if action == "start":
                 token = os.urandom(18).hex()
-                IMPORT_PAIRS[token] = {"ts": nowt, "done": False, "delivered": False, "text": ""}
+                kind = "file" if str(body.get("kind") or "text").lower() == "file" else "text"
+                IMPORT_PAIRS[token] = {"ts": nowt, "done": False, "delivered": False, "kind": kind, "text": "", "files": []}
         if action == "start":
             base = self.admin_base()
             host = urlparse(base).hostname or ""
@@ -3809,7 +3810,8 @@ $('send').onclick=async function(){
                         base = "http://%s:%s" % (ip, port)
                 except Exception:
                     pass
-            return self.send_json({"ok": True, "id": token, "url": base.rstrip("/") + "/import-pair?id=" + token, "ttl": 900})
+            suffix = "/import-upload?id=" if kind == "file" else "/import-pair?id="
+            return self.send_json({"ok": True, "id": token, "kind": kind, "url": base.rstrip("/") + suffix + token, "ttl": 900})
         if action == "status":
             pid = str(body.get("id") or "")
             with IMPORT_PAIR_LOCK:
@@ -3821,8 +3823,15 @@ $('send').onclick=async function(){
                 if e.get("delivered"):
                     return self.send_json({"ok": True, "status": "delivered"})
                 e["delivered"] = True
+                kind = e.get("kind") or "text"
                 text = e.get("text") or ""
-            return self.send_json({"ok": True, "status": "done", "text": text})
+                files = list(e.get("files") or [])
+            out = {"ok": True, "status": "done", "kind": kind}
+            if kind == "file":
+                out["files"] = files
+            else:
+                out["text"] = text
+            return self.send_json(out)
         return self.send_json({"ok": False, "error": "未知扫码输入动作"}, 400)
 
     def import_pair_submit(self, body):
@@ -3831,6 +3840,8 @@ $('send').onclick=async function(){
             e = IMPORT_PAIRS.get(pid)
         if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
             return self.send_json({"ok": False, "error": "二维码已过期或已使用，请在设备端重新生成"}, 400)
+        if (e.get("kind") or "text") != "text":
+            return self.send_json({"ok": False, "error": "这是文件上传二维码，请用手机上传页提交文件"}, 400)
         text = str(body.get("text") or "").strip()
         if not text:
             return self.send_json({"ok": False, "error": "请填写至少一个源地址"}, 400)
@@ -3882,11 +3893,107 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
         return self.send_text(html, "text/html; charset=utf-8")
 
 
+    def import_upload_submit(self, body):
+        pid = str(body.get("id") or "")
+        with IMPORT_PAIR_LOCK:
+            e = IMPORT_PAIRS.get(pid)
+        if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
+            return self.send_json({"ok": False, "error": "二维码已过期或已使用，请在设备端重新生成"}, 400)
+        if (e.get("kind") or "text") != "file":
+            return self.send_json({"ok": False, "error": "这是文本填写二维码，请用手机填写页提交"}, 400)
+        files = body.get("files") or []
+        if not isinstance(files, list) or not files:
+            return self.send_json({"ok": False, "error": "请选择至少一个源文件"}, 400)
+        if len(files) > 10:
+            return self.send_json({"ok": False, "error": "一次最多上传 10 个文件"}, 400)
+        allowed = (".py", ".zip", ".json", ".m3u", ".m3u8", ".txt")
+        prepared = []
+        total = 0
+        for it in files:
+            if not isinstance(it, dict):
+                return self.send_json({"ok": False, "error": "文件参数无效"}, 400)
+            name = os.path.basename(str(it.get("name") or "").strip()).replace("\\", "_")
+            if not name or os.path.splitext(name)[1].lower() not in allowed:
+                return self.send_json({"ok": False, "error": "文件类型不支持：%s（仅支持 .py/.zip/.json/.m3u/.m3u8/.txt）" % name[:80]}, 400)
+            try:
+                raw = base64.b64decode(str(it.get("b64") or ""), validate=True)
+            except Exception:
+                return self.send_json({"ok": False, "error": "文件内容解码失败：%s" % name[:80]}, 400)
+            if not raw or len(raw) > 20 * 1024 * 1024:
+                return self.send_json({"ok": False, "error": "文件为空或超过 20MB：%s" % name[:80]}, 400)
+            total += len(raw)
+            if total > 32 * 1024 * 1024:
+                return self.send_json({"ok": False, "error": "文件总大小超过 32MB，请分次上传"}, 400)
+            prepared.append((name[:120], raw))
+        os.makedirs(INBOX, exist_ok=True)
+        saved = []
+        for name, raw in prepared:
+            dest_name = name
+            if os.path.exists(os.path.join(INBOX, dest_name)):
+                dest_name = "%d-%s-%s" % (int(time.time()), os.urandom(2).hex(), name)
+            dest = os.path.join(INBOX, dest_name)
+            with open(dest, "wb") as fh:
+                fh.write(raw)
+            saved.append({"name": dest_name, "original": name, "size": len(raw)})
+        with IMPORT_PAIR_LOCK:
+            e["done"] = True; e["delivered"] = False; e["files"] = saved
+        audit("import-pair-upload", "%d 个源文件" % len(saved))
+        return self.send_json({"ok": True, "count": len(saved), "files": saved})
+
+    def import_upload_form(self, query):
+        qs = {k: v[0] for k, v in parse_qs(query).items()}
+        pid = str(qs.get("id") or "")
+        with IMPORT_PAIR_LOCK:
+            e = IMPORT_PAIRS.get(pid)
+        if not e or e.get("done") or time.time() - float(e.get("ts") or 0) > 900:
+            return self.send_text("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='font-family:sans-serif;padding:24px'><h2>二维码已过期</h2><p>请回到 TVBox-LAN 导入源页面，重新点“手机扫码上传本地源”。</p></body>", "text/html; charset=utf-8", 404)
+        html = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机上传源文件 · TVBox-LAN</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e6edf9}main{max-width:620px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:16px 0 8px}.muted{color:#9fb0cc;font-size:13px;line-height:1.6}
+label{display:block;margin:14px 0 5px;font-size:13px;color:#c7d6ec}input[type=file]{width:100%;padding:14px 12px;border-radius:10px;border:1px solid #34445e;background:#17233a;color:#e6edf9;font-size:16px}
+button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;color:white;font-size:16px;font-weight:600}#chosen{margin-top:10px;min-height:22px;word-break:break-all}#msg{margin-top:14px;line-height:1.6;white-space:pre-wrap}#msg.ok{color:#9bebc0}#msg.err{color:#ffb3ae}
+</style></head><body><main>
+<h1>📱 手机上传源文件</h1>
+<p class="muted">在 TV / 电脑端的导入源页面点了“手机扫码上传本地源”后，在这里从手机文件管理器选择已下载的源文件并上传。TV 页面会自动接收并导入。</p>
+<label for="src">选择源文件（支持 .py / .zip / .json / .m3u / .m3u8 / .txt）</label>
+<input id="src" type="file" accept=".py,.zip,.json,.m3u,.m3u8,.txt" multiple>
+<div id="chosen" class="muted">还没有选择文件</div>
+<button id="send" type="button">上传到设备</button><div id="msg"></div>
+<script>
+(function(){
+  var ID = new URLSearchParams(location.search).get('id') || '';
+  var $=function(x){return document.getElementById(x)};
+  var file=$('src');
+  function names(){ return Array.from(file.files||[]).map(function(f){return f.name+' ('+Math.ceil(f.size/1024)+' KB)'}).join('、') || '还没有选择文件'; }
+  file.addEventListener('change', function(){ $('chosen').textContent=names(); });
+  function readB64(f){ return new Promise(function(res,rej){ var fr=new FileReader(); fr.onload=function(){res(String(fr.result).split(',')[1]||'')}; fr.onerror=rej; fr.readAsDataURL(f); }); }
+  $('send').onclick=async function(){
+    var msg=$('msg'); msg.className=''; msg.textContent='正在读取并上传…';
+    var fs=Array.from(file.files||[]);
+    if(!fs.length){ msg.className='err'; msg.textContent='请选择源文件'; return; }
+    if(fs.length>10){ msg.className='err'; msg.textContent='一次最多 10 个文件'; return; }
+    try{
+      var files=[]; for(var i=0;i<fs.length;i++){ files.push({name:fs[i].name,b64:await readB64(fs[i])}); }
+      var r=await fetch('/import-upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ID,files:files})});
+      var j=await r.json(); if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+      msg.className='ok'; msg.textContent='✅ 已上传 '+j.count+' 个文件，TV 页面会自动导入。';
+      $('send').disabled=true;
+    }catch(e){ msg.className='err'; msg.textContent='上传失败：'+e.message; }
+  };
+})();
+</script></main></body></html>"""
+        return self.send_text(html, "text/html; charset=utf-8")
+
+
     def do_GET(self):
         if urlparse(self.path).path == "/backup-webdav-pair":
             return self.webdav_pair_form(urlparse(self.path).query)
         if urlparse(self.path).path == "/import-pair":
             return self.import_pair_form(urlparse(self.path).query)
+        if urlparse(self.path).path == "/import-upload":
+            return self.import_upload_form(urlparse(self.path).query)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path
@@ -4419,6 +4526,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             except Exception:
                 return self.send_json({"ok": False, "error": "请求体解析失败"}, 400)
             return self.import_pair_submit(_pbody)
+        if _ppath == "/import-upload":
+            try:
+                _pbody = self.body_json()
+            except Exception:
+                return self.send_json({"ok": False, "error": "请求体解析失败"}, 400)
+            return self.import_upload_submit(_pbody)
         if not self.authed():
             return self.need_auth()
         path = urlparse(self.path).path

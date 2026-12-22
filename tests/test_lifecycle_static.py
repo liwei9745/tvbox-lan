@@ -135,4 +135,18 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("tvMode", (ROOT / "admin/admin.py").read_text(encoding="utf-8"))
         self.assertIn("TVBoxHost", (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8"))
 
+    def test_tv_scan_shortcuts_file_upload_and_focus_redesign(self):
+        imp = (ROOT / "admin/assets/pages/import.js").read_text(encoding="utf-8")
+        admin = (ROOT / "admin/admin.py").read_text(encoding="utf-8")
+        for target in ("impUrl", "jsUrls", "catUrls", "catNodeUrls"):
+            self.assertIn('data-scan-target="' + target + '"', imp)
+        self.assertIn("importPhoneUploadBtn", imp); self.assertIn("startUploadPair", imp)
+        self.assertIn("打开手机文件管理器上传", imp); self.assertIn('kind:"file"', imp)
+        self.assertIn("/api/import-inbox", imp); self.assertIn("CERTIFICATE_VERIFY_FAILED", imp)
+        self.assertIn("/import-upload", admin); self.assertIn("import_upload_submit", admin)
+        css = (ROOT / "admin/assets/base.css").read_text(encoding="utf-8")
+        self.assertIn("box-shadow: 0 0 0 2px var(--accent)", css)
+        self.assertNotIn("outline:3px solid var(--ring)", css)
+        self.assertIn("prefers-reduced-motion", css)
+
 if __name__ == "__main__": unittest.main()
