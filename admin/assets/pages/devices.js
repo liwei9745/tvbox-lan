@@ -52,6 +52,7 @@ export default async function devicesPage(root){
 
   function renderForm(p){
     editing = p ? p.id : null;
+    let pickedKey = null;
     $("#devForm").innerHTML = card(p ? "编辑设备连接" : "添加设备连接",
       '<label class="field"><span>连接类型</span><select id="devKind"><option value="adb">Android ADB（手机 / TV）</option><option value="ssh">Linux SSH（飞牛OS / iStoreOS / VPS）</option></select></label>' +
       '<label class="field"><span>名称</span><input id="devName" maxlength="60" autocomplete="off" placeholder="例如：Android 15 手机"></label>' +
@@ -62,7 +63,7 @@ export default async function devicesPage(root){
         '<label class="field"><span>配对码（仅首次配对）</span><input id="devPairCode" type="password" inputmode="numeric" autocomplete="off" placeholder="6 位数字"></label></div>' +
       '<div id="devSshFields"><label class="field"><span>SSH 用户名</span><input id="devUser" autocomplete="off" placeholder="root"></label>' +
         '<label class="field"><span>SSH 密码（任选一种认证）</span><input id="devPassword" type="password" autocomplete="off" placeholder="保存后不会回显，留空保持不变"></label>' +
-        '<label class="field"><span>私钥文件路径（本机路径，任选一种认证）</span><input id="devKeyPath" autocomplete="off" placeholder="C:\\Users\\Administrator\\.ssh\\id_ed25519"></label>' +
+        '<div class="field"><span>选择或填写私钥（任选一种认证）</span><div class="row" style="gap:6px"><input id="devKeyPath" style="flex:1" autocomplete="off" placeholder="手动填私钥路径，或点右侧按钮选择"><button class="btn ghost sm" id="devPickKey" type="button">选择本机密钥文件</button><input id="devKeyFile" type="file" style="display:none"></div><div id="devKeyPicked" class="hint">可选 OpenSSH 私钥（如 id_rsa、id_ed25519）；保存时复制到本机 .private/keys，页面不回显密钥内容；不支持 PuTTY .ppk。</div></div>' +
         '<label class="field"><span>私钥口令（没有可留空）</span><input id="devPassphrase" type="password" autocomplete="off"></label></div>' +
       '<label id="devClearWrap" class="row hint" style="margin-top:8px;gap:6px"><input id="devClearSecrets" type="checkbox">清除这个连接已保存的密码、配对码和私钥设置</label>' +
       '<div class="hint" style="margin-top:8px">SSH 测试会运行固定只读命令：uname、系统名称、docker/compose --version。首次连接会自动信任主机密钥，请确认你填的是自己的设备。</div>' +
@@ -81,9 +82,20 @@ export default async function devicesPage(root){
       $("#devClearWrap").style.display = (p.hasPassword || p.hasPassphrase || p.hasPairCode || p.keyPath) ? "" : "none";
     }
     if(!p) $("#devClearWrap").style.display = "none";
+    if(p && p.keyPath) $("#devKeyPicked").textContent = "已有私钥路径：" + p.keyPath + "；重新选择文件会在保存时替换。";
     syncKind();
     $("#devKind").addEventListener("change", syncKind);
     $("#devReset").addEventListener("click", () => renderForm(null));
+    const keyFile = $("#devKeyFile");
+    $("#devPickKey").addEventListener("click", () => keyFile.click());
+    keyFile.addEventListener("change", async () => {
+      pickedKey = null;
+      const f = keyFile.files && keyFile.files[0];
+      if(!f){ $("#devKeyPicked").textContent = "未选择文件"; return; }
+      if(f.size > 65536){ toast("密钥文件过大（最大 64 KB）", true); keyFile.value = ""; return; }
+      try{ pickedKey = await f.text(); $("#devKeyPath").value = ""; $("#devKeyPicked").textContent = "已选择文件：" + f.name + "（保存时导入本机 .private/keys）"; }
+      catch(e){ toast("读取密钥文件失败：" + e.message, true); keyFile.value = ""; }
+    });
     $("#devSave").addEventListener("click", async () => {
       const kind = $("#devKind").value;
       const payload = {kind, name:$("#devName").value.trim(), host:$("#devHost").value.trim(), port:$("#devPort").value.trim()};
@@ -91,6 +103,7 @@ export default async function devicesPage(root){
       if(kind === "adb"){ payload.pairPort = $("#devPairPort").value.trim(); payload.pairCode = $("#devPairCode").value.trim(); }
       else { payload.username = $("#devUser").value.trim(); payload.password = $("#devPassword").value; payload.keyPath = $("#devKeyPath").value.trim(); payload.passphrase = $("#devPassphrase").value; }
       if($("#devClearSecrets").checked) payload.clearSecrets = true;
+      if(pickedKey) payload.keyData = pickedKey;
       try{ await api("/api/device-connections/save", payload); await load(); renderForm(null); toast("设备连接已保存，可继续添加下一条"); }
       catch(e){ $("#devFormMsg").textContent = e.message; toast(e.message, true); }
     });

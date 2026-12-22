@@ -80,4 +80,18 @@ class DeviceLinksTests(unittest.TestCase):
         code, bad = h.api_device_connections("save", {"kind":"ssh","host":"bad host","username":"root","password":"x"})
         self.assertEqual(code, 400); self.assertFalse(bad["ok"])
 
+    def test_selected_private_key_is_imported_into_private_keys(self):
+        key = "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key-content\n-----END OPENSSH PRIVATE KEY-----\n"
+        saved = device_links.save_profile(self.root, {"kind":"ssh","name":"VPS","host":"10.0.0.8","username":"root","keyData":key})
+        self.assertTrue(saved["keyPath"]); self.assertNotIn("keyData", saved)
+        raw = json.loads(Path(self.root, ".private", "device-connections.json").read_text(encoding="utf-8"))
+        path = Path(raw["profiles"][0]["keyPath"])
+        self.assertEqual(path.parent, Path(self.root, ".private", "keys"))
+        self.assertEqual(path.read_text(encoding="utf-8"), key)
+        self.assertNotIn("BEGIN OPENSSH", json.dumps(saved))
+        with self.assertRaises(ValueError):
+            device_links.save_profile(self.root, {"kind":"ssh","host":"10.0.0.9","username":"root","keyData":"x" * 70000})
+        self.assertTrue(device_links.delete_profile(self.root, saved["id"]))
+        self.assertFalse(path.exists())
+
 if __name__ == "__main__": unittest.main()

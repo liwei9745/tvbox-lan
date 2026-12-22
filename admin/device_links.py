@@ -77,6 +77,10 @@ def _port(value, default):
     return port
 
 
+def imported_key_dir(root):
+    return os.path.join(root, ".private", "keys")
+
+
 def public_profile(p):
     return {
         "id": p.get("id"), "kind": p.get("kind"), "name": p.get("name"),
@@ -112,8 +116,12 @@ def save_profile(root, payload):
         item = dict(old) if old else {"id": uuid.uuid4().hex[:12], "createdAt": int(time.time())}
         item.update(kind=kind, name=name, host=host, port=port, updatedAt=int(time.time()))
         if payload.get("clearSecrets"):
+            old_key = item.get("keyPath")
             for key in ("password", "passphrase", "pairCode", "pairPort", "keyPath"):
                 item.pop(key, None)
+            if old_key and os.path.dirname(os.path.abspath(old_key)) == os.path.abspath(imported_key_dir(root)):
+                try: os.remove(old_key)
+                except OSError: pass
         if kind == "ssh":
             username = str(payload.get("username") or "").strip()
             if username and not _USER_RE.fullmatch(username):
@@ -121,6 +129,22 @@ def save_profile(root, payload):
             if username:
                 item["username"] = username
             item["keyPath"] = str(payload.get("keyPath") or "").strip()[:500]
+            key_data = payload.get("keyData")
+            if key_data is not None:
+                key_text = str(key_data)
+                if len(key_text.encode("utf-8")) > 65536:
+                    raise ValueError("私钥文件过大（最大 64 KB）")
+                if key_text.strip():
+                    kdir = imported_key_dir(root)
+                    os.makedirs(kdir, exist_ok=True)
+                    safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(item.get("id") or "")) or uuid.uuid4().hex[:12]
+                    dest = os.path.join(kdir, safe_id + ".key")
+                    tmp_key = dest + ".tmp"
+                    with open(tmp_key, "w", encoding="utf-8", newline="\n") as kh: kh.write(key_text)
+                    try: os.chmod(tmp_key, 0o600)
+                    except Exception: pass
+                    os.replace(tmp_key, dest)
+                    item["keyPath"] = dest
             for key, limit in (("password", 512), ("passphrase", 512)):
                 if key in payload:
                     value = str(payload.get(key) or "")
@@ -159,11 +183,15 @@ def save_profile(root, payload):
 def delete_profile(root, profile_id):
     with _LOCK:
         d = _load_raw(root)
-        keep = [p for p in d["profiles"] if p.get("id") != str(profile_id or "")]
-        if len(keep) == len(d["profiles"]):
+        target = next((p for p in d["profiles"] if p.get("id") == str(profile_id or "")), None)
+        if target is None:
             return False
-        d["profiles"] = keep
+        key_path = target.get("keyPath")
+        d["profiles"] = [p for p in d["profiles"] if p.get("id") != str(profile_id or "")]
         _save_raw(root, d)
+        if key_path and os.path.dirname(os.path.abspath(key_path)) == os.path.abspath(imported_key_dir(root)):
+            try: os.remove(key_path)
+            except OSError: pass
         return True
 
 
