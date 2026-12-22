@@ -105,6 +105,8 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("配对码", page); self.assertIn("SSH 密码", page)
         self.assertIn("测试这条连接", page); self.assertIn("已保存 ", page)
         self.assertIn("devPickKey", page); self.assertIn("devKeyFile", page); self.assertIn("keyData", page)
+        # devSshFields must be outside devAdbFields; otherwise switching to SSH hides its auth inputs.
+        self.assertIn("</div></div></div>' +\n      '<div id=\"devSshFields\">", page, "devAdbFields 未正确闭合，SSH 认证输入会被隐藏")
         self.assertIn("data-reveal", page); self.assertIn("bindRevealButtons", page); self.assertIn("hostKeyMismatch", page); self.assertIn("trustHostKey:true", page)
 
     def test_android_build_supports_32bit_tv_and_json_health(self):
