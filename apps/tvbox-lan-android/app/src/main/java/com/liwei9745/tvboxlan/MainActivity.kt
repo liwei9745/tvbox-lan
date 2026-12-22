@@ -12,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,6 +22,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private var updates: UpdateBridge? = null
+    private var panel: ServicePanel? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     companion object {
@@ -82,13 +84,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         updates = UpdateBridge(this, web, savedInstanceState)
+        panel = ServicePanel(this) { handleServiceAction(it) }
         android.util.Log.i("TVBoxLan", "starting ServerService")
-        val service = Intent(this, ServerService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service)
-        else startService(service)
+        if (!getSharedPreferences("tvbox-service",0).getBoolean("stopped", false)) {
+            val service = Intent(this, ServerService::class.java).setAction(ServerService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service)
+        }
         val waiting = "<html><body style='background:#0F172A;color:#E6EDF9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>TVBox-LAN</h2><p>正在启动内置服务端…</p></div></body></html>"
         web.loadDataWithBaseURL(null, waiting, "text/html", "utf-8", null)
 
+        if (getSharedPreferences("tvbox-service",0).getBoolean("stopped", false)) {
+            web.loadDataWithBaseURL(null, "<html><body style=\"background:#0F172A;color:#E6EDF9;font-family:sans-serif;padding:24px\"><h2>服务已停止</h2><p>按返回键打开服务中心并选择启动。</p></body></html>", "text/html", "utf-8", null)
+            return
+        }
         Thread({
             val base = ADMIN_ORIGIN
             var ok = false
@@ -125,6 +133,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         updates?.close()
+        panel?.dismiss()
         super.onDestroy()
     }
 
@@ -159,7 +168,18 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { false }
     }
 
+    private fun handleServiceAction(action:String){
+        when(action){
+            "start" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", false).apply(); val i=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_START); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i) }
+            "open" -> web.loadUrl(ADMIN_ORIGIN + "/app")
+            "restart" -> { val i=Intent(this,ServerService::class.java).setAction(ServerService.ACTION_RESTART); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i) }
+            "stop" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", true).apply(); stopService(Intent(this,ServerService::class.java)); Toast.makeText(this,"服务已停止，可重新启动",Toast.LENGTH_SHORT).show() }
+            "exit" -> { getSharedPreferences("tvbox-service",0).edit().putBoolean("stopped", true).apply(); stopService(Intent(this,ServerService::class.java)); finish() }
+            "background" -> moveTaskToBack(true)
+        }
+    }
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && !web.canGoBack()) { panel?.show(true); return true }
         if (keyCode == KeyEvent.KEYCODE_BACK && web.canGoBack()) {
             web.goBack(); return true
         }

@@ -9417,7 +9417,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.27"
+RELEASE_VERSION = "0.3.28"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -9683,11 +9683,11 @@ def gh_update_check(asset=None, force=False):
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
 
-def main():
+def start_server():
     start_monitor()
-    threading.Thread(target=engine_loop, daemon=True).start()
-    threading.Thread(target=crawl_loop, daemon=True).start()
-    threading.Thread(target=jscheck_loop, daemon=True).start()
+    threading.Thread(target=engine_loop, daemon=True, name="admin-engine").start()
+    threading.Thread(target=crawl_loop, daemon=True, name="admin-crawl").start()
+    threading.Thread(target=jscheck_loop, daemon=True, name="admin-jscheck").start()
     ensure_dirs()
     try:
         regen_configs(load_cfg())
@@ -9696,11 +9696,17 @@ def main():
     load_liveness()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"tvbox-admin listening on {HOST}:{PORT}, upstream={UPSTREAM}, auth={'on' if PASSWORD else 'off'}", flush=True)
+    return srv
+
+
+def main():
+    srv = start_server()
     try:
         srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    finally:
+        srv.server_close()
 
 
 if __name__ == "__main__":
     main()
+

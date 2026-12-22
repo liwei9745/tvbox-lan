@@ -1377,14 +1377,23 @@ class QuietServer(ThreadingHTTPServer):
         # 播放器会频繁中断分片请求，不当作错误刷屏
         pass
 
-
-def main():
+def start_server():
     ensure_dirs()
     load_probe()
     httpd = QuietServer((HOST, PORT), Handler)
-    print("tvbox-player on %s:%d, sources=%d" % (HOST, PORT, len(load_sources())))
-    httpd.serve_forever()
+    print("tvbox-player on %s:%d, sources=%s" % (HOST, PORT, len(load_sources())), flush=True)
+    return httpd
+
+
+def main():
+    httpd = start_server()
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
 
 
 if __name__ == "__main__":
+    main()
+
     main()
