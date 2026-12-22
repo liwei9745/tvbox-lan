@@ -97,5 +97,6 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("配对码", page); self.assertIn("SSH 密码", page)
         self.assertIn("测试这条连接", page); self.assertIn("已保存 ", page)
         self.assertIn("devPickKey", page); self.assertIn("devKeyFile", page); self.assertIn("keyData", page)
+        self.assertIn("data-reveal", page); self.assertIn("bindRevealButtons", page); self.assertIn("hostKeyMismatch", page); self.assertIn("trustHostKey:true", page)
 
 if __name__ == "__main__": unittest.main()

@@ -94,4 +94,24 @@ class DeviceLinksTests(unittest.TestCase):
         self.assertTrue(device_links.delete_profile(self.root, saved["id"]))
         self.assertFalse(path.exists())
 
+    def test_host_key_mismatch_and_trust_flag_are_surfaced(self):
+        mod = load_server(self.root); mod.ensure_dirs()
+        h = object.__new__(mod.Handler); h.send_json = lambda body, code=200: (code, body)
+        h.client_address = ("127.0.0.1", 40000)
+        saved = device_links.save_profile(self.root, {"kind":"ssh","host":"10.0.0.8","username":"root","password":"pw"})
+        result = {"ok": False, "hostKeyMismatch": True, "message": "mismatch", "details": {"hostKeySha256":"aa", "expectedHostKeySha256":"bb"}, "testedAt": 1}
+        with patch.object(device_links, "run_test", return_value=result) as run:
+            code, data = h.api_device_connections("test", {"id": saved["id"]})
+        self.assertEqual(code, 200); self.assertTrue(data["hostKeyMismatch"])
+        run.assert_called_once_with(mod.ROOT, saved["id"], trust_host_key=False)
+        with patch.object(device_links, "test_ssh", return_value=result):
+            got = device_links.run_test(self.root, saved["id"])
+        self.assertTrue(got["hostKeyMismatch"])
+        raw = json.loads(Path(self.root, ".private", "device-connections.json").read_text(encoding="utf-8"))
+        self.assertTrue(raw["profiles"][0]["lastTest"]["hostKeyMismatch"])
+        with patch.object(device_links, "run_test", return_value={"ok":True,"message":"ok","details":{},"testedAt":1}) as run:
+            code, data = h.api_device_connections("test", {"id": saved["id"], "trustHostKey": True})
+        run.assert_called_once_with(mod.ROOT, saved["id"], trust_host_key=True)
+        self.assertFalse(data["hostKeyMismatch"])
+
 if __name__ == "__main__": unittest.main()

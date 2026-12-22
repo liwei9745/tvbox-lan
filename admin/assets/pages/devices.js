@@ -13,6 +13,7 @@ export default async function devicesPage(root){
   function renderList(){
     const rows = profiles.map(p => {
       const last = p.lastTest;
+      const mismatch = !!(last && last.hostKeyMismatch);
       const addr = esc(p.host) + ":" + esc(p.port||"");
       return '<div class="card flat" style="margin-top:10px">' +
         '<div class="row" style="gap:6px;flex-wrap:wrap">' + tag(p.kind === "adb" ? "Android ADB" : "Linux SSH") + '<b>' + esc(p.name || p.host) + '</b></div>' +
@@ -20,6 +21,7 @@ export default async function devicesPage(root){
           (p.hasPassword ? " · 已保存密码" : "") + (p.hasPairCode ? " · 已保存配对码" : "") + '</div>' +
         '<div class="hint" style="margin-top:6px">' + (last ? tag(last.ok ? "通过" : "失败", last.ok ? "ok" : "bad") + " " + esc(last.message || "") + " · " + esc(stamp(last.ts)) : "尚未测试") + '</div>' +
         '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
+          (mismatch ? '<button class="btn ghost sm" data-dev-trust="' + esc(p.id) + '" type="button">确认更新主机密钥并重试</button>' : '') +
           '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试这条连接</button>' +
           '<button class="btn ghost sm" data-dev-edit="' + esc(p.id) + '" type="button">编辑</button>' +
           '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">删除</button>' +
@@ -32,6 +34,15 @@ export default async function devicesPage(root){
       const old = b.textContent; b.disabled = true; b.textContent = "测试中…";
       try{ const r = await api("/api/device-connections/test", {id:b.dataset.devTest}); toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
       catch(e){ toast(e.message, true); b.disabled = false; b.textContent = old; }
+    }));
+    root.querySelectorAll("[data-dev-trust]").forEach(b => b.addEventListener("click", async () => {
+      const p = profiles.find(x => x.id === b.dataset.devTrust); if(!p) return;
+      const d = (p.lastTest && p.lastTest.details) || {};
+      const oldfp = String(d.expectedHostKeySha256 || "").slice(0,16), newfp = String(d.hostKeySha256 || "").slice(0,16);
+      if(!confirm("SSH 主机密钥与旧记录不一致。\n旧指纹：" + oldfp + "\n新指纹：" + newfp + "\n如果确认这是你的设备（例如重装过系统），就更新并重新测试。")) return;
+      const old=b.textContent; b.disabled=true; b.textContent="正在更新并重试…";
+      try{ const r = await api("/api/device-connections/test", {id:p.id, trustHostKey:true}); toast(r.ok ? "主机密钥已更新，连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
+      catch(e){ toast(e.message,true); b.disabled=false; b.textContent=old; }
     }));
     root.querySelectorAll("[data-dev-edit]").forEach(b => b.addEventListener("click", () => {
       const p = profiles.find(x => x.id === b.dataset.devEdit) || null; editing = p ? p.id : null; renderForm(p);
@@ -50,6 +61,17 @@ export default async function devicesPage(root){
     $("#devPort").placeholder = isAdb ? "5555" : "22";
   }
 
+  function bindRevealButtons(){
+    root.querySelectorAll("[data-reveal]").forEach(btn => btn.addEventListener("click", () => {
+      const inp = document.getElementById(btn.dataset.reveal); if(!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.textContent = show ? "隐藏" : "显示";
+      btn.setAttribute("aria-pressed", show ? "true" : "false");
+      btn.setAttribute("aria-label", (show ? "隐藏" : "显示") + "输入内容");
+    }));
+  }
+
   function renderForm(p){
     editing = p ? p.id : null;
     let pickedKey = null;
@@ -60,11 +82,11 @@ export default async function devicesPage(root){
       '<label class="field"><span>端口</span><input id="devPort" type="number" min="1" max="65535" placeholder="5555"></label>' +
       '<div id="devAdbFields"><div class="hint">ADB 无线调试：填上方连接端口。首次配对再填配对端口与配对码，成功后配对码会自动清除。</div>' +
         '<label class="field"><span>配对端口（仅首次配对）</span><input id="devPairPort" type="number" min="1" max="65535" placeholder="例如 37123"></label>' +
-        '<label class="field"><span>配对码（仅首次配对）</span><input id="devPairCode" type="password" inputmode="numeric" autocomplete="off" placeholder="6 位数字"></label></div>' +
+        '<div class="field"><span>配对码（仅首次配对）</span><div class="row" style="gap:6px"><input id="devPairCode" style="flex:1" type="password" inputmode="numeric" autocomplete="off" placeholder="6 位数字"><button class="btn ghost sm" type="button" data-reveal="devPairCode" aria-pressed="false">显示</button></div></div>' +
       '<div id="devSshFields"><label class="field"><span>SSH 用户名</span><input id="devUser" autocomplete="off" placeholder="root"></label>' +
-        '<label class="field"><span>SSH 密码（任选一种认证）</span><input id="devPassword" type="password" autocomplete="off" placeholder="保存后不会回显，留空保持不变"></label>' +
+        '<div class="field"><span>SSH 密码（任选一种认证）</span><div class="row" style="gap:6px"><input id="devPassword" style="flex:1" type="password" autocomplete="off" placeholder="保存后不会回显，留空保持不变"><button class="btn ghost sm" type="button" data-reveal="devPassword" aria-pressed="false">显示</button></div></div>' +
         '<div class="field"><span>选择或填写私钥（任选一种认证）</span><div class="row" style="gap:6px"><input id="devKeyPath" style="flex:1" autocomplete="off" placeholder="手动填私钥路径，或点右侧按钮选择"><button class="btn ghost sm" id="devPickKey" type="button">选择本机密钥文件</button><input id="devKeyFile" type="file" style="display:none"></div><div id="devKeyPicked" class="hint">可选 OpenSSH 私钥（如 id_rsa、id_ed25519）；保存时复制到本机 .private/keys，页面不回显密钥内容；不支持 PuTTY .ppk。</div></div>' +
-        '<label class="field"><span>私钥口令（没有可留空）</span><input id="devPassphrase" type="password" autocomplete="off"></label></div>' +
+        '<div class="field"><span>私钥口令（没有可留空）</span><div class="row" style="gap:6px"><input id="devPassphrase" style="flex:1" type="password" autocomplete="off"><button class="btn ghost sm" type="button" data-reveal="devPassphrase" aria-pressed="false">显示</button></div></div></div>' +
       '<label id="devClearWrap" class="row hint" style="margin-top:8px;gap:6px"><input id="devClearSecrets" type="checkbox">清除这个连接已保存的密码、配对码和私钥设置</label>' +
       '<div class="hint" style="margin-top:8px">SSH 测试会运行固定只读命令：uname、系统名称、docker/compose --version。首次连接会自动信任主机密钥，请确认你填的是自己的设备。</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn primary sm" id="devSave" type="button">保存连接</button><button class="btn ghost sm" id="devReset" type="button">' + (p ? "取消编辑" : "清空") + '</button></div>' +
@@ -84,6 +106,7 @@ export default async function devicesPage(root){
     if(!p) $("#devClearWrap").style.display = "none";
     if(p && p.keyPath) $("#devKeyPicked").textContent = "已有私钥路径：" + p.keyPath + "；重新选择文件会在保存时替换。";
     syncKind();
+    bindRevealButtons();
     $("#devKind").addEventListener("change", syncKind);
     $("#devReset").addEventListener("click", () => renderForm(null));
     const keyFile = $("#devKeyFile");

@@ -5689,9 +5689,9 @@ $('send').onclick=async function(){
                 return self.send_json({"ok": False, "error": "连接不存在"}, 404)
             return self.send_json({"ok": True})
         if action == "test":
-            result = device_links.run_test(ROOT, body.get("id"))
+            result = device_links.run_test(ROOT, body.get("id"), trust_host_key=body.get("trustHostKey") is True)
             if result is None: return self.send_json({"ok": False, "error": "连接不存在"}, 404)
-            return self.send_json({"ok": bool(result.get("ok")), "message": result.get("message", ""), "details": result.get("details") or {}, "testedAt": result.get("testedAt")})
+            return self.send_json({"ok": bool(result.get("ok")), "message": result.get("message", ""), "details": result.get("details") or {}, "testedAt": result.get("testedAt"), "hostKeyMismatch": bool(result.get("hostKeyMismatch"))})
         return self.send_json({"ok": False, "error": "未知连接操作"}, 400)
 
     def api_service_status(self, body=None):

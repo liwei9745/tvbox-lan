@@ -3,6 +3,7 @@
 Secrets live only in ROOT/.private/device-connections.json.  The API never returns
 secrets, and this file is outside the portable backup data/www trees.
 """
+import base64
 import hashlib
 import ipaddress
 import json
@@ -263,7 +264,14 @@ def test_adb(p):
 SSH_COMMAND = "uname -srm; echo ---OS---; (grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -1); echo ---DOCKER---; (docker --version 2>&1 | head -1); echo ---COMPOSE---; (docker compose version 2>&1 | head -1)"
 
 
-def test_ssh(p):
+def _host_key_details(key):
+    if not key:
+        return {}
+    return {"hostKeyType": key.get_name(), "hostKeySha256": hashlib.sha256(key.asbytes()).hexdigest(),
+            "hostKeyB64": base64.b64encode(key.asbytes()).decode("ascii")}
+
+
+def test_ssh(p, trust_host_key=False):
     try:
         import paramiko
     except Exception:
@@ -271,6 +279,7 @@ def test_ssh(p):
     host = normalize_host(p.get("host"))
     if not host:
         return _fail("SSH 主机地址格式无效")
+    port = int(p.get("port") or 22)
     username = str(p.get("username") or "root")
     password = str(p.get("password") or "")
     key_path = str(p.get("keyPath") or "")
@@ -278,9 +287,17 @@ def test_ssh(p):
         return _fail("SSH 需要密码或私钥文件路径")
     client = paramiko.SSHClient()
     try:
-        client.load_system_host_keys()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        kwargs = dict(hostname=host, port=int(p.get("port") or 22), username=username,
+        pinned = p.get("hostKeyB64") and p.get("hostKeyType") and not trust_host_key
+        if pinned:
+            key = paramiko.PKey.from_type_string(str(p.get("hostKeyType")), base64.b64decode(str(p.get("hostKeyB64"))))
+            known_name = host if port == 22 else "[%s]:%d" % (host, port)
+            client.get_host_keys().add(known_name, str(p.get("hostKeyType")), key)
+            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        else:
+            if not trust_host_key:
+                client.load_system_host_keys()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        kwargs = dict(hostname=host, port=port, username=username,
                       timeout=10, banner_timeout=10, auth_timeout=10)
         if password:
             kwargs["password"] = password
@@ -301,9 +318,16 @@ def test_ssh(p):
         docker = docker_parts[0].strip().splitlines()[0] if docker_parts[0].strip() else ""
         compose = docker_parts[1].strip().splitlines()[0] if len(docker_parts) > 1 and docker_parts[1].strip() else ""
         key = client.get_transport().get_remote_server_key() if client.get_transport() else None
-        details = {"kernel": kernel, "os": os_name, "docker": docker[:220], "compose": compose[:220],
-                   "hostKeyType": key.get_name() if key else "", "hostKeySha256": hashlib.sha256(key.asbytes()).hexdigest()[:32] if key else ""}
+        details = {"kernel": kernel, "os": os_name, "docker": docker[:220], "compose": compose[:220]}
+        details.update(_host_key_details(key))
         return {"ok": True, "message": "SSH 已连接：" + (os_name or username + "@" + host) + (" / " + docker if docker else ""), "details": details}
+    except paramiko.BadHostKeyException as e:
+        got = getattr(e, "key", None) or getattr(e, "got_key", None)
+        exp = getattr(e, "expected_key", None)
+        return {"ok": False, "hostKeyMismatch": True,
+                "message": "SSH 主机密钥不匹配。如确认是你的设备重装或 IP 变动，请点“确认更新主机密钥并重试”。",
+                "details": {"hostKeyType": got.get_name() if got else "", "hostKeySha256": hashlib.sha256(got.asbytes()).hexdigest() if got else "",
+                            "expectedHostKeySha256": hashlib.sha256(exp.asbytes()).hexdigest() if exp else ""}}
     except Exception as e:
         msg = str(e)[:160]
         return _fail("SSH 连接失败：" + msg)
@@ -312,14 +336,14 @@ def test_ssh(p):
         except Exception: pass
 
 
-def run_test(root, profile_id):
+def run_test(root, profile_id, trust_host_key=False):
     with _LOCK:
         d = _load_raw(root)
         p = next((dict(x) for x in d["profiles"] if x.get("id") == str(profile_id or "")), None)
     if not p:
         return None
     try:
-        result = test_adb(p) if p.get("kind") == "adb" else test_ssh(p)
+        result = test_adb(p) if p.get("kind") == "adb" else test_ssh(p, trust_host_key=trust_host_key)
     except Exception as e:
         result = _fail("设备测试异常：%s" % str(e)[:160])
     result["testedAt"] = int(time.time())
@@ -328,7 +352,14 @@ def run_test(root, profile_id):
         q = next((x for x in d["profiles"] if x.get("id") == p.get("id")), None)
         if q is not None:
             q["lastTest"] = {"ok": bool(result.get("ok")), "message": str(result.get("message") or "")[:240],
-                             "ts": result["testedAt"], "details": result.get("details") or {}}
+                             "ts": result["testedAt"], "details": result.get("details") or {},
+                             "hostKeyMismatch": bool(result.get("hostKeyMismatch"))}
+            if result.get("ok") and p.get("kind") == "ssh":
+                det = result.get("details") or {}
+                if det.get("hostKeyB64"):
+                    q["hostKeyType"] = det.get("hostKeyType", "")
+                    q["hostKeySha256"] = det.get("hostKeySha256", "")
+                    q["hostKeyB64"] = det.get("hostKeyB64", "")
             if result.get("ok") and p.get("kind") == "adb" and q.get("pairCode"):
                 q.pop("pairCode", None)
             _save_raw(root, d)
