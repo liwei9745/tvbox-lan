@@ -74,13 +74,24 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("optInt(\"max_retries\"", svc)
         self.assertIn("policy.first && !manual", svc)
 
-    def test_sync_password_is_ephemeral_and_settings_only(self):
+    def test_sync_password_is_ephemeral_and_scopes_are_explicit(self):
         backup = (ROOT / "admin/assets/pages/backup.js").read_text(encoding="utf-8")
         sync = (ROOT / "admin/service_sync.py").read_text(encoding="utf-8")
         self.assertIn("id=\"syncPass\"", backup)
         self.assertIn('password:$("#syncPass").value', backup)
-        self.assertIn("仅同步设置（settings）", backup)
+        self.assertIn("id=\"syncScope\"", backup)
+        self.assertIn('value="settings"', backup); self.assertIn('value="sources"', backup); self.assertIn('value="settings+sources"', backup)
+        self.assertIn("SYNC_SCOPES", sync); self.assertIn('"settings+sources"', sync)
+        self.assertIn("preSyncBackup", backup)
         self.assertIn("auth_headers", sync); self.assertIn("Authorization", sync)
         self.assertNotIn("password", sync.split("def public_status",1)[1].split("def record",1)[0])
+
+    def test_devices_page_is_registered_and_local_only(self):
+        app = (ROOT / "admin/app.html").read_text(encoding="utf-8")
+        page = (ROOT / "admin/assets/pages/devices.js").read_text(encoding="utf-8")
+        self.assertIn("import devicesPage", app); self.assertIn('route("devices", devicesPage)', app)
+        self.assertIn('data-route="devices"', app); self.assertIn("设备连接测试（仅本机）", page)
+        self.assertIn("/api/device-connections", page)
+        self.assertIn("配对码", page); self.assertIn("SSH 密码", page)
 
 if __name__ == "__main__": unittest.main()

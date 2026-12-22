@@ -1,0 +1,106 @@
+/* ============ pages/devices.js：仅本机 SSH / ADB 设备连接测试 ============ */
+import { api, esc, toast, $ } from "../core.js";
+import { card, tag, empty } from "../ui.js";
+
+function stamp(ts){ try{ return new Date(Number(ts || 0) * 1000).toLocaleString(); }catch(_){ return ""; } }
+
+export default async function devicesPage(root){
+  root.innerHTML = '<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div>';
+  let profiles = [];
+  let editing = null;
+  let allowed = false;
+
+  function renderList(){
+    const rows = profiles.map(p => {
+      const last = p.lastTest;
+      const addr = esc(p.host) + ":" + esc(p.port||"");
+      return '<div class="card flat" style="margin-top:10px">' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' + tag(p.kind === "adb" ? "Android ADB" : "Linux SSH") + '<b>' + esc(p.name || p.host) + '</b></div>' +
+        '<div class="hint mono" style="margin-top:4px;word-break:break-all">' + addr + (p.username ? " · " + esc(p.username) : "") +
+          (p.hasPassword ? " · 已保存密码" : "") + (p.hasPairCode ? " · 已保存配对码" : "") + '</div>' +
+        '<div class="hint" style="margin-top:6px">' + (last ? tag(last.ok ? "通过" : "失败", last.ok ? "ok" : "bad") + " " + esc(last.message || "") + " · " + esc(stamp(last.ts)) : "尚未测试") + '</div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
+          '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试连接</button>' +
+          '<button class="btn ghost sm" data-dev-edit="' + esc(p.id) + '" type="button">编辑</button>' +
+          '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">删除</button>' +
+        '</div></div>';
+    }).join("");
+    $("#devList").innerHTML = card("设备连接测试（仅本机）",
+      '<div class="hint" style="line-height:1.6">只在运行管理台的 Windows 本机打开：<code>http://127.0.0.1:18090/#/devices</code>。连接凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；测试仅运行固定只读诊断命令。</div>' +
+      (rows || empty("还没有连接", "在右侧填写 SSH 或 ADB 连接信息")));
+    root.querySelectorAll("[data-dev-test]").forEach(b => b.addEventListener("click", async () => {
+      const old = b.textContent; b.disabled = true; b.textContent = "测试中…";
+      try{ const r = await api("/api/device-connections/test", {id:b.dataset.devTest}); toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
+      catch(e){ toast(e.message, true); b.disabled = false; b.textContent = old; }
+    }));
+    root.querySelectorAll("[data-dev-edit]").forEach(b => b.addEventListener("click", () => {
+      const p = profiles.find(x => x.id === b.dataset.devEdit) || null; editing = p ? p.id : null; renderForm(p);
+    }));
+    root.querySelectorAll("[data-dev-del]").forEach(b => b.addEventListener("click", async () => {
+      const p = profiles.find(x => x.id === b.dataset.devDel); if(!p || !confirm("删除连接「" + (p.name || p.host) + "」及其本机保存的凭据？")) return;
+      try{ await api("/api/device-connections/delete", {id:p.id}); if(editing === p.id){ editing = null; renderForm(null); } await load(); }
+      catch(e){ toast(e.message, true); }
+    }));
+  }
+
+  function syncKind(){
+    const isAdb = $("#devKind").value === "adb";
+    $("#devAdbFields").style.display = isAdb ? "" : "none";
+    $("#devSshFields").style.display = isAdb ? "none" : "";
+    $("#devPort").placeholder = isAdb ? "5555" : "22";
+  }
+
+  function renderForm(p){
+    editing = p ? p.id : null;
+    $("#devForm").innerHTML = card(p ? "编辑设备连接" : "新增设备连接",
+      '<label class="field"><span>连接类型</span><select id="devKind"><option value="adb">Android ADB（手机 / TV）</option><option value="ssh">Linux SSH（飞牛OS / iStoreOS / VPS）</option></select></label>' +
+      '<label class="field"><span>名称</span><input id="devName" maxlength="60" autocomplete="off" placeholder="例如：Android 15 手机"></label>' +
+      '<label class="field"><span>主机地址（只填 IP 或域名）</span><input id="devHost" autocomplete="off" placeholder="192.168.1.50"></label>' +
+      '<label class="field"><span>端口</span><input id="devPort" type="number" min="1" max="65535" placeholder="5555"></label>' +
+      '<div id="devAdbFields"><div class="hint">ADB 无线调试：填上方连接端口。首次配对再填配对端口与配对码，成功后配对码会自动清除。</div>' +
+        '<label class="field"><span>配对端口（仅首次配对）</span><input id="devPairPort" type="number" min="1" max="65535" placeholder="例如 37123"></label>' +
+        '<label class="field"><span>配对码（仅首次配对）</span><input id="devPairCode" type="password" inputmode="numeric" autocomplete="off" placeholder="6 位数字"></label></div>' +
+      '<div id="devSshFields"><label class="field"><span>SSH 用户名</span><input id="devUser" autocomplete="off" placeholder="root"></label>' +
+        '<label class="field"><span>SSH 密码（任选一种认证）</span><input id="devPassword" type="password" autocomplete="off" placeholder="保存后不会回显，留空保持不变"></label>' +
+        '<label class="field"><span>私钥文件路径（本机路径，任选一种认证）</span><input id="devKeyPath" autocomplete="off" placeholder="C:\\Users\\Administrator\\.ssh\\id_ed25519"></label>' +
+        '<label class="field"><span>私钥口令（没有可留空）</span><input id="devPassphrase" type="password" autocomplete="off"></label></div>' +
+      '<label id="devClearWrap" class="row hint" style="margin-top:8px;gap:6px"><input id="devClearSecrets" type="checkbox">清除这个连接已保存的密码、配对码和私钥设置</label>' +
+      '<div class="hint" style="margin-top:8px">SSH 测试会运行固定只读命令：uname、系统名称、docker/compose --version。首次连接会自动信任主机密钥，请确认你填的是自己的设备。</div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn primary sm" id="devSave" type="button">保存连接</button><button class="btn ghost sm" id="devReset" type="button">' + (p ? "取消编辑" : "清空") + '</button></div>' +
+      '<div id="devFormMsg" class="hint" role="status" style="margin-top:8px"></div>');
+    $("#devKind").value = p ? p.kind : "adb";
+    $("#devName").value = p ? (p.name || "") : "";
+    $("#devHost").value = p ? (p.host || "") : "";
+    $("#devPort").value = p ? (p.port || "") : "";
+    if(p){
+      $("#devUser").value = p.username || ""; $("#devKeyPath").value = p.keyPath || "";
+      $("#devPairPort").value = p.pairPort || ""; $("#devPairCode").value = "";
+      $("#devPassword").placeholder = p.hasPassword ? "已保存（留空保持，填入可替换）" : "保存后不会回显";
+      $("#devPassphrase").placeholder = p.hasPassphrase ? "已保存（留空保持）" : "";
+      $("#devPairCode").placeholder = p.hasPairCode ? "已保存（留空保持）" : "首次配对码，例如 123456";
+      $("#devClearWrap").style.display = (p.hasPassword || p.hasPassphrase || p.hasPairCode || p.keyPath) ? "" : "none";
+    }
+    if(!p) $("#devClearWrap").style.display = "none";
+    syncKind();
+    $("#devKind").addEventListener("change", syncKind);
+    $("#devReset").addEventListener("click", () => renderForm(null));
+    $("#devSave").addEventListener("click", async () => {
+      const kind = $("#devKind").value;
+      const payload = {kind, name:$("#devName").value.trim(), host:$("#devHost").value.trim(), port:$("#devPort").value.trim()};
+      if(editing) payload.id = editing;
+      if(kind === "adb"){ payload.pairPort = $("#devPairPort").value.trim(); payload.pairCode = $("#devPairCode").value.trim(); }
+      else { payload.username = $("#devUser").value.trim(); payload.password = $("#devPassword").value; payload.keyPath = $("#devKeyPath").value.trim(); payload.passphrase = $("#devPassphrase").value; }
+      if($("#devClearSecrets").checked) payload.clearSecrets = true;
+      try{ const r = await api("/api/device-connections/save", payload); toast("设备连接已保存"); await load(); const found = profiles.find(x => x.id === r.profile.id) || r.profile; renderForm(found); }
+      catch(e){ $("#devFormMsg").textContent = e.message; toast(e.message, true); }
+    });
+  }
+
+  async function load(){
+    try{ const r = await api("/api/device-connections"); profiles = r.profiles || []; allowed = true; renderList(); }
+    catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>http://127.0.0.1:18090/#/devices</code>。</div>'); $("#devForm").innerHTML = ""; }
+  }
+
+  await load();
+  if(allowed) renderForm(null);
+}

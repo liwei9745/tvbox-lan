@@ -43,6 +43,7 @@ import source_network
 import service_policy
 import service_state
 import service_sync
+import device_links
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -3877,6 +3878,8 @@ $('send').onclick=async function(){
                 return self.send_json({"presets": source_catalog.PRESETS})
             if path == "/api/service/status":
                 return self.api_service_status()
+            if path == "/api/device-connections":
+                return self.api_device_connections("list", {})
             if path == "/api/sync/status":
                 return self.send_json({"ok": True, **service_sync.public_status(ROOT)})
             if path == "/api/service/preferences":
@@ -4846,6 +4849,12 @@ $('send').onclick=async function(){
                 return self.send_json(r)
             if path == "/api/source/network":
                 return self.api_source_network(body)
+            if path == "/api/device-connections/save":
+                return self.api_device_connections("save", body)
+            if path == "/api/device-connections/test":
+                return self.api_device_connections("test", body)
+            if path == "/api/device-connections/delete":
+                return self.api_device_connections("delete", body)
             if path == "/api/service/docker":
                 return self.api_service_docker(body)
             if path == "/api/sync/check":
@@ -5642,6 +5651,32 @@ $('send').onclick=async function(){
             return self.send_json({"ok": False, "error": "生成二维码失败：%s" % str(e)[:100]}, 502)
 
 
+    def device_connection_allowed(self):
+        try: host = str(self.client_address[0])
+        except Exception: return False
+        return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def api_device_connections(self, action, body):
+        if not self.device_connection_allowed():
+            return self.send_json({"ok": False, "error": "设备连接页只允许在本机访问"}, 403)
+        if action == "list":
+            return self.send_json({"ok": True, **device_links.list_public(ROOT)})
+        body = body if isinstance(body, dict) else {}
+        if action == "save":
+            try: profile = device_links.save_profile(ROOT, body)
+            except ValueError as e: return self.send_json({"ok": False, "error": str(e)}, 400)
+            except Exception as e: return self.send_json({"ok": False, "error": "保存连接失败：%s" % str(e)[:120]}, 500)
+            return self.send_json({"ok": True, "profile": profile})
+        if action == "delete":
+            if not device_links.delete_profile(ROOT, body.get("id")):
+                return self.send_json({"ok": False, "error": "连接不存在"}, 404)
+            return self.send_json({"ok": True})
+        if action == "test":
+            result = device_links.run_test(ROOT, body.get("id"))
+            if result is None: return self.send_json({"ok": False, "error": "连接不存在"}, 404)
+            return self.send_json({"ok": bool(result.get("ok")), "message": result.get("message", ""), "details": result.get("details") or {}, "testedAt": result.get("testedAt")})
+        return self.send_json({"ok": False, "error": "未知连接操作"}, 400)
+
     def api_service_status(self, body=None):
         runtime = update_runtime()
         actions = service_policy.service_actions(runtime)
@@ -5677,12 +5712,14 @@ $('send').onclick=async function(){
             return self.send_json({"error": "同步地址不得包含账号密码，只允许 http(s)"}, 400)
         peer = service_sync.normalize_peer(raw_url)
         if not peer: return self.send_json({"error": "同步地址需为 http(s) 且不含凭据"}, 400)
+        scope = str(body.get("scope") or "settings")
+        if scope not in service_sync.SYNC_SCOPES: return self.send_json({"error": "同步范围无效"}, 400)
         password = str(body.get("password") or "")
         if len(password) > 512: return self.send_json({"error": "管理密码过长"}, 400)
-        try: raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password)
+        try: raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password, scope=scope)
         except Exception as e: return self.send_json({"error": "同步检查失败：%s" % str(e)[:100]}, 502)
         compare = service_sync.compare_digests(service_sync.manifest_digests(info.get("manifest")), ROOT, groups=(info.get("manifest") or {}).get("groups"))
-        return self.send_json({"ok": True, "peer": peer, "preview": info, "hash": service_sync.fingerprint(raw), "compare": compare})
+        return self.send_json({"ok": True, "peer": peer, "scope": scope, "preview": info, "hash": service_sync.fingerprint(raw), "compare": compare})
 
     def api_sync_apply(self, body):
         if not isinstance(body, dict) or body.get("confirm") is not True:
@@ -5695,10 +5732,12 @@ $('send').onclick=async function(){
         expected = str(body.get("hash") or "")
         if not re.fullmatch(r"[a-f0-9]{64}", expected):
             return self.send_json({"error": "请先检查同步源并提交预览哈希"}, 409)
+        scope = str(body.get("scope") or "settings")
+        if scope not in service_sync.SYNC_SCOPES: return self.send_json({"error": "同步范围无效"}, 400)
         password = str(body.get("password") or "")
         if len(password) > 512: return self.send_json({"error": "管理密码过长"}, 400)
         try:
-            raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password)
+            raw, info = service_sync.pull_backup(peer, username=str(body.get("username") or ""), password=password, scope=scope)
             compare = service_sync.compare_digests(service_sync.manifest_digests(info.get("manifest")), ROOT, groups=(info.get("manifest") or {}).get("groups"))
         except Exception as e: return self.send_json({"error": "同步读取失败：%s" % str(e)[:100]}, 502)
         if service_sync.fingerprint(raw) != expected:
@@ -5708,14 +5747,27 @@ $('send').onclick=async function(){
         mode = str(body.get("mode") or "merge").lower()
         if mode not in ("merge", "overwrite"): return self.send_json({"error": "同步恢复模式无效"}, 400)
         try:
+            pre_sync_backup = ""
             with LOCK:
+                groups = service_sync.scope_groups(scope)
+                if portable_backup.select_files(ROOT, groups=groups):
+                    snapshot, _sname, _smanifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, groups=groups)
+                    os.makedirs(BACKUPS, exist_ok=True)
+                    stem = "sync-before-%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), scope.replace("+", "-"))
+                    pre_sync_backup = stem + ".zip"
+                    suffix = 1
+                    while os.path.exists(os.path.join(BACKUPS, pre_sync_backup)):
+                        pre_sync_backup = stem + "-%d.zip" % suffix; suffix += 1
+                    snapshot_path = os.path.join(BACKUPS, pre_sync_backup)
+                    with open(snapshot_path + ".tmp", "wb") as fh: fh.write(snapshot)
+                    os.replace(snapshot_path + ".tmp", snapshot_path)
                 backup_cfg("before-sync-apply")
                 result = portable_backup.restore_backup(raw, ROOT, mode=mode)
                 try: publish(load_cfg())
                 except Exception: pass
             service_sync.record(ROOT, peer, service_sync.fingerprint(raw), result.get("restored", 0), "ok")
             audit("sync-apply", "%s (%s)" % (peer, mode))
-            return self.send_json({"ok": True, "mode": mode, "result": result, "compare": compare})
+            return self.send_json({"ok": True, "mode": mode, "scope": scope, "result": result, "compare": compare, "preSyncBackup": pre_sync_backup})
         except Exception as e:
             service_sync.record(ROOT, peer, "", 0, "error")
             return self.send_json({"error": "同步应用失败：%s" % str(e)[:160]}, 500)

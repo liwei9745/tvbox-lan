@@ -2,6 +2,23 @@
 import base64, os, json, hashlib, time
 import portable_backup
 
+# Explicitly allowed sync scopes. "secrets" and "history" must never be pulled by sync.
+SYNC_SCOPES = {
+    "settings": ["settings"],
+    "sources": ["sites", "scripts", "states"],
+    "settings+sources": ["settings", "sites", "scripts", "states"],
+}
+
+def scope_groups(scope):
+    return list(SYNC_SCOPES.get(str(scope or "settings"), []))
+
+def _backup_query(scope):
+    if scope == "settings":
+        return "scope=settings"
+    if scope == "sources":
+        return "scope=sources"
+    return "groups=" + ",".join(SYNC_SCOPES[scope])
+
 def _path(root): return os.path.join(root, "data", "sync.json")
 def load(root):
     try:
@@ -47,13 +64,16 @@ def auth_headers(username="", password=""):
     token = base64.b64encode(((username or "admin") + ":" + str(password)).encode("utf-8")).decode("ascii")
     return {"Authorization": "Basic " + token}
 
-def pull_backup(url, timeout=20, username="", password=""):
+def pull_backup(url, timeout=20, username="", password="", scope="settings"):
     from urllib.request import Request, urlopen
     if not url.startswith(("http://", "https://")):
         raise ValueError("invalid peer")
+    scope = str(scope or "settings")
+    if scope not in SYNC_SCOPES:
+        raise ValueError("invalid sync scope")
     headers = {"User-Agent": "tvbox-lan-sync"}
     headers.update(auth_headers(username, password))
-    req = Request(url.rstrip("/") + "/api/backup/zip?scope=settings", headers=headers)
+    req = Request(url.rstrip("/") + "/api/backup/zip?" + _backup_query(scope), headers=headers)
     from urllib.error import HTTPError
     try:
         with urlopen(req, timeout=timeout) as resp:
@@ -70,7 +90,12 @@ def pull_backup(url, timeout=20, username="", password=""):
     # inspect_backup intentionally exports a sample; sync needs full digest map.
     import zipfile, json
     with zipfile.ZipFile(__import__("io").BytesIO(data)) as z:
-        info["manifest"] = json.loads(z.read("manifest.json").decode("utf-8"))
+        manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+    if manifest.get("includeSecrets"):
+        raise ValueError("同步拒绝包含凭据的备份")
+    if set(manifest.get("groups") or []) != set(SYNC_SCOPES[scope]):
+        raise ValueError("远端备份范围与请求不一致")
+    info["manifest"] = manifest
     return data, info
 
 

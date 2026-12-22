@@ -35,6 +35,7 @@ hidden += collect_submodules("cryptography")
 hidden += collect_submodules("PIL")
 hidden += collect_submodules("cssselect")
 hidden += collect_submodules("pyquery")
+hidden += collect_submodules("paramiko")
 
 a = Analysis(
     [os.path.join(ROOT, "server", "standalone.py")],

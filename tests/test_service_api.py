@@ -120,8 +120,12 @@ class ServiceAPITests(unittest.TestCase):
                     self.assertEqual(code, 200, preview); self.assertTrue(preview["ok"])
                     self.assertIn("data/settings.json", preview["compare"]["new"])
                     self.assertFalse(preview["compare"]["conflict"]); self.assertFalse(local.exists())
-                    code, applied = self.handler.api_sync_apply({"url": base, "password": password, "confirm": True, "hash": preview["hash"]})
-                self.assertEqual(code, 200, applied); self.assertTrue(applied["ok"])
+                    applied_code, applied = self.handler.api_sync_apply({"url": base, "password": password, "confirm": True, "hash": preview["hash"]})
+                    code, wrong = self.handler.api_sync_check({"url": base, "password": password, "scope": "sources"})
+                    self.assertEqual(code, 502); self.assertIn("范围", wrong["error"])
+                    code, bad = self.handler.api_sync_check({"url": base, "scope": "secrets"})
+                    self.assertEqual(code, 400)
+                self.assertEqual(applied_code, 200, applied); self.assertTrue(applied["ok"])
                 self.assertEqual(local.read_text(encoding="utf-8"), Path(remote, "data", "settings.json").read_text(encoding="utf-8"))
                 st = self.mod.service_sync.public_status(self.mod.ROOT)
                 self.assertEqual(st["peers"][0]["url"], base)
@@ -147,5 +151,75 @@ class ServiceAPITests(unittest.TestCase):
         self.assertEqual(st["last_failures"], 0)
         self.assertTrue(first.closed); self.assertTrue(second.closed)
         sleep.assert_called_once_with(2.0)
+
+    def test_sync_sources_scope_writes_scripts_and_creates_rollback_zip(self):
+        import threading, zipfile
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import urlparse, parse_qs
+        local = Path(self.mod.ROOT)
+        scripts = local / "www" / "py"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "demo.py").write_text("print('old local')\n", encoding="utf-8")
+        old_bytes = (scripts / "demo.py").read_bytes()
+        with tempfile.TemporaryDirectory() as remote:
+            rd = Path(remote)
+            (rd / "data").mkdir(parents=True)
+            (rd / "www" / "py").mkdir(parents=True)
+            (rd / "data" / "settings.json").write_text('{"remoteSetting": true}\n', encoding="utf-8")
+            (rd / "data" / "sites.json").write_text('{"sites":[{"key":"remote"}],"lives":[]}\n', encoding="utf-8")
+            (rd / "www" / "py" / "demo.py").write_text("print('remote new')\n", encoding="utf-8")
+            def archive(groups):
+                return self.mod.portable_backup.build_backup(remote, "0.3.30", groups=groups)[0]
+            arcs = {
+                "settings": archive(["settings"]),
+                "sources": archive(["sites", "scripts", "states"]),
+                "settings+sources": archive(["settings", "sites", "scripts", "states"]),
+            }
+            class ScopeHandler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    q = parse_qs(urlparse(self.path).query)
+                    if q.get("scope") == ["sources"]: data = arcs["sources"]
+                    elif q.get("scope") == ["settings"]: data = arcs["settings"]
+                    elif q.get("groups"): data = arcs["settings+sources"]
+                    else: self.send_error(400); return
+                    self.send_response(200); self.send_header("Content-Type", "application/zip"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+                def log_message(self, *args): pass
+            server = ThreadingHTTPServer(("127.0.0.1", 0), ScopeHandler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+            try:
+                base = "http://127.0.0.1:%d" % server.server_port
+                with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}):
+                    code, bad = self.handler.api_sync_check({"url": base, "scope": "secrets"})
+                    self.assertEqual(code, 400)
+                    code, preview = self.handler.api_sync_check({"url": base, "scope": "sources"})
+                    self.assertEqual(code, 200, preview); self.assertEqual(preview["scope"], "sources")
+                    self.assertEqual(set(preview["preview"]["manifest"]["groups"]), {"sites", "scripts", "states"})
+                    self.assertIn("www/py/demo.py", preview["compare"]["changed"])
+                    self.assertIn("data/sites.json", preview["compare"]["changed"])
+                    self.assertTrue(preview["compare"]["conflict"])
+                    self.assertEqual((scripts / "demo.py").read_text(encoding="utf-8"), "print('old local')\n")
+                    self.assertFalse((local / "data" / "settings.json").exists())
+                    code, blocked = self.handler.api_sync_apply({"url": base, "scope": "sources", "confirm": True, "hash": preview["hash"]})
+                    self.assertEqual(code, 409)
+                    self.assertEqual((scripts / "demo.py").read_text(encoding="utf-8"), "print('old local')\n")
+                    code, applied = self.handler.api_sync_apply({"url": base, "scope": "sources", "confirm": True, "hash": preview["hash"], "force": True})
+                    self.assertEqual(code, 200, applied)
+                    self.assertTrue(applied["ok"]); self.assertEqual(applied["scope"], "sources")
+                    self.assertTrue(applied["preSyncBackup"])
+                    self.assertEqual((scripts / "demo.py").read_text(encoding="utf-8"), "print('remote new')\n")
+                    self.assertEqual(json.loads((local / "data" / "sites.json").read_text(encoding="utf-8"))["sites"][0]["key"], "remote")
+                    self.assertFalse((local / "data" / "settings.json").exists())
+                    backup = Path(self.mod.BACKUPS, applied["preSyncBackup"])
+                    self.assertTrue(backup.is_file())
+                    with zipfile.ZipFile(backup) as z:
+                        self.assertIn("www/py/demo.py", z.namelist())
+                        self.assertEqual(z.read("www/py/demo.py"), old_bytes)
+                        self.assertNotIn("data/settings.json", z.namelist())
+                    code, both = self.handler.api_sync_check({"url": base, "scope": "settings+sources"})
+                    self.assertEqual(code, 200, both)
+                    self.assertEqual(set(both["preview"]["manifest"]["groups"]), {"settings", "sites", "scripts", "states"})
+                    self.assertIn("data/settings.json", both["compare"]["new"])
+            finally:
+                server.shutdown(); server.server_close(); thread.join(5)
 
 if __name__ == "__main__": unittest.main()

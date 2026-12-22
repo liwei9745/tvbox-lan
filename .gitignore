@@ -33,3 +33,5 @@ apps/tvbox-lan-android/app/src/main/assets/tvbox/
 apps/tvbox-lan-android/app/release-key.jks
 *.p12
 *.jks
+# 本机设备连接凭据（绝不入库/备份）
+.private/

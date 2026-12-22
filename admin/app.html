@@ -92,6 +92,7 @@
         <div class="lbl" id="g-system">系统</div>
         <nav class="nav">
           <a href="#/settings" data-route="settings"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>设置</span></a>
+          <a href="#/devices" data-route="devices"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>设备连接</span></a>
           <a href="#/update" data-route="update"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>版本更新</span></a>
           <a href="#/backup" data-route="backup"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg><span>备份与回滚</span></a>
           <a href="#/compat" data-route="compat"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span></a>
@@ -158,6 +159,7 @@ import sitesPage from "/assets/pages/sites.js";
 import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js";
+import devicesPage from "/assets/pages/devices.js";
 import importPage from "/assets/pages/import.js";
 import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
@@ -184,6 +186,7 @@ route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
 route("backup", backupPage);
+route("devices", devicesPage);
 const hostImport = makeHost({ defaultTab: "file", tabs: [
   { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js") },
   { id:"subscribe", label:"订阅识别", load: () => import("/assets/pages/subscribe.js") },
@@ -226,6 +229,7 @@ const TITLES = {
   logs:      ["运行日志", "实时 SSE 日志流", "运行"],
   settings:  ["设置", "网络 / 扫描 / 发布 / 维护", "系统"],
   backup:    ["备份与回滚", "发布快照与数据备份", "系统"],
+  devices:   ["设备连接", "仅本机 · SSH / ADB 连接测试", "系统"],
   help:      ["使用指南", "全平台客户端下载与快速上手说明", "概览"],
   toggles:   ["源开关", "像开关面板一样启用或停用每个源", "源治理"],
   update:    ["版本更新", "检测最新版并测量 GitHub 直连 / 代理线路质量", "系统"],
