@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Android 端 Python 启动器（Chaquopy 内运行）。服务对象由 stop() 关闭。"""
-import os, sys, threading, time
+import os, sys, threading, time, json
 
 _SERVERS = []
 _THREADS = []
@@ -86,6 +86,11 @@ def listener_health():
             "player": bool(_THREADS and len(_THREADS) > 1 and _THREADS[1].is_alive()),
             "stopped_by_user": _STOPPED_BY_USER, "restarts": _RESTARTS,
             "last_error": _LAST_ERROR, "uptime_ms": health()["uptime_ms"]}
+
+
+def listener_health_json():
+    """JSON-safe health for Chaquopy (dict cannot be converted directly to java.util.Map)."""
+    return json.dumps(listener_health(), ensure_ascii=False)
 
 
 def stop_by_user():

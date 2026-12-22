@@ -35,12 +35,20 @@ class LifecycleStaticTests(unittest.TestCase):
         main = (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", main)
         self.assertIn("WindowInsetsCompat.Type.displayCutout()", main)
+        svc = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        self.assertIn("publishHealth(false); super.onDestroy()", svc)
+        self.assertIn('if(pref.getBoolean("stopped",false)) return HealthSnapshot', svc)
+        self.assertIn("recreate()", main)
+        self.assertIn("clearHistory()", main)
     def test_service_panel_avoids_duplicate_dialogs(self):
         panel = (ANDROID / "java/com/liwei9745/tvboxlan/ServicePanel.kt").read_text(encoding="utf-8")
         self.assertIn("dialog?.isShowing == true) return", panel)
         self.assertIn("d.listView?.let", panel)
         self.assertIn("list.requestFocus()", panel)
         self.assertNotIn("BUTTON_POSITIVE", panel)
+        self.assertIn("停止服务并退出", panel)
+        self.assertIn("showServicePanel(); return true", (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8"))
+        self.assertIn("clearHistory()", (ANDROID / "java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8"))
     def test_service_ui_exposes_opt_in_docker_controls(self):
         settings = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
         self.assertIn("data-sv-docker", settings)
@@ -98,5 +106,17 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("测试这条连接", page); self.assertIn("已保存 ", page)
         self.assertIn("devPickKey", page); self.assertIn("devKeyFile", page); self.assertIn("keyData", page)
         self.assertIn("data-reveal", page); self.assertIn("bindRevealButtons", page); self.assertIn("hostKeyMismatch", page); self.assertIn("trustHostKey:true", page)
+
+    def test_android_build_supports_32bit_tv_and_json_health(self):
+        gradle = (ROOT / "apps/tvbox-lan-android/app/build.gradle").read_text(encoding="utf-8")
+        self.assertIn("armeabi-v7a", gradle); self.assertIn('version "3.11"', gradle); self.assertIn('buildPython "python3.11"', gradle)
+        svc = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        boot = (ROOT / "apps/tvbox-lan-android/app/src/main/python/tvbox_boot.py").read_text(encoding="utf-8")
+        self.assertIn("listener_health_json", boot); self.assertIn("JSONObject(raw)", svc); self.assertNotIn(".toJava(Map::class.java)", svc)
+        for wf in (ROOT / ".github/workflows/android.yml", ROOT / ".github/workflows/release-all.yml"):
+            text = wf.read_text(encoding="utf-8")
+            if wf.name == "android.yml" or "\n  android:\n" in text:
+                segment = text if wf.name == "android.yml" else text.split("\n  android:\n",1)[1]
+                self.assertIn("lib/armeabi-v7a/libpython3.11.so", segment); self.assertIn("lib/arm64-v8a/libpython3.11.so", segment); self.assertIn("lib/x86_64/libpython3.11.so", segment)
 
 if __name__ == "__main__": unittest.main()

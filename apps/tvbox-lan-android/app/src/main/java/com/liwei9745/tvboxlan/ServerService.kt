@@ -28,11 +28,13 @@ class ServerService : Service() {
 
         data class HealthSnapshot(val admin:Boolean, val player:Boolean, val uptimeMs:Long, val retries:Int, val message:String)
         fun readHealth(context:Context):HealthSnapshot {
+            val pref=context.getSharedPreferences("tvbox-service",Context.MODE_PRIVATE)
+            if(pref.getBoolean("stopped",false)) return HealthSnapshot(false,false,0,pref.getInt("retry_count",0),"服务未运行")
             return try {
                 val obj=JSONObject(File(context.filesDir,HEALTH_FILE).readText())
                 HealthSnapshot(obj.optBoolean("admin"),obj.optBoolean("player"),obj.optLong("uptimeMs"),obj.optInt("retries"),obj.optString("message"))
             } catch (e:Exception) {
-                HealthSnapshot(false,false,0,context.getSharedPreferences("tvbox-service",Context.MODE_PRIVATE).getInt("retry_count",0),lastError ?: "尚未取得服务健康状态")
+                HealthSnapshot(false,false,0,pref.getInt("retry_count",0),lastError ?: "尚未取得服务健康状态")
             }
         }
     }
@@ -145,7 +147,8 @@ class ServerService : Service() {
             val h: Map<String, Any> = if(isRunning) serviceHealth() else emptyMap()
             val pref=getSharedPreferences("tvbox-service",MODE_PRIVATE)
             val uptime=if(isRunning && startedAt>0) System.currentTimeMillis()-startedAt else 0L
-            val obj=JSONObject(); obj.put("admin",h["admin"]==true); obj.put("player",h["player"]==true); obj.put("uptimeMs",uptime); obj.put("retries",pref.getInt("retry_count",0)); obj.put("message",lastError ?: if(isRunning) "本机服务" else "服务未运行")
+            val adminUp=healthBool(h,"admin"); val playerUp=healthBool(h,"player")
+            val obj=JSONObject(); obj.put("admin",adminUp); obj.put("player",playerUp); obj.put("uptimeMs",uptime); obj.put("retries",pref.getInt("retry_count",0)); obj.put("message",lastError ?: if(isRunning) "本机服务" else "服务未运行")
             val target=File(filesDir,HEALTH_FILE); val tmp=File(filesDir,HEALTH_FILE+".tmp"); tmp.writeText(obj.toString()); if(!tmp.renameTo(target)){ target.writeText(obj.toString()); tmp.delete() }
         } catch (_:Throwable) {}
     }
@@ -153,7 +156,7 @@ class ServerService : Service() {
         fun copyDir(ap:String,out:File){for(n in am.list(ap)?:return){val full=if(ap.isEmpty())n else "$ap/$n";val dest=File(out,n);if((am.list(full)?:emptyArray()).isNotEmpty()){dest.mkdirs();copyDir(full,dest)}else{dest.parentFile?.mkdirs();am.open(full).use{input->dest.outputStream().use{output->input.copyTo(output)}}}}}
         copyDir("tvbox",target);ready.writeText(stamp.ifEmpty{"ok"})
     }
-    override fun onDestroy(){ running=false; worker?.interrupt(); try{bootModule?.callAttr("stop")}catch(_:Throwable){}; bootModule=null; super.onDestroy() }
+    override fun onDestroy(){ running=false; worker?.interrupt(); try{bootModule?.callAttr("stop")}catch(_:Throwable){}; bootModule=null; startedAt=0L; publishHealth(false); super.onDestroy() }
 
     // Method is resolved by Android 15 framework when target SDK enables the timeout callback.
     override fun onTimeout(startId:Int, fgsType:Int){
@@ -163,9 +166,17 @@ class ServerService : Service() {
 
     private fun serviceHealth():Map<String,Any>{
         return try{
-            @Suppress("UNCHECKED_CAST")
-            val data=bootModule?.callAttr("listener_health")?.toJava(Map::class.java) as? Map<String,Any>
-            data ?: emptyMap()
-        }catch(_:Throwable){ emptyMap() }
+            val raw=bootModule?.callAttr("listener_health_json")?.toString() ?: return emptyMap()
+            val obj=JSONObject(raw)
+            val data=mutableMapOf<String,Any>()
+            val keys=obj.keys()
+            while(keys.hasNext()){ val k=keys.next(); data[k]=obj.get(k) }
+            data
+        }catch(e:Throwable){ Log.w(TAG,"listener health unavailable",e); emptyMap() }
+    }
+
+    private fun healthBool(h:Map<String,Any>, key:String):Boolean{
+        val v=h[key] ?: return false
+        return when(v){ is Boolean -> v; is Number -> v.toInt()!=0; else -> v.toString().equals("true",ignoreCase=true) }
     }
 }

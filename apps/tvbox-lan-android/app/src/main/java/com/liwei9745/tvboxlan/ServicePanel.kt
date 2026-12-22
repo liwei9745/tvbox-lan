@@ -17,7 +17,7 @@ internal class ServicePanel(private val activity: Activity, private val onAction
         val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 16, 32, 16) }
         status = TextView(activity).apply { text = "正在读取服务状态…"; textSize = 15f; setTextColor(Color.LTGRAY); setPadding(0, 16, 0, 20) }
         val buttons = if (exit) arrayOf("保持后台运行", "停止服务并退出", "取消")
-            else arrayOf("启动服务", "打开管理台", "重启服务", "停止服务", "后台权限", "切换开机自启", "返回桌面", "取消")
+            else arrayOf("启动服务", "打开管理台", "重启服务", "停止服务", "停止服务并退出", "后台权限", "切换开机自启", "返回桌面", "取消")
         dialog = AlertDialog.Builder(activity).setTitle(if (exit) "退出 TVBox-LAN？" else "TVBox-LAN 服务中心").setView(box).setItems(buttons) { _, which ->
             when (buttons[which]) {
                 "保持后台运行", "返回桌面" -> onAction("background")

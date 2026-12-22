@@ -95,7 +95,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 ## 移动端（Android 手机 / 平板 / 电视）
 
-Android 应用已内置完整服务端（Chaquopy Python 3.12 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
+Android 应用已内置完整服务端（Chaquopy Python 3.11 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
 
 - 下载 `TVBox-LAN-<版本>-android.apk`（https://github.com/liwei9745/tvbox-lan/releases/latest ）；
 - 支持 Android 手机 / 平板 / **Android TV**（同一 APK，带 leanback 启动入口 + TV banner，无需触摸屏）；
