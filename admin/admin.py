@@ -2078,9 +2078,13 @@ def _cms_search_probe(base, word, timeout=15):
                 "error": str(e)[:120]}
     if not isinstance(doc, dict):
         return {"state": "list_only", "error": "搜索响应不是 JSON 对象"}
+    if "list" not in doc:
+        return {"state": "list_only", "error": "搜索响应没有 list 字段"}
     lst = doc.get("list")
+    if lst is None:
+        return {"state": "ok", "count": 0}
     if not isinstance(lst, list):
-        return {"state": "list_only", "error": "搜索响应没有 list 数组"}
+        return {"state": "list_only", "error": "搜索响应 list 不是数组"}
     return {"state": "ok", "count": len(lst)}
 
 
@@ -2101,7 +2105,8 @@ def cms_probe(api, timeout=15):
     out = {"engine_ok": False, "media_ok": False, "media_ct": "", "direct": "",
            "plays": 0, "source": "cms", "error": "", "net": False, "via_proxy": False,
            "transient": False, "search_state": "unchecked", "search_checked": False,
-           "search_items": 0, "pollution_items": 0, "search_error": "", "search_keyword": ""}
+           "search_items": 0, "pollution_items": 0, "search_error": "", "search_keyword": "",
+           "search_self_ok": None}
     base = str(api or "").rstrip("/")
     if not base.startswith("http"):
         out["error"] = "非绝对地址"
@@ -2137,7 +2142,7 @@ def cms_probe(api, timeout=15):
         out["net"] = True
         out["error"] = "服务端返回空列表（可能被地区/风控拦截，需客户端验证）"
         return out
-    # P1 search gate: self-search with one real title, then a nonsense negative control.
+    # P1 search gate: self-search with one real title, a "你好" fallback, then a nonsense control.
     out["search_checked"] = True
     sample = ""
     for it in lst[:5]:
@@ -2153,17 +2158,34 @@ def cms_probe(api, timeout=15):
         out["search_state"] = "unknown"; out["search_error"] = sr.get("error") or "搜索请求超时"
     elif sr.get("state") != "ok":
         out["search_state"] = "list_only"; out["search_error"] = sr.get("error") or "搜索接口不可用"
-    elif int(sr.get("count") or 0) <= 0:
-        out["search_state"] = "unsearchable"; out["search_error"] = "源自己的标题也搜不到内容"
     else:
-        out["search_items"] = int(sr.get("count") or 0)
-        neg = _cms_search_probe(base, _CMS_POLLUTION_WORD, timeout=timeout)
-        if neg.get("state") == "ok" and int(neg.get("count") or 0) > 0:
-            out["search_state"] = "polluting"; out["pollution_items"] = int(neg.get("count") or 0)
-        elif neg.get("state") != "ok":
-            out["search_state"] = "unknown"; out["search_error"] = "污染词检查未完成：" + (neg.get("error") or "")
+        good_count = int(sr.get("count") or 0)
+        if good_count > 0:
+            out["search_state"] = "pending"
+            out["search_self_ok"] = True
+            out["search_items"] = good_count
         else:
-            out["search_state"] = "ok"
+            # A missing result for one long/odd title is not enough to call the search broken.
+            fb = _cms_search_probe(base, "你好", timeout=timeout)
+            if fb.get("state") == "ok" and int(fb.get("count") or 0) > 0:
+                out["search_state"] = "pending"
+                out["search_self_ok"] = False
+                out["search_keyword"] = "你好"
+                out["search_items"] = int(fb.get("count") or 0)
+            elif fb.get("state") == "unknown":
+                out["search_state"] = "unknown"; out["search_error"] = "自搜0；你好重试未完成：" + (fb.get("error") or "")
+            elif fb.get("state") != "ok":
+                out["search_state"] = "list_only"; out["search_error"] = fb.get("error") or "搜索接口不可用"
+            else:
+                out["search_state"] = "unsearchable"; out["search_error"] = "源自己的标题与你好都搜不到内容"
+        if out.get("search_state") == "pending":
+            neg = _cms_search_probe(base, _CMS_POLLUTION_WORD, timeout=timeout)
+            if neg.get("state") == "ok" and int(neg.get("count") or 0) > 0:
+                out["search_state"] = "polluting"; out["pollution_items"] = int(neg.get("count") or 0)
+            elif neg.get("state") != "ok":
+                out["search_state"] = "unknown"; out["search_error"] = "污染词检查未完成：" + (neg.get("error") or "")
+            else:
+                out["search_state"] = "ok"
     for item in lst[:2]:
         vid = item.get("vod_id")
         try:
@@ -8541,6 +8563,8 @@ def health_summary():
                       "plays": (eng.get(k) or {}).get("plays") or 0,
                       "type": x.get("type"),
                       "searchState": str((eng.get(k) or {}).get("search_state") or ""),
+                      "searchSelfOk": (eng.get(k) or {}).get("search_self_ok"),
+                      "searchKeyword": str((eng.get(k) or {}).get("search_keyword") or "")[:60],
                       "searchChecked": bool((eng.get(k) or {}).get("search_checked")),
                       "searchItems": int((eng.get(k) or {}).get("search_items") or 0),
                       "pollutionItems": int((eng.get(k) or {}).get("pollution_items") or 0),
@@ -9362,7 +9386,8 @@ def cms_scan(keys=None, progress=False):
                 "search_items": int(p.get("search_items") or 0),
                 "pollution_items": int(p.get("pollution_items") or 0),
                 "search_error": str(p.get("search_error") or "")[:120],
-                "search_keyword": str(p.get("search_keyword") or "")[:40]}
+                "search_keyword": str(p.get("search_keyword") or "")[:40],
+                "search_self_ok": p.get("search_self_ok")}
     with ThreadPoolExecutor(max_workers=8) as ex:
         new = list(ex.map(one, targets))
     ok = sum(1 for r in new if r["engine_ok"])
@@ -9763,7 +9788,8 @@ def load_engine():
                         "search_items": int(r.get("search_items") or 0),
                         "pollution_items": int(r.get("pollution_items") or 0),
                         "search_error": r.get("search_error") or "",
-                        "search_keyword": r.get("search_keyword") or ""}
+                        "search_keyword": r.get("search_keyword") or "",
+                        "search_self_ok": r.get("search_self_ok")}
     ok = sum(1 for v in items.values() if v.get("engine_ok"))
     media = sum(1 for v in items.values() if v.get("media_ok"))
     return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}

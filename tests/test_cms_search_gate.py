@@ -51,6 +51,9 @@ class CmsMock:
                     if owner.mode == "search500": return self._send({"error":"bad"}, 500)
                     if owner.mode == "polluting": return self._send({"list":[{"vod_id":1,"vod_name":"垃圾"}]})
                     if owner.mode == "unsearchable": return self._send({"list":[]})
+                    if owner.mode == "list_null_negative": return self._send({"list":[{"vod_id":1,"vod_name":"测试样本标题"}] if wd == "测试样本标题" else None})
+                    if owner.mode == "fallback": return self._send({"list":[{"vod_id":1,"vod_name":"测试样本标题"}] if wd == "你好" else []})
+                    if owner.mode == "list_null_positive": return self._send({"list":[{"vod_id":1,"vod_name":"测试样本标题"}] if wd == "你好" else None})
                     return self._send({"list":[{"vod_id":1,"vod_name":"测试样本标题"}] if wd == "测试样本标题" else []})
                 return self._send({"list":[]})
         self.s = ThreadingHTTPServer(("127.0.0.1", 0), H); self.port = self.s.server_address[1]
@@ -80,6 +83,18 @@ class CmsSearchGateTests(unittest.TestCase):
         r, _ = self.run_probe("unsearchable"); self.assertEqual(r["search_state"], "unsearchable")
         r, _ = self.run_probe("search500"); self.assertEqual(r["search_state"], "list_only")
 
+    def test_null_negative_is_zero_not_unknown(self):
+        r, _ = self.run_probe("list_null_negative")
+        self.assertEqual(r["search_state"], "ok"); self.assertEqual(r["pollution_items"], 0)
+
+    def test_title_miss_falls_back_to_hello(self):
+        r, _ = self.run_probe("fallback")
+        self.assertEqual(r["search_state"], "ok"); self.assertFalse(r["search_self_ok"]); self.assertEqual(r["search_keyword"], "你好")
+
+    def test_null_positive_falls_back_then_ok(self):
+        r, _ = self.run_probe("list_null_positive")
+        self.assertEqual(r["search_state"], "ok"); self.assertFalse(r["search_self_ok"])
+
     def test_search_timeout_is_unknown_not_dead(self):
         m = CmsMock("good"); self.addCleanup(m.close)
         real = self.mod._fetch_json
@@ -89,6 +104,15 @@ class CmsSearchGateTests(unittest.TestCase):
         with patch.object(self.mod, "_fetch_json", side_effect=fake):
             r = self.mod.cms_probe(m.api, timeout=1.0)
         self.assertEqual(r["search_state"], "unknown"); self.assertTrue(r["search_checked"])
+
+    def test_load_engine_preserves_search_fields(self):
+        import json, os
+        os.makedirs(os.path.join(self.tmp.name, "data"), exist_ok=True)
+        with open(self.mod.ENGINE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"ts":1,"results":[{"key":"k","search_state":"polluting","search_checked":True,"search_items":2,"pollution_items":5,"search_error":"x","search_keyword":"bad","search_self_ok":True,"transient":True}]}, f)
+        e = self.mod.load_engine()["items"]["k"]
+        self.assertEqual(e["search_state"], "polluting"); self.assertEqual(e["pollution_items"], 5)
+        self.assertTrue(e["search_checked"]); self.assertTrue(e["transient"]); self.assertTrue(e["search_self_ok"])
 
     def test_unified_status_never_marks_search_bad_or_transient_ok(self):
         s = {"key":"k","name":"x"}; u = self.mod.unified_status
