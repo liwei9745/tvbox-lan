@@ -15,7 +15,7 @@ function packUrl(client){
 
 export default async function clientsPage(root){
   root.innerHTML =
-    card("客户端配置地址", '<div id="cliRows"><div class="hint">读取中…</div></div>',
+    card("客户端配置地址", '<div id="lanShare" class="hint" style="margin-bottom:8px"></div><div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">点地址可直接复制</span>') +
     card("客户端兼容矩阵",
       '<div class="row" style="margin-bottom:10px;gap:10px">' +
@@ -153,6 +153,7 @@ export default async function clientsPage(root){
   }
 
   async function loadGuide(){
+    paintLanShare();
     const box = $("#cliRows");
     try{
       const g = await api("/api/guide");
@@ -168,6 +169,25 @@ export default async function clientsPage(root){
         copyText(b.dataset.copy); toast("已复制");
       }));
     }catch(e){ box.innerHTML = empty("读取失败", e.message); }
+  }
+
+  function paintLanShare(){
+    const box = $("#lanShare"); if(!box) return;
+    let items = [];
+    try{ if(window.TVBoxHost && typeof window.TVBoxHost.lanAddresses === "function") items = JSON.parse(window.TVBoxHost.lanAddresses()) || []; }catch(_){ items = []; }
+    if(!items.length){ box.innerHTML = ""; return; }
+    const seen = new Set(); const rows = [];
+    for(const it of items){
+      const a = String((it && it.address) || ""); if(!a) continue;
+      const v6 = it.family === "ipv6" || a.includes(":");
+      const u = "http://" + (v6 ? "[" + a + "]" : a) + ":18090/app#/clients";
+      if(seen.has(u)) continue; seen.add(u); rows.push({u, v6});
+    }
+    if(!rows.length){ box.innerHTML = ""; return; }
+    box.innerHTML = '<div style="margin-bottom:4px">其他设备在同一局域网可打开下面的地址（打开后本页配置地址会自动用局域网地址）：</div>' +
+      rows.map(r => '<div class="row" style="gap:6px;padding:2px 0"><span class="tag">' + (r.v6 ? "IPv6" : "IPv4") + '</span><a class="mono hint" href="' + esc(r.u) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.u) + '</a><button class="btn ghost sm" type="button" data-lan-copy="' + esc(r.u) + '">复制</button></div>').join("") +
+      '<div style="margin-top:4px">管理台没有登录鉴权，只在可信局域网开放。</div>';
+    box.querySelectorAll("[data-lan-copy]").forEach(b => b.addEventListener("click", () => { copyText(b.dataset.lanCopy); toast("已复制局域网地址"); }));
   }
 
   async function loadBundles(){

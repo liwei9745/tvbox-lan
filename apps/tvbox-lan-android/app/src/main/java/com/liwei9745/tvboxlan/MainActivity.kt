@@ -108,6 +108,27 @@ class MainActivity : AppCompatActivity() {
             }
 
             @android.webkit.JavascriptInterface
+            fun lanAddresses(): String {
+                val out = org.json.JSONArray()
+                try {
+                    val en = java.net.NetworkInterface.getNetworkInterfaces() ?: return "[]"
+                    while (en.hasMoreElements()) {
+                        val nif = en.nextElement()
+                        if (!nif.isUp || nif.isLoopback) continue
+                        val addrs = nif.inetAddresses
+                        while (addrs.hasMoreElements()) {
+                            val a = addrs.nextElement()
+                            if (a.isLoopbackAddress || a.isLinkLocalAddress) continue
+                            val host = a.hostAddress ?: continue
+                            out.put(org.json.JSONObject().put("iface", nif.name).put("address", host)
+                                .put("family", if (a is java.net.Inet4Address) "ipv4" else "ipv6"))
+                        }
+                    }
+                } catch (_: Exception) {}
+                return out.toString()
+            }
+
+            @android.webkit.JavascriptInterface
             fun permissionState(): String {
                 val notif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED

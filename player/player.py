@@ -1377,10 +1377,28 @@ class QuietServer(ThreadingHTTPServer):
         # 播放器会频繁中断分片请求，不当作错误刷屏
         pass
 
+class DualStackQuietServer(QuietServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        super().server_bind()
+
+
 def start_server():
     ensure_dirs()
     load_probe()
-    httpd = QuietServer((HOST, PORT), Handler)
+    httpd = None
+    if HOST in ("0.0.0.0", "", "::") and getattr(socket, "has_ipv6", False):
+        try:
+            httpd = DualStackQuietServer(("::", PORT), Handler)
+        except OSError:
+            httpd = None
+    if httpd is None:
+        httpd = QuietServer((HOST, PORT), Handler)
     print("tvbox-player on %s:%d, sources=%s" % (HOST, PORT, len(load_sources())), flush=True)
     return httpd
 

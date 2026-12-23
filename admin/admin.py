@@ -18,6 +18,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import ssl
 import sys
 import tarfile
@@ -10360,6 +10361,30 @@ def gh_update_check(asset=None, force=False):
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
 
+class _DualStackHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        super().server_bind()
+
+
+def make_http_server(host=None, port=None, handler=None):
+    """Bind wildcard hosts dual-stack (IPv4+IPv6); fall back to IPv4-only if unavailable."""
+    host = HOST if host is None else host
+    port = PORT if port is None else port
+    handler = handler or Handler
+    if host in ("0.0.0.0", "", "::") and getattr(socket, "has_ipv6", False):
+        try:
+            return _DualStackHTTPServer(("::", port), handler)
+        except OSError:
+            pass
+    return ThreadingHTTPServer((host, port), handler)
+
+
 def start_server():
     ensure_dirs()
     try:
@@ -10367,7 +10392,7 @@ def start_server():
     except Exception:
         pass
     load_liveness()
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = make_http_server()
     try:
         start_monitor()
         threading.Thread(target=engine_loop, daemon=True, name="admin-engine").start()

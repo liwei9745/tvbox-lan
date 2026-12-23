@@ -17,7 +17,7 @@ def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
                       TVBOX_ANDROID_TV="1" if is_tv else "0", TVBOX_DATA=data_dir,
                       ADMIN_PORT=str(admin_port), PORT=str(admin_port), PLAYER_PORT=str(player_port),
                       PLAYER_INTERNAL="http://127.0.0.1:%d" % player_port,
-                      PLAYER_BASE="http://127.0.0.1:%d" % player_port, LAN_PORT=str(admin_port), HOME=data_dir)
+                      PLAYER_BASE="", LAN_PORT=str(admin_port), HOME=data_dir)
     os.environ.setdefault("MEDIA_PROBE", "http://127.0.0.1:9")
     os.environ.setdefault("ADB_AGENT", "http://127.0.0.1:9")
     os.environ.setdefault("JS_DEV", "http://127.0.0.1:9")
