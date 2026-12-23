@@ -1,5 +1,5 @@
 /* ============ pages/dashboard.js：看板 ============ */
-import { api, esc, fmtTime, toast, state, $ } from "../core.js";
+import { api, esc, fmtTime, toast, state, $ , lanOrigin } from "../core.js";
 import { kpi, card, tag, led, skeletonRows, empty } from "../ui.js";
 
 export default async function dashboard(root){
@@ -11,7 +11,7 @@ export default async function dashboard(root){
       '<div class="row" style="gap:8px;align-items:stretch;flex-wrap:wrap">' +
         [["① 加源","导入源","粘贴订阅或上传文件","#/import"],
          ["② 检测","检测中心","单源检测 / 引擎扫描","#/stage"],
-         ["③ 发布","接口地址","复制给电视客户端","#/shell"]].map(function(s,i){
+         ["③ 发布","客户端订阅","复制给电视 / 手机客户端","#/clients"]].map(function(s,i){
           return '<a class="card flat card-hover" href="' + s[3] + '" style="flex:1;min-width:180px;text-decoration:none;color:inherit">' +
             '<div class="hint">' + s[0] + "</div>" +
             '<div style="font-weight:600;margin-top:4px">' + s[1] + "</div>" +
@@ -67,7 +67,7 @@ export default async function dashboard(root){
   /* 系统状态 */
   const hb = $("#healthBox");
   const tests = [
-    ["管理服务", true, location.host],
+    ["管理服务", true, lanOrigin().replace(/^https?:\/\//, "")],
     ["引擎配置", (st && st.stats && st.stats.sites) ? true : false, (st && st.stats && st.stats.sites) + " 个站"],
     ["发布视图", !!(st && st.publish), (st && st.publish && st.publish.published) + " 个已发布"],
     ["分流数据", !!(st && st.split && st.split.ts), st && st.split && st.split.ts ? fmtTime(st.split.ts) : "未同步"]

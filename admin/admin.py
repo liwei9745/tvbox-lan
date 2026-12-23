@@ -3668,6 +3668,16 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n > 0 else b"{}"
         return json.loads(raw.decode("utf-8") or "{}")
 
+    def app_html(self):
+        p = os.path.join(ADMIN_DIR, "app.html")
+        with open(p, "r", encoding="utf-8") as fh:
+            html = fh.read()
+        try:
+            html = html.replace("</head>", "<script>window.__TVBOX_PUBLIC_ORIGIN=" + json.dumps(self.client_base()) + ";</script>\n</head>", 1)
+        except Exception:
+            pass
+        return html
+
     def public_host_port(self):
         raw = (self.headers.get("Host") or "").strip() or "localhost"
         try:
@@ -4414,13 +4424,9 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 items = records_list(kind, limit)
                 return self.send_json({"items": items, "total": len(items)})
             if path == "/app" or path.startswith("/app/"):
-                p = os.path.join(ADMIN_DIR, "app.html")
-                with open(p, "r", encoding="utf-8") as fh:
-                    return self.send_text(fh.read())
+                return self.send_text(self.app_html(), "text/html; charset=utf-8")
             if path in ("/", "/index.html"):
-                p = os.path.join(ADMIN_DIR, "app.html")
-                with open(p, "r", encoding="utf-8") as fh:
-                    return self.send_text(fh.read())
+                return self.send_text(self.app_html(), "text/html; charset=utf-8")
             if path in ("/legacy", "/legacy/"):
                 return self.redirect("/app")
             if path.strip("/") in ("dash", "shell", "stage", "library", "clients", "web", "sites", "play", "import",

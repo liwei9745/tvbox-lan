@@ -1,5 +1,5 @@
 /* ============ pages/library.js：资源库 ============ */
-import { api, esc, fmtTime, toast, state, $ } from "../core.js";
+import { api, esc, fmtTime, toast, state, $ , lanOrigin } from "../core.js";
 import { card, tag, chips, skeletonRows, empty, drawer } from "../ui.js";
 
 const FILTERS = [
@@ -250,7 +250,7 @@ export default async function libraryPage(root){
     $("#libGrid").querySelectorAll("[data-detail]").forEach(b => b.addEventListener("click", () => openDetail(byKey[b.dataset.detail])));
     $("#libGrid").querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openEdit(byKey[b.dataset.edit])));
     $("#libGrid").querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
-      copyText(location.origin + b.dataset.copy); toast("已复制单源接口");
+      copyText(lanOrigin() + b.dataset.copy); toast("已复制单源接口");
     }));
     $("#libGrid").querySelectorAll("[data-mn]").forEach(b => b.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -331,7 +331,7 @@ async function openDetail(it){
       '<div class="field"><span>可用率</span><div>' + (e.rate || 0) + "% · 引擎 " + (e.engine_ok ? "通过" : "未通过") + "</div></div>" +
       '<div class="row"><button class="btn ghost" data-copy2>复制单源接口</button></div>';
     d.body.querySelector("[data-copy2]").addEventListener("click", () => {
-      copyText(location.origin + (it.url || "")); toast("已复制");
+      copyText(lanOrigin() + (it.url || "")); toast("已复制");
     });
   }catch(e){ d.body.innerHTML = empty("读取失败", e.message); }
 }

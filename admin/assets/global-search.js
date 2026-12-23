@@ -3,8 +3,7 @@ import { api, esc, $ } from "./core.js";
 
 const PAGES = [
   ["概览", "dashboard"], ["导入源", "import"], ["检测中心", "stage"],
-  ["资源库", "library"], ["重复清理", "dedupe"], ["接口地址", "shell"],
-  ["客户端配置", "clients"], ["直播源", "live"], ["运行", "ops"],
+  ["资源库", "library"], ["重复清理", "dedupe"], ["客户端订阅", "clients"], ["直播源", "live"], ["运行", "ops"],
   ["设置", "settings"], ["设备连接", "devices"], ["备份与回滚", "backup"], ["兼容与回滚", "compat"]
 ];
 

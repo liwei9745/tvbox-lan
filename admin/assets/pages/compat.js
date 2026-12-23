@@ -4,7 +4,6 @@ import { card, tag, empty } from "../ui.js";
 
 const MAP = [
   ["旧版 看板", "#/dashboard", "概览 · KPI / 系统状态"],
-  ["旧版 接口", "#/shell", "交付 · 接口地址（含预览）"],
   ["旧版 候选区", "#/stage", "检测中心 · 引擎/真机 + 单源检测"],
   ["旧版 在线源", "#/import?tab=web", "导入源 · 在线源"],
   ["旧版 源管理", "#/library?tab=table", "资源库 · 表格视图"],
@@ -15,7 +14,7 @@ const MAP = [
   ["旧版 备份", "#/backup", "系统 · 备份与回滚（含 9 种导出）"],
   ["旧版 设置", "#/settings", "系统 · 设置（5 个 Tab）"],
   ["旧版 资源库", "#/library", "源治理 · 资源库"],
-  ["旧版 空壳", "#/clients", "交付 · 客户端配置"]
+  ["旧版 接口 / 空壳", "#/clients", "交付 · 客户端订阅（含预览）"]
 ];
 
 export default async function compatPage(root){

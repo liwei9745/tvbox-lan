@@ -1,9 +1,9 @@
 /* ============ pages/tools.js：工具（导入/去重/直播/备份/试播诊断） ============ */
-import { api, esc, toast, $ } from "../core.js";
+import { api, esc, toast, $ , lanOrigin } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 
 function playerBase(){
-  return location.protocol + "//" + (location.hostname || "127.0.0.1") + ":18091";
+  return lanOrigin().replace(/:\d+$/, "") + ":18091";
 }
 
 export default async function toolsPage(root){
@@ -87,7 +87,7 @@ export default async function toolsPage(root){
     });
     $("#btnCopyCfg").addEventListener("click", () => {
       const k = $("#diagSel").value;
-      if(navigator.clipboard) navigator.clipboard.writeText(location.origin + "/api/cfg/one?key=" + k);
+      if(navigator.clipboard) navigator.clipboard.writeText(lanOrigin() + "/api/cfg/one?key=" + k);
       toast("已复制单源接口");
     });
     $("#btnDiag").addEventListener("click", async () => {

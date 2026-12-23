@@ -1,5 +1,5 @@
 /* ============ pages/live.js：直播管理 ============ */
-import { api, esc, toast, $ } from "../core.js";
+import { api, esc, toast, $ , lanOrigin } from "../core.js";
 import { card, tag, empty, drawer } from "../ui.js";
 
 const TYPES = [{ v:0, t:"txt（名称,地址）" }, { v:1, t:"m3u / 通用" }];
@@ -25,8 +25,8 @@ export default async function livePage(root){
           '<button class="btn primary" id="lvAdd">添加</button>' +
         "</div>" +
         '<div class="row" style="margin-top:10px">' + tag("共 " + lives.length + " 个") +
-          '<button class="btn ghost sm" data-copy="' + esc(location.origin.replace(/:\d+$/, ":18091") + "/live.m3u") + '">复制 m3u</button>' +
-          '<button class="btn ghost sm" data-copy="' + esc(location.origin.replace(/:\d+$/, ":18091") + "/live.txt") + '">复制 txt</button>' +
+          '<button class="btn ghost sm" data-copy="' + esc(lanOrigin().replace(/:\d+$/, ":18091") + "/live.m3u") + '">复制 m3u</button>' +
+          '<button class="btn ghost sm" data-copy="' + esc(lanOrigin().replace(/:\d+$/, ":18091") + "/live.txt") + '">复制 txt</button>' +
         "</div>" +
         '<div class="scroll" style="overflow:auto;max-height:56vh;margin-top:12px">' +
           '<table class="tbl"><thead><tr><th>名称</th><th>类型</th><th>地址</th><th>操作</th></tr></thead><tbody id="lvBody"></tbody></table></div>');

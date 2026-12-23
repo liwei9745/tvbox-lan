@@ -5,6 +5,12 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;
 export const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString("zh-CN", { hour12:false }) : "-";
 export const pct = (a, b) => (b ? Math.round(a * 100 / b) : 0);
 
+export function lanOrigin(){
+  const v = window.__TVBOX_PUBLIC_ORIGIN;
+  if (typeof v === "string" && /^https?:\/\//.test(v)) return v.replace(/\/+$/, "");
+  return location.origin;
+}
+
 /* ---- 顶部加载条 ---- */
 let loadN = 0, loadTimer = null;
 function loadStart(){

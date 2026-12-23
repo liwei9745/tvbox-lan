@@ -74,8 +74,7 @@
       <div class="nav-group" role="group" aria-labelledby="g-deliver">
         <div class="lbl" id="g-deliver">交付</div>
         <nav class="nav">
-          <a href="#/shell" data-route="shell"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-broadcast"/></svg><span>接口地址</span></a>
-          <a href="#/clients" data-route="clients"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>客户端配置</span></a>
+          <a href="#/clients" data-route="clients"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>客户端订阅</span></a>
           <a href="#/live" data-route="live"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tv"/></svg><span>直播源</span></a>
         </nav>
       </div>
@@ -151,7 +150,6 @@ import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js?v=0.3.27";
 import libraryPage from "/assets/pages/library.js";
 import clientsPage from "/assets/pages/clients.js";
-import shellPage from "/assets/pages/shell.js";
 import recordsPage from "/assets/pages/records.js";
 import tasksPage from "/assets/pages/tasks.js";
 import logsPage from "/assets/pages/logs.js";
@@ -178,7 +176,7 @@ import { initPhonePerm } from "/assets/phone-perm.js";
 route("dashboard", dashboard);
 route("stage", stagePage);
 route("clients", clientsPage);
-route("shell", shellPage);
+route("shell", () => { location.replace("#/clients"); });
 route("settings", settingsPage);
 route("compat", compatPage);
 route("github", githubPage);
@@ -225,8 +223,7 @@ const TITLES = {
   records:   ["检测记录", "历史任务与失败重试队列", "采集与检测"],
   library:   ["资源库", "浏览、筛选、编辑与批量转正", "源治理"],
   dedupe:    ["重复清理", "内容 / 名称重复检查与清理", "源治理"],
-  shell:     ["接口地址", "发布地址清单与站点预览", "交付"],
-  clients:   ["客户端配置", "各客户端地址与 WebHome 首页包", "交付"],
+  clients:   ["客户端订阅", "订阅地址、客户端兼容与首页包", "交付"],
   live:      ["直播源", "直播列表增删改与测速", "交付"],
   tasks:     ["定时任务", "自动扫描与监控", "运行"],
   play:      ["单源诊断", "站点可达性与播放地址", "运行"],

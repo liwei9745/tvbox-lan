@@ -1,5 +1,5 @@
 /* ============ pages/sites.js：源管理（表格视图 + 批量选中） ============ */
-import { api, esc, toast, $ } from "../core.js";
+import { api, esc, toast, $ , lanOrigin } from "../core.js";
 import { card, tag, chips, empty, drawer } from "../ui.js";
 
 const STAGES = [
@@ -164,7 +164,7 @@ export default async function sitesPage(root){
     }));
     $("#siteBody").querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => edit(SITES.find(x => x.key === b.dataset.edit))));
     $("#siteBody").querySelectorAll("[data-cfg]").forEach(b => b.addEventListener("click", () => {
-      copy(location.origin + "/api/cfg/one?key=" + b.dataset.cfg); toast("已复制单源接口");
+      copy(lanOrigin() + "/api/cfg/one?key=" + b.dataset.cfg); toast("已复制单源接口");
     }));
     $("#siteBody").querySelectorAll("[data-off]").forEach(b => b.addEventListener("click", async () => {
       if(!confirm("停用这个源？")) return;

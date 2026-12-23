@@ -1,9 +1,9 @@
 /* ============ pages/play.js：试播 ============ */
-import { api, esc, fmtTime, toast, $ } from "../core.js";
+import { api, esc, fmtTime, toast, $ , lanOrigin } from "../core.js";
 import { card, tag, empty, drawer } from "../ui.js";
 
 function playerBase(){
-  return location.protocol + "//" + (location.hostname || "127.0.0.1") + ":18091";
+  return lanOrigin().replace(/:\d+$/, "") + ":18091";
 }
 
 export default async function playPage(root){
@@ -39,7 +39,7 @@ export default async function playPage(root){
   $("#pLegacy").addEventListener("click", () => { location.href = "/play"; });
   $("#pCfg").addEventListener("click", () => {
     const k = $("#pSel").value;
-    copyText(location.origin + "/api/cfg/one?key=" + k);
+    copyText(lanOrigin() + "/api/cfg/one?key=" + k);
     toast("已复制单源接口");
   });
   $("#pSel").addEventListener("change", () => showEngine($("#pSel").value));

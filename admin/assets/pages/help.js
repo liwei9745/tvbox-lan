@@ -18,7 +18,7 @@ export default async function help(root){
         '<div style="display:flex;flex-direction:column;gap:12px;line-height:1.6">' +
           '<div><b>1. 导入源</b>：前往左侧「<a href="#/import" style="color:var(--accent)">导入源</a>」，上传您的 <code>.py</code> 蜘蛛源、<code>.zip</code> 压缩包，或远程 JSON 订阅地址。</div>' +
           '<div><b>2. 测活与转正</b>：前往「<a href="#/stage" style="color:var(--accent)">检测中心</a>」一键扫描，系统会自动测试首页、分类与播放，过滤失效源。</div>' +
-          '<div><b>3. 复制接口填入电视端</b>：前往「<a href="#/shell" style="color:var(--accent)">接口地址</a>」，复制对应的空壳配置链接（如 TVBox / OK影视 / 天光云影）。</div>' +
+          '<div><b>3. 复制接口填入电视端</b>：前往「<a href="#/clients" style="color:var(--accent)">客户端订阅</a>」，复制对应的订阅地址（如 TVBox / OK影视 / 天光云影）。</div>' +
         '</div>'
       ) +
 
