@@ -47,7 +47,11 @@ class ClientsSubscriptionMergeTests(unittest.TestCase):
         for name in ('clients.js', 'library.js', 'live.js', 'play.js', 'sites.js', 'tools.js', 'dashboard.js'):
             js = (ROOT / 'admin/assets/pages' / name).read_text(encoding='utf-8')
             self.assertIn('lanOrigin', js, name)
-            self.assertNotIn('location.origin', js, name)
+            if name == 'clients.js':
+                self.assertEqual(js.count('location.origin'), 1)
+                self.assertIn('u.origin !== location.origin', js)
+            else:
+                self.assertNotIn('location.origin', js, name)
         core = (ROOT / 'admin/assets/core.js').read_text(encoding='utf-8')
         self.assertIn('export function lanOrigin()', core)
         admin = (ROOT / 'admin/admin.py').read_text(encoding='utf-8')
