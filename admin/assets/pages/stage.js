@@ -467,12 +467,17 @@ async function localPlaybackCheck(button){
     const clients = prep.clients || [];
     const client = clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
     if(!client) throw new Error("本机未发现 FongMi 兼容客户端");
-    const canHandoff = client.uid !== undefined && client.uid !== null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient === "function";
+    const hasUidLaunch = client.uid !== undefined && client.uid !== null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient === "function";
+    const hasNamedFallback = window.TVBoxHost && typeof window.TVBoxHost.launchKnownPlayerClient === "function";
+    const canHandoff = !!(hasUidLaunch || hasNamedFallback);
     const payload = {port: client.port, url: prep.url, timeout: 15, sourceKey: key, allowInterrupt: false};
     if(canHandoff) payload.handoffDelayMs = 1500;
     const pending = api("/api/player-clients/test", payload);
     if(canHandoff){
-      try{ handoffStarted = !!window.TVBoxHost.launchPlayerClient(client.uid); }catch(_){ handoffStarted = false; }
+      try{
+        if(hasUidLaunch) handoffStarted = !!window.TVBoxHost.launchPlayerClient(client.uid);
+        if(!handoffStarted && hasNamedFallback) handoffStarted = !!window.TVBoxHost.launchKnownPlayerClient();
+      }catch(_){ handoffStarted = false; }
     }
     const r = await pending;
     await loadSummary();

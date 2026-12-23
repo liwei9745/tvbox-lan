@@ -189,7 +189,9 @@ export default async function devicesPage(root){
     const url=$("#pcUrl").value.trim(); if(!url) return toast("先填最终播放 URL", true);
     const port=Number(btn.dataset.pcTest); const allow=$("#pcAllowInterrupt").checked;
     const uid=btn.dataset.pcUid ? Number(btn.dataset.pcUid) : null;
-    const canHandoff=uid!==null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient==="function";
+    const hasUidLaunch=uid!==null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient==="function";
+    const hasNamedFallback=window.TVBoxHost && typeof window.TVBoxHost.launchKnownPlayerClient==="function";
+    const canHandoff=!!(hasUidLaunch || hasNamedFallback);
     const old=btn.textContent; btn.disabled=true; btn.textContent="正在推送播放并检测…";
     let handoffStarted=false;
     try{
@@ -198,7 +200,10 @@ export default async function devicesPage(root){
       const p=api("/api/player-clients/test", payload);
       if(canHandoff){
         $("#pcResult").textContent="正在切换到客户端前台并推送播放…";
-        try{ handoffStarted=!!window.TVBoxHost.launchPlayerClient(uid); }catch(_){ handoffStarted=false; }
+        try{
+          if(hasUidLaunch) handoffStarted=!!window.TVBoxHost.launchPlayerClient(uid);
+          if(!handoffStarted && hasNamedFallback) handoffStarted=!!window.TVBoxHost.launchKnownPlayerClient();
+        }catch(_){ handoffStarted=false; }
         if(!handoffStarted) $("#pcResult").textContent="无法自动切到客户端，继续等待播放状态…";
       } else {
         $("#pcResult").textContent="已向本机客户端推送，正在等待播放状态…";

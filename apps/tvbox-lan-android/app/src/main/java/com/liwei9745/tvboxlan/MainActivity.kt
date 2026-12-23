@@ -76,6 +76,25 @@ class MainActivity : AppCompatActivity() {
             }
 
             @android.webkit.JavascriptInterface
+            fun launchKnownPlayerClient(): Boolean {
+                if (!adminPageActive) return false
+                // Android 13 can deny apps access to /proc/net/tcp6, so the socket UID
+                // may be unavailable. Fall back to the FongMi-family mobile package.
+                for (target in listOf("com.fongmi.android.tv", "com.fongmi.android.tv.debug")) {
+                    if (target == packageName) continue
+                    val launch = packageManager.getLaunchIntentForPackage(target) ?: continue
+                    launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+                    runOnUiThread {
+                        try { startActivity(launch) } catch (e: Exception) {
+                            android.util.Log.e("TVBoxLan", "launch known player client failed", e)
+                        }
+                    }
+                    return true
+                }
+                return false
+            }
+
+            @android.webkit.JavascriptInterface
             fun returnToApp() {
                 if (!adminPageActive) return
                 runOnUiThread {
