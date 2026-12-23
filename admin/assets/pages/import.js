@@ -35,34 +35,38 @@ export default async function importPage(root){
         '<button class="btn primary" id="impGo">开始导入</button>' +
       "</div>" +
       '<div id="fileList" class="hint" style="margin-top:8px">还没有选择文件</div>') +
-    card("从地址导入",
-      '<label class="field" for="sourceName">来源名称（可选）<input id="sourceName" maxlength="80" placeholder="例如 SikROo 4K；留空按网址生成名称"></label><div class="hint">用于本页下方的远程地址、JS 和猫影视接口导入；同一名称不会合并不同网址。</div>' +
-      '<div class="row" style="gap:8px">' +
-        '<input id="impUrl" placeholder="一行一个地址（TVBox JSON / 猫影视 /open / CMS / m3u / py）" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
-        '<button class="btn ghost sm" type="button" data-scan-target="impUrl">扫码</button>' +
-        '<button class="btn primary" id="impUrlGo">导入</button>' +
-        '<button class="btn ghost" id="impInbox">从收件箱导入</button></div>' +
-      '<div class="hint" id="inboxHint" style="margin-top:8px;line-height:1.6">收件箱是服务器上的一个文件夹（不是邮箱），正在获取当前环境的目录…</div>') +
-    card("JS 爬虫源",
-      '<div class="hint">支持 .js 爬虫和 CatVodOpen 的 <b>index.js.md5</b> 接口（会先校验 MD5，再下载 JS 存入 www/js/ 并登记）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
-      '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5） <button class="btn ghost sm" type="button" data-scan-target="jsUrls">扫码</button></span>' +
-        '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js 或 https://…/node/-/index.js.md5"></textarea></div>' +
+    card("统一地址导入（自动识别）",
+      '<label class="field" for="sourceName">来源名称（可选）<input id="sourceName" maxlength="80" placeholder="例如 SikROo 4K；留空按网址生成名称"></label>' +
+      '<div class="field"><span>地址（一行一个） <button class="btn ghost sm" type="button" data-scan-target="impUrl">扫码</button></span>' +
+        '<textarea id="impUrl" rows="2" placeholder="任意地址：TVBox JSON / 猫影视 /open / index.js.md5 / spider.js / CMS API / m3u / py"></textarea></div>' +
       '<div class="row" style="margin-top:8px">' +
-        '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
-        '<span class="hint" id="jsFileName"></span>' +
-        '<button class="btn primary sm" id="jsGo" style="margin-left:auto">导入 JS 源</button></div>' +
-      '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
-    card("猫影视 / G-box 接口",
-      '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
-        '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext；TVBox 配置的顶层 <code>spider</code> 也会写入全局输出配置（csp_ 类源依赖它）。</div>' +
-      '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catUrls">扫码</button></span>' +
-        '<textarea id="catUrls" rows="2" placeholder="http://…:4567/open"></textarea></div>' +
-      '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catNodeUrls">扫码</button></span>' +
-        '<textarea id="catNodeUrls" rows="2" placeholder="http://…:4567/node/-/index.js.md5"></textarea></div>' +
-      '<div class="row" style="margin-top:8px">' +
-        '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
-        '<span class="hint" id="catMsg"></span></div>' +
-      '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
+        '<button class="btn primary" id="impUrlGo">自动识别并导入</button>' +
+        '<button class="btn ghost" id="impInbox">从收件箱导入</button>' +
+        '<span class="hint" id="autoKindMsg"></span></div>' +
+      '<div class="hint" style="margin-top:8px;line-height:1.6">粘贴地址即可，会自动识别 TVBox JSON、猫影视 /open、JS 爬虫（.js）、index.js.md5、CMS API、m3u / 直播文本、.py、.zip，并选择对应导入方式。</div>' +
+      '<div class="hint" id="inboxHint" style="margin-top:6px;line-height:1.6">收件箱是服务器上的一个文件夹（不是邮箱），正在获取当前环境的目录…</div>') +
+    '<details class="adv-import"><summary>高级：按类型手动导入（JS / 猫影视 / G-box）</summary>' +
+      card("JS 爬虫源",
+        '<div class="hint">支持 .js 爬虫和 CatVodOpen 的 <b>index.js.md5</b> 接口（会先校验 MD5，再下载 JS 存入 www/js/ 并登记）。远程地址直接登记；本地文件会存到 www/js/ 并生成源。</div>' +
+        '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5） <button class="btn ghost sm" type="button" data-scan-target="jsUrls">扫码</button></span>' +
+          '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js 或 https://…/node/-/index.js.md5"></textarea></div>' +
+        '<div class="row" style="margin-top:8px">' +
+          '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
+          '<span class="hint" id="jsFileName"></span>' +
+          '<button class="btn primary sm" id="jsGo" style="margin-left:auto">导入 JS 源</button></div>' +
+        '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
+      card("猫影视 / G-box 接口",
+        '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
+          '相对 api、ext 会自动补全为配置地址同源的绝对地址，并保留 type 与 ext；TVBox 配置的顶层 <code>spider</code> 也会写入全局输出配置（csp_ 类源依赖它）。</div>' +
+        '<div class="field" style="margin-top:10px"><span>猫影视配置接口（/open，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catUrls">扫码</button></span>' +
+          '<textarea id="catUrls" rows="2" placeholder="http://…:4567/open"></textarea></div>' +
+        '<div class="field" style="margin-top:8px"><span>猫影视 node 配置接口（index.js.md5，一行一个） <button class="btn ghost sm" type="button" data-scan-target="catNodeUrls">扫码</button></span>' +
+          '<textarea id="catNodeUrls" rows="2" placeholder="http://…:4567/node/-/index.js.md5"></textarea></div>' +
+        '<div class="row" style="margin-top:8px">' +
+          '<button class="btn primary sm" id="catGo" type="button">导入猫影视接口</button>' +
+          '<span class="hint" id="catMsg"></span></div>' +
+        '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
+    '</details>' +
     '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="presetAll" type="button" aria-pressed="false">全选</button><button class="btn primary sm" id="presetImport" type="button">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div id="presetMsg" class="hint" role="status" style="margin-top:6px"></div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
     '<div class="card" id="monitorCard"><div class="row" style="gap:8px;flex-wrap:wrap"><b>网盘域名监测替换</b><span class="hint">只修改已验证的源配置字段，确认后先备份</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button><button class="btn ghost sm" id="monitorRollback" disabled>回滚上次替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div class="scroll" id="monitorList" style="max-height:44vh;overflow:auto;margin-top:8px"></div></div><div id="impResult"></div>';
 
@@ -77,7 +81,7 @@ export default async function importPage(root){
     });
   }
   let importPairTimer = null, importPairSeq = 0;
-  const pairFieldLabels = {impUrl:"从地址导入", jsUrls:"JS 地址", catUrls:"猫影视配置接口", catNodeUrls:"猫影视 node 配置接口"};
+  const pairFieldLabels = {impUrl:"统一地址导入", jsUrls:"JS 地址", catUrls:"猫影视配置接口", catNodeUrls:"猫影视 node 配置接口"};
   function stopImportPair(){
     importPairSeq++;
     if(importPairTimer){ clearTimeout(importPairTimer); importPairTimer = null; }
@@ -103,13 +107,14 @@ export default async function importPage(root){
       return;
     }
     const parts = text.split(/\s+/).filter(Boolean);
-    const js = parts.filter(x => /\.(?:js|md5)(?:\?.*)?$/i.test(x));
-    const other = parts.filter(x => !js.includes(x));
-    if(other.length) $("#impUrl").value = other.join("\n");
-    if(js.length) $("#jsUrls").value = js.join("\n");
-    if(box) box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址：普通地址 ' + other.length + ' 个已填入“从地址导入”，JS/md5 ' + js.length + ' 个已填入“JS 爬虫源”。请检查后点对应“导入”按钮。</div>';
+    const el = $("#impUrl");
+    if(el && parts.length){
+      const cur = String(el.value || "").trim();
+      el.value = cur ? cur + "\n" + parts.join("\n") : parts.join("\n");
+    }
+    if(box) box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址，已填入「统一地址导入」输入框。请检查后点“自动识别并导入”。</div>';
     toast("已收到手机填写，已填入源地址");
-    const targetBtn = document.querySelector(other.length ? "#impUrlGo" : "#jsGo");
+    const targetBtn = $("#impUrlGo");
     if(targetBtn) setTimeout(() => targetBtn.focus({preventScroll:true}), 50);
   }
   async function pollImportPair(id, seq, targetId, kind){
@@ -376,15 +381,72 @@ export default async function importPage(root){
       files = []; input.value = ""; pick([]);
     }catch(e){ toast(e.message, true); }
   });
-  $("#impUrlGo").addEventListener("click", async () => {
-    const urls = ($("#impUrl").value || "").split(/\s+/).filter(Boolean);
+  function jsImportResults(r, url){
+    const out = [];
+    for(const a of (r.added || [])) out.push({file:a.api||a.name||url, status:"imported", key:a.key, reason:"已新增 JS 源："+(a.name||"")});
+    for(const it of (r.items || [])){
+      if(it.status === "local" || it.status === "remote") continue;
+      out.push({file:it.file||url, status:it.status||"skipped", key:it.key||"", reason:it.reason||(it.status==="duplicate"?"源已存在，已跳过":"")});
+    }
+    return out;
+  }
+  async function autoImportUrls(){
+    const el=$("#impUrl"); const urls=(el?el.value:"").split(/\s+/).filter(Boolean);
     if(!urls.length) return toast("先填地址", true);
+    if(urls.length > 30) return toast("一次最多 30 个地址", true);
+    const srcEl=$("#sourceName"); const srcName=srcEl?srcEl.value.trim():"";
+    const btn=$("#impUrlGo"); if(btn) btn.disabled=true;
+    const results=[], counts={};
     try{
-      const r = await api("/api/import-url", { urls, replaceSameName: $("#impReplace").checked, origin: "从地址导入", sourceName:$("#sourceName").value.trim() });
-      show(r.results || []);
-      autoCheck(r.results || []);
-    }catch(e){ toast(e.message, true); }
-  });
+      for(let i=0;i<urls.length;i++){
+        const url=urls[i];
+        if($("#autoKindMsg")) $("#autoKindMsg").textContent="正在识别 "+(i+1)+"/"+urls.length+"…";
+        try{
+          const d=await api("/api/subscribe",{url});
+          if(!d.ok) throw new Error(d.error||"无法识别");
+          const fmt=d.format||"unknown"; counts[fmt]=(counts[fmt]||0)+1;
+          if(fmt==="js_md5"||fmt==="js_spider"||fmt==="js_encrypted"||fmt==="js_other"){
+            const r=await api("/api/import-js",{urls:[url],origin:"统一地址导入",sourceName:srcName});
+            results.push(...jsImportResults(r,url));
+          }else if(fmt==="cms_api"){
+            const r=await api("/api/import-cms",{items:[{name:"",url,type:1}],scan:false,origin:"统一地址导入",sourceUrl:url,sourceName:srcName});
+            for(const a of (r.added||[])) results.push({file:url,status:"imported",key:a.key,reason:"已新增 CMS 源："+(a.name||"")});
+            for(const sk of (r.skipped||[])) results.push({file:url,status:"duplicate",reason:(sk.name||"")+"："+(sk.reason||"已存在")});
+            if(!(r.added||[]).length && !(r.skipped||[]).length) results.push({file:url,status:"invalid",reason:"CMS 未新增"});
+          }else if(fmt==="multi_repo"){
+            const subs=(d.items||[]).map(x=>x.url).filter(Boolean).slice(0,10);
+            for(const su of subs){
+              try{ const r=await api("/api/import-url",{urls:[su],replaceSameName:$("#impReplace").checked,origin:"统一地址导入",sourceName:srcName}); results.push(...(r.results||[])); }
+              catch(e){ results.push({file:su,status:"invalid",reason:e.message||String(e)}); }
+            }
+            if(!subs.length) results.push({file:url,status:"invalid",reason:"多仓配置没有可导入的地址"});
+          }else if(fmt==="libretv"){
+            const items=(d.items||[]).filter(x=>x.url).map(x=>({name:x.name||x.url,url:x.url,type:1}));
+            if(!items.length) results.push({file:url,status:"invalid",reason:"列表为空"});
+            else{
+              const r=await api("/api/import-cms",{items,scan:false,origin:"统一地址导入",sourceUrl:url,sourceName:srcName});
+              for(const a of (r.added||[])) results.push({file:url,status:"imported",key:a.key,reason:"已新增 CMS 源："+(a.name||"")});
+              for(const sk of (r.skipped||[])) results.push({file:url,status:"duplicate",reason:(sk.name||"")+"："+(sk.reason||"已存在")});
+            }
+          }else if(fmt==="conflux"){
+            results.push({file:url,status:"invalid",reason:"Conflux 格式请到「订阅识别」导入"});
+          }else{
+            const r=await api("/api/import-url",{urls:[url],replaceSameName:$("#impReplace").checked,origin:"统一地址导入",sourceName:srcName});
+            results.push(...(r.results||[]));
+            if(!(r.results||[]).length) results.push({file:url,status:"invalid",reason:"未识别出可导入内容"});
+          }
+        }catch(e){ results.push({file:url,status:"invalid",reason:(e&&e.message)||String(e)}); }
+      }
+      const ok=results.filter(y=>["imported","replaced"].includes(y.status)).length;
+      const kinds=Object.keys(counts).map(k=>k+"×"+counts[k]).join(" · ");
+      if($("#autoKindMsg")) $("#autoKindMsg").textContent="识别类型："+(kinds||"-")+"；成功 "+ok+" / "+results.length+" 条";
+      if(results.length) show(results);
+      autoCheck(results);
+      toast("统一地址导入完成：成功 "+ok+" 条"+(results.length?("，共 "+results.length+" 条"):""), results.length>0 && ok===0);
+    }catch(e){ toast(e.message||String(e), true); }
+    finally{ if(btn) btn.disabled=false; }
+  }
+  $("#impUrlGo").addEventListener("click", autoImportUrls);
   $("#impInbox").addEventListener("click", async () => {
     try{ const r = await api("/api/import-inbox", { origin: "收件箱" }); show(r.results || []); autoCheck(r.results || []); }
     catch(e){ toast(e.message, true); }
@@ -393,15 +455,26 @@ export default async function importPage(root){
   async function autoCheck(results){
     if(!results || !results.length) return;
     if(!$("#impAuto") || !$("#impAuto").checked) return;
-    const keys = results.filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean);
+    const keys = [...new Set(results.filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean))];
     if(!keys.length) return;
     try{
-      const r = await api("/api/stage", { action:"check", keys });
-      toast(r.started ? ("已自动检测本次新增 " + keys.length + " 个，去检测中心查看") : "检测未启动", !r.started);
-      const box = $("#impResult");
-      if(box && r.started){
-        box.insertAdjacentHTML("beforeend",
-          '<div class="hint" style="margin-top:8px">检测已在后台开始：<a href="#/stage">去检测中心看结果</a></div>');
+      const [h, rt] = await Promise.all([api("/api/health/summary"), api("/api/runtime")]);
+      const info = {}; (h.items || []).forEach(x => { info[x.key] = x; });
+      const caps = rt.capabilities || {};
+      const cmsKeys = keys.filter(k => (info[k] || {}).sourceType === "cms" && caps.cmsDirect);
+      const pyKeys = keys.filter(k => { const x = info[k] || {}; return x.sourceType === "py" && x.sourceLocation === "local" && caps.pythonRuntime; });
+      const jsKeys = keys.filter(k => (info[k] || {}).sourceType === "js" && caps.nodeRunner);
+      let started = 0;
+      if(cmsKeys.length){ try{ const r = await api("/api/cms-scan", {keys:cmsKeys}); if(r.started) started += cmsKeys.length; }catch(e){} }
+      if(jsKeys.length){ try{ const r = await api("/api/js/scan", {keys:jsKeys, promote:false, demote_bad:false}); if(r.ok) started += jsKeys.length; }catch(e){} }
+      if(pyKeys.length){ try{ const r = await api("/api/stage", {action:"check", keys:pyKeys}); if(r.started) started += pyKeys.length; }catch(e){} }
+      const other = keys.length - cmsKeys.length - pyKeys.length - jsKeys.length;
+      if(started){
+        const box = $("#impResult");
+        if(box) box.insertAdjacentHTML("beforeend", '<div class="hint" style="margin-top:8px">已自动开始检测 ' + started + ' 个源：<a href="#/stage">去检测中心看结果</a>' + (other ? ('；另有 ' + other + ' 个客户端源不支持服务端自动检测，可用本机实播/客户端验证') : '') + '</div>');
+        toast("已自动开始检测 " + started + " 个源");
+      }else if(keys.length){
+        toast("本次新增源暂不支持自动检测：" + (other || keys.length) + " 个，可用本机实播/客户端验证", false);
       }
     }catch(e){ toast("自动检测失败：" + e.message, true); }
   }

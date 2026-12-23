@@ -1192,6 +1192,22 @@ def subscribe_detect(url):
         return {"ok": False, "error": "下载失败: %s" % str(e)[:100]}
     text = raw.decode("utf-8", "replace")
     low = url.lower()
+    low_path = urlparse(url).path.lower().rstrip("/")
+    if low_path.endswith(".md5"):
+        mm = re.search(r"[0-9a-fA-F]{32}", text)
+        return {"ok": True, "format": "js_md5", "meta": {"md5": mm.group(0).lower() if mm else "", "bytes": len(raw)}, "items": []}
+    if low_path.endswith(".js"):
+        try:
+            low_text = text.lower()
+            if text[:40].startswith(("ENC1:", "ENC2:")):
+                fmt = "js_encrypted"
+            elif any(sig.lower() in low_text for sig in JS_SPIDER_SIGNS):
+                fmt = "js_spider"
+            else:
+                fmt = "js_other"
+        except Exception:
+            fmt = "js_other"
+        return {"ok": True, "format": fmt, "meta": {"bytes": len(raw)}, "items": []}
     if low.endswith((".m3u", ".m3u8")) or text.lstrip().startswith("#EXTM3U"):
         return {"ok": True, "format": "m3u", "meta": {"lines": text.count("\n") + 1}, "items": []}
     doc = None
@@ -1209,7 +1225,8 @@ def subscribe_detect(url):
         if isinstance(doc.get("urls"), list):
             return {"ok": True, "format": "multi_repo",
                     "meta": {"urls": len(doc.get("urls") or [])},
-                    "items": [{"name": str((x or {}).get("name") or (x or {}).get("url") or "")[:60]}
+                    "items": [{"name": str((x or {}).get("name") or (x or {}).get("url") or "")[:60],
+                               "url": str((x or {}).get("url") or "")[:300]}
                               for x in (doc.get("urls") or [])[:10]]}
         if isinstance(doc.get("sources"), list):
             return {"ok": True, "format": "libretv",
@@ -1223,6 +1240,8 @@ def subscribe_detect(url):
                                "version": str(p.get("version") or ""), "url": str(p.get("url") or ""),
                                "md5": str(p.get("md5") or "")} for p in (doc.get("packages") or [])
                               if isinstance(p, dict)][:80]}
+        if isinstance(doc.get("list"), list) and any(k in doc for k in ("page", "pagecount", "page_count", "total")):
+            return {"ok": True, "format": "cms_api", "meta": {"list": len(doc.get("list") or [])}, "items": []}
         return {"ok": True, "format": "json_other", "meta": {"keys": list(doc.keys())[:8]}, "items": []}
     if isinstance(doc, list):
         return {"ok": True, "format": "json_other", "meta": {"array": len(doc)}, "items": []}
@@ -1339,7 +1358,13 @@ def backup_cfg(tag="auto"):
     """改动前备份，返回备份文件名"""
     name = f"tvbox-{now()}-{tag}.json"
     dst = os.path.join(BACKUPS, name)
-    shutil.copy2(CFG, dst)
+    try:
+        os.makedirs(BACKUPS, exist_ok=True)
+    except OSError:
+        pass
+    # Android app-private filesystems can reject shutil.copystat utime (Python issue 28141);
+    # copy contents only. save_cfg also survives a backup OSError so a validated import is not lost.
+    shutil.copyfile(CFG, dst)
     files = sorted(f for f in os.listdir(BACKUPS) if f.endswith(".json"))
     for old in files[:-BACKUP_KEEP]:
         try:
@@ -1479,7 +1504,15 @@ def regen_configs(cfg):
 
 
 def save_cfg(cfg, tag="edit"):
-    backup_cfg(tag)
+    try:
+        backup_cfg(tag)
+    except OSError as e:
+        # Backup metadata/permission trouble must not discard a validated import.
+        # The config write below is atomic; leave a visible audit record instead.
+        try:
+            audit("backup-warning", ("%s: %s" % (tag, e))[:160])
+        except Exception:
+            pass
     atomic_write(CFG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     regen_configs(cfg)
 

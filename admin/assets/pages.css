@@ -219,3 +219,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .phone-perm-note{font-size:11.5px;color:var(--muted);line-height:1.5}
 .phone-perm-note .btn{margin-left:4px}
 @media (max-width:768px){.phone-perm{margin:10px 14px 0}.phone-perm-item .btn{width:100%;justify-content:center}}
+
+
+.adv-import{margin-top:4px}
+.adv-import>summary{cursor:pointer;color:var(--muted);font-size:12.5px;padding:8px 2px}
