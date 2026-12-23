@@ -75,6 +75,30 @@ class PlayerClientTests(unittest.TestCase):
         threading.Thread(target=html_srv.serve_forever, daemon=True).start(); self.addCleanup(html_srv.server_close); self.addCleanup(html_srv.shutdown)
         self.assertEqual(player_clients.scan(ports=[html_srv.server_address[1]], timeout=0.5), [])
 
+    def test_probe_accepts_ipv6_only_fongmi_listener(self):
+        import socket
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                if self.path != "/device":
+                    self.send_response(404); self.end_headers(); return
+                b = json.dumps({"uuid":"v6-uuid", "name":"Mock IPv6 FongMi", "ip":"http://192.0.2.5:9978", "type":1, "time":1}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        class V6Server(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        srv = V6Server(("::1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        port = srv.server_address[1]
+        with patch.object(player_clients, "listening_owner", return_value=10114):
+            got = player_clients.probe(port, timeout=1.0)
+        self.assertIsNotNone(got, "IPv6-only OK影视 /device was not detected")
+        self.assertEqual(got["port"], port); self.assertEqual(got["name"], "Mock IPv6 FongMi")
+        self.assertEqual(got["modeName"], "手机")
+
 
     def test_proc_listener_uids_parser(self):
         txt = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"

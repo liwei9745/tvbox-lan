@@ -6093,7 +6093,7 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json({"ok": False, "error": "这个源还没有可用的最终播放地址；先做检测或深度复核后再试"}, 409)
             clients = player_clients.scan()
             if not clients:
-                return self.send_json({"ok": False, "error": "本机未发现 FongMi 系客户端 API。请先在 TV 上打开支持本地服务的 FongMi / OK影视。"}, 409)
+                return self.send_json({"ok": False, "error": "本机未发现 FongMi 系客户端 API。请先在本机打开支持本地服务的 FongMi / OK影视。"}, 409)
             return self.send_json({"ok": True, "key": key, "url": url, "clients": clients})
         if action == "test":
             try: port = int(body.get("port") or 0)
@@ -10426,4 +10426,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

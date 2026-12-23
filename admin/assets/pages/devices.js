@@ -163,7 +163,7 @@ export default async function devicesPage(root){
 
   function renderPlayerClients(){
     $("#playerClients").innerHTML = card("本机播放器客户端验证（可选）",
-      '<div class="hint" style="line-height:1.6">不需要 SSH / ADB。仅访问本机 <code>127.0.0.1:9978–9998</code>，扫描 FongMi / OK影视系客户端公开的本地 HTTP API；只有 <code>/device</code> 返回合法 JSON 才识别。<b>完整源解析仍用检测中心，这里只复测最终播放 URL 能否真正开始播放。</b>测试时会自动把客户端切到前台并推送，结束自动返回本页。<br>注：影视仓/TVBox 的本地 Web 控制页（如 9980）只有 <code>/action</code>，没有 <code>/device</code>、<code>/media</code>，只能触发不能读回判定，所以不会列入此处。</div>' +
+      '<div class="hint" style="line-height:1.6">不需要 SSH / ADB。仅访问本机回环 <code>127.0.0.1 / [::1]</code> 的 9978–9998 端口，扫描 FongMi / OK影视系客户端公开的本地 HTTP API；只有 <code>/device</code> 返回合法 JSON 才识别。<b>完整源解析仍用检测中心，这里只复测最终播放 URL 能否真正开始播放。</b>测试时会自动把客户端切到前台并推送，结束自动返回本页。<br>注：影视仓/TVBox 的本地 Web 控制页（如 9980）只有 <code>/action</code>，没有 <code>/device</code>、<code>/media</code>，只能触发不能读回判定，所以不会列入此处。</div>' +
       '<div class="row" style="gap:6px;margin-top:8px"><button class="btn ghost sm" id="pcScan" type="button">扫描本机客户端</button><span class="hint" id="pcScanMsg">尚未扫描</span></div>' +
       '<div id="pcListBox"></div>' +
       '<div class="field" style="margin-top:10px"><span>最终播放 URL（来自检测中心，仅 http/https）</span><input id="pcUrl" autocomplete="off" placeholder="https://example.com/video.m3u8"></div>' +
@@ -173,7 +173,7 @@ export default async function devicesPage(root){
     $("#pcListBox").addEventListener("click", e => { const b=e.target.closest("[data-pc-test]"); if(b) testPlayerClient(b); });
   }
   async function scanPlayerClients(){
-    const msg=$("#pcScanMsg"); msg.textContent="正在扫描 127.0.0.1:9978–9998…";
+    const msg=$("#pcScanMsg"); msg.textContent="正在扫描本机回环 127.0.0.1 / [::1] 的 9978–9998…";
     try{
       const r=await api("/api/player-clients/scan", {});
       const clients=r.clients||[];

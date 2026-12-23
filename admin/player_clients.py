@@ -1,4 +1,4 @@
-"""On-device optional FongMi/OK-family local HTTP API playback probe (127.0.0.1 only)."""
+"""On-device optional FongMi/OK-family local HTTP API playback probe (IPv4+IPv6 loopback only)."""
 import json
 import time
 import urllib.parse
@@ -13,18 +13,31 @@ class ProbeError(Exception):
     pass
 
 
-def _request(port, path, data=None, timeout=1.5, limit=65536):
-    if not isinstance(port, int) or not (1 <= port <= 65535):
-        raise ValueError("端口无效")
+_LOOPBACK_HOSTS = ("127.0.0.1", "[::1]")
+
+
+def _request_host(host, port, path, data=None, timeout=1.5, limit=65536):
     body = None
     headers = {"Accept": "application/json, text/plain, */*"}
     if data is not None:
         body = urllib.parse.urlencode(data).encode("utf-8")
         headers["Content-Type"] = "application/x-www-form-urlencoded"
-    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=body, headers=headers)
+    req = urllib.request.Request("http://%s:%d%s" % (host, port, path), data=body, headers=headers)
     with _NO_PROXY.open(req, timeout=timeout) as r:
         raw = r.read(limit)
     return raw.decode("utf-8", "replace").strip()
+
+
+def _request(port, path, data=None, timeout=1.5, limit=65536):
+    if not isinstance(port, int) or not (1 <= port <= 65535):
+        raise ValueError("端口无效")
+    last = None
+    for host in _LOOPBACK_HOSTS:
+        try:
+            return _request_host(host, port, path, data=data, timeout=timeout, limit=limit)
+        except Exception as e:
+            last = e
+    raise last
 
 
 def _json(text):
