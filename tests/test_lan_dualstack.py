@@ -61,5 +61,12 @@ class LanDualStackTests(unittest.TestCase):
         self.assertIn('rmnet|ccmni|tun|ppp', js)
         self.assertIn('rows.sort', js)
 
+    def test_local_service_origins_rewrite_to_current_host(self):
+        txt = '{"parses":[{"url":"http://127.0.0.1:18092/parse?url="}],"live":"http://192.168.100.5:18091/live.m3u","local":"http://127.0.0.1:5266/iptv.m3u"}'
+        out = self.mod.rewrite_local_service_hosts(txt, '[fd5f:1445:58e0:0:87f:b6ff:fec8:9132]:18090')
+        self.assertIn('http://[fd5f:1445:58e0:0:87f:b6ff:fec8:9132]:18092/parse?url=', out)
+        self.assertIn('http://[fd5f:1445:58e0:0:87f:b6ff:fec8:9132]:18091/live.m3u', out)
+        self.assertIn('http://127.0.0.1:5266/iptv.m3u', out)
+
 if __name__ == '__main__':
     unittest.main()

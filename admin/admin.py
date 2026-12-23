@@ -3536,6 +3536,19 @@ def start_parsecheck(keys):
     return True
 
 
+def rewrite_local_service_hosts(txt, host_header):
+    """Rewrite cached local service origins (18090-18092) to the current request host."""
+    try:
+        up = urlparse("//" + ((host_header or "").strip() or "127.0.0.1:18090"))
+        hn = up.hostname or "127.0.0.1"
+        hp = ("[%s]" % hn) if ":" in hn else hn
+        for p in (18090, 18091, 18092):
+            txt = re.sub(r"http://(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):%d" % p,
+                         "http://%s:%d" % (hp, p), txt)
+    except Exception:
+        pass
+    return txt
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TVBoxAdmin/1.0"
     protocol_version = "HTTP/1.1"
@@ -4306,6 +4319,7 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     _port = _up.port or 18090
                     _base = "http://%s:%d/" % (("[%s]" % _hn) if ":" in _hn else _hn, _port)
                     txt = txt.replace('"./py/', '"' + _base + "py/").replace('"./js/', '"' + _base + "js/")
+                    txt = rewrite_local_service_hosts(txt, self.headers.get("Host"))
                 except Exception:
                     pass
                 return self.send_text(txt, "application/json; charset=utf-8")
@@ -4317,9 +4331,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     txt = fh.read()
                 # 把 ./py/、./js/ 转成绝对地址：客户端（ArcaneTV/猫源 JSON 订阅/FongMi）不一定按配置地址解析相对路径
                 try:
-                    _host = (self.headers.get("Host") or "192.168.100.5:18090").split(":")[0].strip() or "192.168.100.5"
+                    _up = urlparse("//" + ((self.headers.get("Host") or "").strip() or "127.0.0.1:18090"))
+                    _hn = _up.hostname or "127.0.0.1"
+                    _host = ("[%s]" % _hn) if ":" in _hn else _hn
                     _base = "http://%s:18090/" % _host
                     txt = txt.replace('"./py/', '"' + _base + "py/").replace('"./js/', '"' + _base + "js/")
+                    txt = rewrite_local_service_hosts(txt, self.headers.get("Host"))
                 except Exception:
                     pass
                 return self.send_text(txt, "application/json; charset=utf-8")
