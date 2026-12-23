@@ -16,7 +16,12 @@ function packUrl(client){
 async function previewUrl(url){
   const d = drawer({ title: "接口预览", body: '<div class="hint">读取中…</div>' });
   try{
-    const r = await fetch(url);
+    let fetchUrl = url;
+    try{
+      const u = new URL(url, location.href);
+      if(u.origin === lanOrigin() && u.origin !== location.origin) fetchUrl = u.pathname + u.search;
+    }catch(_){}
+    const r = await fetch(fetchUrl);
     const text = await r.text();
     let html = "";
     if(/json/i.test(r.headers.get("content-type") || "") || text.trim().startsWith("{")){

@@ -40,6 +40,8 @@ class ClientsSubscriptionMergeTests(unittest.TestCase):
         self.assertIn('previewUrl(b.dataset.prev)', js)
         self.assertIn('深度扫描版', js)
         self.assertIn('未验证/失效源不会出现在正式接口里', js)
+        self.assertIn('fetchUrl = u.pathname + u.search', js)
+        self.assertIn('await fetch(fetchUrl)', js)
 
     def test_shareable_pages_use_lan_origin_not_location_origin(self):
         for name in ('clients.js', 'library.js', 'live.js', 'play.js', 'sites.js', 'tools.js', 'dashboard.js'):
