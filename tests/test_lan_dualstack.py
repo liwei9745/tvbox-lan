@@ -58,6 +58,8 @@ class LanDualStackTests(unittest.TestCase):
         self.assertIn('fun lanAddresses(): String', kt)
         self.assertIn('paintLanShare', js)
         self.assertIn('lanShare', js)
+        self.assertIn('rmnet|ccmni|tun|ppp', js)
+        self.assertIn('rows.sort', js)
 
 if __name__ == '__main__':
     unittest.main()

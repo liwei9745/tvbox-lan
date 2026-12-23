@@ -178,11 +178,14 @@ export default async function clientsPage(root){
     if(!items.length){ box.innerHTML = ""; return; }
     const seen = new Set(); const rows = [];
     for(const it of items){
+      const ifn = String((it && it.iface) || "").toLowerCase();
+      if(/^(rmnet|ccmni|tun|ppp|dummy|sit|ip6tnl)/.test(ifn)) continue;
       const a = String((it && it.address) || ""); if(!a) continue;
       const v6 = it.family === "ipv6" || a.includes(":");
       const u = "http://" + (v6 ? "[" + a + "]" : a) + ":18090/app#/clients";
       if(seen.has(u)) continue; seen.add(u); rows.push({u, v6});
     }
+    rows.sort((a, b) => (a.v6 ? 1 : 0) - (b.v6 ? 1 : 0));
     if(!rows.length){ box.innerHTML = ""; return; }
     box.innerHTML = '<div style="margin-bottom:4px">其他设备在同一局域网可打开下面的地址（打开后本页配置地址会自动用局域网地址）：</div>' +
       rows.map(r => '<div class="row" style="gap:6px;padding:2px 0"><span class="tag">' + (r.v6 ? "IPv6" : "IPv4") + '</span><a class="mono hint" href="' + esc(r.u) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.u) + '</a><button class="btn ghost sm" type="button" data-lan-copy="' + esc(r.u) + '">复制</button></div>').join("") +
