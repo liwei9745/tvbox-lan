@@ -187,4 +187,12 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("renderSeq", core); self.assertIn("window.scrollTo(0, 0)", core)
         self.assertIn("sideNav.scrollTop = 0;", html)
 
+
+    def test_import_results_use_mobile_cards(self):
+        js = (ROOT / "admin/assets/pages/import.js").read_text(encoding="utf-8")
+        css = (ROOT / "admin/assets/pages.css").read_text(encoding="utf-8")
+        self.assertIn("imp-result-list", js)
+        self.assertIn("statusLabel", js)
+        self.assertIn(".imp-result-list{", css)
+        self.assertNotIn("文件/地址</th><th>结果", js)
 if __name__ == "__main__": unittest.main()

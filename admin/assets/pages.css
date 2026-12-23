@@ -196,3 +196,12 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .ring{position:relative;width:38px;height:38px;flex:0 0 auto;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--p,0)*1%),var(--surface-3) 0)}
 .ring>span{position:absolute;inset:4px;border-radius:50%;background:var(--surface);display:grid;place-items:center;font-size:10px;color:var(--muted)}
 .ring>span>b{color:var(--text);font-size:10px}
+
+
+/* 导入结果：手机可读卡片（避免 780px 宽表把结果/说明挤出屏幕） */
+.imp-result-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;min-width:0}
+.imp-result{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);padding:10px 12px;min-width:0}
+.imp-result-head{margin-bottom:4px}
+.imp-result-file{font-size:12px;line-height:1.5;overflow-wrap:anywhere;word-break:break-word}
+.imp-result-reason{margin-top:4px;font-size:12px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere;word-break:break-word}
+.imp-result-tip{margin-top:8px;line-height:1.55}

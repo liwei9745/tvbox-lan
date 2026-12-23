@@ -462,17 +462,28 @@ export default async function importPage(root){
     }catch(e){ $("#catMsg").textContent = "导入失败：" + e.message; }
   });
   function show(results){
-    const ok = results.filter(x => x.status === "imported" || x.status === "replaced").length;
+    const count = (st) => results.filter(x => x.status === st).length;
+    const ok = count("imported") + count("replaced");
+    const dup = count("duplicate");
+    const bad = results.length - ok - dup;
+    const statusLabel = { imported:"已导入", replaced:"已替换", duplicate:"已存在", skipped:"已跳过", invalid:"失败", local:"已下载", remote:"已登记" };
+    const statusClass = (st) => st === "imported" || st === "replaced" ? "ok" : st === "duplicate" || st === "skipped" ? "warn" : "bad";
     $("#impResult").innerHTML = card("导入结果",
-      '<div class="row" style="gap:6px">' + tag("成功 " + ok, "ok") + tag("共 " + results.length + " 条") + "</div>" +
-      '<div class="scroll" style="overflow:auto;max-height:46vh;margin-top:10px">' +
-        '<table class="tbl"><thead><tr><th>文件/地址</th><th>结果</th><th>说明</th></tr></thead><tbody>' +
-        (results.length ? results.map(x =>
-          "<tr><td class='mono hint' style='word-break:break-all'>" + esc(x.file || "") + "</td>" +
-          "<td>" + tag(x.status || "?", x.status === "imported" ? "ok" : x.status === "replaced" ? "warn" : "bad") + "</td>" +
-          "<td class='hint'>" + esc(x.reason || x.key || "") + "</td></tr>").join("")
-          : '<tr><td colspan="3">' + empty("没有结果") + "</td></tr>") +
-        "</tbody></table></div>");
+      '<div class="row" style="gap:6px">' + tag("成功 " + ok, "ok") + (dup ? tag("已存在 " + dup, "warn") : "") +
+      (bad ? tag("未导入 " + bad, "bad") : "") + tag("共 " + results.length + " 条") + "</div>" +
+      '<div class="imp-result-list">' +
+        (results.length ? results.map(x => {
+          const st = x.status || "?";
+          return '<div class="imp-result">' +
+            '<div class="imp-result-head">' + tag(statusLabel[st] || st, statusClass(st)) + "</div>" +
+            '<div class="imp-result-file mono">' + esc(x.file || "") + "</div>" +
+            (x.reason || x.key ? '<div class="imp-result-reason">' + esc(x.reason || x.key) + "</div>" : "") +
+            "</div>";
+        }).join("") : empty("没有结果")) +
+      "</div>" +
+      (bad ? '<div class="hint imp-result-tip">有未导入的项目：请查看每项说明。若提示超时、连接失败或 TLS 错误，请确认手机联网，并在系统设置中允许 TVBox-LAN 使用 WLAN/移动数据（如 MIUI 联网控制）；也可换 Wi‑Fi / 网络后重试。</div>' : "") +
+      (dup && !ok && !bad ? '<div class="hint imp-result-tip">全部项目都已存在，说明之前已成功导入；无需重复导入，可到「概览」查看源总数。</div>' : "")
+    );
     refreshSourceMeta();
   }
 }
