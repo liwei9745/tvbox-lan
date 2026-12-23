@@ -5,7 +5,7 @@ import { card, tag, empty } from "../ui.js";
 function stamp(ts){ try{ return new Date(Number(ts || 0) * 1000).toLocaleString(); }catch(_){ return ""; } }
 
 export default async function devicesPage(root){
-  root.innerHTML = '<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div>';
+  root.innerHTML = '<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div><div id="playerClients" style="margin-top:16px"></div>';
   let profiles = [];
   let editing = null;
   let allowed = false;
@@ -161,6 +161,57 @@ export default async function devicesPage(root){
     catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc(location.origin + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = ""; }
   }
 
+  function renderPlayerClients(){
+    $("#playerClients").innerHTML = card("本机播放器客户端验证（可选）",
+      '<div class="hint" style="line-height:1.6">不需要 SSH / ADB。仅访问本机 <code>127.0.0.1:9978–9998</code>，扫描 FongMi / OK影视系客户端公开的本地 HTTP API；只有 <code>/device</code> 返回合法 JSON 才识别。<b>完整源解析仍用检测中心，这里只复测最终播放 URL 能否真正开始播放。</b>测试时会自动把客户端切到前台并推送，结束自动返回本页。<br>注：影视仓/TVBox 的本地 Web 控制页（如 9980）只有 <code>/action</code>，没有 <code>/device</code>、<code>/media</code>，只能触发不能读回判定，所以不会列入此处。</div>' +
+      '<div class="row" style="gap:6px;margin-top:8px"><button class="btn ghost sm" id="pcScan" type="button">扫描本机客户端</button><span class="hint" id="pcScanMsg">尚未扫描</span></div>' +
+      '<div id="pcListBox"></div>' +
+      '<div class="field" style="margin-top:10px"><span>最终播放 URL（来自检测中心，仅 http/https）</span><input id="pcUrl" autocomplete="off" placeholder="https://example.com/video.m3u8"></div>' +
+      '<label class="row hint" style="gap:6px"><input type="checkbox" id="pcAllowInterrupt">客户端正在播放时允许中断当前播放</label>' +
+      '<div id="pcResult" class="hint" role="status" style="margin-top:8px"></div>');
+    $("#pcScan").addEventListener("click", scanPlayerClients);
+    $("#pcListBox").addEventListener("click", e => { const b=e.target.closest("[data-pc-test]"); if(b) testPlayerClient(b); });
+  }
+  async function scanPlayerClients(){
+    const msg=$("#pcScanMsg"); msg.textContent="正在扫描 127.0.0.1:9978–9998…";
+    try{
+      const r=await api("/api/player-clients/scan", {});
+      const clients=r.clients||[];
+      if(!clients.length){
+        $("#pcListBox").innerHTML='<div class="hint" style="margin-top:8px">未发现 FongMi 系本机客户端 API。请在运行客户端的同一台设备上使用此页（例如 TV 上的导入源界面），并确认已安装、打开支持本地服务的 FongMi / OK影视版本。</div>';
+        msg.textContent="未发现"; return;
+      }
+      msg.textContent="发现 "+clients.length+" 个客户端";
+      $("#pcListBox").innerHTML='<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">' + clients.map(c => { const uidAttr=(c.uid===undefined||c.uid===null)?'':' data-pc-uid="'+esc(String(c.uid))+'"'; return '<div class="card flat" style="flex:1;min-width:220px;margin:0">' + tag("FongMi API") + ' <b>' + esc(c.name || ("端口 "+c.port)) + '</b>' + '<div class="hint mono">端口 '+esc(c.port)+' · '+esc(c.modeName)+'</div><button class="btn primary sm" type="button" data-pc-test="'+esc(c.port)+'"'+uidAttr+'>用这个客户端测试播放</button></div>'; }).join("") + '</div>';
+    }catch(e){ msg.textContent="扫描失败："+e.message; toast(e.message,true); }
+  }
+  async function testPlayerClient(btn){
+    const url=$("#pcUrl").value.trim(); if(!url) return toast("先填最终播放 URL", true);
+    const port=Number(btn.dataset.pcTest); const allow=$("#pcAllowInterrupt").checked;
+    const uid=btn.dataset.pcUid ? Number(btn.dataset.pcUid) : null;
+    const canHandoff=uid!==null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient==="function";
+    const old=btn.textContent; btn.disabled=true; btn.textContent="正在推送播放并检测…";
+    let handoffStarted=false;
+    try{
+      const payload={port,url,allowInterrupt:allow,timeout:15};
+      if(canHandoff) payload.handoffDelayMs=1500;
+      const p=api("/api/player-clients/test", payload);
+      if(canHandoff){
+        $("#pcResult").textContent="正在切换到客户端前台并推送播放…";
+        try{ handoffStarted=!!window.TVBoxHost.launchPlayerClient(uid); }catch(_){ handoffStarted=false; }
+        if(!handoffStarted) $("#pcResult").textContent="无法自动切到客户端，继续等待播放状态…";
+      } else {
+        $("#pcResult").textContent="已向本机客户端推送，正在等待播放状态…";
+      }
+      const r=await p;
+      const ok=!!r.ok;
+      $("#pcResult").innerHTML=(ok?tag("播放通过","ok"):tag(r.verdict||"失败", r.verdict==="busy"?"warn":"bad"))+' '+esc(r.message||"")+'<div class="hint">耗时 '+(r.elapsedMs||0)+'ms'+(r.seenStates?' · 状态 '+esc((r.seenStates||[]).join("→")):"")+'</div>';
+      toast(ok?"客户端已确认播放":"客户端播放验证未通过", !ok);
+    }catch(e){ $("#pcResult").textContent="验证请求失败："+e.message; toast(e.message,true); }
+    finally { btn.disabled=false; btn.textContent=old; if(handoffStarted){ try{ window.TVBoxHost.returnToApp(); }catch(_){} } }
+  }
+
   await load();
   if(allowed) renderForm(null);
+  renderPlayerClients();
 }

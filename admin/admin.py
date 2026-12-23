@@ -44,6 +44,7 @@ import service_policy
 import service_state
 import service_sync
 import device_links
+import player_clients
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -4084,6 +4085,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.api_service_status()
             if path == "/api/device-connections":
                 return self.api_device_connections("list", {})
+            if path == "/api/player-clients":
+                return self.api_player_clients("scan", {})
             if path == "/api/sync/status":
                 return self.send_json({"ok": True, **service_sync.public_status(ROOT)})
             if path == "/api/sync/backups":
@@ -5091,6 +5094,10 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.api_device_connections("test", body)
             if path == "/api/device-connections/delete":
                 return self.api_device_connections("delete", body)
+            if path == "/api/player-clients/scan":
+                return self.api_player_clients("scan", body)
+            if path == "/api/player-clients/test":
+                return self.api_player_clients("test", body)
             if path == "/api/service/docker":
                 return self.api_service_docker(body)
             if path == "/api/sync/check":
@@ -5912,6 +5919,32 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             if result is None: return self.send_json({"ok": False, "error": "连接不存在"}, 404)
             return self.send_json({"ok": bool(result.get("ok")), "message": result.get("message", ""), "details": result.get("details") or {}, "testedAt": result.get("testedAt"), "hostKeyMismatch": bool(result.get("hostKeyMismatch"))})
         return self.send_json({"ok": False, "error": "未知连接操作"}, 400)
+
+    def api_player_clients(self, action, body):
+        if not self.device_connection_allowed():
+            return self.send_json({"ok": False, "error": "客户端回环验证只允许在运行客户端 API 的本机访问"}, 403)
+        body = body if isinstance(body, dict) else {}
+        if action == "scan":
+            return self.send_json({"ok": True, "clients": player_clients.scan()})
+        if action == "test":
+            try: port = int(body.get("port") or 0)
+            except Exception: port = 0
+            if not (player_clients.PORT_FIRST <= port <= player_clients.PORT_LAST):
+                return self.send_json({"ok": False, "verdict": "invalid", "error": "客户端端口必须在 9978-9998 之间"}, 400)
+            if not player_clients.probe(port, timeout=0.8):
+                return self.send_json({"ok": False, "verdict": "invalid", "error": "该端口不是 FongMi 系客户端本地 API（/device 校验失败）"}, 404)
+            try: timeout = float(body.get("timeout") or 15)
+            except Exception: timeout = 15.0
+            timeout = max(3.0, min(30.0, timeout))
+            try: delay_ms = float(body.get("handoffDelayMs") or 0)
+            except Exception: delay_ms = 0.0
+            delay_ms = max(0.0, min(3000.0, delay_ms))
+            result = player_clients.test_playback(port, str(body.get("url") or ""), timeout=timeout, poll=0.5,
+                                                   allow_interrupt=body.get("allowInterrupt") is True,
+                                                   start_delay=delay_ms / 1000.0)
+            result["handoffDelayMs"] = int(delay_ms)
+            return self.send_json(result)
+        return self.send_json({"ok": False, "error": "未知客户端探测操作"}, 400)
 
     def api_service_status(self, body=None):
         runtime = update_runtime()

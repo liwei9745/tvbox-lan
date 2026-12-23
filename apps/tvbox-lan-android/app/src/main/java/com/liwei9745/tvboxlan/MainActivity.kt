@@ -1,6 +1,7 @@
 package com.liwei9745.tvboxlan
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var updates: UpdateBridge? = null
     private var panel: ServicePanel? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile private var adminPageActive = false
 
     companion object {
         private const val FILE_CHOOSER_REQUEST = 4101
@@ -49,6 +51,36 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
                     imm.showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+
+            @android.webkit.JavascriptInterface
+            fun launchPlayerClient(uid: Int): Boolean {
+                if (!adminPageActive) return false
+                val pkgs = packageManager.getPackagesForUid(uid)
+                val target = pkgs?.firstOrNull { it != packageName } ?: return false
+                val launch = packageManager.getLaunchIntentForPackage(target) ?: return false
+                // 放进当前 task：测试结束才能以 REORDER_TO_FRONT 回到本 Activity，
+                // 不做跨 task 的后台 startActivity（Android 10+ 会拦截）。
+                launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+                runOnUiThread {
+                    try { startActivity(launch) } catch (e: Exception) {
+                        android.util.Log.e("TVBoxLan", "launch player client failed", e)
+                    }
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
+            fun returnToApp() {
+                if (!adminPageActive) return
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    } catch (e: Exception) {
+                        try { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).moveTaskToFront(taskId, 0) } catch (_: Exception) {}
+                    }
                 }
             }
         }, "TVBoxHost")
@@ -116,9 +148,14 @@ class MainActivity : AppCompatActivity() {
 
         var startupHistoryCleared = false
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                adminPageActive = false
+            }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (!startupHistoryCleared && url != null && url.startsWith(ADMIN_ORIGIN + "/app")) {
+                adminPageActive = url != null && url.startsWith(ADMIN_ORIGIN + "/app")
+                if (!startupHistoryCleared && adminPageActive) {
                     startupHistoryCleared = true
                     view?.clearHistory()
                 }

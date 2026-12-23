@@ -151,4 +151,21 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertNotIn("outline:3px solid var(--ring)", css)
         self.assertIn("prefers-reduced-motion", css)
 
+    def test_local_player_client_loopback_probe_is_wired(self):
+        page = (ROOT / "admin/assets/pages/devices.js").read_text(encoding="utf-8")
+        admin = (ROOT / "admin/admin.py").read_text(encoding="utf-8")
+        mod = (ROOT / "admin/player_clients.py").read_text(encoding="utf-8")
+        self.assertIn("本机播放器客户端验证（可选）", page); self.assertIn("/api/player-clients/scan", page)
+        self.assertIn("allowInterrupt", page); self.assertIn("/api/player-clients/test", page)
+        self.assertIn("handoffDelayMs", page); self.assertIn("TVBoxHost.launchPlayerClient", page); self.assertIn("TVBoxHost.returnToApp", page)
+        self.assertIn("fun launchPlayerClient(uid: Int)", (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")); self.assertIn("fun returnToApp()", (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8"))
+        self.assertIn("REORDER_TASKS", (ROOT / "apps/tvbox-lan-android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8"))
+        manifest = (ROOT / "apps/tvbox-lan-android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn("<queries>", manifest); self.assertIn("android.intent.category.LAUNCHER", manifest)
+        bridge = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("FLAG_ACTIVITY_NEW_TASK.inv()", bridge); self.assertIn("FLAG_ACTIVITY_REORDER_TO_FRONT", bridge)
+        self.assertIn("adminPageActive", bridge)
+        self.assertIn("player_clients.scan()", admin); self.assertIn("allow_interrupt=body.get(\"allowInterrupt\") is True", admin)
+        self.assertIn("127.0.0.1", mod); self.assertIn("do\": \"push\"", mod); self.assertIn("/media", mod); self.assertIn("lastPlaybackError", mod)
+
 if __name__ == "__main__": unittest.main()
