@@ -13,6 +13,7 @@
 import base64
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import random
@@ -3536,6 +3537,62 @@ def start_parsecheck(keys):
     return True
 
 
+_LAN_HOST_CACHE = {"ts": 0.0, "host": ""}
+
+def is_loopback_host(host):
+    h = str(host or "").strip().strip("[]").lower()
+    if h in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "::"):
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except Exception:
+        return False
+
+def preferred_lan_host():
+    now = time.time()
+    cache = _LAN_HOST_CACHE
+    if cache["host"] and now - cache["ts"] < 30:
+        return cache["host"]
+    cands = []
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("223.5.5.5", 80))
+        ip = s.getsockname()[0]
+        if ip and not is_loopback_host(ip):
+            cands.append(ip)
+    except Exception:
+        pass
+    finally:
+        try:
+            if s is not None: s.close()
+        except Exception:
+            pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            fam = info[0]; ip = info[4][0]
+            if is_loopback_host(ip): continue
+            if fam == socket.AF_INET and str(ip).startswith("169.254."): continue
+            if fam == socket.AF_INET6 and str(ip).lower().startswith("fe80"): continue
+            cands.append(ip)
+    except Exception:
+        pass
+    def rank(ip):
+        try:
+            a = ipaddress.ip_address(ip)
+            if a.version == 4 and a.is_private: return 0
+            if a.version == 4: return 3
+            if a.version == 6 and a.is_global: return 2
+            return 4
+        except Exception:
+            return 9
+    cands = list(dict.fromkeys(cands))
+    cands.sort(key=rank)
+    host = cands[0] if cands else ""
+    cache.update(ts=now, host=host)
+    return host
+
+
 def rewrite_local_service_hosts(txt, host_header):
     """Rewrite cached local service origins (18090-18092) to the current request host."""
     try:
@@ -3611,16 +3668,26 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n) if n > 0 else b"{}"
         return json.loads(raw.decode("utf-8") or "{}")
 
+    def public_host_port(self):
+        raw = (self.headers.get("Host") or "").strip() or "localhost"
+        try:
+            up = urlparse("//" + raw)
+            host = up.hostname or "localhost"
+            port = up.port
+        except Exception:
+            host, port = "localhost", None
+        if is_loopback_host(host):
+            host = preferred_lan_host() or host
+        if ":" in host and not host.startswith("["):
+            host = "[" + host + "]"
+        return host, port
+
     def client_base(self):
         env = os.environ.get("PUBLIC_BASE", "").strip()
         if env:
             return env.rstrip("/")
-        host = (self.headers.get("Host") or "").strip() or "localhost"
-        if host.startswith("["):
-            host = host.split("]")[0] + "]"
-        elif ":" in host:
-            host = host.rsplit(":", 1)[0]
-        port = os.environ.get("LAN_PORT", "18080")
+        host, req_port = self.public_host_port()
+        port = req_port or os.environ.get("LAN_PORT") or os.environ.get("ADMIN_PORT") or os.environ.get("PORT") or "18090"
         url = f"http://{host}:{port}"
         _cache_bases(base=url)
         return url
@@ -3629,11 +3696,7 @@ class Handler(BaseHTTPRequestHandler):
         env = os.environ.get("PLAYER_BASE", "").strip()
         if env:
             return env.rstrip("/")
-        host = (self.headers.get("Host") or "").strip() or "localhost"
-        if host.startswith("["):
-            host = host.split("]")[0] + "]"
-        elif ":" in host:
-            host = host.rsplit(":", 1)[0]
+        host, _req_port = self.public_host_port()
         url = f"http://{host}:{PLAYER_PORT}"
         _cache_bases(player=url)
         return url
@@ -5428,12 +5491,9 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
         env = os.environ.get("PUBLIC_ADMIN", "").strip()
         if env:
             return env.rstrip("/")
-        host = (self.headers.get("Host") or "").strip() or "localhost"
-        if host.startswith("["):
-            host = host.split("]")[0] + "]"
-        elif ":" in host:
-            host = host.rsplit(":", 1)[0]
-        return "http://%s:%s" % (host, os.environ.get("ADMIN_PORT") or os.environ.get("PORT") or "18090")
+        host, req_port = self.public_host_port()
+        port = req_port or os.environ.get("ADMIN_PORT") or os.environ.get("PORT") or "18090"
+        return "http://%s:%s" % (host, port)
 
     def shell_rows(self):
         base = self.client_base()
