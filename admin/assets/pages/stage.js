@@ -7,11 +7,14 @@ const STATUS = {
   client:  { label: "可解析", tone: "warn" },
   pan:     { label: "网盘",   tone: "info" },
   dead:    { label: "失效",   tone: "bad"  },
-  untested:{ label: "未检测", tone: ""     }
+  untested:{ label: "未检测", tone: ""     },
+  searchbad:{ label: "搜索异常", tone: "bad" },
+  unknown: { label: "待确认", tone: "warn" }
 };
 const FILTERS = [
   { id:"all", label:"全部" }, { id:"ok", label:"可用" }, { id:"client", label:"可解析" },
-  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" }
+  { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" },
+  { id:"searchbad", label:"搜索异常" }, { id:"unknown", label:"待确认" }
 ];
 const KIND_LABELS = { py:"Python 源", js:"JS 源", cms:"CMS 源", jar:"JAR 源", conflux:"Conflux 扩展", pan:"网盘源", other:"其他源" };
 let MODE = "engine";
@@ -454,6 +457,33 @@ function canRun(x){
   return x.sourceType === "py" && x.sourceLocation === "local" && caps.pythonRuntime;
 }
 
+async function localPlaybackCheck(button){
+  const key = button.dataset.playback;
+  const oldText = button.textContent;
+  button.disabled = true; button.textContent = "本机实播中…";
+  let handoffStarted = false;
+  try{
+    const prep = await api("/api/player-clients/source-context", {key});
+    const clients = prep.clients || [];
+    const client = clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
+    if(!client) throw new Error("本机未发现 FongMi 兼容客户端");
+    const canHandoff = client.uid !== undefined && client.uid !== null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient === "function";
+    const payload = {port: client.port, url: prep.url, timeout: 15, sourceKey: key, allowInterrupt: false};
+    if(canHandoff) payload.handoffDelayMs = 1500;
+    const pending = api("/api/player-clients/test", payload);
+    if(canHandoff){
+      try{ handoffStarted = !!window.TVBoxHost.launchPlayerClient(client.uid); }catch(_){ handoffStarted = false; }
+    }
+    const r = await pending;
+    await loadSummary();
+    toast(r.ok ? ("本机实播通过：" + (r.message || "")) : ("本机实播未通过：" + (r.message || r.verdict || "")), !r.ok);
+  }catch(e){ toast(e.message, true); }
+  finally {
+    button.disabled = false; button.textContent = oldText;
+    if(handoffStarted){ try{ window.TVBoxHost.returnToApp(); }catch(_){} }
+  }
+}
+
 async function runOne(button){
   const key = button.dataset.check;
   const item = SUMMARY.items.find(x => x.key === key);
@@ -494,10 +524,11 @@ function paintRows(){
         (x.importFrom ? " · " + esc(x.importFrom) : "") + " · " + esc(kindLabel(x.sourceType)) +
         (x.importName ? " · " + esc(x.importName) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
-      '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + "</td>" +
+      '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
       '<td><div class="row">' +
         '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
         '<button class="btn ghost sm" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
+        (x.hasPlaybackCandidate && runtime.capabilities?.localPlaybackTest ? '<button class="btn ghost sm" data-playback="' + esc(x.key) + '">本机实播</button>' : "") +
         '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +
         (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm" data-promote="' + esc(x.key) + '">转正</button>' : "") +
       "</div></td></tr>";
@@ -509,24 +540,44 @@ function paintRows(){
     catch(e){ toast(e.message, true); }
   }));
   body.querySelectorAll("[data-shot]").forEach(b => b.addEventListener("click", () => showDetail(b.dataset.shot)));
+  body.querySelectorAll("[data-playback]").forEach(b => b.addEventListener("click", () => localPlaybackCheck(b)));
+}
+
+async function runAgentDiagnose(x, panel, btn){
+  const box = panel.body.querySelector("#agentResult");
+  btn.disabled = true; const old = btn.textContent; btn.textContent = "Agent 分析中…";
+  try{
+    const r = await api("/api/source-agent/diagnose", {key: x.key});
+    box.innerHTML = '<div class="row" style="gap:6px">' + tag(r.title || "诊断建议", r.priority === "high" ? "bad" : "warn") + '<span class="hint">' + esc(r.mode || "rules") + " · 只读建议</span></div>" +
+      "<p>" + esc(r.hypothesis || "") + "</p>" +
+      (r.actions && r.actions.length ? "<ul>" + r.actions.map(a => "<li>" + esc(a) + "</li>").join("") + "</ul>" : "") +
+      '<div class="hint">证据：' + esc((r.evidence || []).join(" · ") || "暂无") + "<br>不改变状态、不自动转正/标死。</div>";
+  }catch(e){ box.textContent = "Agent 诊断失败：" + e.message; }
+  finally{ btn.disabled = false; btn.textContent = old; }
 }
 
 function showDetail(key){
   const x = (SUMMARY.items || []).find(i => i.key === key) || { key };
-  drawer({title:"源详情：" + (x.name || key), body:
+  const panel = drawer({title:"源详情：" + (x.name || key), body:
     '<div class="kv"><span>Key</span><b class="mono">' + esc(x.key) + "</b></div>" +
     '<div class="kv"><span>统一状态</span><b>' + esc((STATUS[x.status] || STATUS.untested).label) + "</b></div>" +
     '<div class="kv"><span>说明</span><b>' + esc(x.reason || "") + "</b></div>" +
     '<div class="kv"><span>阶段</span><b>' + stageText(x.stage) + "</b></div>" +
     '<div class="kv"><span>引擎</span><b>' + (x.engine_ok ? "通过" : "未通过") + " · 播放地址 " + (x.media_ok ? "有" : "无") + " · 播放尝试 " + (x.plays || 0) + "</b></div>" +
     '<div class="kv"><span>深度</span><b>' + esc(x.tier || "未做") + "</b></div>" +
+    '<div class="kv"><span>搜索验证</span><b>' + esc(({ok:"通过",polluting:"搜索污染",unsearchable:"搜不到内容",list_only:"搜索接口不可用",unknown:"待复测",unchecked:"未验证"})[x.searchState] || "未验证") + (x.searchItems ? " · 命中 " + x.searchItems + " 条" : "") + (x.pollutionItems ? " · 垃圾词命中 " + x.pollutionItems + " 条" : "") + (x.searchError ? " · " + esc(x.searchError) : "") + "</b></div>" +
+    '<div class="kv"><span>本机实播</span><b>' + (x.playback ? (x.playback.ok ? "通过" : esc(x.playback.verdict || "未通过")) + " · " + (x.playback.checkedAt ? fmtTime(x.playback.checkedAt) : "") + (x.playback.positionMs ? " · 已播 " + Math.round(x.playback.positionMs / 1000) + " 秒" : "") + (x.playback.stateSeq?.length ? " · 状态 " + esc(x.playback.stateSeq.join("→")) : "") : "未测") + "</b></div>" +
     '<div class="kv"><span>电视实测</span><b>' + esc(x.tv || "未测") + "</b></div>" +
     '<div class="kv"><span>来源</span><b>' + esc(x.tag || "手动") + "</b></div>" +
     '<div class="kv"><span>导入时间</span><b>' + esc((x.importDateEst ? "≈ " : "") + (x.importDate || "日期未记录")) + "</b></div>" +
     '<div class="kv"><span>导入方式</span><b>' + esc(x.importFrom || "未分类") + "</b></div>" +
     '<div class="kv"><span>源类型</span><b>' + esc(kindLabel(x.sourceType)) + "</b></div>" +
     '<div class="kv"><span>导入来源</span><b style="word-break:break-all">' + (sourceEntries(x).map(e => esc(e.name || e.url) + '<br><span class="hint">' + esc(e.url) + '</span>').join("<br>") || "未记录") + "</b></div>" +
-    '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a></div>'});
+    '<div class="row" style="margin-top:10px"><a class="btn ghost sm" href="/api/cfg/one?key=' + encodeURIComponent(x.key) + '" target="_blank" rel="noopener">查看接口</a><button class="btn ghost sm" type="button" id="agentDiag">Agent 诊断（只读建议）</button></div>' +
+    '<div id="agentResult" class="hint" role="status" style="margin-top:10px"></div>'
+  });
+  const ab = panel.body.querySelector("#agentDiag");
+  if(ab) ab.addEventListener("click", () => runAgentDiagnose(x, panel, ab));
 }
 
 async function startQuick(){

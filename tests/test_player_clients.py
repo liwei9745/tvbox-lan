@@ -106,6 +106,12 @@ class PlayerClientTests(unittest.TestCase):
         r = player_clients.test_playback(self.port, "https://example.com/v.mp4", timeout=1.0, poll=0.05, allow_interrupt=True)
         self.assertTrue(r["ok"]); self.assertTrue(any(a.get("do") == "push" for a in state["actions"]))
 
+    def test_ended_state_with_old_url_is_not_busy(self):
+        self.state["media"] = {"state":1, "url":"https://old.example/ended.mp4", "position":5000, "duration":5000}
+        r = player_clients.test_playback(self.port, "https://example.com/new.mp4", timeout=1.0, poll=0.05)
+        self.assertTrue(r["ok"]); self.assertEqual(r["verdict"], "passed")
+        self.assertTrue(any(a.get("url") == "https://example.com/new.mp4" for a in self.state["actions"]))
+
     def test_timeout_reads_last_playback_error(self):
         self.state["mode"] = "buffer"; self.state["lastError"] = "decoder failed: no video track"
         r = player_clients.test_playback(self.port, "https://example.com/bad.mp4", timeout=0.25, poll=0.05)

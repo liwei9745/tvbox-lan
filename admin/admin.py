@@ -45,6 +45,8 @@ import service_state
 import service_sync
 import device_links
 import player_clients
+import validation_evidence
+import source_agent
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -2054,6 +2056,34 @@ def is_net_failure(text):
     t = str(text or "").lower()
     return any(h in t for h in NET_FAIL_HINTS)
 
+_CMS_POLLUTION_WORD = "zzqx9k2m7v"
+
+def _cms_transient_exception(exc):
+    try:
+        if int(getattr(exc, "code", 0) or 0) == 429:
+            return True
+    except Exception:
+        pass
+    return is_net_failure(str(exc))
+
+
+def _cms_search_probe(base, word, timeout=15):
+    """One CMS search request for the P1 search gate; return state + count, never raise."""
+    sep = "&" if "?" in base else "?"
+    url = base + sep + "ac=videolist&wd=" + quote(str(word), safe="")
+    try:
+        doc = _fetch_json(url, timeout=timeout)
+    except Exception as e:
+        return {"state": "unknown" if _cms_transient_exception(e) else "list_only",
+                "error": str(e)[:120]}
+    if not isinstance(doc, dict):
+        return {"state": "list_only", "error": "搜索响应不是 JSON 对象"}
+    lst = doc.get("list")
+    if not isinstance(lst, list):
+        return {"state": "list_only", "error": "搜索响应没有 list 数组"}
+    return {"state": "ok", "count": len(lst)}
+
+
 def fetch_json_proxy(url, timeout=20):
     p = js_proxy()
     if not p:
@@ -2069,7 +2099,9 @@ def fetch_json_proxy(url, timeout=20):
 def cms_probe(api, timeout=15):
     """直接验证苹果CMS 接口：ac=list → ac=detail → 多播放地址 → 媒体探测。"""
     out = {"engine_ok": False, "media_ok": False, "media_ct": "", "direct": "",
-           "plays": 0, "source": "cms", "error": "", "net": False, "via_proxy": False}
+           "plays": 0, "source": "cms", "error": "", "net": False, "via_proxy": False,
+           "transient": False, "search_state": "unchecked", "search_checked": False,
+           "search_items": 0, "pollution_items": 0, "search_error": "", "search_keyword": ""}
     base = str(api or "").rstrip("/")
     if not base.startswith("http"):
         out["error"] = "非绝对地址"
@@ -2079,9 +2111,11 @@ def cms_probe(api, timeout=15):
         doc = _fetch_json(base + sep + "ac=list", timeout=timeout)
     except Exception as e:
         err = str(e)[:80]
+        out["transient"] = _cms_transient_exception(e)
         try:
             doc = fetch_json_proxy(base + sep + "ac=list", timeout=timeout)
             out["via_proxy"] = True
+            out["transient"] = False
         except Exception:
             if is_net_failure(err):
                 out["net"] = True
@@ -2103,6 +2137,33 @@ def cms_probe(api, timeout=15):
         out["net"] = True
         out["error"] = "服务端返回空列表（可能被地区/风控拦截，需客户端验证）"
         return out
+    # P1 search gate: self-search with one real title, then a nonsense negative control.
+    out["search_checked"] = True
+    sample = ""
+    for it in lst[:5]:
+        t = str(it.get("vod_name") or "").strip()
+        if 2 <= len(t) <= 30:
+            sample = t
+            break
+    if not sample:
+        sample = "你好"
+    out["search_keyword"] = sample[:40]
+    sr = _cms_search_probe(base, sample, timeout=timeout)
+    if sr.get("state") == "unknown":
+        out["search_state"] = "unknown"; out["search_error"] = sr.get("error") or "搜索请求超时"
+    elif sr.get("state") != "ok":
+        out["search_state"] = "list_only"; out["search_error"] = sr.get("error") or "搜索接口不可用"
+    elif int(sr.get("count") or 0) <= 0:
+        out["search_state"] = "unsearchable"; out["search_error"] = "源自己的标题也搜不到内容"
+    else:
+        out["search_items"] = int(sr.get("count") or 0)
+        neg = _cms_search_probe(base, _CMS_POLLUTION_WORD, timeout=timeout)
+        if neg.get("state") == "ok" and int(neg.get("count") or 0) > 0:
+            out["search_state"] = "polluting"; out["pollution_items"] = int(neg.get("count") or 0)
+        elif neg.get("state") != "ok":
+            out["search_state"] = "unknown"; out["search_error"] = "污染词检查未完成：" + (neg.get("error") or "")
+        else:
+            out["search_state"] = "ok"
     for item in lst[:2]:
         vid = item.get("vod_id")
         try:
@@ -2172,7 +2233,10 @@ def start_cms_scan(keys=None):
                     cfg2 = load_cfg()
                     site = next((s for s in cfg2["sites"] if s.get("key") == k), None)
                     if site is not None:
-                        if res["media_ok"]:
+                        ss = str(res.get("search_state") or "unchecked")
+                        sbad = ss in ("polluting", "unsearchable", "list_only")
+                        transient = bool(res.get("transient")) or ss == "unknown"
+                        if res["media_ok"] and not sbad and ss != "unknown":
                             retry_remove(k)
                             health_update(k, True)
                             site["engine_fails"] = 0
@@ -2181,6 +2245,13 @@ def start_cms_scan(keys=None):
                                 site["stage_view"] = "ok-engine"
                                 site["promoted_at"] = int(time.time())
                                 save_cfg(cfg2, "cms-ok")
+                        elif sbad:
+                            if (site.get("stage") or "") == "promoted":
+                                site["stage"] = "candidate"
+                                site.pop("stage_view", None)
+                                save_cfg(cfg2, "cms-search-quarantine")
+                        elif transient:
+                            pass
                         else:
                             retry_add(k, "cms", res.get("error") or "")
                             health_update(k, False)
@@ -2213,7 +2284,7 @@ def governance_stats():
     hl = load_health().get("items") or {}
     tv = load_tvverify().get("items") or {}
     total = len(cfg["sites"])
-    ok = dead = pan = client = untested = 0
+    ok = dead = pan = client = untested = searchbad = unknown = 0
     dead_list = []
     for x in cfg["sites"]:
         k = x.get("key") or ""
@@ -2224,6 +2295,12 @@ def governance_stats():
         h = hl.get(k) or {}
         if e.get("pan") or is_pan_source(name):
             pan += 1
+            continue
+        if str(e.get("search_state") or "") in ("polluting", "unsearchable", "list_only"):
+            searchbad += 1
+            continue
+        if e.get("transient") is True or str(e.get("search_state") or "") == "unknown":
+            unknown += 1
             continue
         engine_ok = bool(e.get("media_ok"))
         deep_ok = bool(d.get("direct_ok") or d.get("seg_ok")) or d.get("tier") in ("direct", "client")
@@ -2248,7 +2325,7 @@ def governance_stats():
     tested = max(0, total - untested)
     pct = round(dead * 100.0 / tested) if tested else 0
     return {"total": total, "ok": ok, "client": client, "pan": pan, "dead": dead,
-            "untested": untested, "tested": tested,
+            "untested": untested, "searchbad": searchbad, "unknown": unknown, "tested": tested,
             "engine_ok": sum(1 for x in cfg["sites"]
                              if (eng.get(x.get("key")) or {}).get("media_ok")),
             "dead_pct": pct, "target_ok": 60, "target_dead_pct": 40,
@@ -5096,8 +5173,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.api_device_connections("delete", body)
             if path == "/api/player-clients/scan":
                 return self.api_player_clients("scan", body)
+            if path == "/api/player-clients/source-context":
+                return self.api_player_clients("source_context", body)
             if path == "/api/player-clients/test":
                 return self.api_player_clients("test", body)
+            if path == "/api/source-agent/diagnose":
+                return self.api_source_agent_diagnose(body)
             if path == "/api/service/docker":
                 return self.api_service_docker(body)
             if path == "/api/sync/check":
@@ -5926,6 +6007,21 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
         body = body if isinstance(body, dict) else {}
         if action == "scan":
             return self.send_json({"ok": True, "clients": player_clients.scan()})
+        if action == "source_context":
+            key = str(body.get("key") or "").strip()
+            with LOCK:
+                cfg = load_cfg()
+            if not any(x.get("key") == key for x in cfg.get("sites") or []):
+                return self.send_json({"ok": False, "error": "源不存在"}, 404)
+            e = (load_engine().get("items") or {}).get(key) or {}
+            d = (load_deep().get("items") or {}).get(key) or {}
+            url = _playback_candidate(e, d)
+            if not url:
+                return self.send_json({"ok": False, "error": "这个源还没有可用的最终播放地址；先做检测或深度复核后再试"}, 409)
+            clients = player_clients.scan()
+            if not clients:
+                return self.send_json({"ok": False, "error": "本机未发现 FongMi 系客户端 API。请先在 TV 上打开支持本地服务的 FongMi / OK影视。"}, 409)
+            return self.send_json({"ok": True, "key": key, "url": url, "clients": clients})
         if action == "test":
             try: port = int(body.get("port") or 0)
             except Exception: port = 0
@@ -5933,6 +6029,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json({"ok": False, "verdict": "invalid", "error": "客户端端口必须在 9978-9998 之间"}, 400)
             if not player_clients.probe(port, timeout=0.8):
                 return self.send_json({"ok": False, "verdict": "invalid", "error": "该端口不是 FongMi 系客户端本地 API（/device 校验失败）"}, 404)
+            source_key = str(body.get("sourceKey") or "").strip()
+            if source_key:
+                with LOCK:
+                    cfg = load_cfg()
+                if not any(x.get("key") == source_key for x in cfg.get("sites") or []):
+                    return self.send_json({"ok": False, "verdict": "invalid", "error": "sourceKey 不存在"}, 400)
             try: timeout = float(body.get("timeout") or 15)
             except Exception: timeout = 15.0
             timeout = max(3.0, min(30.0, timeout))
@@ -5943,8 +6045,21 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                                                    allow_interrupt=body.get("allowInterrupt") is True,
                                                    start_delay=delay_ms / 1000.0)
             result["handoffDelayMs"] = int(delay_ms)
+            if source_key:
+                ev = validation_evidence.record_playback(ROOT, source_key, result, str(body.get("url") or ""), port)
+                result["sourceKey"] = source_key
+                if ev: result["evidence"] = validation_evidence.public_for(ev)
             return self.send_json(result)
         return self.send_json({"ok": False, "error": "未知客户端探测操作"}, 400)
+
+    def api_source_agent_diagnose(self, body):
+        key = str((body or {}).get("key") or "")
+        item = next((x for x in health_summary().get("items") or [] if x.get("key") == key), None)
+        if item is None:
+            return self.send_json({"ok": False, "error": "源不存在"}, 404)
+        res = source_agent.diagnose(item)
+        res["key"] = key
+        return self.send_json(res)
 
     def api_service_status(self, body=None):
         runtime = update_runtime()
@@ -8183,6 +8298,15 @@ def unified_status(site, eng=None, deep=None, tv=None):
     name = str(site.get("name") or "")
     if is_pan_source(name) or eng.get("pan"):
         return "pan", "网盘源需客户端解析"
+    ss = str(eng.get("search_state") or "")
+    if ss == "polluting":
+        return "searchbad", "搜索污染：不存在的词仍返回 %d 条" % int(eng.get("pollution_items") or 0)
+    if ss == "unsearchable":
+        return "searchbad", "搜索不可用：连源自己列表里的标题也搜不到"
+    if ss == "list_only":
+        return "searchbad", "搜索接口不可用（列表正常）"
+    if eng.get("transient") is True or ss == "unknown":
+        return "unknown", "超时/限流或搜索验证未完成，待复测（不判失效）"
     if eng.get("media_ok") or tv.get("verdict") == "ok" or deep.get("direct_ok") or deep.get("seg_ok"):
         return "ok", "可直接播放"
     if eng.get("engine_ok") or deep.get("tier") in ("proxy", "parse", "client", "weak", "server"):
@@ -8332,6 +8456,22 @@ def source_kind_of(site):
         return "cms"
     return "other"
 
+def _playback_candidate(e, d):
+    """Choose an already-discovered final media URL for a source-level real-playback test."""
+    e = e if isinstance(e, dict) else {}
+    d = d if isinstance(d, dict) else {}
+    for candidate in (e.get("direct"), d.get("url")):
+        u = str(candidate or "").strip()
+        if u.startswith(("http://", "https://")):
+            return u
+    for at in reversed(d.get("attempts") or []):
+        if isinstance(at, dict):
+            u = str(at.get("url") or "").strip()
+            if u.startswith(("http://", "https://")):
+                return u
+    return ""
+
+
 def health_summary():
     with LOCK:
         cfg = load_cfg()
@@ -8340,8 +8480,9 @@ def health_summary():
     tv = load_tvverify().get("items") or {}
     cfx = load_conflux().get("items") or {}
     mn = load_multinode().get("items") or {}
+    pbe_all = validation_evidence.load(ROOT).get("items") or {}
     items = []
-    counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0}
+    counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0, "searchbad": 0, "unknown": 0}
     for x in cfg["sites"]:
         k = x.get("key")
         e = eng.get(k)
@@ -8398,8 +8539,18 @@ def health_summary():
                       "tier": (deep.get(k) or {}).get("tier") or "",
                       "tv": (tv.get(k) or {}).get("verdict") or "",
                       "plays": (eng.get(k) or {}).get("plays") or 0,
-                      "type": x.get("type")})
+                      "type": x.get("type"),
+                      "searchState": str((eng.get(k) or {}).get("search_state") or ""),
+                      "searchChecked": bool((eng.get(k) or {}).get("search_checked")),
+                      "searchItems": int((eng.get(k) or {}).get("search_items") or 0),
+                      "pollutionItems": int((eng.get(k) or {}).get("pollution_items") or 0),
+                      "searchError": str((eng.get(k) or {}).get("search_error") or "")[:160],
+                      "playback": validation_evidence.public_for(pbe_all.get(k)),
+                      "playbackOk": bool((pbe_all.get(k) or {}).get("ok")),
+                      "playbackAt": int((pbe_all.get(k) or {}).get("checkedAt") or 0),
+                      "hasPlaybackCandidate": bool(_playback_candidate(eng.get(k) or {}, deep.get(k) or {}))})
     return {"total": len(items), "counts": counts, "items": items,
+            "playback_ok_count": sum(1 for it in items if it.get("playbackOk")),
             "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
 
 
@@ -9204,7 +9355,14 @@ def cms_scan(keys=None, progress=False):
                 "media_ok": bool(p.get("media_ok")), "media_ct": p.get("media_ct") or "",
                 "direct": p.get("direct") or "", "plays": int(p.get("plays") or 0),
                 "error": str(p.get("error") or "")[:120], "source": "cms-scan",
-                "via_proxy": bool(p.get("via_proxy")), "net": bool(p.get("net")), "pan": False}
+                "via_proxy": bool(p.get("via_proxy")), "net": bool(p.get("net")), "pan": False,
+                "transient": bool(p.get("transient")),
+                "search_state": str(p.get("search_state") or "unchecked"),
+                "search_checked": bool(p.get("search_checked")),
+                "search_items": int(p.get("search_items") or 0),
+                "pollution_items": int(p.get("pollution_items") or 0),
+                "search_error": str(p.get("search_error") or "")[:120],
+                "search_keyword": str(p.get("search_keyword") or "")[:40]}
     with ThreadPoolExecutor(max_workers=8) as ex:
         new = list(ex.map(one, targets))
     ok = sum(1 for r in new if r["engine_ok"])
@@ -9220,8 +9378,19 @@ def cms_scan(keys=None, progress=False):
             atomic_write(ENGINE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + chr(10))
         except Exception:
             pass
+    bad_new = {r.get("key") for r in new if str(r.get("search_state") or "") in ("polluting", "unsearchable", "list_only")}
     try:
         with LOCK:
+            cfg2 = load_cfg()
+            demoted = 0
+            if bad_new:
+                for site in cfg2.get("sites") or []:
+                    if site.get("key") in bad_new and (site.get("stage") or "") == "promoted":
+                        site["stage"] = "candidate"
+                        site.pop("stage_view", None)
+                        demoted += 1
+                if demoted:
+                    save_cfg(cfg2, "cms-search-quarantine")
             publish(load_cfg())
     except Exception:
         pass
@@ -9229,7 +9398,9 @@ def cms_scan(keys=None, progress=False):
         record_add("cms", "CMS 直连检测", len(new), ok, 0, note="cms_probe")
     except Exception:
         pass
-    return {"ok": True, "total": len(new), "okCount": ok, "mediaCount": media, "items": new}
+    return {"ok": True, "total": len(new), "okCount": ok, "mediaCount": media,
+            "searchBad": sum(1 for r in new if str(r.get("search_state") or "") in ("polluting", "unsearchable", "list_only")),
+            "items": new}
 
 MULTINODE_FILE = os.path.join(ROOT, "data", "multinode.json")
 GLOBALPING_BASE = os.environ.get("GLOBALPING_BASE", "https://api.globalping.io").rstrip("/")
@@ -9585,7 +9756,14 @@ def load_engine():
                         "plays": r.get("plays") or 0, "error": r.get("error") or "",
                         "source": r.get("source") or "", "name": r.get("name") or "",
                         "pan": bool(r.get("pan")), "via": r.get("via") or "",
-                        "retried": bool(r.get("retried"))}
+                        "retried": bool(r.get("retried")),
+                        "transient": bool(r.get("transient")),
+                        "search_state": r.get("search_state") or "",
+                        "search_checked": bool(r.get("search_checked")),
+                        "search_items": int(r.get("search_items") or 0),
+                        "pollution_items": int(r.get("pollution_items") or 0),
+                        "search_error": r.get("search_error") or "",
+                        "search_keyword": r.get("search_keyword") or ""}
     ok = sum(1 for v in items.values() if v.get("engine_ok"))
     media = sum(1 for v in items.values() if v.get("media_ok"))
     return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}
@@ -9886,7 +10064,9 @@ _NETWORK_SLOTS = threading.BoundedSemaphore(3)
 def detection_capabilities(runtime, host=""):
     if not host:
         host = str((load_settings().get("tv") or {}).get("host") or "").strip()
-    return runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, JS_DEV, ADB_AGENT, host)
+    caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, JS_DEV, ADB_AGENT, host)
+    caps["localPlaybackTest"] = runtime.get("kind") == "android"
+    return caps
 
 
 def node_ready():

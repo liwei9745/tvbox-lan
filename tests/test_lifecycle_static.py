@@ -168,4 +168,15 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("player_clients.scan()", admin); self.assertIn("allow_interrupt=body.get(\"allowInterrupt\") is True", admin)
         self.assertIn("127.0.0.1", mod); self.assertIn("do\": \"push\"", mod); self.assertIn("/media", mod); self.assertIn("lastPlaybackError", mod)
 
+    def test_evidence_search_gate_agent_mvp_wired(self):
+        admin = (ROOT / "admin/admin.py").read_text(encoding="utf-8")
+        stage = (ROOT / "admin/assets/pages/stage.js").read_text(encoding="utf-8")
+        pc = (ROOT / "admin/player_clients.py").read_text(encoding="utf-8")
+        self.assertIn("import validation_evidence", admin); self.assertIn("validation_evidence.record_playback", admin)
+        self.assertIn("search_state", admin); self.assertIn("searchbad", admin); self.assertIn("_cms_search_probe", admin)
+        self.assertIn("api/source-agent/diagnose", admin); self.assertIn("import source_agent", admin)
+        self.assertIn("localPlaybackCheck", stage); self.assertIn("data-playback", stage); self.assertIn("Agent 诊断", stage)
+        self.assertIn("searchbad", stage); self.assertIn("searchState", stage)
+        self.assertIn("state in (2, 3, 6)", pc)
+
 if __name__ == "__main__": unittest.main()

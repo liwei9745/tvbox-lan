@@ -44,6 +44,8 @@ export default async function dashboard(root){
     kpi("网盘", hc.pan || 0, "info", "客户端网盘解析"),
     kpi("失效", hc.dead || 0, (hc.dead || 0) > 0 ? "bad" : "", "未检测 " + (hc.untested || 0))
   ];
+  if(hc.searchbad) kpis.push(kpi("搜索异常", hc.searchbad || 0, "bad", "搜索污染或不可用"));
+  if(hc.unknown) kpis.push(kpi("待确认", hc.unknown || 0, "warn", "超时/限流，不判死"));
   $("#kpis").innerHTML = kpis.join("");
   const meta = document.getElementById("metaSites");
   if(meta) meta.textContent = sites.length + " 源 · 可用 " + (hc.ok || 0);
@@ -81,6 +83,8 @@ export default async function dashboard(root){
   if(gov){
     if(gov.untested) items.push({ t:"未检测源 " + gov.untested + " 个", d:"去检测中心批量检测", href:"#/stage" });
     if(gov.dead) items.push({ t:"失效源 " + gov.dead + " 个", d:"占比 " + gov.dead_pct + "%", href:"#/library" });
+    if(gov.searchbad) items.push({ t:"搜索异常源 " + gov.searchbad + " 个", d:"搜索污染/搜不到/搜索接口不可用，已隔离可恢复", href:"#/stage?f=searchbad" });
+    if(gov.unknown) items.push({ t:"待确认源 " + gov.unknown + " 个", d:"超时/限流，不自动判死，稍后复测", href:"#/stage?f=unknown" });
     if(gov.engine_ok < 60) items.push({ t:"引擎可播不足 60", d:"当前 " + gov.engine_ok + " 个", href:"#/stage" });
   }
   tb.innerHTML = items.length ? items.map(it =>

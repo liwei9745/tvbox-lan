@@ -133,7 +133,8 @@ def _active(media):
         state = int(media.get("state") or 0)
     except Exception:
         state = 0
-    return bool(str(media.get("url") or "").strip()) or state in (2, 3, 6)
+    # FongMi: 1=ended (it may keep the old URL), 2=ready/paused, 3=playing, 6=buffering.
+    return state in (2, 3, 6)
 
 
 def _send_action(port, data, timeout=3):
