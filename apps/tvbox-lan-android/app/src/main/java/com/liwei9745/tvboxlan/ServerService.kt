@@ -139,7 +139,8 @@ class ServerService : Service() {
     }
     private fun startPythonServer(){
         val py=Python.getInstance();val dataDir=File(filesDir,"tvbox-data");dataDir.mkdirs();val resDir=File(filesDir,"tvbox-res");extractAssets(resDir)
-        val tv=(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK)==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        // Separate TV/mobile flavors: the server label follows the published edition, not the device form factor.
+        val tv = BuildConfig.IS_TV_EDITION
         bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv)
     }
     private fun publishHealth(isRunning:Boolean){
@@ -152,7 +153,7 @@ class ServerService : Service() {
             val target=File(filesDir,HEALTH_FILE); val tmp=File(filesDir,HEALTH_FILE+".tmp"); tmp.writeText(obj.toString()); if(!tmp.renameTo(target)){ target.writeText(obj.toString()); tmp.delete() }
         } catch (_:Throwable) {}
     }
-    private fun extractAssets(target:File){ val stamp=try{packageManager.getPackageInfo(packageName,0).versionName?:""}catch(_:Exception){""};val ready=File(target,".ready");if(stamp.isNotEmpty()&&ready.exists()&&ready.readText().trim()==stamp)return;if(target.exists())target.deleteRecursively();target.mkdirs();val am=assets
+    private fun extractAssets(target:File){ val pi=try{packageManager.getPackageInfo(packageName,0)}catch(_:Exception){null}; val stamp=if(pi==null) "" else (pi.versionName?:"") + "|" + pi.versionCode + "|" + pi.lastUpdateTime; val ready=File(target,".ready");if(stamp.isNotEmpty()&&ready.exists()&&ready.readText().trim()==stamp)return;if(target.exists())target.deleteRecursively();target.mkdirs();val am=assets
         fun copyDir(ap:String,out:File){for(n in am.list(ap)?:return){val full=if(ap.isEmpty())n else "$ap/$n";val dest=File(out,n);if((am.list(full)?:emptyArray()).isNotEmpty()){dest.mkdirs();copyDir(full,dest)}else{dest.parentFile?.mkdirs();am.open(full).use{input->dest.outputStream().use{output->input.copyTo(output)}}}}}
         copyDir("tvbox",target);ready.writeText(stamp.ifEmpty{"ok"})
     }

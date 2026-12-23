@@ -26,9 +26,9 @@ export default async function help(root){
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">' +
           '<div class="card flat" style="border:1px solid var(--line);padding:14px">' +
             '<div style="font-weight:600;font-size:15px;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
-              '<svg class="ico" style="width:18px;height:18px"><use href="#i-phone"/></svg> Android 手机 / 电视 (APK)' +
+              '<svg class="ico" style="width:18px;height:18px"><use href="#i-phone"/></svg> Android 手机版 / 电视版 (APK)' +
             '</div>' +
-            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">内置完整 Python 3.11 服务端，装完打开即自动启动后台并进入工作台。同一 APK 支持手机 / 平板 / Android TV（含 TV banner 与遥控方向键适配）。</p>' +
+            '<p class="hint" style="margin:0 0 10px 0;line-height:1.5">内置完整 Python 3.11 服务端，装完打开即自动启动后台并进入工作台。手机版与电视版分开安装：手机版提供触屏界面和联网/后台权限引导，电视版保留 TV banner 与遥控方向键适配。</p>' +
             '<div class="row" style="gap:8px">' +
               '<a href="https://github.com/liwei9745/tvbox-lan/releases/latest" target="_blank" class="btn sm primary">下载 Android APK</a>' +
               '<span class="hint" style="font-size:12px">⚠️ 旧版签名不同请先卸载</span>' +

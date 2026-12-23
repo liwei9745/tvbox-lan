@@ -205,3 +205,17 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .imp-result-file{font-size:12px;line-height:1.5;overflow-wrap:anywhere;word-break:break-word}
 .imp-result-reason{margin-top:4px;font-size:12px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere;word-break:break-word}
 .imp-result-tip{margin-top:8px;line-height:1.55}
+
+
+/* 手机版运行保障条（仅 Android mobile flavor 显示） */
+.phone-perm{margin:12px 24px 0;padding:12px 14px;border:1px solid var(--warn-line);background:var(--warn-bg);border-radius:12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.phone-perm[hidden]{display:none}
+.phone-perm-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.phone-perm-head b{font-size:14px}
+.phone-perm-item{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--warn-line)}
+.phone-perm-item .phone-perm-txt{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.phone-perm-item .phone-perm-txt span{color:var(--text-2);font-size:12px;line-height:1.5}
+.phone-perm-item .btn{flex:0 0 auto}
+.phone-perm-note{font-size:11.5px;color:var(--muted);line-height:1.5}
+.phone-perm-note .btn{margin-left:4px}
+@media (max-width:768px){.phone-perm{margin:10px 14px 0}.phone-perm-item .btn{width:100%;justify-content:center}}

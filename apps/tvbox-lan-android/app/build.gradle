@@ -13,6 +13,7 @@ android {
         targetSdk 35
         versionCode 34
         versionName "0.3.30"
+        manifestPlaceholders = [appName: "TVBox-LAN"]
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
@@ -43,6 +44,23 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.release.storeFile != null ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    buildFeatures { buildConfig true }
+    flavorDimensions "edition"
+    productFlavors {
+        tv {
+            dimension "edition"
+            manifestPlaceholders = [appName: "TVBox-LAN 电视版"]
+            buildConfigField "String", "EDITION", "\"tv\""
+            buildConfigField "boolean", "IS_TV_EDITION", "true"
+        }
+        mobile {
+            dimension "edition"
+            applicationIdSuffix ".mobile"
+            manifestPlaceholders = [appName: "TVBox-LAN 手机版"]
+            buildConfigField "String", "EDITION", "\"mobile\""
+            buildConfigField "boolean", "IS_TV_EDITION", "false"
         }
     }
     compileOptions {

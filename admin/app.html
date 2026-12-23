@@ -140,6 +140,7 @@
         </div>
       </div>
     </header>
+    <div class="phone-perm" id="phonePerm" hidden></div>
     <main class="content" id="page" tabindex="-1"></main>
   </div>
 </div>
@@ -172,6 +173,7 @@ import togglesPage from "/assets/pages/toggles.js";
 import updatePage from "/assets/pages/update.js?v=0.3.27";
 import { initSearch } from "/assets/global-search.js";
 import { initTvNav } from "/assets/tv-nav.js";
+import { initPhonePerm } from "/assets/phone-perm.js";
 
 route("dashboard", dashboard);
 route("stage", stagePage);
@@ -256,6 +258,7 @@ syncTitle();
 render();
 initSearch();
 initTvNav();
+initPhonePerm();
 const btnSearch = $("#btnSearch");
 if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });
 const btnHelp = $("#btnHelp"), helpMenu = $("#helpMenu");

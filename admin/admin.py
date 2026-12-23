@@ -4257,6 +4257,24 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json(out)
             if path == "/api/check/quick":
                 return self.send_json({"state": dict(QUICK), "summary": health_summary()})
+            if path.lstrip("/") in PUB_FILES:
+                # Android's in-process HTTP server has no nginx in front of www/, so serve the
+                # published client configs here and make their ./py, ./js refs absolute.
+                _name = path.lstrip("/")
+                _p = os.path.join(WWW, _name)
+                if not os.path.isfile(_p):
+                    return self.send_json({"error": "not found"}, 404)
+                with open(_p, "r", encoding="utf-8") as fh:
+                    txt = fh.read()
+                try:
+                    _up = urlparse("//" + ((self.headers.get("Host") or "").strip() or "127.0.0.1:18090"))
+                    _hn = _up.hostname or "127.0.0.1"
+                    _port = _up.port or 18090
+                    _base = "http://%s:%d/" % (("[%s]" % _hn) if ":" in _hn else _hn, _port)
+                    txt = txt.replace('"./py/', '"' + _base + "py/").replace('"./js/', '"' + _base + "js/")
+                except Exception:
+                    pass
+                return self.send_text(txt, "application/json; charset=utf-8")
             if path == "/arcane.json":
                 p = os.path.join(WWW, "ok.json")
                 if not os.path.exists(p):

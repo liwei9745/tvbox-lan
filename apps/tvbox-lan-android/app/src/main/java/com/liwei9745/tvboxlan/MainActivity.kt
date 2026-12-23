@@ -87,6 +87,76 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            @android.webkit.JavascriptInterface
+            fun permissionState(): String {
+                val notif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val power = getSystemService(POWER_SERVICE) as android.os.PowerManager
+                val battery = power.isIgnoringBatteryOptimizations(packageName)
+                val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                val network = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                val validated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                return org.json.JSONObject()
+                    .put("edition", BuildConfig.EDITION)
+                    .put("mobile", BuildConfig.EDITION == "mobile")
+                    .put("notification", notif)
+                    .put("battery", battery)
+                    .put("network", network)
+                    .put("validated", validated)
+                    .put("sdk", Build.VERSION.SDK_INT)
+                    .toString()
+            }
+
+            @android.webkit.JavascriptInterface
+            fun requestNotificationPermission(): Boolean {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1) }
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
+            fun requestIgnoreBatteryOptimization(): Boolean {
+                val power = getSystemService(POWER_SERVICE) as android.os.PowerManager
+                if (power.isIgnoringBatteryOptimizations(packageName)) return true
+                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"))
+                runOnUiThread {
+                    try {
+                        // Android TV exposes a real Settings handler plus a *tv.settings* empty stub.
+                        // Prefer the explicit com.android.settings handler to avoid an unusable chooser.
+                        val handlers = packageManager.queryIntentActivities(intent, 0)
+                        val preferred = handlers.firstOrNull { it.activityInfo?.packageName == "com.android.settings" }?.activityInfo
+                        when {
+                            preferred != null -> startActivity(Intent(intent).setClassName(preferred.packageName, preferred.name))
+                            handlers.size == 1 -> startActivity(intent)
+                            else -> try { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { openBackgroundSettings() }
+                        }
+                    } catch (_: Exception) { openBackgroundSettings() }
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
+            fun openAppDetails(): Boolean {
+                runOnUiThread {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName"))) } catch (_: Exception) {}
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
+            fun openNetworkSettings(): Boolean {
+                runOnUiThread {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)) }
+                    catch (_: Exception) { try { startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {} }
+                }
+                return true
+            }
         }, "TVBoxHost")
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(safeRoot) { view, insets ->
@@ -194,6 +264,16 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updates?.onResume()
         if (panel?.showing == true) showServicePanel()
+        notifyWebResumed()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        notifyWebResumed()
+    }
+
+    private fun notifyWebResumed() {
+        if (::web.isInitialized) web.post { try { web.evaluateJavascript("window.dispatchEvent(new Event('tvbox-resume'))", null) } catch (_: Exception) {} }
     }
 
     override fun onPause() {
