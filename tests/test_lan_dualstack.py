@@ -60,6 +60,8 @@ class LanDualStackTests(unittest.TestCase):
         self.assertIn('lanShare', js)
         self.assertIn('rmnet|ccmni|tun|ppp', js)
         self.assertIn('rows.sort', js)
+        self.assertIn('更多 IPv6 地址', js)
+        self.assertIn('v6s.slice(0, 1)', js)
 
     def test_local_service_origins_rewrite_to_current_host(self):
         txt = '{"parses":[{"url":"http://127.0.0.1:18092/parse?url="}],"live":"http://192.168.100.5:18091/live.m3u","local":"http://127.0.0.1:5266/iptv.m3u"}'

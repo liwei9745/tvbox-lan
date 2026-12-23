@@ -187,8 +187,12 @@ export default async function clientsPage(root){
     }
     rows.sort((a, b) => (a.v6 ? 1 : 0) - (b.v6 ? 1 : 0));
     if(!rows.length){ box.innerHTML = ""; return; }
+    const rowHtml = r => '<div class="row" style="gap:6px;padding:2px 0"><span class="tag">' + (r.v6 ? "IPv6" : "IPv4") + '</span><a class="mono hint" href="' + esc(r.u) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.u) + '</a><button class="btn ghost sm" type="button" data-lan-copy="' + esc(r.u) + '">复制</button></div>';
+    const v4s = rows.filter(r => !r.v6), v6s = rows.filter(r => r.v6);
+    const shown6 = v6s.slice(0, 1), more6 = v6s.slice(1);
     box.innerHTML = '<div style="margin-bottom:4px">其他设备在同一局域网可打开下面的地址（打开后本页配置地址会自动用局域网地址）：</div>' +
-      rows.map(r => '<div class="row" style="gap:6px;padding:2px 0"><span class="tag">' + (r.v6 ? "IPv6" : "IPv4") + '</span><a class="mono hint" href="' + esc(r.u) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.u) + '</a><button class="btn ghost sm" type="button" data-lan-copy="' + esc(r.u) + '">复制</button></div>').join("") +
+      v4s.map(rowHtml).join("") + shown6.map(rowHtml).join("") +
+      (more6.length ? '<details style="margin:4px 0"><summary class="hint" style="cursor:pointer">更多 IPv6 地址（' + more6.length + ' 个，点击展开）</summary>' + more6.map(rowHtml).join("") + '</details>' : "") +
       '<div style="margin-top:4px">管理台没有登录鉴权，只在可信局域网开放。</div>';
     box.querySelectorAll("[data-lan-copy]").forEach(b => b.addEventListener("click", () => { copyText(b.dataset.lanCopy); toast("已复制局域网地址"); }));
   }
