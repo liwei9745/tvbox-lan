@@ -59,5 +59,12 @@ class MobileEditionTests(unittest.TestCase):
         self.assertIn('pi.lastUpdateTime', svc)
         self.assertIn('pi.versionCode', svc)
 
+    def test_phone_status_chips_are_compact_not_circles(self):
+        css = (ROOT / 'admin/assets/pages.css').read_text(encoding='utf-8')
+        self.assertIn('#healthChips .chips{display:grid', css)
+        self.assertIn('#libChips .chips{display:grid', css)
+        self.assertIn('#libChips .chip{justify-content:center;min-height:40px', css)
+        self.assertIn('minmax(78px,1fr)', css)
+
 if __name__ == "__main__":
     unittest.main()

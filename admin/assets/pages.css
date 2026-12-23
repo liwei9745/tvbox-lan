@@ -141,7 +141,9 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 
 /* 同一组四列在窄屏排成卡片，保留表头语义与原有操作顺序 */
 @media (max-width:900px){
-  #healthChips .chip{flex-basis:calc(33.333% - 6px)}
+  #healthChips .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:4px;flex-wrap:nowrap;overflow:visible}
+  #healthChips .chip{flex:none;min-width:0;min-height:40px;flex-direction:row;justify-content:center;gap:4px;padding:6px 8px;border-radius:10px;font-size:12px;line-height:1.2}
+  #healthChips .chip b{font-size:13px}
   #resCard .scroll{max-height:none;overflow:visible}
   #resCard table.tbl{display:block}
   #resCard thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -223,3 +225,11 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 
 .adv-import{margin-top:4px}
 .adv-import>summary{cursor:pointer;color:var(--muted);font-size:12.5px;padding:8px 2px}
+
+
+/* 资源库状态筛选：手机端用紧凑数字胶囊，防止默认横滚 chips 被 flex 压成圆圈 */
+@media (max-width:768px){
+  #libChips .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:4px;overflow:visible;flex-wrap:wrap}
+  #libChips .chip{justify-content:center;min-height:40px;padding:6px 8px;border-radius:10px;font-size:12px;white-space:nowrap}
+  #libChips .chip b{font-size:13px}
+}
