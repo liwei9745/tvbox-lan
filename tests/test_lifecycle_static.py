@@ -179,4 +179,12 @@ class LifecycleStaticTests(unittest.TestCase):
         self.assertIn("searchbad", stage); self.assertIn("searchState", stage)
         self.assertIn("state in (2, 3, 6)", pc)
 
+    def test_mobile_safe_area_and_route_scroll_guard(self):
+        main = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        core = (ROOT / "admin/assets/core.js").read_text(encoding="utf-8")
+        html = (ROOT / "admin/app.html").read_text(encoding="utf-8")
+        self.assertIn("OnApplyWindowInsetsListener(safeRoot", main); self.assertIn("setContentView(safeRoot)", main)
+        self.assertIn("renderSeq", core); self.assertIn("window.scrollTo(0, 0)", core)
+        self.assertIn("sideNav.scrollTop = 0;", html)
+
 if __name__ == "__main__": unittest.main()

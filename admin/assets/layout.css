@@ -197,7 +197,8 @@
   .topbar h1{font-size:15px;white-space:nowrap}
   .topbar .sub{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
   .topbar .meta{gap:5px;font-size:11px;flex-shrink:0}
-  .topbar .meta .icon-btn{padding:5px 8px;font-size:11px;white-space:nowrap;min-height:28px}
+  .topbar .meta .icon-btn{padding:7px 10px;font-size:11px;white-space:nowrap;min-height:44px}
+  .topbar .nav-open{min-height:44px;min-width:44px}
   .topbar .meta .kbd-hint{display:none}
   .topbar .meta #metaSites{display:none}
 }

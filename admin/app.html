@@ -217,6 +217,7 @@ route("dedupe", dedupePage);
 
 const TITLES = {
   dashboard: ["概览", "源质量、任务与系统状态", "概览"],
+  github:    ["GitHub 推送", "仓库状态、提交与推送", "系统"],
   import:    ["导入源", "文件 / 地址 / 收件箱 / 订阅 / 在线源", "采集与检测"],
   stage:     ["检测中心", "引擎检测与电视实机验证", "采集与检测"],
   records:   ["检测记录", "历史任务与失败重试队列", "采集与检测"],
@@ -318,6 +319,7 @@ if(sideNav){
 function openNav(){
   if(!sideNav) return;
   sideNav.classList.add("open");
+  sideNav.scrollTop = 0;
   if(navMask) navMask.hidden = false;
   if(navOpen) navOpen.setAttribute("aria-expanded", "true");
   document.body.classList.add("nav-open");

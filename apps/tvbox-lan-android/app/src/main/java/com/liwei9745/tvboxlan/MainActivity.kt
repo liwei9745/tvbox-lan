@@ -44,7 +44,11 @@ class MainActivity : AppCompatActivity() {
         }
         web = WebView(this)
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
-        setContentView(web)
+        // WebView ignores its own padding for CSS layout, so system-bar insets must live on a parent container.
+        val safeRoot = android.widget.FrameLayout(this)
+        safeRoot.addView(web, android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(safeRoot)
         web.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface
             fun showKeyboard() {
@@ -85,11 +89,12 @@ class MainActivity : AppCompatActivity() {
             }
         }, "TVBoxHost")
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        ViewCompat.setOnApplyWindowInsetsListener(web) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(safeRoot) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(safeRoot)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false

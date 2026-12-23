@@ -76,7 +76,17 @@ export function go(name){
 }
 const NAV_ALIAS = { sites: "library", web: "import", subscribe: "import", tools: "" };
 
+let renderSeq = 0;
 export async function render(){
+  const seq = ++renderSeq;
+  // Reset immediately: page() awaits API data and old scroll would crop the new header meanwhile.
+  try { window.scrollTo(0, 0); } catch(e){}
+  if (window.matchMedia("(max-width: 768px)").matches) {
+    document.body.classList.remove("nav-open");
+    const side = document.getElementById("sideNav"); if(side) side.classList.remove("open");
+    const mask = document.getElementById("navMask"); if(mask) mask.hidden = true;
+    const opener = document.getElementById("navOpen"); if(opener) opener.setAttribute("aria-expanded", "false");
+  }
   const name = ((location.hash || "").replace(/^#\/?/, "") || "dashboard").split("?")[0];
   const handler = routes.get(name);
   const page = handler || routes.get("dashboard");
@@ -93,9 +103,10 @@ export async function render(){
   const box = $("#page");
   if(box) box.classList.remove("anim-in");
   await page(box);
+  if(seq !== renderSeq) return;
   const noAnim = new URLSearchParams(location.search).get("nosse") === "1";
   if(box && !noAnim){ void box.offsetWidth; box.classList.add("anim-in"); }
-  window.scrollTo({ top:0, behavior:"smooth" });
+  try { window.scrollTo(0, 0); } catch(e){}
 }
 
 /* ---- 事件总线：SSE 任务进度 ---- */
