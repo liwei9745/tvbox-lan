@@ -22,9 +22,9 @@ jobs:
           - os: windows-latest
             platform: win
             arch: x64
-          - os: xcode-27
+          - os: macos-15-intel
             platform: mac
-            arch: arm64
+            arch: x64
           - os: ubuntu-latest
             platform: linux
             arch: x64
@@ -63,13 +63,13 @@ jobs:
           chmod +x dist/tvbox-lan-server/start-tvbox-lan.sh dist/tvbox-lan-server/tvbox-lan-server
           cp server/start-macos.command dist/tvbox-lan-server/Start-TVBox-LAN.command
           chmod +x dist/tvbox-lan-server/Start-TVBox-LAN.command
-          cd dist && zip -r tvbox-lan-server-macos-arm64.zip tvbox-lan-server
+          cd dist && zip -r tvbox-lan-server-macos-${{ matrix.arch }}.zip tvbox-lan-server
       - name: Upload standalone server artifact (macOS)
         if: matrix.platform == 'mac'
         uses: actions/upload-artifact@v4
         with:
-          name: tvbox-lan-server-macos-arm64
-          path: dist/tvbox-lan-server-macos-arm64.zip
+          name: tvbox-lan-server-macos-${{ matrix.arch }}
+          path: dist/tvbox-lan-server-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
       - name: Copy server into desktop app
         shell: bash
@@ -456,7 +456,7 @@ jobs:
             - **Android 手机 / 平板** → `TVBox-LAN-<版本>-android-mobile.apk`（内置服务端 + 工作台）
             - **Android TV** → `TVBox-LAN-<版本>-android-tv.apk`（独立电视版，leanback 入口 + TV 界面）
             - **Windows x64** → `TVBox-LAN-<版本>-win-x64.exe`
-            - **macOS arm64** → `TVBox-LAN-<版本>-mac-arm64.dmg`
+            - **macOS x64** → `TVBox-LAN-<版本>-mac-x64.dmg`（Intel / Apple Silicon 可 Rosetta）
             - **Linux x64** → `TVBox-LAN-<版本>-linux-x86_64.AppImage` 或 `.deb`
             - **免安装独立服务端** → `TVBox-LAN-<版本>-server-<platform>.zip`
 
