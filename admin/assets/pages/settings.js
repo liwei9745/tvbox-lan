@@ -82,7 +82,15 @@ export default async function settingsPage(root){
       '<div class="row" style="margin-top:8px">' + tag(net.mode === "override" ? "当前：自定义覆盖" : "当前：默认配置") +
         '<span class="hint" id="netEgress"></span></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnTestNet">测试出网</button>' +
-        '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>');
+        '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>' +
+      '<div class="jsdev-setup" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">' +
+        '<div class="field"><span>远程 JS 执行器地址（Android/TV 可选）</span>' +
+          '<input id="setJsDevUrl" value="' + esc((st.js || {}).dev_url || "") + '" placeholder="例如 http://192.168.100.5:18097"></div>' +
+        '<div class="field"><span>JS 执行器令牌（可选，对应 JSDEV_TOKEN）</span>' +
+          '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
+        '<div class="hint">Docker/桌面端默认使用本机 Node 执行器；Android TV 未内置 Node，可填飞牛或电脑上开放的 tvbox-jsdev 地址。远程地址需要宿主机映射 18097，并建议设置 JSDEV_TOKEN。</div>' +
+        '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg"></span></div>' +
+      '</div>');
 
     $("#cScan").innerHTML = card("扫描",
       '<div class="field"><span>引擎自动扫描间隔（小时）</span>' +
@@ -249,6 +257,16 @@ export default async function settingsPage(root){
     $("#btnSaveNet").addEventListener("click", async () => {
       try{ await api("/api/settings", { section:"net", values:{ proxy_url: $("#setProxy").value.trim() } }); toast("已保存"); load(); }
       catch(e){ toast(e.message, true); }
+    });
+    $("#btnSaveJsDev").addEventListener("click", async () => {
+      const msg = $("#jsDevMsg"); if(msg) msg.textContent = "保存中…";
+      try{
+        await api("/api/settings", { section:"js", values:{ dev_url: $("#setJsDevUrl").value.trim(), token: $("#setJsDevToken").value.trim() } });
+        const rt = await api("/api/runtime");
+        const ok = !!(rt.capabilities && rt.capabilities.nodeRunner);
+        if(msg) msg.textContent = ok ? "已连接，JS 预检可用" : "未连接：请检查地址、令牌和 18097 映射";
+        toast(ok ? "已保存：JS 预检可用" : "已保存，但 JS 执行器未就绪", !ok);
+      }catch(e){ if(msg) msg.textContent = "保存失败：" + e.message; toast(e.message, true); }
     });
     $("#btnTestNet").addEventListener("click", async () => {
       const el = $("#netEgress"); el.textContent = "测试中…";

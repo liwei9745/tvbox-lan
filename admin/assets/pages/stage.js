@@ -92,7 +92,7 @@ function setCapabilities(rt, initial){
   if(!rt.capabilities) notes.push("能力读取失败，请刷新重试");
   else {
     if(!caps.pythonRuntime) notes.push("试播服务未就绪");
-    if(!caps.nodeRunner) notes.push(rt.kind === "android" ? "未内置 Node，JS 仅做静态与校验检查" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
+    if(!caps.nodeRunner) notes.push(rt.kind === "android" ? "JS 预检未启用：到 设置→网络与分流→远程 JS 执行器 填飞牛地址" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
     if(!caps.devicePlaybackTest) notes.push("真机实测不可用：请先在设备连接页 ADB 连接或扫描本机客户端");
     else if(localClients > 0) notes.push("已发现本机 FongMi API ×" + localClients);
     else if(caps.localPlayerClientSaved) notes.push("已绑定本机客户端" + (caps.localPlayerAutoWake ? "，可自动唤醒" : ""));
@@ -105,7 +105,7 @@ function setCapabilities(rt, initial){
                         : (caps.localPlayerClientSaved ? "已绑定本机客户端：会先自动唤醒，再逐源推送真实播放" : "通过已连接的 ADB 设备做真机实测（需 ADB 真机控制服务可用）"));
   if(optJsBox) optJsBox.title = caps.nodeRunner
     ? "用 Node 执行器跑 JS 源首页，ESM 自动打包"
-    : "JS 预检需独立 Node 执行器 tools/jsdev/worker.mjs；Android / 标准安装包未内置，因此默认灰色不可勾选";
+    : "JS 预检需 Node 执行器 tools/jsdev/worker.mjs；Android/TV 请在 设置→网络与分流→远程 JS 执行器 填 LAN 地址并保存测试";
   $("#capInfo").textContent = "检测端：" + executionLabel(rt) + (notes.length ? " · " + notes.join(" · ") : " · 检测服务就绪");
   $("#btnQuick").disabled = !caps.cmsDirect || $("#quickPbar").classList.contains("running");
   paintMode();

@@ -93,6 +93,9 @@ services:
       ALLOW_PRIVATE: "1"
       JSDEV_HOST: "0.0.0.0"
       JSDEV_TOKEN: "${JSDEV_TOKEN:-}"
+    ports:
+      # 默认仅绑定宿主回环；Android TV 远程 JS 预检：.env 设 JSDEV_BIND_IP=0.0.0.0 + JSDEV_TOKEN
+      - "${JSDEV_BIND_IP:-127.0.0.1}:18097:18097"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18097/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s

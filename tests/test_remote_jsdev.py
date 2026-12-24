@@ -1,0 +1,51 @@
+# -*- coding: utf-8 -*-
+import importlib.util, os, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def load_admin():
+    spec = importlib.util.spec_from_file_location("admin_remote_jsdev_fixture", ROOT / "admin/admin.py")
+    mod = importlib.util.module_from_spec(spec)
+    with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, ROOT=d):
+        spec.loader.exec_module(mod)
+    return mod
+
+a = load_admin()
+
+class RemoteJsDevTests(unittest.TestCase):
+    def test_js_dev_config_override_and_fallback(self):
+        with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097/", "token": " abc "}}):
+            self.assertEqual(a.js_dev_config(), ("http://192.168.100.5:18097", "abc"))
+        with patch.object(a, "load_settings", return_value={}):
+            self.assertEqual(a.js_dev_config(), (a.JS_DEV, a.JS_DEV_TOKEN))
+
+    def test_node_ready_uses_configured_remote_worker(self):
+        with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
+             patch.object(a.runtime_checks, "ready", return_value=True) as ready:
+            self.assertTrue(a.node_ready())
+            ready.assert_called_once_with("http://192.168.100.5:18097", "tvbox-jsdev")
+
+    def test_android_capabilities_can_use_remote_worker(self):
+        base = {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
+        with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
+             patch.object(a.runtime_checks, "detect", return_value=base), \
+             patch.object(a.runtime_checks, "ready", return_value=True) as ready, \
+             patch.object(a.player_clients, "scan", return_value=[]), \
+             patch.object(a.device_links, "online_adb_targets", return_value=[]), \
+             patch.object(a.player_clients, "load_binding", return_value={}):
+            caps = a.detection_capabilities({"kind": "android"})
+        self.assertTrue(caps["nodeRunner"] and caps["jsRuntime"])
+        ready.assert_called_once_with("http://192.168.100.5:18097", "tvbox-jsdev")
+
+    def test_remote_executor_ui_and_compose_contract(self):
+        ui = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
+        self.assertIn("setJsDevUrl", ui); self.assertIn("btnSaveJsDev", ui); self.assertIn("section:\"js\"", ui)
+        s = (ROOT / "admin/admin.py").read_text(encoding="utf-8")
+        self.assertIn("def js_dev_config():", s); self.assertIn("elif sec == \"js\":", s)
+        c = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("${JSDEV_BIND_IP:-127.0.0.1}:18097:18097", c)
+
+if __name__ == "__main__":
+    unittest.main()

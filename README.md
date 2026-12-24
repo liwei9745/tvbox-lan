@@ -112,7 +112,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
 - 设备连接页「本机播放器客户端自动连接」：自动扫描回环 9978–9998；Android 客户端内还能枚举已安装的 FongMi / OK系包并经 `TVBoxHost` 冷启动，等 `/device` 本地 API 上线后自动绑定，持久化到 `data/player_client.json`（uuid / port / packageName / autoWake）。下次打开设备页或开始真机实测会自动唤醒已绑定客户端；可手动解除绑定；测试结束不会自动关闭客户端。
 - 设备页已移除「最终播放 URL」手动输入。所有逐源播放验证都在检测中心：「真机实测」勾选后按源通过 `/api/player-clients/source-context` 自动取该源的最终播放 URL，再经 `/action push` + `/media` 判定；不同源各自传入自己的 URL。
-- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。Android APK 仍不内置 Node，JS 预检保持灰色；可用手机浏览器访问上述服务端测。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
+- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。Android APK 不内置 Node。从 v0.3.41 起，Android/TV 可在「设置 → 网络与分流 → 远程 JS 执行器」填写局域网上 tvbox-jsdev 的地址（如 `http://192.168.100.5:18097`）与令牌，复用该执行器做 JS 预检；宿主机需设 `JSDEV_BIND_IP=0.0.0.0` 公开 18097，并务必配置 `JSDEV_TOKEN`。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
 - 从 v0.3.36 起，JS 预检支持 **CatPaw 猫爪源 CommonJS 引导壳**（`module.exports/export start` + Node 内置 `require`）：worker 在隔离子进程里 require 并调用 `start(config)`，提供 `catServerFactory`，启动临时端口后校验 `/check` 与 `/config` 站点数，返回 `catpaw_ok`（显示「猫爪服务可用」），计入通过并可自动转正，不会把已转正猫爪源降级。单个 JS 源大小上限已提高到 16MB（10MB 级 CatPaw bundle 可测）。
 
 ## 移动端（Android 手机 / 平板 / 电视）
@@ -246,7 +246,7 @@ https://github.com/liwei9745/tvbox-lan/releases
 
 ## 安全
 
-- **JS 执行器默认只监听 `127.0.0.1`**（`JSDEV_HOST` 可改；Docker Compose 的独立 `tvbox-jsdev` 容器需设 `JSDEV_HOST=0.0.0.0` 才能被 admin 容器访问，且不映射宿主机端口）。可用 `JSDEV_TOKEN` 设共享 token：admin 的 `js_dev_call` 会带 `X-JSDev-Token` 头，worker 用 `timingSafeEqual` 校验；未设时保持旧行为。standalone / 全合一 Docker 每次启动自动生成随机 token。**JS 预检会执行导入的 JS 源码和 CatPaw 的 Node require，仍不是强沙箱；只导入可信源，不要把 JS 执行器或后台暴露公网。**
+- **JS 执行器默认只监听 `127.0.0.1`**（`JSDEV_HOST` 可改；Docker Compose 的独立 `tvbox-jsdev` 容器需设 `JSDEV_HOST=0.0.0.0` 才能被 admin 容器访问；宿主机映射默认只绑 127.0.0.1，Android/TV 远程复用时在 `.env` 设 `JSDEV_BIND_IP=0.0.0.0`，并务必同时设置 `JSDEV_TOKEN`）。可用 `JSDEV_TOKEN` 设共享 token：admin 的 `js_dev_call` 会带 `X-JSDev-Token` 头，worker 用 `timingSafeEqual` 校验；未设时保持旧行为。standalone / 全合一 Docker 每次启动自动生成随机 token。**JS 预检会执行导入的 JS 源码和 CatPaw 的 Node require，仍不是强沙箱；只导入可信源，不要把 JS 执行器或后台暴露公网。**
 
 - 默认监听 `0.0.0.0` 且后台无鉴权，**不要直接暴露到公网**；要暴露请走反代 + `ADMIN_PASSWORD` + HTTPS。
 - 服务端会执行你导入的 `.py`，请只导入可信来源的源；容器以 `1000:1001` 运行，尽量别改成 root。

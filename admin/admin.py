@@ -502,6 +502,7 @@ def settings_view():
     tvcfg = st.get("tv") or {}
     cw = st.get("crawl") or {}
     tg = st.get("tg") or {}
+    js = st.get("js") or {}
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
@@ -519,7 +520,8 @@ def settings_view():
             "scan": {"auto_hours": auto_hours, "default_hours": ENGINE_AUTO_HOURS,
                      "engine_timeout": 120, "deep_workers": 4},
             "maintenance": {"backups": backups, "disabled": disabled_n,
-                            "records": len(records_list("", 400))}}
+                            "records": len(records_list("", 400))},
+            "js": {"dev_url": str(js.get("dev_url") or ""), "token": str(js.get("token") or "")}}
 
 
 PACK_CLIENTS = {
@@ -5355,6 +5357,13 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                         st["net"]["proxy_url"] = v
                     else:
                         st["net"].pop("proxy_url", None)
+                elif sec == "js":
+                    st.setdefault("js", {})
+                    dev_url = str(vals.get("dev_url") or "").strip().rstrip("/")
+                    if dev_url and not (dev_url.startswith("http://") or dev_url.startswith("https://")):
+                        return self.send_json({"error": "远程 JS 执行器地址需以 http:// 或 https:// 开头"}, 400)
+                    st["js"]["dev_url"] = dev_url
+                    st["js"]["token"] = str(vals.get("token") or "").strip()
                 elif sec == "scan":
                     st.setdefault("scan", {})
                     try:
@@ -9099,13 +9108,25 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
     return True
 
 
+def js_dev_config():
+    """Return (base_url, token): settings remote executor overrides env defaults."""
+    try:
+        js = (load_settings() or {}).get("js") or {}
+    except Exception:
+        js = {}
+    url = str(js.get("dev_url") or "").strip().rstrip("/")
+    token = str(js.get("token") or "").strip()
+    if url:
+        return url, token
+    return JS_DEV, JS_DEV_TOKEN
+
+
 def js_dev_call(path, payload, timeout=120):
-    if update_runtime()["kind"] == "android":
-        raise RuntimeError("Android 端未内置 Node 执行器")
+    base, token = js_dev_config()
     data = json.dumps(payload).encode("utf-8")
     _headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
-    if JS_DEV_TOKEN: _headers["X-JSDev-Token"] = JS_DEV_TOKEN
-    req = Request(JS_DEV + path, data=data, headers=_headers)
+    if token: _headers["X-JSDev-Token"] = token
+    req = Request(base + path, data=data, headers=_headers)
     with urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
@@ -10519,7 +10540,13 @@ _NETWORK_SLOTS = threading.BoundedSemaphore(3)
 def detection_capabilities(runtime, host=""):
     if not host:
         host = str((load_settings().get("tv") or {}).get("host") or "").strip()
-    caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, JS_DEV, ADB_AGENT, host)
+    js_base, _ = js_dev_config()
+    caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, js_base, ADB_AGENT, host)
+    if runtime["kind"] == "android":
+        # Android 未内置 Node，但可在设置里配置远程 jsdev；以真实 /health 为准。
+        js_up = runtime_checks.ready(js_base, "tvbox-jsdev")
+        caps["nodeRunner"] = js_up
+        caps["jsRuntime"] = js_up
     caps["localPlaybackTest"] = runtime.get("kind") == "android"
     # 真机实测可用条件：ADB 在线设备或本机回环发现 FongMi API。
     try:
@@ -10550,7 +10577,8 @@ def detection_capabilities(runtime, host=""):
 
 
 def node_ready():
-    return update_runtime()["kind"] != "android" and runtime_checks.ready(JS_DEV, "tvbox-jsdev")
+    base, _ = js_dev_config()
+    return runtime_checks.ready(base, "tvbox-jsdev")
 
 
 def update_runtime():
