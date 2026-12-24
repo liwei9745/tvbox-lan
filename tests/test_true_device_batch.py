@@ -65,6 +65,20 @@ class TrueDeviceBatchTests(unittest.TestCase):
         settings = (ROOT / 'admin' / 'assets' / 'pages' / 'settings.js').read_text(encoding='utf-8')
         self.assertNotIn('电视实测', settings)
 
+    def test_docker_bundles_jsdev_worker(self):
+        df = (ROOT / 'server' / 'Dockerfile').read_text(encoding='utf-8')
+        ep = (ROOT / 'server' / 'entrypoint.sh').read_text(encoding='utf-8')
+        comp = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        self.assertIn('node:22-bookworm-slim', df)
+        self.assertIn('COPY tools/jsdev /srv/tools/jsdev', df)
+        self.assertIn('/usr/local/bin/node', df)
+        self.assertIn('JS_DEV=http://127.0.0.1:18097', df)
+        self.assertIn('node /srv/tools/jsdev/worker.mjs', ep)
+        self.assertIn('JS_DEV: "http://tvbox-jsdev:18097"', comp)
+        self.assertIn('node:22-alpine', comp)
+        self.assertIn('tvbox-jsdev:', comp)
+
+
 
 if __name__ == '__main__':
     unittest.main()

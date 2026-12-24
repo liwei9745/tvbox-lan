@@ -1,8 +1,7 @@
-# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务）
+# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器）
 # 构建：docker build -f server/Dockerfile -t tvbox-lan .
-FROM node:22-alpine AS webhome
-WORKDIR /app
-# （可选）前端不需要构建；这里保留阶段便于以后扩展
+# Node 执行器运行时（给最终 Python 镜像提供 node 可执行文件）
+FROM node:22-bookworm-slim AS jsdevrt
 
 FROM python:3.12-slim
 
@@ -10,10 +9,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_DEFAULT_TIMEOUT=60 \
-    TZ=Asia/Shanghai
+    TZ=Asia/Shanghai \
+    JS_DEV=http://127.0.0.1:18097
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      nginx curl ca-certificates tzdata \
+      nginx curl ca-certificates tzdata libstdc++6 libatomic1 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default
 
@@ -26,13 +26,15 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 # 应用代码
 COPY admin /srv/admin
 COPY player /srv/player
+COPY tools/jsdev /srv/tools/jsdev
+COPY --from=jsdevrt /usr/local/bin/node /usr/local/bin/node
 COPY server/nginx.conf /etc/nginx/conf.d/default.conf
 COPY server/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p /srv/www /srv/data /srv/data/inbox /srv/data/backups \
                 /srv/data/disabled /srv/data/deleted /srv/data/cache /srv/data/tmp
 
-EXPOSE 80 8000 8001
+EXPOSE 80 8000 8001 18097
 
 # 健康检查：管理后台 /api/health
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
