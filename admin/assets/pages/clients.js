@@ -55,7 +55,7 @@ export default async function clientsPage(root){
           '<span class="hint" id="adultMasterInfo"></span>' +
           '<label class="row hint" style="margin-left:auto;gap:6px;white-space:nowrap"><span>启用成人链接</span><span class="switch"><input type="checkbox" id="adultMasterChk"><i></i></span></label>' +
         '</div>' +
-        '<div class="hint" style="margin-top:4px">只批量控制含成人源的「全面」链接；关闭后这些地址会返回 403，绿色链接与单链开关不受影响。</div>' +
+        '<div class="hint" style="margin-top:4px">总闸控制含成人源的「全面」链接：关闭时全部暂停（即使单链开着也会返回 403）；总闸开启后按单链开关生效。绿色链接始终不受影响。</div>' +
       '</div>' +
       '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">复制到客户端，或预览站点列表</span>') +
@@ -278,7 +278,7 @@ export default async function clientsPage(root){
     const seen = new Set(); const rows = [];
     for(const it of items){
       const ifn = String((it && it.iface) || "").toLowerCase();
-      if(/^(rmnet|ccmni|tun|ppp|dummy|sit|ip6tnl)/.test(ifn)) continue;
+      if(/^(rmnet|ccmni|tun|ppp|dummy|sit|ip6tnl|wg|tailscale|zt|veth|docker|br-|virbr|utun|awdl|llw)/.test(ifn)) continue;
       const a = String((it && it.address) || ""); if(!a) continue;
       const v6 = it.family === "ipv6" || a.includes(":");
       const u = "http://" + (v6 ? "[" + a + "]" : a) + ":18090/app#/clients";

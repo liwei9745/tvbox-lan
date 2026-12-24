@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import importlib.util
-import os, socket, sys, tempfile, threading, unittest
+import os, socket, struct, sys, tempfile, threading, types, unittest
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
@@ -79,6 +79,27 @@ class LanDualStackTests(unittest.TestCase):
             self.assertEqual(self.mod.Handler.player_base(fake), 'http://192.168.100.131:%s' % self.mod.PLAYER_PORT)
         fake.headers = {'Host': '192.168.100.131:18097'}
         self.assertEqual(self.mod.Handler.client_base(fake), 'http://192.168.100.131:18097')
+
+    def test_preferred_lan_host_skips_vpn_tun_address(self):
+        fcntl = types.ModuleType('fcntl')
+        def fake_ioctl(fd, req, buf):
+            nm = buf.split(b'\0', 1)[0].decode()
+            ip = {'wlan0': '192.168.1.109', 'tun0': '10.10.14.1'}[nm]
+            return b'\0' * 20 + socket.inet_aton(ip) + b'\0' * 14
+        fcntl.ioctl = fake_ioctl
+        class FakeSock:
+            def fileno(self): return 1
+            def getsockname(self): return ('10.10.14.1', 5555)
+            def close(self): pass
+        with patch.dict(sys.modules, {'fcntl': fcntl}), \
+             patch.object(self.mod.socket, 'if_nameindex', return_value=[(1, 'tun0'), (2, 'wlan0')]), \
+             patch.object(self.mod.socket, 'socket', return_value=FakeSock()), \
+             patch.object(self.mod.socket, 'getaddrinfo', return_value=[]):
+            self.assertEqual(self.mod._lan_interface_ipv4s(), ['192.168.1.109'])
+            self.mod._LAN_HOST_CACHE.update(ts=0, host='')
+            self.assertEqual(self.mod.preferred_lan_host(), '192.168.1.109')
+            self.assertTrue(self.mod._is_virtual_iface('tun0'))
+            self.assertFalse(self.mod._is_virtual_iface('wlan0'))
 
 
 if __name__ == '__main__':

@@ -3611,6 +3611,40 @@ def start_parsecheck(keys):
 
 
 _LAN_HOST_CACHE = {"ts": 0.0, "host": ""}
+_LAN_VIRTUAL_IFACE_RE = re.compile(r"^(lo(?:\d+)?$|rmnet|ccmni|tun|ppp|dummy|sit|ip6tnl|wg|tailscale|zt|veth|docker|br-|virbr|vmnet|vboxnet|utun|awdl|llw)", re.I)
+
+def _is_virtual_iface(name):
+    return bool(_LAN_VIRTUAL_IFACE_RE.match(str(name or "")))
+
+def _lan_interface_ipv4s():
+    """Return IPv4 addresses of real NICs, so an Android VPN tun address cannot win."""
+    try:
+        import fcntl, struct
+    except Exception:
+        return []
+    try:
+        names = socket.if_nameindex()
+    except Exception:
+        return []
+    found = []
+    for _idx, name in names:
+        try:
+            nm = str(name)
+            if _is_virtual_iface(nm):
+                continue
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                req = struct.pack("256s", nm.encode("utf-8", "ignore")[:15])
+                res = fcntl.ioctl(s.fileno(), 0x8915, req)  # SIOCGIFADDR
+                ip = socket.inet_ntoa(res[20:24])
+            finally:
+                s.close()
+            if ip and not is_loopback_host(ip) and not ip.startswith("169.254."):
+                if ip not in found:
+                    found.append(ip)
+        except Exception:
+            continue
+    return found
 
 def is_loopback_host(host):
     h = str(host or "").strip().strip("[]").lower()
@@ -3627,6 +3661,12 @@ def preferred_lan_host():
     if cache["host"] and now - cache["ts"] < 30:
         return cache["host"]
     cands = []
+    # Android VPN 拦截默认路由时，UDP connect 会拿到 tun 地址（如 10.10.14.1）。
+    # 先取真实网卡的 IPv4，并排除 VPN/容器等虚拟接口，避免生成不可达的订阅地址。
+    try:
+        cands.extend(_lan_interface_ipv4s())
+    except Exception:
+        pass
     s = None
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
