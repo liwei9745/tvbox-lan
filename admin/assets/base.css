@@ -39,6 +39,8 @@ button{cursor:pointer}
   transform: translateY(-1px) scale(1.025);
 }
 .tv-mode .chip:focus-within input:focus { outline:0 !important; box-shadow:none !important; transform:none; }
+.tv-mode .preset-item:focus-within { box-shadow:0 0 0 2px var(--accent), 0 0 0 6px rgba(90,162,255,.20), 0 10px 24px rgba(4,12,30,.35) !important; transform:translateY(-1px) scale(1.012); }
+.tv-mode .preset-item:focus-within input:focus { outline:0 !important; box-shadow:none !important; transform:none; }
 .tv-mode .switch input:focus-visible + i { outline:0 !important; box-shadow:0 0 0 2px var(--accent), 0 0 0 6px rgba(90,162,255,.20); }
 .tv-mode input[readonly][data-tv-init] { cursor:pointer; }
 @media (prefers-reduced-motion: reduce) {

@@ -26,14 +26,16 @@ export default async function importPage(root){
         '<button class="btn ghost sm" id="importPhoneUploadBtn" type="button">📱 手机扫码上传本地源</button>' +
         '<span class="hint">TV：手机扫码从文件管理器选文件上传；手机：直接打开文件管理器</span>' +
       '</div>' +
-      '<div class="row" style="margin-top:10px">' +
+      '<div class="import-actions" style="margin-top:10px">' +
+        '<button class="btn primary import-main-btn" id="impGo" type="button">开始导入</button>' +
+        '<button class="btn ghost" id="impClear" type="button">清空</button>' +
+        '<span class="import-actions-hint hint">选好文件后点左侧「开始导入」</span>' +
+      '</div>' +
+      '<div class="row import-options" style="margin-top:8px">' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impReplace">同名替换</label>' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impCand">进候选区</label>' +
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="impAuto" checked>导入后自动检测</label>' +
-        '<span style="margin-left:auto"></span>' +
-        '<button class="btn ghost" id="impClear">清空</button>' +
-        '<button class="btn primary" id="impGo">开始导入</button>' +
-      "</div>" +
+      '</div>' +
       '<div id="fileList" class="hint" style="margin-top:8px">还没有选择文件</div>') +
     card("统一地址导入（自动识别）",
       '<label class="field" for="sourceName">来源名称（可选）<input id="sourceName" maxlength="80" placeholder="例如 SikROo 4K；留空按网址生成名称"></label>' +
@@ -67,7 +69,23 @@ export default async function importPage(root){
           '<span class="hint" id="catMsg"></span></div>' +
         '<div class="hint" style="margin-top:8px">/open 会展开 video / read / comic / pan 全部站点；JS 源只是登记，电视端要能运行 JS 才有用，本机服务端不执行 JS；node 包兼容性取决于客户端（CatVodOpen / 猫影视 node）。</div>') +
     '</details>' +
-    '<div class="card" id="presetCard"><div class="row"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="presetAll" type="button" aria-pressed="false">全选</button><button class="btn primary sm" id="presetImport" type="button">导入选中接口</button><button class="btn ghost sm" id="presetExport">导出当前全部源包</button></div><div id="presetList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">读取中…</div><div id="presetMsg" class="hint" role="status" style="margin-top:6px"></div><div class="hint" style="margin-top:8px">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div></div><div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
+    '<div class="card preset-card" id="presetCard">' +
+      '<div class="preset-head">' +
+        '<div class="preset-heading"><b>预设接口目录</b><span class="hint">可勾选后批量导入，名称只用于识别</span></div>' +
+        '<span id="presetCount" class="preset-count" aria-live="polite">已选 0 / 0</span>' +
+      '</div>' +
+      '<div class="preset-actions">' +
+        '<button class="btn ghost sm" id="presetAll" type="button" aria-pressed="false">全选</button>' +
+        '<button class="btn primary sm" id="presetImport" type="button">导入选中接口</button>' +
+        '<button class="btn ghost sm" id="presetExport" type="button">导出当前全部源包</button>' +
+      '</div>' +
+      '<div id="presetList" class="preset-grid">读取中…</div>' +
+      '<div class="preset-foot">' +
+        '<div id="presetMsg" class="hint" role="status"></div>' +
+        '<div class="hint">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="row" style="gap:6px;margin-top:8px"><input type="file" id="sourcePackFile" accept=".zip"><button class="btn ghost sm" id="sourcePackPreview">检查源包</button><button class="btn primary sm" id="sourcePackApply" disabled>合并导入</button><span class="hint" id="sourcePackMsg"></span></div>' +
     '<div class="card" id="monitorCard"><div class="row" style="gap:8px;flex-wrap:wrap"><b>网盘域名监测替换</b><span class="hint">只修改已验证的源配置字段，确认后先备份</span><span style="margin-left:auto"></span><button class="btn ghost sm" id="monitorPreview">读取监测结果</button><button class="btn primary sm" id="monitorApply" disabled>应用已勾选替换</button><button class="btn ghost sm" id="monitorRollback" disabled>回滚上次替换</button></div><div id="monitorMsg" class="hint" style="margin-top:8px"></div><div class="scroll" id="monitorList" style="max-height:44vh;overflow:auto;margin-top:8px"></div></div><div id="impResult"></div>';
 
   let monitorCandidates=[]; let lastMonitorMigration=null;
@@ -250,6 +268,8 @@ export default async function importPage(root){
   function syncPresetAll(){
     const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
     const b = $("#presetAll"); if(b){ b.textContent = all ? "取消全选" : "全选"; b.setAttribute("aria-pressed", all ? "true" : "false"); }
+    boxes.forEach(x => { const it = x.closest(".preset-item"); if(it) it.classList.toggle("on", x.checked); });
+    const c = $("#presetCount"); if(c) c.textContent = "已选 " + boxes.filter(x => x.checked).length + " / " + boxes.length;
   }
   async function refreshSourceMeta(){
     try{ if(typeof window.refreshSourceMeta === "function") return await window.refreshSourceMeta(); }catch(_){}
@@ -262,7 +282,11 @@ export default async function importPage(root){
   });
   api("/api/source-catalog").then(d => {
     presetRows = d.presets || [];
-    $("#presetList").innerHTML = presetRows.map(x => '<label class="chip" style="cursor:pointer"><input type="checkbox" data-preset="' + esc(x.id) + '" style="margin-right:5px">' + esc(x.name) + ' <span class="hint">' + esc(x.format) + '</span></label>').join("");
+    $("#presetList").innerHTML = presetRows.length ? presetRows.map(x => '<label class="preset-item">'
+      + '<input type="checkbox" data-preset="' + esc(x.id) + '" aria-label="' + esc((x.name || "") + " " + (x.format || "")) + '">'
+      + '<span class="preset-check" aria-hidden="true"></span>'
+      + '<span class="preset-text"><span class="preset-name">' + esc(x.name) + '</span>'
+      + '<span class="preset-fmt">' + esc(x.format || "接口") + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
     syncPresetAll();
   }).catch(e => { $("#presetList").textContent = "接口目录读取失败：" + e.message; });
   async function sourcePackRequest(body){
@@ -341,10 +365,11 @@ export default async function importPage(root){
   }
   function setInboxHint(){
     api("/api/runtime").then(rt => {
+      const hint = $("#inboxHint"); if(!hint) return;
       const p = (rt && (rt.inboxRel || rt.inbox)) || "data/inbox";
-      $("#inboxHint").innerHTML = '收件箱是<b>当前服务端上的一个文件夹</b>（不是邮箱）：<code>' + esc(p) + '</code>（相对数据根目录 ROOT，路径随系统自动解析，不依赖绝对目录）。把 .py / .zip / .json / .m3u / .txt 放进去后，点「从收件箱导入」即可；当前环境：' + esc(rt.label || "-") + '。<br>手机 / 平板 / TV 建议直接用上方「点击选择」，支持多选或多次追加。';
+      hint.innerHTML = '收件箱是<b>当前服务端上的一个文件夹</b>（不是邮箱）：<code>' + esc(p) + '</code>（相对数据根目录 ROOT，路径随系统自动解析，不依赖绝对目录）。把 .py / .zip / .json / .m3u / .txt 放进去后，点「从收件箱导入」即可；当前环境：' + esc(rt.label || "-") + '。<br>手机 / 平板 / TV 建议直接用上方「点击选择」，支持多选或多次追加。';
     }).catch(() => {
-      $("#inboxHint").textContent = "收件箱是当前服务端上的一个文件夹（不是邮箱）；目录显示需要连接服务器。";
+      const hint = $("#inboxHint"); if(hint) hint.textContent = "收件箱是当前服务端上的一个文件夹（不是邮箱）；目录显示需要连接服务器。";
     });
   }
   setInboxHint();

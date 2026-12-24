@@ -233,3 +233,38 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
   #libChips .chip{justify-content:center;min-height:40px;padding:6px 8px;border-radius:10px;font-size:12px;white-space:nowrap}
   #libChips .chip b{font-size:13px}
 }
+
+/* ===== 导入源：TV 遥控左对齐主操作 & 预设接口统一网格 ===== */
+.import-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.import-actions .hint{margin:0}
+.import-options{gap:16px!important}
+.preset-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.preset-heading{display:flex;flex-direction:column;gap:4px;min-width:0}
+.preset-heading b{font-size:15px}
+.preset-count{flex:0 0 auto;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--text-2);font-size:12px;font-weight:600;white-space:nowrap;background:var(--surface-2)}
+.preset-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px}
+.preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;align-items:stretch;margin-top:12px}
+.preset-item{position:relative;display:flex;align-items:center;gap:11px;min-width:0;min-height:64px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);cursor:pointer;transition:border-color var(--dur-1) var(--ease),background var(--dur-1) var(--ease)}
+.preset-item:hover{border-color:var(--line-2)}
+.preset-item.on{border-color:rgba(90,162,255,.55);background:rgba(90,162,255,.11)}
+.preset-item input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.preset-check{width:24px;height:24px;flex:0 0 auto;display:grid;place-items:center;border:1.5px solid var(--line-2);border-radius:7px;background:var(--bg-deep)}
+.preset-item.on .preset-check{border-color:var(--accent);background:var(--accent)}
+.preset-check::after{content:"";width:10px;height:6px;border-left:2.5px solid var(--accent-ink);border-bottom:2.5px solid var(--accent-ink);transform:rotate(-45deg) translate(0,-1px);opacity:0}
+.preset-item.on .preset-check::after{opacity:1}
+.preset-text{display:flex;flex-direction:column;gap:3px;min-width:0;pointer-events:none}
+.preset-name{color:var(--text);font-size:13.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.preset-fmt{color:var(--muted);font-family:var(--mono);font-size:11px;line-height:1.3;overflow-wrap:anywhere}
+.preset-foot{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+@media (min-width:769px){
+  .tv-mode .import-actions{gap:12px}
+  .tv-mode .import-actions .btn{min-height:48px;padding:0 20px;font-size:15px}
+  .tv-mode .import-actions-hint{font-size:13px}
+  .tv-mode .preset-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+  .tv-mode .preset-item{min-height:78px;padding:14px 16px;border-radius:14px;gap:13px}
+  .tv-mode .preset-check{width:28px;height:28px;border-radius:8px}
+  .tv-mode .preset-name{font-size:16px}
+  .tv-mode .preset-fmt{font-size:12px}
+  .tv-mode .preset-actions .btn{min-height:48px;padding:0 20px;font-size:15px}
+  .tv-mode .preset-actions{gap:10px}
+}

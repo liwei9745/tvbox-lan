@@ -160,7 +160,7 @@
 /* 移动端底部快捷栏 */
 .bottomnav{display:none}
 @media (max-width:768px){
-  .bottomnav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;
+  .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;
     z-index:60;background:var(--bg-deep);border-top:1px solid var(--line);
     padding-bottom:env(safe-area-inset-bottom)}
   .bn-item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
@@ -174,7 +174,7 @@
 }
 
 @media (max-width:768px){
-  .bottomnav{grid-template-columns:repeat(4,minmax(0,1fr));width:100%;box-sizing:border-box;overflow:hidden}
+  .bottomnav{grid-template-columns:repeat(5,minmax(0,1fr));width:100%;box-sizing:border-box;overflow:hidden}
   .bn-item{min-width:0;padding:0 2px}
   .bn-item span{font-size:11px;white-space:nowrap}
 }
@@ -202,3 +202,33 @@
   .topbar .meta .kbd-hint{display:none}
   .topbar .meta #metaSites{display:none}
 }
+
+/* ===== TV 遥控底部 deck：常用入口常驻，不裁切内容 ===== */
+@media (min-width:769px){
+  html.tv-mode .bottomnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;position:fixed;left:0;right:0;bottom:0;z-index:60;
+    padding:10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background:linear-gradient(180deg, rgba(11,18,32,.97), var(--bg-deep));border-top:1px solid var(--line);
+    box-shadow:0 -14px 34px rgba(0,0,0,.38)}
+  html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;
+    min-height:64px;padding:10px 14px;border:1px solid rgba(255,255,255,.07);border-radius:14px;
+    background:rgba(255,255,255,.025);color:var(--text-2);font-size:15px;font-weight:600;letter-spacing:.2px;
+    text-decoration:none;white-space:nowrap}
+  html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}
+  html.tv-mode .bottomnav .bn-item:hover{background:var(--surface-2);color:var(--text)}
+  html.tv-mode .bottomnav .bn-item.on{color:var(--text);border-color:rgba(90,162,255,.5);
+    background:linear-gradient(180deg, rgba(90,162,255,.2), rgba(90,162,255,.06))}
+  html.tv-mode .bottomnav .bn-item.on::before{content:"";position:absolute;left:18px;top:50%;width:3px;height:26px;margin-top:-13px;
+    border-radius:3px;background:var(--accent);box-shadow:0 0 12px rgba(90,162,255,.7)}
+  html.tv-mode .content{padding-bottom:112px}
+  html.tv-mode .sidebar{padding-bottom:104px}
+  html.tv-mode .toast-wrap{bottom:106px}
+}
+.tv-more-drawer{width:min(920px,94vw)!important}
+.tv-more-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tv-more-item{display:flex;align-items:center;gap:10px;min-height:56px;padding:12px 14px;border:1px solid var(--line);
+  border-radius:12px;background:var(--surface-2);color:var(--text-2);font-size:14px;font-weight:600;text-decoration:none}
+.tv-more-item .ico{width:22px;height:22px;flex:0 0 auto;color:var(--accent)}
+.tv-more-item:hover,.tv-more-item:focus{color:var(--text);border-color:var(--line-2)}
+.tv-more-item.on{border-color:rgba(90,162,255,.45);background:rgba(90,162,255,.12);color:var(--text)}
+@media (max-width:700px){.tv-more-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (prefers-reduced-motion:reduce){html.tv-mode .bottomnav .bn-item{transition:none!important}}

@@ -107,10 +107,11 @@
   </aside>
 
   <nav class="bottomnav" aria-label="快捷导航">
-    <a href="#/dashboard" data-route="dashboard" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-dashboard"/></svg><span>概览</span></a>
     <a href="#/import" data-route="import" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
     <a href="#/stage" data-route="stage" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span>检测中心</span></a>
-    <button type="button" class="bn-item" id="bnMore" aria-label="更多页面"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg><span>更多</span></button>
+    <a href="#/clients" data-route="clients" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>客户端订阅</span></a>
+    <a href="#/devices" data-route="devices" class="bn-item"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-tv"/></svg><span>设备连接</span></a>
+    <button type="button" class="bn-item" id="bnMore" aria-label="更多页面" aria-controls="sideNav" aria-expanded="false"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg><span>更多</span></button>
   </nav>
 
   <div class="navdrawer-mask" id="navMask" hidden></div>
@@ -277,11 +278,49 @@ if(btnHelp && helpMenu){
 }
 
 const bnMore = $("#bnMore");
-if(bnMore) bnMore.addEventListener("click", () => { try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){} });
+if(bnMore) bnMore.addEventListener("click", () => {
+  if(document.documentElement.classList.contains("tv-mode")){ openTvMore(); return; }
+  try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){}
+});
+async function openTvMore(){
+  try{
+    const { drawer } = await import("/assets/ui.js");
+    const links = Array.from(sideNav.querySelectorAll(".nav a"));
+    if(!links.length) return;
+    const grid = document.createElement("div");
+    grid.className = "tv-more-grid";
+    for(const a of links){
+      const c = a.cloneNode(true);
+      c.className = "tv-more-item" + (a.classList.contains("on") ? " on" : "");
+      c.removeAttribute("aria-current");
+      grid.appendChild(c);
+    }
+    const d = drawer({ title: "更多页面", body: grid.outerHTML });
+    d.el.classList.add("tv-more-drawer");
+    d.body.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a[href]");
+      if(!a) return;
+      ev.preventDefault();
+      const href = a.getAttribute("href") || "";
+      let went = false;
+      const go = () => { if(went) return; went = true; try{ location.hash = href; }catch(_){} };
+      window.addEventListener("popstate", go, { once: true });
+      d.close();
+      setTimeout(go, 500);
+    });
+    requestAnimationFrame(() => {
+      const first = d.body.querySelector(".tv-more-item.on") || d.body.querySelector("a[href]");
+      if(first) try{ first.focus({preventScroll:true}); }catch(_){}
+    });
+  }catch(e){ toast("更多页面打开失败：" + e.message, true); }
+}
 function syncBottomNav(){
   const name = (location.hash || "").replace(/^#\/?/, "").split("?")[0] || "dashboard";
+  const active = ({shell:"clients", subscribe:"import", web:"import"})[name] || name;
   document.querySelectorAll(".bottomnav .bn-item[data-route]").forEach(el => {
-    el.classList.toggle("on", el.dataset.route === name);
+    const on = el.dataset.route === active;
+    el.classList.toggle("on", on);
+    if(on) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
   });
 }
 window.addEventListener("hashchange", syncBottomNav);

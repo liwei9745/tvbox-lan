@@ -105,7 +105,7 @@ export async function initTvNav(){
     if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select'){
       if(ae && ae.matches && ae.matches(TEXT_INPUTS) && ae.readOnly){
         e.preventDefault(); e.stopPropagation(); unlockInput(ae);
-      } else if(ae && (ae.matches('label.btn,label.link'))){
+      } else if(ae && ae.matches && ae.matches('label.btn,label.link, input[type="checkbox"], input[type="radio"]')){
         e.preventDefault(); e.stopPropagation(); ae.click();
       }
       return;
