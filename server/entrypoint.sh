@@ -14,6 +14,11 @@ export PUBLIC_HOST="${PUBLIC_HOST:-}"
 export PUBLIC_BASE="${PUBLIC_BASE:-}"
 export ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
 export JS_DEV=http://127.0.0.1:18097
+# 每次启动生成只供本容器 admin↔jsdev 使用的随机 token
+if [ -z "${JSDEV_TOKEN:-}" ]; then
+  JSDEV_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  export JSDEV_TOKEN
+fi
 
 # 启动 nginx（前台模式由 shell 托管）
 nginx -g "daemon off;" &

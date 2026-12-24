@@ -171,6 +171,8 @@ async function bundleEsm(entryUrl) {
 }
 
 const PORT = Number(process.env.PORT || 18097);
+const JSDEV_HOST = process.env.JSDEV_HOST || "127.0.0.1";
+const JSDEV_TOKEN = process.env.JSDEV_TOKEN || "";
 const ACTIONS = {
   home: ["homeContent", "home"],
   category: ["categoryContent", "category"],
@@ -527,6 +529,11 @@ const server = http.createServer(async (req, res) => {
     res.end(b);
   };
   if (url.pathname === "/health") return send(200, { ok: true, service: "tvbox-jsdev", node: process.version });
+  if (JSDEV_TOKEN) {
+    const got = String(req.headers["x-jsdev-token"] || "");
+    const a = Buffer.from(got), b = Buffer.from(JSDEV_TOKEN);
+    if (a.length !== b.length || !crypto0.timingSafeEqual(a, b)) return send(401, { error: "JSDEV_TOKEN 鉴权失败" });
+  }
   if (req.method !== "POST") return send(405, { error: "只支持 POST" });
   let body = "";
   try {
@@ -588,5 +595,5 @@ if (process.argv.includes("--single")) {
     process.exit(0);
   });
 } else {
-  server.listen(PORT, "0.0.0.0", () => console.log("jsdev worker on :" + PORT));
+  server.listen(PORT, JSDEV_HOST, () => console.log("jsdev worker on " + JSDEV_HOST + ":" + PORT));
 }

@@ -87,6 +87,7 @@ ENGINE_FILE = os.path.join(ROOT, "data", "engine_probe.json")
 MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/")
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 JS_DEV = os.environ.get("JS_DEV", "http://172.17.0.1:18097").rstrip("/")
+JS_DEV_TOKEN = os.environ.get("JSDEV_TOKEN", "")
 JS_TEST_FILE = os.path.join(ROOT, "data", "js_test.json")
 JS_BATCH_FILE = os.path.join(ROOT, "data", "js_batch.json")
 SUB_TEST_FILE = os.path.join(ROOT, "data", "sub_test.json")
@@ -9102,8 +9103,9 @@ def js_dev_call(path, payload, timeout=120):
     if update_runtime()["kind"] == "android":
         raise RuntimeError("Android 端未内置 Node 执行器")
     data = json.dumps(payload).encode("utf-8")
-    req = Request(JS_DEV + path, data=data,
-                  headers={"Content-Type": "application/json", "User-Agent": "tvbox-admin"})
+    _headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
+    if JS_DEV_TOKEN: _headers["X-JSDev-Token"] = JS_DEV_TOKEN
+    req = Request(JS_DEV + path, data=data, headers=_headers)
     with urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 

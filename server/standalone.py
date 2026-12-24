@@ -14,6 +14,7 @@ import threading
 import time
 import webbrowser
 import argparse
+import secrets
 import atexit
 import json
 import subprocess
@@ -229,6 +230,8 @@ def main():
     os.environ["PLAYER_INTERNAL"] = "http://127.0.0.1:%d" % player_port
     os.environ["LAN_PORT"] = str(admin_port)
     os.environ["PLAYER_BASE"] = "http://127.0.0.1:%d" % player_port
+
+    os.environ.setdefault("JSDEV_TOKEN", secrets.token_hex(24))
 
     start_jsdev_worker(res_dir)
 

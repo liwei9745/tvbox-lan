@@ -246,6 +246,8 @@ https://github.com/liwei9745/tvbox-lan/releases
 
 ## 安全
 
+- **JS 执行器默认只监听 `127.0.0.1`**（`JSDEV_HOST` 可改；Docker Compose 的独立 `tvbox-jsdev` 容器需设 `JSDEV_HOST=0.0.0.0` 才能被 admin 容器访问，且不映射宿主机端口）。可用 `JSDEV_TOKEN` 设共享 token：admin 的 `js_dev_call` 会带 `X-JSDev-Token` 头，worker 用 `timingSafeEqual` 校验；未设时保持旧行为。standalone / 全合一 Docker 每次启动自动生成随机 token。**JS 预检会执行导入的 JS 源码和 CatPaw 的 Node require，仍不是强沙箱；只导入可信源，不要把 JS 执行器或后台暴露公网。**
+
 - 默认监听 `0.0.0.0` 且后台无鉴权，**不要直接暴露到公网**；要暴露请走反代 + `ADMIN_PASSWORD` + HTTPS。
 - 服务端会执行你导入的 `.py`，请只导入可信来源的源；容器以 `1000:1001` 运行，尽量别改成 root。
 
