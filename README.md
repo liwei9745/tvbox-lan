@@ -137,6 +137,8 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 | macOS (arm64) | `TVBox-LAN-<版本>-mac-arm64.dmg` |
 | Linux (x64) | `TVBox-LAN-<版本>-linux-x86_64.AppImage` / `.deb` |
 
+> 注：v0.3.36 因 GitHub arm64 macOS runner 持续排队超时，macOS 临时改用 x64 构建（`TVBox-LAN-0.3.36-mac-x64.dmg` / `TVBox-LAN-0.3.36-server-macos-x64.zip`，Apple Silicon 可用 Rosetta）；之后版本恢复 arm64。
+
 特性：
 
 - 启动时自动拉起内置服务端（PyInstaller 打包：Python 运行时 + requests/bs4/lxml/Pillow 等全部依赖 + 管理后台 + 试播服务）；
