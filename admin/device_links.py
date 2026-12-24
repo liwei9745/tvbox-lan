@@ -261,6 +261,22 @@ def test_adb(p):
     return {"ok": True, "message": "ADB 已连接：" + (details.get("model") or target) + (" / Android %s (SDK %s)" % (details.get("android") or "?", details.get("sdk") or "?")), "details": details}
 
 
+def online_adb_targets():
+    """Return adb serials currently in 'device' state (from the local adb binary)."""
+    adb = _adb_path()
+    if not adb:
+        return []
+    rc, out = _run([adb, "devices"], 15)
+    if rc != 0:
+        return []
+    out_list = []
+    for line in out.splitlines():
+        cols = line.strip().split()
+        if len(cols) >= 2 and cols[1] == "device" and cols[0] not in out_list:
+            out_list.append(cols[0])
+    return out_list
+
+
 SSH_COMMAND = "uname -srm; echo ---OS---; (grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -1); echo ---DOCKER---; (docker --version 2>&1 | head -1); echo ---COMPOSE---; (docker compose version 2>&1 | head -1)"
 
 

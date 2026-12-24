@@ -105,6 +105,13 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 检测中心的真机实测
+
+- 「真机实测」只会在 **ADB 在线设备**（设备连接页 ADB 连接；本机 `adb devices` 有 device）或 **扫描本机客户端发现 FongMi API** 后变为可勾选；未发现设备时不可勾选。
+- 一键检测勾选「真机实测」：有本机 FongMi API 时逐源走客户端 API（`/device`→`/action push`→`/media` 等），自动切换到下一个候选、结束调用停止并返回管理台，实播证据写入 `validation_evidence` 并刷新「本机实播通过」；数量上限由设置里 `tv.max_tv`（默认 6）控制。
+- 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
+- 「JS 预检」需要独立的 Node 执行器 `tools/jsdev/worker.mjs`（`JS_DEV`，默认 18097）。标准 Android / Docker / 安装包不内置 Node；`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
+
 ## 移动端（Android 手机 / 平板 / 电视）
 
 Android 应用已内置完整服务端（Chaquopy Python 3.11 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：

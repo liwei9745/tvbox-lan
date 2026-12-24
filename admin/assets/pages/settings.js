@@ -141,7 +141,7 @@ export default async function settingsPage(root){
       '<div id="qrOut" class="hint" style="margin-top:8px"></div>');
 
     const tv = st.tv || {};
-    $("#cTv").innerHTML = card("电视 / 模拟器实测",
+    $("#cTv").innerHTML = card("真机实测",
       '<div class="field"><span>电视或模拟器 ADB 地址</span>' +
         '<input id="tvHost" placeholder="192.168.100.158 或 127.0.0.1:5556" value="' + esc(tv.host || "") + '"></div>' +
       '<div class="field" style="margin-top:10px"><span>实测客户端</span>' +
@@ -150,7 +150,7 @@ export default async function settingsPage(root){
           '<option value="arcane"' + (tv.client === "arcane" ? " selected" : "") + '>ArcaneTV</option>' +
         '</select></div>' +
       '<div class="row" style="margin-top:10px;gap:14px;flex-wrap:wrap">' +
-        '<label class="row hint" style="gap:6px"><input type="checkbox" id="tvAuto"' + (tv.auto_tv ? " checked" : "") + ">一键检测时自动做电视实测</label>" +
+        '<label class="row hint" style="gap:6px"><input type="checkbox" id="tvAuto"' + (tv.auto_tv ? " checked" : "") + ">一键检测时自动做真机实测</label>" +
         '<label class="row hint" style="gap:6px">每次最多 <input id="tvMax" type="number" min="1" max="20" value="' + esc(String(tv.max_tv || 6)) + '" style="width:64px;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"> 个</label>' +
       "</div>" +
       '<div class="hint" style="margin-top:8px">没电视时，可以在 NAS 上跑一个安卓模拟器容器，把它当成「电视」：</div>' +
@@ -172,7 +172,7 @@ export default async function settingsPage(root){
     $("#cL5").innerHTML = card("L5 实机",
       '<div class="row" style="gap:6px">' + tag("可播 " + (l5.ok || 0), "ok") +
         tag("已记录 " + (l5.total || 0)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">电视端实测记录，会进入「实机版」接口。</div>' +
+      '<div class="hint" style="margin-top:8px">真机实测记录，会进入「实机版」接口。</div>' +
       '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>');
 
     $("#cNotify").innerHTML = card("通知（Telegram）",

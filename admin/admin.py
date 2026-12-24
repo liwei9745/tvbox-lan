@@ -8366,7 +8366,7 @@ def builtin_views():
         {"id": "ok-safe", "name": "保守版", "count": len([x for x in cfg["sites"] if (x.get("stage") or "") == "promoted"]), "desc": "只放已转正"},
         {"id": "ok-engine", "name": "引擎验证版", "count": len(ok_eng), "desc": "引擎实跑通过"},
         {"id": "ok-deep", "name": "深度扫描版", "count": len(ok_deep), "desc": "深度扫描直连/客户端"},
-        {"id": "ok-android", "name": "真机验证版", "count": len(ok_and), "desc": "电视实测通过"},
+        {"id": "ok-android", "name": "真机验证版", "count": len(ok_and), "desc": "真机实测通过"},
         {"id": "ok-lab", "name": "全量实验版", "count": len(cfg["sites"]), "desc": "全部源，含未验证"},
     ]
 
@@ -8847,6 +8847,13 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
         tvcfg = {}
     if not tv_host:
         tv_host = str(tvcfg.get("host") or "")
+    if tv_check and not tv_host:
+        try:
+            _adb_targets = device_links.online_adb_targets()
+        except Exception:
+            _adb_targets = []
+        if _adb_targets:
+            tv_host = str(_adb_targets[0])
     if tv_check and tv_host and ":" not in tv_host:
         tv_host += ":5555"
     caps = detection_capabilities(update_runtime(), tv_host)
@@ -8855,7 +8862,13 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
         skipped.append("JS 与 Conflux：Node 执行器未就绪")
         js_check = False
     if tv_check and not caps["devicePlaybackTest"]:
-        skipped.append("电视实测：配置的设备未连接")
+        skipped.append("真机实测：未发现已连接的 ADB 设备或本机 FongMi API")
+        tv_check = False
+    if tv_check and not tv_host:
+        skipped.append("真机实测：本机 FongMi API 批测请从检测中心勾选后由前端执行；当前请求没有 ADB 主机")
+        tv_check = False
+    if tv_check and not caps.get("adbControl"):
+        skipped.append("真机实测：本机未发现 FongMi API，ADB 真机控制服务也未就绪")
         tv_check = False
     if deep_scan and not caps["pythonRuntime"]:
         skipped.append("深度复核：试播服务未就绪")
@@ -8899,7 +8912,7 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
                         QUICK["done"] = int(DEEP.get("done") or 0)
                         QUICK["total"] = int(DEEP.get("total") or len(need))
                         time.sleep(1.5)
-            # 3) 电视/模拟器实测（可选，仅测未转正且可用的源，数量受限）
+            # 3) ADB 真机实测（可选，仅测未转正且可用的源，数量受限）
             tv_fail = set()
             if tv_check and tv_host:
                 QUICK["phase"] = "tv"
@@ -10413,6 +10426,24 @@ def detection_capabilities(runtime, host=""):
         host = str((load_settings().get("tv") or {}).get("host") or "").strip()
     caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, JS_DEV, ADB_AGENT, host)
     caps["localPlaybackTest"] = runtime.get("kind") == "android"
+    # 真机实测可用条件：ADB 在线设备或本机回环发现 FongMi API。
+    try:
+        local_clients = player_clients.scan(timeout=0.25)
+    except Exception:
+        local_clients = []
+    try:
+        adb_targets = device_links.online_adb_targets()
+    except Exception:
+        adb_targets = []
+    had = bool(caps.get("devicePlaybackTest"))
+    caps["localPlayerClients"] = len(local_clients)
+    caps["adbConnected"] = bool(had or adb_targets)
+    caps["devicePlaybackTest"] = bool(had or local_clients or adb_targets)
+    sources = []
+    if had: sources.append("agent")
+    if adb_targets: sources.append("adb")
+    if local_clients: sources.append("local")
+    caps["devicePlaybackSources"] = sources
     return caps
 
 
