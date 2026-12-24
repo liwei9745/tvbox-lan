@@ -97,8 +97,8 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 Android 应用已内置完整服务端（Chaquopy Python 3.11 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
 
-- 下载 `TVBox-LAN-<版本>-android.apk`（https://github.com/liwei9745/tvbox-lan/releases/latest ）；
-- 支持 Android 手机 / 平板 / **Android TV**（同一 APK，带 leanback 启动入口 + TV banner，无需触摸屏）；
+- 下载 `TVBox-LAN-<版本>-android-mobile.apk`（手机/平板）或 `TVBox-LAN-<版本>-android-tv.apk`（Android TV）（https://github.com/liwei9745/tvbox-lan/releases/latest ）；
+- 手机版与电视版分开打包（不同包名；电视版带 leanback 启动入口 + TV banner，无需触摸屏）；
 - 从 v0.3.0 起，Android / Windows / macOS / Linux / 独立服务端共用同一个版本号，全部资产放在同一个 GitHub Release 里。
 - 其他设备（电视/电脑）连 `http://手机IP:18090/arcane.json` 即可使用手机上的源；
 - 也可以不装 App，直接手机/平板浏览器访问 `http://NAS_IP:18090/app`（工作台已响应式适配）。

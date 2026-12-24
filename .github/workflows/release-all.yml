@@ -271,13 +271,12 @@ jobs:
       - name: Verify APK contents
         run: |
           set -e
-          APK=$(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | head -1)
-          echo "APK: $APK"
           python3 - <<'PY'
           import zipfile, sys, glob
-          apk = glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True)[0]
-          z = zipfile.ZipFile(apk)
-          names = z.namelist()
+          apks = sorted(glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True))
+          print("APKs:", apks)
+          if len(apks) != 2:
+              sys.exit("expected exactly 2 flavored APKs (mobile + tv), got %d" % len(apks))
           need = [
             'assets/tvbox/admin/admin.py',
             'assets/tvbox/admin/app.html',
@@ -287,29 +286,29 @@ jobs:
             'lib/arm64-v8a/libpython3.11.so',
             'lib/x86_64/libpython3.11.so',
           ]
-          missing = [n for n in need if n not in names]
-          if missing:
-              print("MISSING:", missing)
-              sys.exit(1)
-          # AGP release resource optimization may shorten tv_banner's file name; don't require the old name.
-          manifest_bytes = z.read('AndroidManifest.xml')
-          if b'tv_banner' in manifest_bytes or b'banner' in manifest_bytes:
-              print("Android TV banner declared in manifest")
-          else:
-              print("WARN: could not confirm Android TV banner string in manifest")
-          print("APK verified:", len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
+          for apk in apks:
+              z = zipfile.ZipFile(apk)
+              names = z.namelist()
+              missing = [n for n in need if n not in names]
+              if missing:
+                  print("MISSING:", apk, missing)
+                  sys.exit(1)
+              print("APK verified:", apk, len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
           PY
       - name: Verify APK signing certificate
         run: |
           set -e
-          APK=$(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | head -1)
           APKSIGNER=$(command -v apksigner || true)
           if [ -z "$APKSIGNER" ]; then APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -1); fi
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
-          grep -q "CN=TVBox-LAN" /tmp/apk-certs.txt
-          ! grep -q "CN=Android Debug" /tmp/apk-certs.txt
-          echo "Stable release certificate verified"
+          mapfile -t APKS < <(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | sort)
+          test "${#APKS[@]}" -eq 2
+          for APK in "${APKS[@]}"; do
+            "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
+            grep -q "CN=TVBox-LAN" /tmp/apk-certs.txt
+            ! grep -q "CN=Android Debug" /tmp/apk-certs.txt
+            echo "Stable release certificate verified: $APK"
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -393,10 +392,12 @@ jobs:
         run: |
           set -e
           VERSION="${GITHUB_REF_NAME#v}"
-          APK=$(find dist -type f -name '*.apk' | head -1)
-          test -n "$APK"
-          cp "$APK" "dist/TVBox-LAN-${VERSION}-android.apk"
-          if [ "$APK" != "dist/TVBox-LAN-${VERSION}-android.apk" ]; then rm -f "$APK"; fi
+          MOBILE=$(find dist -type f -name 'app-mobile-release.apk' -print -quit)
+          TV=$(find dist -type f -name 'app-tv-release.apk' -print -quit)
+          test -n "$MOBILE"; test -n "$TV"
+          cp "$MOBILE" "dist/TVBox-LAN-${VERSION}-android-mobile.apk"
+          cp "$TV" "dist/TVBox-LAN-${VERSION}-android-tv.apk"
+          rm -f "$MOBILE" "$TV"
           for f in dist/tvbox-lan-server-*.zip; do
             [ -e "$f" ] || continue
             suffix="${f#dist/tvbox-lan-server-}"
@@ -415,7 +416,8 @@ jobs:
             同一个版本、同一个 Release，全部平台下载都在这里，不用再跨版本找。
 
             ### 下载哪个？
-            - **Android 手机 / 平板 / Android TV** → `TVBox-LAN-<版本>-android.apk`（同一 APK，内置服务端 + 工作台）
+            - **Android 手机 / 平板** → `TVBox-LAN-<版本>-android-mobile.apk`（内置服务端 + 工作台）
+            - **Android TV** → `TVBox-LAN-<版本>-android-tv.apk`（独立电视版，leanback 入口 + TV 界面）
             - **Windows x64** → `TVBox-LAN-<版本>-win-x64.exe`
             - **macOS arm64** → `TVBox-LAN-<版本>-mac-arm64.dmg`
             - **Linux x64** → `TVBox-LAN-<版本>-linux-x86_64.AppImage` 或 `.deb`
@@ -423,11 +425,11 @@ jobs:
 
             ### 使用
             1. 下载对应平台的「一体版」（桌面版 / Android APK 都内置完整服务端）；
-            2. 打开 → 工作台 → 导入源 → 检测中心 → 接口地址；
+            2. 打开 → 工作台 → 导入源 → 检测中心 → 客户端订阅；
             3. 电视空壳（TVBox / OK影视 / 天光云影 / 猫影视）填入接口地址即可。
 
             ### 注意
-            - Android：手机与 Android TV 共用同一 APK；旧版签名不同无法覆盖安装，请先卸载旧版再装。
+            - Android：手机版与电视版是两个不同包名的 APK，请按设备下载对应版本；旧版签名不同无法覆盖安装时，请先卸载旧版再装。
             - Windows：未签名安装包，SmartScreen 请选择「更多信息 → 仍要运行」。
             - 首次启动内置服务需要几秒，请稍候。
           files: |
