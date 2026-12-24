@@ -139,6 +139,7 @@ class ServerService : Service() {
     }
     private fun startPythonServer(){
         val py=Python.getInstance();val dataDir=File(filesDir,"tvbox-data");dataDir.mkdirs();val resDir=File(filesDir,"tvbox-res");extractAssets(resDir)
+        NodeBridge.ensureStarted(this)
         // Separate TV/mobile flavors: the server label follows the published edition, not the device form factor.
         val tv = BuildConfig.IS_TV_EDITION
         bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv)

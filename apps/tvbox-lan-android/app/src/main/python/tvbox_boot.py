@@ -20,7 +20,7 @@ def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
                       PLAYER_BASE="", LAN_PORT=str(admin_port), HOME=data_dir)
     os.environ.setdefault("MEDIA_PROBE", "http://127.0.0.1:9")
     os.environ.setdefault("ADB_AGENT", "http://127.0.0.1:9")
-    os.environ.setdefault("JS_DEV", "http://127.0.0.1:9")
+    os.environ.setdefault("JS_DEV", "http://127.0.0.1:18097")
     admin_dir, player_dir = os.path.join(res_dir,"admin"), os.path.join(res_dir,"player")
     for d in (admin_dir, player_dir):
         if d not in sys.path: sys.path.insert(0,d)

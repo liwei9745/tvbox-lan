@@ -12,6 +12,7 @@ import vm from "node:vm";
 import fs0 from "node:fs";
 import crypto0 from "node:crypto";
 import { createRequire } from "node:module";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
@@ -484,7 +485,29 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
 function cryptoRandom() { return Math.random().toString(36).slice(2, 10); }
 
 const SELF = fileURLToPath(import.meta.url);
+function runIsolatedThread(payload, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false, worker, timer;
+    const finish = (result) => {
+      if (settled) return; settled = true;
+      if (timer) clearTimeout(timer);
+      try { if (worker) worker.terminate(); } catch {}
+      resolve(result);
+    };
+    timer = setTimeout(() => finish({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true }), timeoutMs);
+    try {
+      worker = new Worker(new URL(import.meta.url), { workerData: { __jsdevSingle: true, payload } });
+    } catch (e) {
+      return finish({ ok: false, error: "内置执行线程启动失败：" + String(e && e.message || e).slice(-200) });
+    }
+    worker.once("message", (m) => finish(m));
+    worker.once("error", (e) => finish({ ok: false, error: "子线程执行异常：" + String(e && e.message || e).slice(-200) }));
+    worker.once("exit", (code) => finish({ ok: false, error: "子线程退出：" + code }));
+  });
+}
+
 function runIsolated(payload, timeoutMs = 90000) {
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") return runIsolatedThread(payload, timeoutMs);
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [SELF, "--single"],
       { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
@@ -499,7 +522,6 @@ function runIsolated(payload, timeoutMs = 90000) {
     try { child.stdin.write(JSON.stringify(payload)); child.stdin.end(); } catch {}
   });
 }
-
 
 function runConflux(payload, timeoutMs = 120000) {
   const runner = path.join(path.dirname(SELF), "conflux-run.mjs");
@@ -583,7 +605,10 @@ const server = http.createServer(async (req, res) => {
     return send(400, { error: String(e.message).slice(0, 200) });
   }
 });
-if (process.argv.includes("--single")) {
+if (!isMainThread && workerData && workerData.__jsdevSingle) {
+  try { parentPort.postMessage(await runOne(workerData.payload || {})); }
+  catch (e) { parentPort.postMessage({ ok: false, error: String(e && e.message || e).slice(-300) }); }
+} else if (process.argv.includes("--single")) {
   let buf = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => { buf += c; });

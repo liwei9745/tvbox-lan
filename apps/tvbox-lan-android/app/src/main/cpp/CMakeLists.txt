@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(tvbox_lan_node)
+add_library(native-lib SHARED native-lib.cpp)
+add_library(libnode SHARED IMPORTED)
+set_target_properties(libnode PROPERTIES IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}/libnode.so)
+find_library(log-lib log)
+target_link_libraries(native-lib libnode ${log-lib})

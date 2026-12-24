@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { syncFetch } from "./sync-http.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let ACTIVE_PROXY = "";
@@ -51,6 +52,7 @@ function curl(args, timeout = 25000) {
 
 function curlSync(url, options = {}) {
   const opt = typeof options === "string" ? { method: options } : (options || {});
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") return syncFetch(url, opt);
   const args = [];
   const headers = opt.headers || opt.header || {};
   for (const [k, v] of Object.entries(headers)) args.push("-H", k + ": " + v);

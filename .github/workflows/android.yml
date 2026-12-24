@@ -9,6 +9,12 @@ on:
 permissions:
   contents: write
 
+env:
+  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,6 +35,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           ls "$ANDROID_HOME" | head -20
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.7"
@@ -39,8 +46,21 @@ jobs:
           cp -r player apps/tvbox-lan-android/app/src/main/assets/tvbox/player
           mkdir -p apps/tvbox-lan-android/app/src/main/assets/tvbox/tools
           cp -r tools/catpaw apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/catpaw
+          cp -r tools/jsdev apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/jsdev
           python3 --version
           python3 -m pip install --upgrade pip
+      - name: Prepare embedded Node.js runtime (nodejs-mobile)
+        run: |
+          set -e
+          curl -L --fail -sS -o /tmp/nodejs-mobile-android.zip https://github.com/digidem/nodejs-mobile/releases/download/v24.24.0-0/nodejs-mobile-android-24.24.0-0.zip
+          rm -rf /tmp/nodejs-mobile-android
+          mkdir -p /tmp/nodejs-mobile-android
+          unzip -q /tmp/nodejs-mobile-android.zip 'bin/*/libnode.so' -d /tmp/nodejs-mobile-android
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "apps/tvbox-lan-android/app/src/main/jniLibs/$abi"
+            cp "/tmp/nodejs-mobile-android/bin/$abi/libnode.so" "apps/tvbox-lan-android/app/src/main/jniLibs/$abi/libnode.so"
+          done
+          ls -lh apps/tvbox-lan-android/app/src/main/jniLibs/*/libnode.so
       - name: Decode Keystore (if provided)
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         env:
