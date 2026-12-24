@@ -35,26 +35,57 @@ export const empty = (title, desc = "", action = "") =>
   (desc ? '<div class="d">' + esc(desc) + "</div>" : "") + action + "</div>";
 
 /* 右侧抽屉 */
+let _drawerSeq = 0;
+
 export function drawer({ title, body, foot }){
   const mask = document.createElement("div");
   mask.className = "mask";
   const el = document.createElement("aside");
   el.className = "drawer";
+  const token = "tvbox-drawer-" + (++_drawerSeq) + "-" + Date.now();
+  const opener = document.activeElement;
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-modal", "true");
+  el.setAttribute("aria-label", String(title || "详情"));
+  el.setAttribute("data-tv-modal", "1");
   el.innerHTML =
-    '<div class="dhead"><b>' + esc(title) + '</b><button class="btn ghost sm" data-close>✕</button></div>' +
+    '<div class="dhead"><b>' + esc(title) + '</b><button class="btn ghost sm" type="button" data-close aria-label="关闭" title="关闭">✕</button></div>' +
     '<div class="dbody">' + body + "</div>" +
-    '<div class="dfoot">' + (foot || "") + "</div>";
+    '<div class="dfoot">' + (foot || "") + '<button class="btn ghost sm" type="button" data-close aria-label="关闭">关闭</button></div>';
   document.body.appendChild(mask);
   document.body.appendChild(el);
-  const close = () => {
+  let closed = false;
+  let historyArmed = false;
+  try {
+    const old = history.state && typeof history.state === "object" ? history.state : {};
+    history.pushState(Object.assign({}, old, { __tvboxDrawer: token }), "");
+    historyArmed = true;
+  } catch (_) {}
+  let close;
+  function onPop(){ close(true); }
+  function onKey(e){
+    if(e.key === "Escape"){ e.preventDefault(); close(); }
+  }
+  close = (fromHistory) => {
+    if(closed) return;
+    closed = true;
+    window.removeEventListener("popstate", onPop);
+    document.removeEventListener("keydown", onKey);
     el.classList.remove("on"); mask.classList.remove("on");
     setTimeout(() => { el.remove(); mask.remove(); }, 280);
+    try { if(opener && opener.isConnected && opener.focus) opener.focus({preventScroll:true}); } catch (_) {}
+    if(historyArmed && !fromHistory && history.state && history.state.__tvboxDrawer === token){
+      try { history.back(); } catch (_) {}
+    }
   };
-  mask.addEventListener("click", close);
-  el.querySelector("[data-close]").addEventListener("click", close);
-  document.addEventListener("keydown", function onKey(e){
-    if(e.key === "Escape"){ document.removeEventListener("keydown", onKey); close(); }
+  window.addEventListener("popstate", onPop);
+  mask.addEventListener("click", () => close());
+  el.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => close()));
+  document.addEventListener("keydown", onKey);
+  requestAnimationFrame(() => {
+    mask.classList.add("on"); el.classList.add("on");
+    const fb = el.querySelector("[data-close]");
+    try { if(fb) fb.focus({preventScroll:true}); } catch (_) {}
   });
-  requestAnimationFrame(() => { mask.classList.add("on"); el.classList.add("on"); });
   return { el, close, body: el.querySelector(".dbody"), foot: el.querySelector(".dfoot") };
 }

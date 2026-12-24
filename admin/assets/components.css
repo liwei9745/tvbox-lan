@@ -129,3 +129,6 @@ table.tbl.compact th,table.tbl.compact td{padding:7px 10px}
   .card{overflow:hidden}
   .row{min-width:0}
 }
+
+.drawer :focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+.drawer .dhead [data-close],.drawer .dfoot [data-close]{min-width:44px;min-height:40px}

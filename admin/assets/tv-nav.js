@@ -40,7 +40,9 @@ export async function initTvNav(){
   }
 
   function pick(dir){
-    const all = focusables();
+    const mods = document.querySelectorAll("[data-tv-modal]");
+    const root = mods.length ? mods[mods.length - 1] : undefined;
+    const all = focusables(root);
     if(!all.length) return null;
     const ae = document.activeElement;
     if(!ae || ae === document.body || ae === document.documentElement || !all.includes(ae)){
@@ -131,6 +133,7 @@ export async function initTvNav(){
 
   let routeTimer = 0;
   function focusPageStart(){
+    if(document.querySelector("[data-tv-modal]")) return;
     const page = document.querySelector('#page');
     if(!page) return;
     if(document.activeElement && page.contains(document.activeElement)) return;
