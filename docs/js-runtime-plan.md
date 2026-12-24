@@ -42,3 +42,8 @@
 - **权限与生命周期**：`node:vm`、普通子进程和超时都不是权限边界。每任务使用操作系统强制的低权限隔离环境；只读引擎和输入、独立临时目录、内存态 `local`，不继承用户环境、凭据、工作台数据或可写共享目录。禁止启动其他程序。不能落实隔离的平台保持关闭。
 - **网络与入口**：离线配置在系统层禁网，禁用 `req/http`、代理、依赖下载、原生桥和任意文件访问。当前 Worker 默认监听所有网卡，入口 URL 检查不覆盖全部宿主请求和模块加载，不能直接随客户端开放。若未来确需联网，应另设受控代理，限制目标、协议、解析地址、重定向、响应大小和时限，拒绝本机、私网、链路本地及元数据地址。
 - **资源与数据**：父进程独立计时，对 CPU、内存、进程数、并发、输入输出和日志设硬上限；超限终止整个任务进程树并在所有退出路径清理。校验 IPC 消息来源、结构和大小，只返回脱敏摘要。隔离不可用、校验失败或权限不明时拒绝执行，不退回主进程、Python 服务或页面直接求值。
+
+
+## CatPaw CommonJS 猫爪源
+
+部分「猫影视Node index」是 CatPaw 引导壳（CommonJS，导出 start/stop，并 require node:http/https/fs 等内置模块，下载并启动自己的 Fastify 服务）。jsdev worker 现在自动识别（module.exports + require + start），在隔离子进程里提供 catServerFactory / catDartServerPort、用临时 DEV_HTTP_PORT 调 start({sites:{list:[]}})，再请求 /check（run=true）与 /config（站点），请求 stop 后返回 catpaw:true。admin js_scan 将其判为 catpaw_ok（猫爪服务可用），计入 okCount 且不再降级已转正源。普通 CatVod/FongMi JS 源仍走原 vm sandbox 路径。

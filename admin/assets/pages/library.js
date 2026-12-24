@@ -144,7 +144,7 @@ export default async function libraryPage(root){
       const jsSel = $("#libJs");
       const jsCounts = d.js_counts || {};
       if(jsSel){
-        const LAB = { ok_full:"全通过", home_only:"仅首页", needs_proxy:"需代理", not_spider:"非JS爬虫", timeout:"JS超时" };
+        const LAB = { ok_full:"全通过", catpaw_ok:"猫爪服务可用", home_only:"仅首页", needs_proxy:"需代理", not_spider:"非JS爬虫", timeout:"JS超时" };
         jsSel.innerHTML = '<option value="">全部JS判定</option>' +
           Object.keys(jsCounts).map(k => '<option value="' + k + '"' + (P.js === k ? " selected" : "") + ">" +
             (LAB[k] || k) + "（" + jsCounts[k] + "）</option>").join("");
@@ -223,7 +223,8 @@ export default async function libraryPage(root){
       '<div class="row" style="gap:6px;margin-top:8px">' +
         '<span class="tag">' + esc(stageTxt) + "</span>" +
         (it.tag ? '<span class="tag" title="爬取来源">' + esc(it.tag) + "</span>" : "") +
-        (it.js_verdict && it.js_verdict !== "ok_full" ? '<span class="tag warn" title="JS 源检测结论">' +
+        (it.js_verdict === "catpaw_ok" ? '<span class="tag ok" title="JS 源检测结论">猫爪服务可用</span>' : "") +
+        (it.js_verdict && it.js_verdict !== "ok_full" && it.js_verdict !== "catpaw_ok" ? '<span class="tag warn" title="JS 源检测结论">' +
           ({ needs_proxy:"JS需代理", home_only:"JS仅首页", not_spider:"非JS爬虫", timeout:"JS超时" }[it.js_verdict] || it.js_verdict) + "</span>" : "") +
         '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
         (it.mn_tag ? '<span class="tag ' + (it.mn_code === "ok" ? "ok" : it.mn_code === "fail" ? "bad" : "warn") + '" title="外部拨测 ' + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + '">' + esc(it.mn_tag) + " " + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + "</span>" : "") +

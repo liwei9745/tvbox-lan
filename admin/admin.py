@@ -352,7 +352,7 @@ def tasks_view():
     except Exception:
         js_last = None
     out.append({"id": "jscheck", "name": "JS 源预检",
-                "desc": "Node 执行器深扫所有 JS 源（home→分类→详情→播放，ESM 自动打包），仅 ok_full 自动转正",
+                "desc": "Node 执行器深扫所有 JS 源（home→分类→详情→播放，ESM 自动打包；CatPaw CommonJS 猫爪源启动后校验 /check+/config），ok_full / catpaw_ok 自动转正",
                 "interval": 12 * 3600, "interval_text": _fmt_interval(12 * 3600),
                 "enabled": bool(t.get("jscheck", {}).get("enabled", True)),
                 "last_run": js_last, "running": False, "count": len(js_sources()),
@@ -9137,6 +9137,8 @@ def js_batch(urls, deep=False, proxy=None):
         item["source"] = "batch"
         if not item.get("ok"):
             item["verdict"] = "timeout" if (item.get("timeout") or "超时" in str(item.get("error") or "")) else "not_spider"
+        elif item.get("catpaw"):
+            item["verdict"] = "catpaw_ok"
         elif item.get("passed"):
             item["verdict"] = "ok_full"
         elif (item.get("l2") or {}).get("hint"):
@@ -9154,7 +9156,7 @@ def js_batch(urls, deep=False, proxy=None):
     except Exception:
         pass
     try:
-        record_add("js", "JS 源批量测试", len(results), counts.get("ok_full", 0), 0, note="batch")
+        record_add("js", "JS 源批量测试", len(results), counts.get("ok_full", 0) + counts.get("catpaw_ok", 0), 0, note="batch")
     except Exception:
         pass
     return {"ok": True, "total": len(results), "counts": counts, "results": results}
@@ -9204,11 +9206,13 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
         atomic_write(JS_TEST_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + chr(10))
     except Exception:
         pass
-    # 判定级别：ok_full（home+分类都过） / home_only（仅首页） / needs_proxy（分类空） / not_spider
+    # 判定级别：ok_full（home+分类都过） / catpaw_ok（CatPaw 服务启动并返回 /config） / home_only（仅首页） / needs_proxy（分类空） / not_spider
     for x in results:
         l2 = x.get("l2") or {}
         if not x.get("ok"):
             x["verdict"] = "timeout" if (x.get("timeout") or "超时" in str(x.get("error") or "")) else "not_spider"
+        elif x.get("catpaw"):
+            x["verdict"] = "catpaw_ok"
         elif deep and l2.get("category"):
             x["verdict"] = "ok_full"
         elif (x.get("l2") or {}).get("hint"):
@@ -9217,7 +9221,8 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
             x["verdict"] = "home_only"
     verdict_by_key = {x.get("key"): x.get("verdict") for x in results if x.get("key")}
     ok_full = [k for k, v in verdict_by_key.items() if v == "ok_full"]
-    ok_keys = ok_full
+    catpaw_ok = [k for k, v in verdict_by_key.items() if v == "catpaw_ok"]
+    ok_keys = ok_full + catpaw_ok
     promoted = 0
     with LOCK:
         cfg = load_cfg()
@@ -9233,7 +9238,7 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
                 site["stage_view"] = "ok-js"
                 site["promoted_at"] = int(time.time())
                 promoted += 1
-            elif demote_bad and verdict_by_key[k] != "ok_full" and (site.get("stage") or "plain") == "promoted":
+            elif demote_bad and verdict_by_key[k] not in ("ok_full", "catpaw_ok") and (site.get("stage") or "plain") == "promoted":
                 site["stage"] = "candidate"
                 site.pop("stage_view", None)
                 changed = True
@@ -9245,11 +9250,11 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
                     _site["stage"] = "candidate"
                     _site.pop("stage_view", None)
                 changed = True
-        # 兜底：任何 JS 源只要不是 ok_full 就不能处于已转正状态（含未参与本次测试的重复条目）
+        # 兜底：任何 JS 源只要不是 ok_full / catpaw_ok 就不能处于已转正状态（含未参与本次测试的重复条目）
         for site in cfg["sites"]:
             api = str(site.get("api") or "")
             if api.split("?")[0].endswith(".js") and (site.get("stage") or "plain") == "promoted" \
-                    and str(site.get("js_verdict") or "") != "ok_full":
+                    and str(site.get("js_verdict") or "") not in ("ok_full", "catpaw_ok"):
                 site["stage"] = "candidate"
                 site.pop("stage_view", None)
                 changed = True
@@ -9283,7 +9288,7 @@ def js_summary():
         out.append({"key": k, "name": site.get("name"), "api": site.get("api"),
                     "stage": site.get("stage") or "plain", "verdict": verdict,
                     "reason": str(reason)[:160],
-                    "published": (site.get("stage") or "") == "promoted" and verdict == "ok_full"})
+                    "published": (site.get("stage") or "") == "promoted" and verdict in ("ok_full", "catpaw_ok")})
     counts = {}
     for x in out:
         counts[x["verdict"]] = counts.get(x["verdict"], 0) + 1

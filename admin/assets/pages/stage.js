@@ -846,7 +846,8 @@ function wireAdb(){
 
 /* ---------- JS 源本地测试（Node 执行器） ---------- */
 function jsVerdictTag(x){
-  return (x.verdict === "ok_full" ? tag("全通过", "ok") :
+  return (x.verdict === "catpaw_ok" ? tag("猫爪服务可用", "ok") :
+    x.verdict === "ok_full" ? tag("全通过", "ok") :
     x.verdict === "needs_proxy" ? tag("需代理", "warn") :
     x.verdict === "home_only" ? tag("仅首页", "warn") :
     x.verdict === "timeout" ? tag("超时", "warn") :

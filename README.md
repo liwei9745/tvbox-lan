@@ -111,6 +111,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - 一键检测勾选「真机实测」：有本机 FongMi API 时逐源走客户端 API（`/device`→`/action push`→`/media` 等），自动切换到下一个候选、结束调用停止并返回管理台，实播证据写入 `validation_evidence` 并刷新「本机实播通过」；数量上限由设置里 `tv.max_tv`（默认 6）控制。
 - 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
 - 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。Android APK 仍不内置 Node，JS 预检保持灰色；可用手机浏览器访问上述服务端测。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
+- 从 v0.3.36 起，JS 预检支持 **CatPaw 猫爪源 CommonJS 引导壳**（`module.exports/export start` + Node 内置 `require`）：worker 在隔离子进程里 require 并调用 `start(config)`，提供 `catServerFactory`，启动临时端口后校验 `/check` 与 `/config` 站点数，返回 `catpaw_ok`（显示「猫爪服务可用」），计入通过并可自动转正，不会把已转正猫爪源降级。单个 JS 源大小上限已提高到 16MB（10MB 级 CatPaw bundle 可测）。
 
 ## 移动端（Android 手机 / 平板 / 电视）
 

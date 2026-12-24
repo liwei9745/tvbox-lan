@@ -6,6 +6,7 @@
  * 端口默认 18097（可用 PORT 覆盖）。
  */
 import http from "node:http";
+import net from "node:net";
 import { execFile } from "node:child_process";
 import vm from "node:vm";
 import fs0 from "node:fs";
@@ -184,7 +185,8 @@ const CALL_SPEC = {
   playerContent: ["flag", "id", "vipFlags"]
 };
 const ALLOW_PRIVATE = process.env.ALLOW_PRIVATE === "1";
-const MAX_SCRIPT = 4 * 1024 * 1024;
+const MAX_SCRIPT = 16 * 1024 * 1024;
+const RESULT_PREFIX = "__JSDEV_RESULT__";
 
 function isPrivate(u) {
   try {
@@ -193,6 +195,88 @@ function isPrivate(u) {
     if (h === "0.0.0.0" || h === "169.254.169.254") return true;
   } catch {}
   return false;
+}
+
+function freeTcpPort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.on("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
+
+async function catpawFetchJson(url, timeoutMs) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const text = await r.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    return { status: r.status, json, text: text.slice(0, 300) };
+  } catch (e) {
+    return { status: 0, json: null, error: String((e && e.message) || e).slice(0, 200) };
+  }
+}
+
+async function runCatpawCompat(tmp, info) {
+  const { name, url, t0 } = info;
+  const logs = [];
+  const origLog = console.log, origWarn = console.warn, origErr = console.error;
+  const origPort = process.env.DEV_HTTP_PORT, origNodeEnv = process.env.NODE_ENV, origCache = process.env.CATPAW_CACHE_DIR;
+  let mod = null, srv = null;
+  let keptFactory, keptDart;
+  try {
+    const port = await freeTcpPort();
+    process.env.DEV_HTTP_PORT = String(port);
+    process.env.NODE_ENV = "development";
+    process.env.CATPAW_CACHE_DIR = origCache || path.join(os.tmpdir(), "tvbox-jsdev-catpaw-cache");
+    console.log = (...a) => logs.push(a.map(String).join(" ").slice(0, 500));
+    console.warn = (...a) => logs.push(a.map(String).join(" ").slice(0, 500));
+    console.error = (...a) => logs.push(a.map(String).join(" ").slice(0, 500));
+    keptFactory = globalThis.catServerFactory; keptDart = globalThis.catDartServerPort;
+    globalThis.catServerFactory = (handler) => { srv = http.createServer(handler); return srv; };
+    globalThis.catDartServerPort = () => 0;
+    const requireCjs = createRequire(import.meta.url);
+    mod = requireCjs(tmp);
+    if (!mod || typeof mod.start !== "function") {
+      return { ok: false, catpaw: true, name, url, ms: Date.now() - t0,
+               error: "CommonJS 脚本没有导出 start()", logs: logs.slice(-20) };
+    }
+    await mod.start({ sites: { list: [] } });
+    for (let i = 0; i < 300 && !(srv && srv.listening); i++) await new Promise((r) => setTimeout(r, 100));
+    if (!srv || !srv.listening) throw new Error("CatPaw 服务启动后未监听端口");
+    const base = "http://127.0.0.1:" + ((srv.address() && srv.address().port) || port);
+    const ck = await catpawFetchJson(base + "/check", 10000);
+    if (ck.status !== 200 || !(ck.json && ck.json.run)) throw new Error("CatPaw /check 未通过：" + (ck.error || ck.text || ("HTTP " + ck.status)));
+    const cfg = await catpawFetchJson(base + "/config", 20000);
+    if (cfg.status !== 200 || !cfg.json) throw new Error("CatPaw /config 未返回配置：" + (cfg.error || cfg.text || ("HTTP " + cfg.status)));
+    const groups = {};
+    let names = [];
+    for (const g of ["video", "read", "comic", "music", "pan"]) {
+      const arr = cfg.json[g] && Array.isArray(cfg.json[g].sites) ? cfg.json[g].sites : [];
+      if (arr.length) groups[g] = arr.length;
+      for (const s of arr) if (s && (s.name || s.key)) names.push(String(s.name || s.key));
+    }
+    if (!names.length) throw new Error("CatPaw /config 没有站点");
+    try { if (typeof mod.stop === "function") await mod.stop(); } catch {}
+    return { ok: true, catpaw: true, name, url, fn: "catpaw.start", ms: Date.now() - t0,
+             classes: names.length, sites: names.slice(0, 12), list: 0, title: "猫爪服务",
+             passed: true, groups, warnings: [], logs: logs.slice(-20) };
+  } catch (e) {
+    return { ok: false, catpaw: true, name, url, ms: Date.now() - t0,
+             error: "猫爪 CommonJS 启动失败：" + String((e && e.message) || e).slice(0, 240), logs: logs.slice(-20) };
+  } finally {
+    try { if (mod && typeof mod.stop === "function") await mod.stop(); } catch {}
+    try { if (srv && srv.listening) srv.close(); } catch {}
+    console.log = origLog; console.warn = origWarn; console.error = origErr;
+    if (origPort === undefined) delete process.env.DEV_HTTP_PORT; else process.env.DEV_HTTP_PORT = origPort;
+    if (origNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = origNodeEnv;
+    if (origCache === undefined) delete process.env.CATPAW_CACHE_DIR; else process.env.CATPAW_CACHE_DIR = origCache;
+    if (keptFactory === undefined) delete globalThis.catServerFactory; else globalThis.catServerFactory = keptFactory;
+    if (keptDart === undefined) delete globalThis.catDartServerPort; else globalThis.catDartServerPort = keptDart;
+  }
 }
 
 async function runOne({ url, script, action = "home", args = {}, deep = false, proxy = "" }) {
@@ -212,6 +296,15 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
       src = buf.toString("utf8");
       name = new URL(url).pathname.split("/").pop() || name;
     } catch (e) { return { ok: false, error: "下载失败 " + String(e.message).slice(0, 120), url }; }
+  }
+  // CatPaw / 猫爪源 CommonJS 引导壳：导出 {start, stop}，用 Node 内置模块下载并启动自己的 HTTP 服务。
+  // 必须在 ESM 检测之前判断：10MB 级 bundle 的文档字符串里会出现 export/import 字样，会被逐行正则误判。
+  if (/\bmodule\.exports\b|\bexports\./i.test(src) && /\brequire\s*\(/i.test(src) && /\bstart\b/i.test(src)) {
+    const ctmp = path.join(os.tmpdir(), cryptoRandom() + "-" + name.replace(/[^\w.-]/g, "_"));
+    const cfs = await import("node:fs");
+    cfs.writeFileSync(ctmp, src, "utf8");
+    try { return await runCatpawCompat(ctmp, { name, url, t0 }); }
+    finally { try { cfs.unlinkSync(ctmp); } catch {} }
   }
   // ESM 源（import/export）：先用 esbuild 自动打包成单文件再执行
   let bundled = false, warnings = [];
@@ -395,7 +488,9 @@ function runIsolated(payload, timeoutMs = 90000) {
       { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err && err.killed) return resolve({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true });
-        const txt = String(stdout || "").trim().split("\n").pop() || "";
+        const outLines = String(stdout || "").trim().split(/\r?\n/);
+        const marked = outLines.find((x) => x.startsWith(RESULT_PREFIX));
+        const txt = marked ? marked.slice(RESULT_PREFIX.length) : (outLines.pop() || "");
         try { return resolve(JSON.parse(txt)); }
         catch { return resolve({ ok: false, error: "子进程输出异常：" + (String(stderr || "").slice(-120) || "empty") }); }
       });
@@ -489,7 +584,7 @@ if (process.argv.includes("--single")) {
     let payload = {};
     try { payload = JSON.parse(buf || "{}"); } catch {}
     const r = await runOne(payload);
-    process.stdout.write(JSON.stringify(r));
+    process.stdout.write("\n" + RESULT_PREFIX + JSON.stringify(r) + "\n");
     process.exit(0);
   });
 } else {
