@@ -39,6 +39,7 @@ object NodeBridge {
                 Os.setenv("ALLOW_PRIVATE", "1", true)
                 Os.setenv("TVBOX_JSDEV_EMBEDDED", "1", true)
                 Os.setenv("NODE_OPTIONS", "--max-old-space-size=384", true)
+                Os.chdir(ctx.filesDir.absolutePath)
             } catch (t: Throwable) {
                 Log.w(TAG, "setenv failed", t)
             }
