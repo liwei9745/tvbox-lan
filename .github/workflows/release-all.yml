@@ -22,7 +22,7 @@ jobs:
           - os: windows-latest
             platform: win
             arch: x64
-          - os: macos-latest
+          - os: macos-15
             platform: mac
             arch: arm64
           - os: ubuntu-latest
