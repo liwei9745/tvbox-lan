@@ -18,6 +18,10 @@ import os from "node:os";
 import path from "node:path";
 import { loadSpider, setProxy as setHostProxy } from "./lib/catvod-host.mjs";
 
+if (process.env.TVBOX_JSDEV_EMBEDDED === "1") {
+  try { process.chdir(process.env.HOME || process.env.TMPDIR || "/"); } catch {}
+}
+
 const require = createRequire(import.meta.url);
 let esbuild = null;
 try { esbuild = require("esbuild"); } catch { esbuild = null; }
