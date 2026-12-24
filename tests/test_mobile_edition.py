@@ -70,10 +70,11 @@ class MobileEditionTests(unittest.TestCase):
         activity = (APP / "src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("fun launchKnownPlayerClient()", activity)
         self.assertIn('com.fongmi.android.tv', activity)
+        helper = (ROOT / "admin/assets/player-clients.js").read_text(encoding="utf-8")
+        self.assertIn("launchKnownPlayerClient", helper)
         for name in ("devices.js", "stage.js"):
             js = (ROOT / "admin/assets/pages" / name).read_text(encoding="utf-8")
-            self.assertIn("launchKnownPlayerClient", js)
-            self.assertIn("hasNamedFallback", js)
+            self.assertIn("ensurePlayerClient", js)
         pc = (ROOT / "admin/player_clients.py").read_text(encoding="utf-8")
         self.assertIn('_LOOPBACK_HOSTS = ("127.0.0.1", "[::1]")', pc)
 

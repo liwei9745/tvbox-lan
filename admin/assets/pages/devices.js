@@ -1,6 +1,7 @@
 /* ============ pages/devices.js：仅本机 SSH / ADB 设备连接测试 ============ */
 import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
+import { ensurePlayerClient, bindPlayerClient, forgetPlayerClient, setPlayerClientAutoWake, scanPlayerClientState, clientLabel } from "../player-clients.js";
 
 function stamp(ts){ try{ return new Date(Number(ts || 0) * 1000).toLocaleString(); }catch(_){ return ""; } }
 
@@ -161,59 +162,109 @@ export default async function devicesPage(root){
     catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc(location.origin + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = ""; }
   }
 
+  let pcClients = [];
+  let pcSaved = null;
+  let pcBusy = false;
+
+  function pcMsg(text){ const m = $("#pcScanMsg"); if(m) m.textContent = text; }
+
+  function pcRenderList(){
+    const box = $("#pcListBox"); if(!box) return;
+    if(!pcClients.length){ box.innerHTML = ""; return; }
+    box.innerHTML = '<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">' + pcClients.map(c => {
+      const bound = !!(pcSaved && pcSaved.uuid === c.uuid);
+      return '<div class="card flat" style="flex:1;min-width:220px;margin:0">' + tag(bound ? "已绑定" : "FongMi API", bound ? "ok" : "") +
+        ' <b>' + esc(c.name || ("端口 " + c.port)) + '</b>' +
+        '<div class="hint mono">端口 ' + esc(c.port) + ' · ' + esc(c.modeName || "") + '</div>' +
+        (bound ? '<div class="hint">当前连接，已保存</div>' : '<button class="btn primary sm" type="button" data-pc-bind="' + esc(c.port) + '">连接这个客户端</button>') +
+        '</div>';
+    }).join('') + '</div>';
+  }
+
+  function pcShowSaved(){
+    const box = $("#pcResult"); if(!box) return;
+    box.innerHTML = pcSaved
+      ? tag(pcSaved.online ? "已连接" : "已保存", pcSaved.online ? "ok" : "") + ' ' + esc(pcSaved.name || ("端口 " + pcSaved.port)) +
+        '<div class="hint">端口 ' + esc(pcSaved.port) + (pcSaved.packageName ? ' · ' + esc(pcSaved.packageName) : "") +
+        ' · 下次打开自动' + (pcSaved.autoWake === false ? "唤醒已关闭" : "唤醒") + '</div>'
+      : "";
+  }
+
+  function pcApplySaved(saved){
+    if(saved) pcSaved = saved;
+    const cb = $("#pcAutoWake"); if(cb && pcSaved) cb.checked = pcSaved.autoWake !== false;
+  }
+
   function renderPlayerClients(){
-    $("#playerClients").innerHTML = card("本机播放器客户端验证（可选）",
-      '<div class="hint" style="line-height:1.6">不需要 SSH / ADB。仅访问本机回环 <code>127.0.0.1 / [::1]</code> 的 9978–9998 端口，扫描 FongMi / OK影视系客户端公开的本地 HTTP API；只有 <code>/device</code> 返回合法 JSON 才识别。<b>完整源解析仍用检测中心，这里只复测最终播放 URL 能否真正开始播放。</b>测试时会自动把客户端切到前台并推送，结束自动返回本页。<br>注：影视仓/TVBox 的本地 Web 控制页（如 9980）只有 <code>/action</code>，没有 <code>/device</code>、<code>/media</code>，只能触发不能读回判定，所以不会列入此处。</div>' +
-      '<div class="row" style="gap:6px;margin-top:8px"><button class="btn ghost sm" id="pcScan" type="button">扫描本机客户端</button><span class="hint" id="pcScanMsg">尚未扫描</span></div>' +
-      '<div id="pcListBox"></div>' +
-      '<div class="field" style="margin-top:10px"><span>最终播放 URL（来自检测中心，仅 http/https）</span><input id="pcUrl" autocomplete="off" placeholder="https://example.com/video.m3u8"></div>' +
-      '<label class="row hint" style="gap:6px"><input type="checkbox" id="pcAllowInterrupt">客户端正在播放时允许中断当前播放</label>' +
-      '<div id="pcResult" class="hint" role="status" style="margin-top:8px"></div>');
-    $("#pcScan").addEventListener("click", scanPlayerClients);
-    $("#pcListBox").addEventListener("click", e => { const b=e.target.closest("[data-pc-test]"); if(b) testPlayerClient(b); });
-  }
-  async function scanPlayerClients(){
-    const msg=$("#pcScanMsg"); msg.textContent="正在扫描本机回环 127.0.0.1 / [::1] 的 9978–9998…";
-    try{
-      const r=await api("/api/player-clients/scan", {});
-      const clients=r.clients||[];
-      if(!clients.length){
-        $("#pcListBox").innerHTML='<div class="hint" style="margin-top:8px">未发现 FongMi 系本机客户端 API。请在运行客户端的同一台设备上使用此页（例如 TV 上的导入源界面），并确认已安装、打开支持本地服务的 FongMi / OK影视版本。</div>';
-        msg.textContent="未发现"; return;
+    $("#playerClients").innerHTML = card("本机播放器客户端自动连接",
+      '<div class="hint" style="line-height:1.6">不需要 SSH / ADB。扫描本机回环 <code>127.0.0.1 / [::1]</code> 的 9978–9998 端口，识别 FongMi / OK影视系客户端本地 HTTP API。没发现时会在 Android 客户端内自动枚举已安装的 FongMi / OK系客户端并尝试唤醒，等本地 API 上线后自动绑定并保存；下次打开此页或开始真机实测会自动唤醒（客户端退出需你手动关闭）。<b>播放验证已全部移到检测中心：勾选「真机实测」会按每个源自动传入最终播放 URL，这里不再手填 URL。</b><br>注：影视仓/TVBox 的本地 Web 控制页只有 <code>/action</code>、没有 <code>/device</code>、<code>/media</code>，不能读回播放判定，不会列入。</div>' +
+      '<div class="row" style="gap:6px;margin-top:8px"><button class="btn ghost sm" id="pcScan" type="button">扫描并唤醒本机客户端</button><button class="btn ghost sm" id="pcForget" type="button" style="display:none">解除绑定</button><span class="hint" id="pcScanMsg">正在检查已保存连接…</span></div>' +
+      '<label class="row hint" style="gap:6px;margin-top:8px"><input type="checkbox" id="pcAutoWake" checked>下次打开自动唤醒已绑定的客户端</label>' +
+      '<div id="pcListBox"></div><div id="pcResult" class="hint" role="status" style="margin-top:8px"></div>');
+    $("#pcScan").addEventListener("click", () => scanPlayerClients(true));
+    $("#pcListBox").addEventListener("click", e => { const b = e.target.closest("[data-pc-bind]"); if(b) bindFromButton(b); });
+    $("#pcAutoWake").addEventListener("change", async () => {
+      try{ pcSaved = await setPlayerClientAutoWake($("#pcAutoWake").checked); pcShowSaved(); toast(pcSaved.autoWake === false ? "已关闭自动唤醒" : "已开启自动唤醒"); }
+      catch(e){ $("#pcAutoWake").checked = !$("#pcAutoWake").checked; toast(e.message, true); }
+    });
+    let pcForgetArmed = false;
+    $("#pcForget").addEventListener("click", async () => {
+      const fb = $("#pcForget");
+      if(!pcForgetArmed){
+        pcForgetArmed = true; fb.textContent = "再点一次确认解除";
+        setTimeout(() => { if(fb.isConnected && pcForgetArmed){ pcForgetArmed = false; fb.textContent = "解除绑定"; } }, 4000);
+        return;
       }
-      msg.textContent="发现 "+clients.length+" 个客户端";
-      $("#pcListBox").innerHTML='<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">' + clients.map(c => { const uidAttr=(c.uid===undefined||c.uid===null)?'':' data-pc-uid="'+esc(String(c.uid))+'"'; return '<div class="card flat" style="flex:1;min-width:220px;margin:0">' + tag("FongMi API") + ' <b>' + esc(c.name || ("端口 "+c.port)) + '</b>' + '<div class="hint mono">端口 '+esc(c.port)+' · '+esc(c.modeName)+'</div><button class="btn primary sm" type="button" data-pc-test="'+esc(c.port)+'"'+uidAttr+'>用这个客户端测试播放</button></div>'; }).join("") + '</div>';
-    }catch(e){ msg.textContent="扫描失败："+e.message; toast(e.message,true); }
+      pcForgetArmed = false; fb.textContent = "解除绑定";
+      try{ await forgetPlayerClient(); pcSaved = null; pcClients = []; $("#pcListBox").innerHTML = ""; $("#pcResult").textContent = ""; $("#pcForget").style.display = "none"; pcMsg("已解除绑定"); toast("已解除客户端绑定"); }
+      catch(e){ toast(e.message, true); }
+    });
+    void resumePlayerClients();
   }
-  async function testPlayerClient(btn){
-    const url=$("#pcUrl").value.trim(); if(!url) return toast("先填最终播放 URL", true);
-    const port=Number(btn.dataset.pcTest); const allow=$("#pcAllowInterrupt").checked;
-    const uid=btn.dataset.pcUid ? Number(btn.dataset.pcUid) : null;
-    const hasUidLaunch=uid!==null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient==="function";
-    const hasNamedFallback=window.TVBoxHost && typeof window.TVBoxHost.launchKnownPlayerClient==="function";
-    const canHandoff=!!(hasUidLaunch || hasNamedFallback);
-    const old=btn.textContent; btn.disabled=true; btn.textContent="正在推送播放并检测…";
-    let handoffStarted=false;
+
+  async function resumePlayerClients(){
     try{
-      const payload={port,url,allowInterrupt:allow,timeout:15};
-      if(canHandoff) payload.handoffDelayMs=1500;
-      const p=api("/api/player-clients/test", payload);
-      if(canHandoff){
-        $("#pcResult").textContent="正在切换到客户端前台并推送播放…";
-        try{
-          if(hasUidLaunch) handoffStarted=!!window.TVBoxHost.launchPlayerClient(uid);
-          if(!handoffStarted && hasNamedFallback) handoffStarted=!!window.TVBoxHost.launchKnownPlayerClient();
-        }catch(_){ handoffStarted=false; }
-        if(!handoffStarted) $("#pcResult").textContent="无法自动切到客户端，继续等待播放状态…";
-      } else {
-        $("#pcResult").textContent="已向本机客户端推送，正在等待播放状态…";
+      const st = await scanPlayerClientState();
+      pcClients = st.clients || []; pcSaved = st.saved || null;
+      pcApplySaved(pcSaved);
+      if(pcSaved){ $("#pcForget").style.display = ""; }
+      pcRenderList(); pcShowSaved();
+      if(pcSaved && pcSaved.autoWake !== false){
+        await scanPlayerClients(false);
+      }else if(pcSaved){ pcMsg("已保存客户端连接；自动唤醒已关闭，点扫描可手动连接"); }
+      else pcMsg("尚未绑定。点击「扫描并唤醒本机客户端」");
+    }catch(e){ pcMsg("读取本机客户端状态失败：" + e.message); }
+  }
+
+  async function scanPlayerClients(manual){
+    if(pcBusy) return;
+    pcBusy = true;
+    const btn = $("#pcScan"); if(btn) btn.disabled = true;
+    try{
+      pcMsg(manual ? "正在扫描本机回环 9978–9998，必要时自动唤醒客户端…" : "正在自动恢复已保存的本机客户端…");
+      const r = await ensurePlayerClient({ wake:true, status:pcMsg });
+      pcClients = r.clients || []; if(r.saved) pcSaved = r.saved; else if(!r.ok) pcSaved = r.saved || pcSaved;
+      pcApplySaved(pcSaved); pcRenderList(); pcShowSaved();
+      if(r.ok){
+        pcMsg(r.woke ? "已自动唤醒并连接：" + clientLabel(r.client) : "已连接：" + clientLabel(r.client));
+        if(r.saved){ $("#pcForget").style.display = ""; }
+        if(r.saved) toast(r.woke ? "客户端已自动唤醒并绑定" : "本机客户端已绑定");
+      }else{
+        pcMsg(r.error || "未发现 FongMi 系本机客户端 API");
+        if(!r.woke) toast(r.error || "未发现本机客户端", true);
       }
-      const r=await p;
-      const ok=!!r.ok;
-      $("#pcResult").innerHTML=(ok?tag("播放通过","ok"):tag(r.verdict||"失败", r.verdict==="busy"?"warn":"bad"))+' '+esc(r.message||"")+'<div class="hint">耗时 '+(r.elapsedMs||0)+'ms'+(r.seenStates?' · 状态 '+esc((r.seenStates||[]).join("→")):"")+'</div>';
-      toast(ok?"客户端已确认播放":"客户端播放验证未通过", !ok);
-    }catch(e){ $("#pcResult").textContent="验证请求失败："+e.message; toast(e.message,true); }
-    finally { btn.disabled=false; btn.textContent=old; if(handoffStarted){ try{ window.TVBoxHost.returnToApp(); }catch(_){} } }
+    }catch(e){ pcMsg("扫描/唤醒失败：" + e.message); toast(e.message, true); }
+    finally{ pcBusy = false; if(btn) btn.disabled = false; }
+  }
+
+  async function bindFromButton(btn){
+    const c = pcClients.find(x => String(x.port) === String(btn.dataset.pcBind)); if(!c) return;
+    btn.disabled = true;
+    try{
+      pcSaved = await bindPlayerClient(c, {autoWake:$("#pcAutoWake").checked !== false});
+      pcRenderList(); pcShowSaved(); $("#pcForget").style.display = "";
+      toast("已连接并绑定：" + clientLabel(c));
+    }catch(e){ btn.disabled = false; toast(e.message, true); }
   }
 
   await load();

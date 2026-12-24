@@ -1,5 +1,7 @@
 """On-device optional FongMi/OK-family local HTTP API playback probe (IPv4+IPv6 loopback only)."""
 import json
+import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -14,6 +16,75 @@ class ProbeError(Exception):
 
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "[::1]")
+
+_BINDING_PKG_RE = re.compile(r"^[A-Za-z0-9_.]{1,200}$")
+
+
+def normalize_binding(raw):
+    """Validate a persisted local player-client binding (port must be in the probe range)."""
+    if not isinstance(raw, dict):
+        return None
+    uuid = str(raw.get("uuid") or "").strip()[:100]
+    try:
+        port = int(raw.get("port") or 0)
+    except Exception:
+        port = 0
+    if not uuid or not (PORT_FIRST <= port <= PORT_LAST):
+        return None
+    out = {"uuid": uuid, "port": port,
+           "name": str(raw.get("name") or "")[:100],
+           "ip": str(raw.get("ip") or "")[:200],
+           "modeName": str(raw.get("modeName") or "")[:30],
+           "packageName": "", "autoWake": raw.get("autoWake", True) is not False,
+           "boundAt": int(raw.get("boundAt") or 0), "lastSeenAt": int(raw.get("lastSeenAt") or 0)}
+    try:
+        typ = int(raw.get("type"))
+        if typ in (0, 1):
+            out["type"] = typ
+    except Exception:
+        pass
+    pkg = str(raw.get("packageName") or "").strip()
+    if pkg and _BINDING_PKG_RE.fullmatch(pkg):
+        out["packageName"] = pkg
+    try:
+        uid = int(raw.get("uid"))
+        if uid > 0:
+            out["uid"] = uid
+    except Exception:
+        pass
+    return out
+
+
+def load_binding(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return normalize_binding(json.load(f))
+    except Exception:
+        return None
+
+
+def save_binding(path, binding):
+    b = normalize_binding(binding)
+    if not b:
+        raise ValueError("invalid player client binding")
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(b, ensure_ascii=False, indent=2) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return b
+
+
+def clear_binding(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
 
 
 def _request_host(host, port, path, data=None, timeout=1.5, limit=65536):

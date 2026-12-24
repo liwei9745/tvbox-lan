@@ -62,6 +62,7 @@ CFG = os.path.join(ROOT, "data", "sites.json")
 PUB = os.path.join(WWW, "tvbox.json")
 PUBLISH_FILE = os.path.join(ROOT, "data", "publish.json")
 DATA = os.path.join(ROOT, "data")
+PLAYER_CLIENT_FILE = os.path.join(DATA, "player_client.json")
 INBOX = os.path.join(DATA, "inbox")
 JSDIR = os.path.join(WWW, "js")
 BACKUPS = os.path.join(DATA, "backups")
@@ -5495,6 +5496,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.api_device_connections("delete", body)
             if path == "/api/player-clients/scan":
                 return self.api_player_clients("scan", body)
+            if path == "/api/player-clients/bind":
+                return self.api_player_clients("bind", body)
+            if path == "/api/player-clients/autowake":
+                return self.api_player_clients("autowake", body)
+            if path == "/api/player-clients/unbind":
+                return self.api_player_clients("unbind", body)
             if path == "/api/player-clients/source-context":
                 return self.api_player_clients("source_context", body)
             if path == "/api/player-clients/test":
@@ -6325,7 +6332,48 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             return self.send_json({"ok": False, "error": "客户端回环验证只允许在运行客户端 API 的本机访问"}, 403)
         body = body if isinstance(body, dict) else {}
         if action == "scan":
-            return self.send_json({"ok": True, "clients": player_clients.scan()})
+            clients = player_clients.scan()
+            saved = player_clients.load_binding(PLAYER_CLIENT_FILE)
+            if saved:
+                saved = dict(saved)
+                saved["online"] = any(c.get("uuid") == saved.get("uuid") for c in clients)
+            return self.send_json({"ok": True, "clients": clients, "saved": saved})
+        if action == "bind":
+            try: port = int(body.get("port") or 0)
+            except Exception: port = 0
+            if not (player_clients.PORT_FIRST <= port <= player_clients.PORT_LAST):
+                return self.send_json({"ok": False, "error": "客户端端口必须在 9978-9998 之间"}, 400)
+            client = player_clients.probe(port, timeout=0.8)
+            if not client:
+                return self.send_json({"ok": False, "error": "该端口不是在线的 FongMi 系客户端本地 API，无法绑定"}, 404)
+            want_uuid = str(body.get("uuid") or "").strip()
+            if want_uuid and want_uuid != str(client.get("uuid") or ""):
+                return self.send_json({"ok": False, "error": "客户端 UUID 已变化，请重新扫描后绑定"}, 409)
+            prev = player_clients.load_binding(PLAYER_CLIENT_FILE) or {}
+            same = str(prev.get("uuid") or "") == str(client.get("uuid") or "")
+            pkg = str(body.get("packageName") or "").strip()
+            if not pkg and same: pkg = str(prev.get("packageName") or "")
+            auto = body.get("autoWake")
+            if auto is None: auto = bool(prev.get("autoWake", True)) if same else True
+            now = int(time.time())
+            rec = dict(client)
+            rec.update({"packageName": pkg, "autoWake": bool(auto),
+                        "boundAt": int(prev.get("boundAt") or now) if same else now, "lastSeenAt": now})
+            saved = player_clients.save_binding(PLAYER_CLIENT_FILE, rec)
+            if not saved:
+                return self.send_json({"ok": False, "error": "客户端绑定信息无效"}, 400)
+            saved = dict(saved); saved["online"] = True
+            return self.send_json({"ok": True, "saved": saved})
+        if action == "autowake":
+            saved = player_clients.load_binding(PLAYER_CLIENT_FILE)
+            if not saved:
+                return self.send_json({"ok": False, "error": "尚未绑定本机客户端"}, 404)
+            saved = dict(saved); saved["autoWake"] = body.get("autoWake") is not False
+            saved = player_clients.save_binding(PLAYER_CLIENT_FILE, saved)
+            return self.send_json({"ok": True, "saved": saved})
+        if action == "unbind":
+            player_clients.clear_binding(PLAYER_CLIENT_FILE)
+            return self.send_json({"ok": True, "saved": None})
         if action == "source_context":
             key = str(body.get("key") or "").strip()
             with LOCK:
@@ -10480,14 +10528,21 @@ def detection_capabilities(runtime, host=""):
         adb_targets = device_links.online_adb_targets()
     except Exception:
         adb_targets = []
+    try:
+        saved_pc = player_clients.load_binding(PLAYER_CLIENT_FILE) or {}
+    except Exception:
+        saved_pc = {}
     had = bool(caps.get("devicePlaybackTest"))
     caps["localPlayerClients"] = len(local_clients)
+    caps["localPlayerClientSaved"] = bool(saved_pc)
+    caps["localPlayerAutoWake"] = bool(saved_pc and saved_pc.get("autoWake"))
     caps["adbConnected"] = bool(had or adb_targets)
-    caps["devicePlaybackTest"] = bool(had or local_clients or adb_targets)
+    caps["devicePlaybackTest"] = bool(had or local_clients or adb_targets or saved_pc)
     sources = []
     if had: sources.append("agent")
     if adb_targets: sources.append("adb")
     if local_clients: sources.append("local")
+    if saved_pc: sources.append("saved")
     caps["devicePlaybackSources"] = sources
     return caps
 

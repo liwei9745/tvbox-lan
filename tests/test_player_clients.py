@@ -185,5 +185,29 @@ class PlayerClientApiTests(unittest.TestCase):
         self.assertEqual(tp.call_args.kwargs["timeout"], 30.0)
         self.assertEqual(tp.call_args.kwargs["start_delay"], 1.5)
 
+    def test_bind_persist_online_and_unbind(self):
+        c={"port":9981,"uuid":"u-abc","name":"FongMi TV","type":0,"modeName":"TV","ip":"192.168.1.5"}
+        with patch.object(player_clients,"probe",return_value=c):
+            code,data=self.h.api_player_clients("bind", {"port":9981,"uuid":"u-abc","packageName":"com.fongmi.android.tv","autoWake":True})
+        self.assertEqual(code,200); self.assertTrue(data["ok"]); self.assertEqual(data["saved"]["uuid"],"u-abc")
+        saved=self.mod.player_clients.load_binding(self.mod.PLAYER_CLIENT_FILE)
+        self.assertEqual(saved["port"],9981); self.assertEqual(saved["packageName"],"com.fongmi.android.tv"); self.assertTrue(saved["autoWake"])
+        with patch.object(player_clients,"scan",return_value=[c]):
+            code,data=self.h.api_player_clients("scan", {})
+        self.assertEqual(code,200); self.assertTrue(data["saved"]["online"]); self.assertEqual(data["clients"][0]["uuid"],"u-abc")
+        code,data=self.h.api_player_clients("autowake", {"autoWake":False})
+        self.assertEqual(code,200); self.assertFalse(data["saved"]["autoWake"])
+        self.assertFalse(self.mod.player_clients.load_binding(self.mod.PLAYER_CLIENT_FILE)["autoWake"])
+        code,data=self.h.api_player_clients("unbind", {})
+        self.assertEqual(code,200); self.assertIsNone(self.mod.player_clients.load_binding(self.mod.PLAYER_CLIENT_FILE))
+
+    def test_bind_rejects_offline_and_changed_uuid(self):
+        with patch.object(player_clients,"probe",return_value=None):
+            code,data=self.h.api_player_clients("bind", {"port":9981,"uuid":"old"})
+        self.assertEqual(code,404)
+        with patch.object(player_clients,"probe",return_value={"port":9981,"uuid":"new-uuid"}):
+            code,data=self.h.api_player_clients("bind", {"port":9981,"uuid":"old"})
+        self.assertEqual(code,409)
+
 
 if __name__ == "__main__": unittest.main()

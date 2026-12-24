@@ -80,5 +80,19 @@ class TrueDeviceBatchTests(unittest.TestCase):
 
 
 
+
+    def test_capabilities_saved_binding_enables_auto_wake(self):
+        self.mod.player_clients.save_binding(self.mod.PLAYER_CLIENT_FILE,
+            {"uuid":"u-saved","port":9981,"name":"FongMi","autoWake":True,"packageName":"com.fongmi.android.tv"})
+        with patch.object(self.mod.runtime_checks, 'detect', return_value={'httpProbe': True}), \
+             patch.object(self.mod.player_clients, 'scan', return_value=[]), \
+             patch.object(self.mod.device_links, 'online_adb_targets', return_value=[]):
+            c = self.mod.detection_capabilities({'kind': 'server-windows'})
+        self.assertTrue(c['devicePlaybackTest'])
+        self.assertTrue(c['localPlayerClientSaved'])
+        self.assertTrue(c['localPlayerAutoWake'])
+        self.assertEqual(c['localPlayerClients'], 0)
+        self.assertIn('saved', c['devicePlaybackSources'])
+
 if __name__ == '__main__':
     unittest.main()

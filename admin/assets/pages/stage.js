@@ -1,5 +1,6 @@
 /* ============ pages/stage.js：检测中心（统一健康状态 + 一键检测 + 高级工具） ============ */
 import { api, esc, fmtTime, toast, $ } from "../core.js";
+import { ensurePlayerClient } from "../player-clients.js";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
 
 const STATUS = {
@@ -94,13 +95,14 @@ function setCapabilities(rt, initial){
     if(!caps.nodeRunner) notes.push(rt.kind === "android" ? "未内置 Node，JS 仅做静态与校验检查" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
     if(!caps.devicePlaybackTest) notes.push("真机实测不可用：请先在设备连接页 ADB 连接或扫描本机客户端");
     else if(localClients > 0) notes.push("已发现本机 FongMi API ×" + localClients);
+    else if(caps.localPlayerClientSaved) notes.push("已绑定本机客户端" + (caps.localPlayerAutoWake ? "，可自动唤醒" : ""));
     else if(caps.adbConnected) notes.push("真机实测：ADB 已连接" + (caps.adbControl ? "" : "（ADB 真机控制服务未就绪）"));
   }
   const optTvBox = $("#optTv"), optJsBox = $("#optJs");
   if(optTvBox) optTvBox.title = !caps.devicePlaybackTest
-    ? "需先在设备连接页 ADB 连接设备，或在本机扫描 FongMi 客户端发现设备"
+    ? "需先在设备连接页 ADB 连接设备，或扫描并绑定本机 FongMi 客户端"
     : (localClients > 0 ? "用本机 FongMi API 逐源推送真实播放；自动切客户端，结束自动返回并更新实播状态"
-                        : "通过已连接的 ADB 设备做真机实测（需 ADB 真机控制服务可用）");
+                        : (caps.localPlayerClientSaved ? "已绑定本机客户端：会先自动唤醒，再逐源推送真实播放" : "通过已连接的 ADB 设备做真机实测（需 ADB 真机控制服务可用）"));
   if(optJsBox) optJsBox.title = caps.nodeRunner
     ? "用 Node 执行器跑 JS 源首页，ESM 自动打包"
     : "JS 预检需独立 Node 执行器 tools/jsdev/worker.mjs；Android / 标准安装包未内置，因此默认灰色不可勾选";
@@ -476,6 +478,8 @@ async function localPlaybackCheck(button){
   button.disabled = true; button.textContent = "本机实播中…";
   let handoffStarted = false;
   try{
+    const ens = await ensurePlayerClient({ wake:true, status:(t) => { toast(t); } });
+    if(!ens.ok) throw new Error(ens.error || "本机未发现 FongMi 兼容客户端");
     const prep = await api("/api/player-clients/source-context", {key});
     const clients = prep.clients || [];
     const client = clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
@@ -603,14 +607,24 @@ async function startQuick(){
   const auto = $("#optAuto").checked;
   const tv = $("#optTv").checked;
   const js = $("#optJs").checked;
-  const localTv = Number(runtime.capabilities?.localPlayerClients || 0) > 0;
-  if(tv && !localTv && !runtime.capabilities?.adbControl){
-    toast("未发现本机 FongMi API，ADB 真机控制服务也未就绪；请在设备上打开 TVBox-LAN 并扫描本机客户端，或部署 tvbox-adb", true);
+  let localTv = Number(runtime.capabilities?.localPlayerClients || 0) > 0;
+  if(tv && !localTv && !runtime.capabilities?.localPlayerClientSaved && !runtime.capabilities?.adbControl){
+    toast("未发现本机 FongMi API，ADB 真机控制服务也未就绪；请先到设备连接页扫描并绑定本机客户端", true);
     return;
   }
   if(tv && !confirm(localTv
     ? "真机实测会用本机 FongMi 客户端逐个推送候选源真实播放，每个源最多 15 秒，结束后自动返回并更新实播状态。确定继续？"
-    : "真机实测会通过 ADB 在已连接的电视上逐个打开源验证，速度较慢，确定继续？")) return;
+    : (runtime.capabilities?.localPlayerClientSaved
+        ? "已绑定本机客户端，将先自动唤醒它，然后按源逐个推送候选源真实播放，每个源最多 15 秒。确定继续？"
+        : "真机实测会通过 ADB 在已连接的电视上逐个打开源验证，速度较慢，确定继续？"))) return;
+  if(tv && !localTv){
+    $("#healthMsg").textContent = "正在扫描/自动唤醒本机客户端…";
+    try{
+      const ens = await ensurePlayerClient({ wake:true, status:(t) => { $("#healthMsg").textContent = t; } });
+      if(ens.ok){ localTv = true; runtime.capabilities.localPlayerClients = (ens.clients || []).length; }
+      else if(!runtime.capabilities?.adbControl){ $("#healthMsg").textContent = ens.error || "未发现本机 FongMi API"; toast(ens.error || "未发现本机 FongMi API", true); return; }
+    }catch(err){ if(!runtime.capabilities?.adbControl){ toast(err.message, true); return; } }
+  }
   try{
     $("#btnQuick").disabled = true;
     const r = await api("/api/check/quick", { deep, auto_promote: auto, tv: tv && !localTv, js });
@@ -654,10 +668,10 @@ async function runTrueDeviceBatch(){
     const fresh = all.filter(x => (x.stage || "") !== "promoted");
     const cand = (fresh.length ? fresh : all).slice(0, limit);
     if(!cand.length){ $("#healthMsg").textContent = "真机实测：没有可播放候选（先完成一次源检测）"; toast("没有可做真机实测的候选", true); return; }
-    const scan = await api("/api/player-clients/scan", {});
-    const clients = scan.clients || [];
-    if(!clients.length) throw new Error("本机未发现 FongMi API，请打开支持本地服务的 FongMi / OK影视并重试");
-    const client0 = clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
+    const ens = await ensurePlayerClient({ wake:true, status:(t) => { $("#healthMsg").textContent = t; } });
+    if(!ens.ok) throw new Error(ens.error || "本机未发现 FongMi API，请打开支持本地服务的 FongMi / OK影视并重试");
+    const clients = ens.clients || [];
+    const client0 = ens.client || clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
     $("#quickBar").style.display = "";
     $("#quickPbar").classList.add("running");
     if($("#quickSpin")) $("#quickSpin").style.display = "";

@@ -95,6 +95,47 @@ class MainActivity : AppCompatActivity() {
             }
 
             @android.webkit.JavascriptInterface
+            fun launchPlayerClientPackage(target: String): Boolean {
+                if (!adminPageActive) return false
+                if (target == packageName) return false
+                val launch = packageManager.getLaunchIntentForPackage(target) ?: return false
+                launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+                runOnUiThread {
+                    try { startActivity(launch) } catch (e: Exception) {
+                        android.util.Log.e("TVBoxLan", "launch player client package failed", e)
+                    }
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
+            fun playerClientPackageForUid(uid: Int): String {
+                val pkgs = packageManager.getPackagesForUid(uid)
+                return pkgs?.firstOrNull { it != packageName } ?: ""
+            }
+
+            @android.webkit.JavascriptInterface
+            fun playerClientCandidates(): String {
+                val out = org.json.JSONArray()
+                try {
+                    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val keywords = Regex("(?i)(fongmi|ok影视|oktv|ok影音|影视仓|tvbox|catvod|猫影视|天光云影)")
+                    val known = setOf("com.fongmi.android.tv", "com.fongmi.android.tv.debug")
+                    val seen = HashSet<String>()
+                    for (ri in packageManager.queryIntentActivities(intent, 0)) {
+                        val ai = ri.activityInfo.applicationInfo
+                        val pkg = ai.packageName
+                        if (pkg == packageName || !seen.add(pkg)) continue
+                        val label = packageManager.getApplicationLabel(ai).toString()
+                        if (pkg in known || keywords.containsMatchIn(label) || keywords.containsMatchIn(pkg)) {
+                            out.put(org.json.JSONObject().put("packageName", pkg).put("label", label).put("uid", ai.uid))
+                        }
+                    }
+                } catch (_: Exception) {}
+                return out.toString()
+            }
+
+            @android.webkit.JavascriptInterface
             fun returnToApp() {
                 if (!adminPageActive) return
                 runOnUiThread {
