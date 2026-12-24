@@ -49,6 +49,7 @@ import device_links
 import player_clients
 import validation_evidence
 import source_agent
+import subscription_policy
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -146,6 +147,78 @@ def atomic_write(path, text):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+SUBSCRIPTION_POLICY_FILE = os.path.join(DATA, "subscription_policy.json")
+SUBSCRIPTION_POLICY_LOCK = threading.RLock()
+SUBSCRIPTION_GUIDE_LINK_IDS = {"tvbox", "ok", "ok-safe", "ok-deep", "ok-android", "tgyy", "arcane", "catvod", "ok-lab"}
+
+
+def load_subscription_policy():
+    d = _read_json(SUBSCRIPTION_POLICY_FILE, {})
+    if not isinstance(d, dict):
+        d = {}
+    links = {}
+    for k, v in (d.get("links") if isinstance(d.get("links"), dict) else {}).items():
+        if isinstance(v, dict):
+            v = v.get("enabled", True)
+        links[str(k)] = bool(v)
+    ratings = {}
+    for k, v in (d.get("ratings") if isinstance(d.get("ratings"), dict) else {}).items():
+        v = str(v or "").lower()
+        if v in subscription_policy.VALID_RATINGS:
+            ratings[str(k)] = v
+    return {"adult_master_enabled": bool(d.get("adult_master_enabled", True)),
+            "links": links, "ratings": ratings}
+
+
+def save_subscription_policy(policy):
+    os.makedirs(DATA, exist_ok=True)
+    atomic_write(SUBSCRIPTION_POLICY_FILE, json.dumps(policy, ensure_ascii=False, indent=2) + "\n")
+
+
+def subscription_view_from_path(path):
+    try:
+        raw = (parse_qs(urlparse(path).query).get("view") or ["full"])[0]
+    except Exception:
+        raw = "full"
+    return "green" if str(raw).strip().lower() == "green" else "full"
+
+
+def subscription_link_enabled(policy, link_id):
+    return bool((policy.get("links") or {}).get(str(link_id), True))
+
+
+def subscription_block_reason(policy, link_id, view, sites):
+    if view == "green" or link_id not in SUBSCRIPTION_GUIDE_LINK_IDS:
+        return ""
+    if not subscription_link_enabled(policy, link_id):
+        return "link_disabled"
+    adult = int(subscription_policy.summarize(sites, policy.get("ratings") or {}).get("adult", 0))
+    if adult > 0 and not policy.get("adult_master_enabled", True):
+        return "adult_master_off"
+    return ""
+
+
+def subscription_block_message(reason):
+    if reason == "link_disabled":
+        return "该订阅链接已单独停用，可在客户端订阅页重新启用"
+    if reason == "adult_master_off":
+        return "该订阅包含成人内容，已被成人订阅总闸暂停"
+    return "该订阅当前不可用"
+
+
+def apply_subscription_view_doc(doc, view, policy):
+    if view == "green" and isinstance(doc, dict) and isinstance(doc.get("sites"), list):
+        out = dict(doc)
+        out["sites"] = subscription_policy.filter_sites(doc["sites"], "green", policy.get("ratings") or {})
+        return out
+    return doc
+
+
+def subscription_policy_public():
+    p = load_subscription_policy()
+    return {"ok": True, "adult_master_enabled": p["adult_master_enabled"],
+            "links": p["links"], "ratings": p["ratings"]}
 
 
 def load_cfg():
@@ -3644,6 +3717,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def send_json(self, obj, code=200):
+        try:
+            if code == 200 and isinstance(obj, dict) and getattr(self, "path", "").startswith("/api/cfg/"):
+                view = subscription_view_from_path(self.path)
+                policy = load_subscription_policy()
+                sites = obj.get("sites")
+                if isinstance(sites, list):
+                    if view == "green":
+                        obj = apply_subscription_view_doc(obj, view, policy)
+                    else:
+                        link_id = urlparse(self.path).path[len("/api/cfg/"):].strip("/")
+                        reason = subscription_block_reason(policy, link_id, view, sites)
+                        if reason:
+                            obj = {"ok": False, "error": subscription_block_message(reason), "code": reason}
+                            code = 403
+        except Exception:
+            pass
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -4214,9 +4303,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             return self.import_pair_form(urlparse(self.path).query)
         if urlparse(self.path).path == "/import-upload":
             return self.import_upload_form(urlparse(self.path).query)
-        if not self.authed():
-            return self.need_auth()
         path = urlparse(self.path).path
+        # Published subscription configs are public by design (nginx used to serve these
+        # files statically). They stay readable when ADMIN_PASSWORD is set; the view
+        # filter and subscription policy gates still run for these endpoints.
+        if not self.authed() and path.lstrip("/") not in PUB_FILES and path != "/arcane.json":
+            return self.need_auth()
         try:
             if path == "/api/sub/test":
                 d = _read_json(SUB_TEST_FILE, {}) or {}
@@ -4386,6 +4478,19 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     return self.send_json({"error": "not found"}, 404)
                 with open(_p, "r", encoding="utf-8") as fh:
                     txt = fh.read()
+                _sv = subscription_view_from_path(self.path)
+                _spol = load_subscription_policy()
+                try:
+                    _sdoc = json.loads(txt)
+                except Exception:
+                    _sdoc = None
+                if isinstance(_sdoc, dict) and isinstance(_sdoc.get("sites"), list):
+                    if _sv == "green":
+                        txt = json.dumps(apply_subscription_view_doc(_sdoc, _sv, _spol), ensure_ascii=False)
+                    else:
+                        _reason = subscription_block_reason(_spol, _name[:-5], _sv, _sdoc["sites"])
+                        if _reason:
+                            return self.send_text(subscription_block_message(_reason), "text/plain; charset=utf-8", 403)
                 try:
                     _up = urlparse("//" + ((self.headers.get("Host") or "").strip() or "127.0.0.1:18090"))
                     _hn = _up.hostname or "127.0.0.1"
@@ -4402,6 +4507,19 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     p = os.path.join(WWW, "tvbox.json")
                 with open(p, "r", encoding="utf-8") as fh:
                     txt = fh.read()
+                _sv = subscription_view_from_path(self.path)
+                _spol = load_subscription_policy()
+                try:
+                    _sdoc = json.loads(txt)
+                    if isinstance(_sdoc, dict) and isinstance(_sdoc.get("sites"), list):
+                        if _sv == "green":
+                            txt = json.dumps(apply_subscription_view_doc(_sdoc, _sv, _spol), ensure_ascii=False)
+                        else:
+                            _reason = subscription_block_reason(_spol, "arcane", _sv, _sdoc["sites"])
+                            if _reason:
+                                return self.send_text(subscription_block_message(_reason), "text/plain; charset=utf-8", 403)
+                except Exception:
+                    pass
                 # 把 ./py/、./js/ 转成绝对地址：客户端（ArcaneTV/猫源 JSON 订阅/FongMi）不一定按配置地址解析相对路径
                 try:
                     _up = urlparse("//" + ((self.headers.get("Host") or "").strip() or "127.0.0.1:18090"))
@@ -4674,6 +4792,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 except Exception:
                     items = []
                 return self.send_json({"items": items})
+            if path == "/api/subscription-policy":
+                return self.send_json(subscription_policy_public())
             if path == "/api/guide":
                 return self.send_json(guide_info(self))
             if path == "/api/github/sync":
@@ -4781,6 +4901,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             return self.send_json({"error": f"请求体解析失败: {e}"}, 400)
 
         try:
+            if path == "/api/subscription-policy":
+                return api_subscription_policy(self, body)
             if path == "/api/import":
                 return self.api_import(body)
             if path == "/api/import-pair":
@@ -9930,56 +10052,120 @@ def load_engine():
     return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}
 
 
+def api_subscription_policy(self, body):
+    action = str((body or {}).get("action") or "").strip()
+    try:
+        with SUBSCRIPTION_POLICY_LOCK:
+            p = load_subscription_policy()
+            if action in ("adult_master", "adult-master"):
+                v = body.get("enabled")
+                if not isinstance(v, bool):
+                    return self.send_json({"ok": False, "error": "enabled 必须是布尔值"}, 400)
+                p["adult_master_enabled"] = v
+            elif action == "link":
+                lid = str(body.get("id") or "").strip()
+                if lid not in SUBSCRIPTION_GUIDE_LINK_IDS:
+                    return self.send_json({"ok": False, "error": "未知订阅链接: " + lid}, 400)
+                v = body.get("enabled")
+                if not isinstance(v, bool):
+                    return self.send_json({"ok": False, "error": "enabled 必须是布尔值"}, 400)
+                p.setdefault("links", {})[lid] = v
+            elif action == "rating":
+                key = str(body.get("key") or "").strip()
+                v = str(body.get("rating") or "").strip().lower()
+                if not key:
+                    return self.send_json({"ok": False, "error": "缺少源 key"}, 400)
+                if v not in subscription_policy.VALID_RATINGS:
+                    return self.send_json({"ok": False, "error": "rating 只能是 green / adult / unknown"}, 400)
+                p.setdefault("ratings", {})[key] = v
+            else:
+                return self.send_json({"ok": False, "error": "未知操作"}, 400)
+            save_subscription_policy(p)
+            return self.send_json({"ok": True, "adult_master_enabled": p["adult_master_enabled"],
+                                   "links": p["links"], "ratings": p["ratings"]})
+    except Exception as e:
+        return self.send_json({"ok": False, "error": "订阅策略保存失败: " + str(e)[:120]}, 500)
+
+
 def guide_info(self):
     base = self.client_base()
     admin = self.admin_base()
     pb = self.player_public()
     l5 = load_l5().get("items") or {}
-    l5_ok = sum(1 for v in l5.values() if (v or {}).get("status") == "ok")
-    try:
-        lives = len(load_cfg().get("lives") or [])
-    except Exception:
-        lives = 0
+    with LOCK:
+        cfg = load_cfg()
+    pub = published_cfg(cfg)
+    policy = load_subscription_policy()
+    ratings = policy.get("ratings") or {}
+    lives = len(cfg.get("lives") or [])
+    pub_sites = pub.get("sites") or []
+    deep = load_deep().get("items") or {}
+    deep_sites = [x for x in (cfg.get("sites") or [])
+                  if (deep.get(x.get("key")) or {}).get("tier") in ("direct", "client")
+                  and int((deep.get(x.get("key")) or {}).get("score") or 0) >= 50
+                  and (deep.get(x.get("key")) or {}).get("probe_ok") is not False
+                  and (x.get("stage") or "") != "rejected"]
+    l5_sites = [x for x in (cfg.get("sites") or [])
+                if (l5.get(x.get("key")) or {}).get("status") == "ok"]
+
+    def _sites_from_file(name):
+        try:
+            with open(os.path.join(WWW, name), "r", encoding="utf-8-sig") as fh:
+                return json.load(fh).get("sites") or []
+        except Exception:
+            return []
+
+    safe_sites = _sites_from_file("ok-safe.json")
+    catvod_sites = _sites_from_file("catvod.json") or pub_sites
+
+    def _row(app, link_id, url, sites, note, primary=False):
+        c = subscription_policy.summarize(sites, ratings)
+        sep = "&" if "?" in url else "?"
+        return {"id": link_id, "app": app, "url": url,
+                "full_url": url + sep + "view=full", "green_url": url + sep + "view=green",
+                "primary": primary, "sites": c["total"], "green_sites": c["green"],
+                "adult_sites": c["adult"], "unknown_sites": c["unknown"],
+                "adult": c["adult"] > 0, "enabled": subscription_link_enabled(policy, link_id),
+                "note": note}
+
     rows = [
-        {"app": "TVBox / FongMi", "url": base + "/tvbox.json", "primary": True,
-         "sites": _count_sites(os.path.join(WWW, "tvbox.json")),
-         "note": "通用客户端填这个；已按发布策略过滤"},
-        {"app": "OK影视", "url": base + "/ok.json", "primary": True,
-         "sites": _count_sites(os.path.join(WWW, "ok.json")),
-         "note": "补了 parses/flags，推荐先用这个"},
-        {"app": "OK影视 · 保守版", "url": base + "/ok-safe.json",
-         "sites": _count_sites(os.path.join(WWW, "ok-safe.json")),
-         "note": "再排掉 parse/本地服务/Java 风险"},
-        {"app": "OK影视 · 深度扫描版", "url": admin + "/api/cfg/ok-deep", "sites": _deep_count(),
-         "note": "多线路/多集/双策略拉流通过，比 ok.json 宽"},
-        {"app": "OK影视 · 实机版", "url": admin + "/api/cfg/ok-android", "sites": l5_ok,
-         "note": "只放 L5 实机验证通过的源，可能为空"},
-        {"app": "天光云影", "url": base + "/tgyy.json",
-         "sites": _count_sites(os.path.join(WWW, "tgyy.json")),
-         "note": "抖音/网页嗅探更宽容，优先试高危源"},
-        {"app": "ArcaneTV", "url": admin + "/arcane.json", "sites": _count_sites(os.path.join(WWW, "ok.json")),
-         "note": "插件接口填这个；内置 Python 运行库，py/CMS 源可直接用"},
-        {"app": "猫影视 / CatVod", "url": base + "/catvod.json",
-         "sites": _count_sites(os.path.join(WWW, "catvod.json")),
-         "note": "CMS 桥 + py 混合结构"},
-        {"app": "全量实验", "url": admin + "/api/cfg/ok-lab", "sites": len(load_cfg()["sites"]),
-         "note": "200 个全量，含未验证/Android 依赖源，仅供调试"},
-        {"app": "直播（m3u）", "url": pb + "/live.m3u", "sites": lives,
-         "note": "电视直播列表，可直接给 IPTV 播放器"},
-        {"app": "直播（txt）", "url": pb + "/live.txt", "sites": lives,
-         "note": "部分老壳只认 txt 格式"},
+        _row("TVBox / FongMi", "tvbox", base + "/tvbox.json", pub_sites,
+             "通用客户端填这个；已按发布策略过滤", True),
+        _row("OK影视", "ok", base + "/ok.json", pub_sites,
+             "补了 parses/flags，推荐先用这个", True),
+        _row("OK影视 · 保守版", "ok-safe", base + "/ok-safe.json", safe_sites,
+             "再排掉 parse/本地服务/Java 风险"),
+        _row("OK影视 · 深度扫描版", "ok-deep", admin + "/api/cfg/ok-deep", deep_sites,
+             "多线路/多集/双策略拉流通过，比 ok.json 宽"),
+        _row("OK影视 · 实机版", "ok-android", admin + "/api/cfg/ok-android", l5_sites,
+             "只放 L5 实机验证通过的源，可能为空"),
+        _row("天光云影", "tgyy", base + "/tgyy.json", pub_sites,
+             "抖音/网页嗅探更宽容，优先试高危源"),
+        _row("ArcaneTV", "arcane", admin + "/arcane.json", pub_sites,
+             "插件接口填这个；内置 Python 运行库，py/CMS 源可直接用"),
+        _row("猫影视 / CatVod", "catvod", base + "/catvod.json", catvod_sites,
+             "CMS 桥 + py 混合结构"),
+        _row("全量实验", "ok-lab", admin + "/api/cfg/ok-lab", cfg.get("sites") or [],
+             "200 个全量，含未验证/Android 依赖源，仅供调试"),
+        {"id": "live-m3u", "app": "直播（m3u）", "url": pb + "/live.m3u", "sites": lives,
+         "note": "电视直播列表，可直接给 IPTV 播放器", "adult": False, "enabled": True,
+         "green_url": "", "full_url": "", "green_sites": 0, "adult_sites": 0, "unknown_sites": 0},
+        {"id": "live-txt", "app": "直播（txt）", "url": pb + "/live.txt", "sites": lives,
+         "note": "部分老壳只认 txt 格式", "adult": False, "enabled": True,
+         "green_url": "", "full_url": "", "green_sites": 0, "adult_sites": 0, "unknown_sites": 0},
     ]
     return {
         "base": base, "admin": admin, "player": pb,
         "rows": rows,
+        "adult_master_enabled": bool(policy.get("adult_master_enabled", True)),
         "tips": [
             "填地址时不要带多余空格；同一局域网直连 NAS IP 即可，不需要域名。",
+            "🌿 绿色只保留非成人源；🔞 全面含成人源。每条客户端链接可分别复制绿色/全面地址。",
+            "顶部的成人订阅总闸只影响含成人源的「全面」链接；绿色链接不受影响。",
             "OK影视若提示“配置格式错误”，先换 ok-safe.json 试；仍失败看接口页的自检。",
             "电视端播不了但 NAS 能播，多半是编码（H.265）或需要专用解析，去候选区看“结论”列。",
-            "改了源之后不用重装 App，电视端点“刷新配置”即可。",
         ],
     }
-
 
 def stage_counts(cfg):
     out = {"candidate": 0, "promoted": 0, "rejected": 0, "plain": 0}

@@ -48,7 +48,15 @@ export default async function clientsPage(root){
   root.innerHTML =
     card("订阅地址",
       '<div id="lanShare" class="hint" style="margin-bottom:8px"></div>' +
-      '<div class="hint" style="line-height:1.8;margin-bottom:6px">· 站点数已按发布策略过滤，未验证/失效源不会出现在正式接口里；<br>· 「深度扫描版」比正式版宽，适合网络较好的设备；<br>· 猫影视/CatVod 为 CMS 桥 + py 混合结构，站点数多但包含未验证源。</div>' +
+      '<div class="hint" style="line-height:1.8;margin-bottom:6px">· 站点数已按发布策略过滤，未验证/失效源不会出现在正式接口里；<br>· 🌿 绿色只保留非成人源；🔞 全面包含成人源。<br>· 「深度扫描版」比正式版宽，适合网络较好的设备；<br>· 猫影视/CatVod 为 CMS 桥 + py 混合结构，站点数多但包含未验证源。</div>' +
+      '<div id="adultMasterBox" style="display:none;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--surface-2)">' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
+          '<b>🔞 成人订阅总闸</b>' +
+          '<span class="hint" id="adultMasterInfo"></span>' +
+          '<label class="row hint" style="margin-left:auto;gap:6px;white-space:nowrap"><span>启用成人链接</span><span class="switch"><input type="checkbox" id="adultMasterChk"><i></i></span></label>' +
+        '</div>' +
+        '<div class="hint" style="margin-top:4px">只批量控制含成人源的「全面」链接；关闭后这些地址会返回 403，绿色链接与单链开关不受影响。</div>' +
+      '</div>' +
       '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">复制到客户端，或预览站点列表</span>') +
     card("客户端兼容矩阵",
@@ -192,18 +200,73 @@ export default async function clientsPage(root){
     try{
       const g = await api("/api/guide");
       const rows = (g.rows || []);
-      box.innerHTML = rows.length ? rows.map(r =>
-        '<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line);gap:10px">' +
-          '<b style="min-width:168px">' + esc(r.app) + "</b>" +
-          '<a class="mono hint" href="' + esc(r.url) + '" target="_blank" rel="noopener" style="flex:1;word-break:break-all">' + esc(r.url) + "</a>" +
-          '<span class="tag">' + (r.sites || 0) + " 站</span>" +
-          '<button class="btn ghost sm" data-copy="' + esc(r.url) + '">复制</button>' +
-          '<button class="btn sm" data-prev="' + esc(r.url) + '">预览</button>' +
-        "</div>").join("") : empty("没有订阅地址");
+      const adultRows = rows.filter(r => r.adult);
+      const masterBox = $("#adultMasterBox"), mchk = $("#adultMasterChk");
+      if(masterBox && mchk){
+        masterBox.style.display = adultRows.length ? "" : "none";
+        mchk.disabled = false;
+        mchk.checked = !!g.adult_master_enabled;
+        $("#adultMasterInfo").textContent = adultRows.length
+          ? ("含成人源 " + adultRows.length + " 条 · " + adultRows.filter(x => x.enabled).length + " 条单链开启 · " + (g.adult_master_enabled ? "总闸已开启" : "总闸已暂停"))
+          : "";
+        mchk.onchange = async () => {
+          const want = mchk.checked;
+          if(!want && !confirm("暂停 " + adultRows.length + " 条含成人源的「全面」订阅链接？绿色链接不受影响。")){
+            mchk.checked = !want; return;
+          }
+          mchk.disabled = true;
+          try{
+            await api("/api/subscription-policy", { action: "adult_master", enabled: want });
+            toast(want ? "成人订阅总闸已开启" : "成人订阅总闸已暂停");
+            await loadGuide();
+          }catch(e){ mchk.checked = !want; mchk.disabled = false; toast(e.message, true); }
+        };
+      }
+      const rowLink = (label, tone, count, url, extra) =>
+        '<div class="row" style="gap:8px;padding:4px 0;flex-wrap:wrap;align-items:center">' +
+          '<span class="tag ' + tone + '">' + label + '</span>' +
+          '<span class="tag">' + count + '</span>' +
+          '<a class="mono hint" href="' + esc(url) + '" target="_blank" rel="noopener" style="flex:1;min-width:200px;word-break:break-all">' + esc(url) + '</a>' +
+          '<button class="btn ghost sm" type="button" data-copy="' + esc(url) + '">复制</button>' +
+          '<button class="btn sm" type="button" data-prev="' + esc(url) + '">预览</button>' +
+          (extra || "") + '</div>';
+      const renderRow = r => {
+        const head = '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px">' +
+          '<b style="min-width:150px">' + esc(r.app) + '</b>' +
+          (r.note ? '<span class="hint" style="flex:1">' + esc(r.note) + '</span>' : '<span style="flex:1"></span>') +
+          (r.primary ? '<span class="tag ok">推荐</span>' : '') + '</div>';
+        if(!r.green_url){
+          return '<div style="padding:10px 0;border-bottom:1px solid var(--line)">' + head +
+            rowLink("直播", "", (r.sites || 0) + " 条", r.url, '<span class="hint">未分级</span>') + '</div>';
+        }
+        const gs = Number(r.green_sites != null ? r.green_sites : r.sites || 0);
+        const fsN = Number(r.sites || 0);
+        const adN = Number(r.adult_sites || 0);
+        const unN = Number(r.unknown_sites || 0);
+        const masterOff = !g.adult_master_enabled && !!r.adult;
+        const state = !r.enabled ? '<span class="tag bad">单链停用</span>' : (masterOff ? '<span class="tag bad">总闸暂停</span>' : '');
+        const toggle = '<label class="row hint" style="gap:5px;white-space:nowrap" title="单独启用或停用该全面链接">' +
+          '<span>单链</span><span class="switch"><input type="checkbox" data-link-toggle="' + esc(r.id) + '"' + (r.enabled ? ' checked' : '') + '><i></i></span></label>' + state;
+        const fullInfo = fsN + " 站" + (adN ? " · 含 " + adN + " 成人" : "") + (unN ? " · 未分级 " + unN : "");
+        return '<div style="padding:10px 0;border-bottom:1px solid var(--line)">' + head +
+          rowLink("🌿 绿色", "ok", gs + " 站", r.green_url, "") +
+          rowLink(r.adult ? "🔞 全面" : "全面", r.adult ? "warn" : "", fullInfo, r.full_url, toggle) +
+          '</div>';
+      };
+      box.innerHTML = rows.length ? rows.map(renderRow).join("") : empty("没有订阅地址");
       box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
         copyText(b.dataset.copy); toast("已复制");
       }));
       box.querySelectorAll("[data-prev]").forEach(b => b.addEventListener("click", () => previewUrl(b.dataset.prev)));
+      box.querySelectorAll("[data-link-toggle]").forEach(chk => chk.addEventListener("change", async () => {
+        const id = chk.dataset.linkToggle, want = chk.checked;
+        chk.disabled = true;
+        try{
+          await api("/api/subscription-policy", { action: "link", id: id, enabled: want });
+          toast(want ? "已启用该全面链接" : "已停用该全面链接");
+          await loadGuide();
+        }catch(e){ chk.checked = !want; chk.disabled = false; toast(e.message, true); }
+      }));
     }catch(e){ box.innerHTML = empty("读取失败", e.message); }
   }
 

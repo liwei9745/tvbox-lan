@@ -81,6 +81,18 @@ docker compose up -d
 | 管理后台 | `http://NAS_IP:18090` |
 | 导出 zip | `http://NAS_IP:18090/api/export?fmt=zip` |
 
+### 绿色订阅 / 全面订阅与成人总闸
+
+「客户端订阅」页每条客户端链接都有两条固定地址：
+
+- `?view=green`：只保留内容分级为 green 的源（按源名称排除 🔞 / 18禁 / 成人关键词；当前示例 188 → 122）
+- `?view=full`：全部源（含成人源；当前 188 站、66 个成人源）；不带 view 参数时默认 full，兼容旧地址
+
+每条「全面」链接有独立单链开关；页面顶部还有**成人订阅总闸**，批量控制所有包含成人源的全面链接。关闭总闸后这些地址返回 403，`view=green` 的绿色链接不受影响。策略保存在 `data/subscription_policy.json`，不改源库、不改检测状态。
+
+> 使用了 nginx 的部署：`tvbox.json` / `ok.json` / `ok-safe.json` / `tgyy.json` / `catvod.json` 必须反向代理到 admin（不能继续直接静态 serve），否则 `view=green` 过滤和总闸会被 nginx 绕过。根目录 `nginx.conf`（Docker Compose）和 `server/nginx.conf`（一体镜像）已更新。
+
+
 ### 猫影视为什么能跑 py 源
 
 猫影视的站点只吃 `csp_xxx`（jar）或苹果CMS 的 JSON 接口，不能加载远程 `.py`。所以 `tvbox-player` 里做了一个苹果CMS v10 兼容层：
