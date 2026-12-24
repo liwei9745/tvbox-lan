@@ -11,6 +11,9 @@ import vm from "node:vm";
 import fs0 from "node:fs";
 import crypto0 from "node:crypto";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import os from "node:os";
+import path from "node:path";
 import { loadSpider, setProxy as setHostProxy } from "./lib/catvod-host.mjs";
 
 const require = createRequire(import.meta.url);
@@ -231,7 +234,7 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
                error: "ESM 自动打包失败：" + String(e.message || e).slice(0, 180) };
     }
   }
-  const tmp = "/tmp/" + cryptoRandom() + "-" + name.replace(/[^\w.-]/g, "_");
+  const tmp = path.join(os.tmpdir(), cryptoRandom() + "-" + name.replace(/[^\w.-]/g, "_"));
   const fs = await import("node:fs");
   fs.writeFileSync(tmp, src, "utf8");
   let sp;
@@ -385,7 +388,7 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
 
 function cryptoRandom() { return Math.random().toString(36).slice(2, 10); }
 
-const SELF = new URL(import.meta.url).pathname;
+const SELF = fileURLToPath(import.meta.url);
 function runIsolated(payload, timeoutMs = 90000) {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [SELF, "--single"],
@@ -402,7 +405,7 @@ function runIsolated(payload, timeoutMs = 90000) {
 
 
 function runConflux(payload, timeoutMs = 120000) {
-  const runner = "/app/conflux-run.mjs";
+  const runner = path.join(path.dirname(SELF), "conflux-run.mjs");
   const args = [runner, String(payload.url || "")];
   if (payload.extType) args.push("--type", String(payload.extType));
   if (payload.extId) args.push("--id", String(payload.extId));

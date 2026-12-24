@@ -16,6 +16,7 @@ datas = [
     (os.path.join(ADMIN, "qrcode.js"), "admin"),
     (os.path.join(ADMIN, "hls.min.js"), "admin"),
     (os.path.join(ADMIN, "assets"), "admin/assets"),
+    (os.path.join(TOOLS, "jsdev"), "tools/jsdev"),
     (os.path.join(ADMIN, "ui.html"), "admin"),
     (os.path.join(PLAYER, "player.py"), "player"),
     (os.path.join(PLAYER, "runner.py"), "player"),

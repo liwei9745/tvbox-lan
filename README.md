@@ -110,7 +110,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - 「真机实测」只会在 **ADB 在线设备**（设备连接页 ADB 连接；本机 `adb devices` 有 device）或 **扫描本机客户端发现 FongMi API** 后变为可勾选；未发现设备时不可勾选。
 - 一键检测勾选「真机实测」：有本机 FongMi API 时逐源走客户端 API（`/device`→`/action push`→`/media` 等），自动切换到下一个候选、结束调用停止并返回管理台，实播证据写入 `validation_evidence` 并刷新「本机实播通过」；数量上限由设置里 `tv.max_tv`（默认 6）控制。
 - 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
-- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像现已内置 Node 执行器**（自动启动，`JS_DEV` 指向它），Docker 部署无需再手工 `docker run` JS 服务。Android APK、独立服务端 zip 与桌面版仍不内置 Node；`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
+- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。Android APK 仍不内置 Node，JS 预检保持灰色；可用手机浏览器访问上述服务端测。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
 
 ## 移动端（Android 手机 / 平板 / 电视）
 

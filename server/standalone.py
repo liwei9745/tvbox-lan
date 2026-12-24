@@ -14,6 +14,10 @@ import threading
 import time
 import webbrowser
 import argparse
+import atexit
+import json
+import subprocess
+import urllib.request
 
 # Windows CI runners use cp1252 by default; force UTF-8 so Chinese chars don't crash
 if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
@@ -53,6 +57,79 @@ def _data_root():
         except Exception:
             continue
     raise RuntimeError("no writable data directory (tried: %s)" % ", ".join(candidates))
+
+
+_JSDEV_PROC = None
+
+
+def _jsdev_local_port():
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(os.environ.get("JS_DEV", "http://127.0.0.1:18097"))
+        if u.hostname in ("127.0.0.1", "localhost", "::1"):
+            return int(u.port or 18097)
+    except Exception:
+        pass
+    return 0
+
+
+def _jsdev_healthy(port):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=0.5) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+        return bool(d.get("ok") and d.get("service") == "tvbox-jsdev")
+    except Exception:
+        return False
+
+
+def stop_jsdev_worker():
+    global _JSDEV_PROC
+    p = _JSDEV_PROC
+    _JSDEV_PROC = None
+    if p is not None and p.poll() is None:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
+def start_jsdev_worker(res_dir):
+    """Start the bundled Node jsdev worker (tools/jsdev) when present.
+
+    Packaged standalone/desktop servers carry their own Node binary and
+    JS_DEV points to loopback. If JS_DEV is remote or no bundled runtime
+    exists, this is a no-op (external executors keep working as before).
+    """
+    global _JSDEV_PROC
+    try:
+        port = _jsdev_local_port()
+        if not port:
+            return None
+        jsdir = os.path.join(res_dir, "tools", "jsdev")
+        node = os.path.join(jsdir, "node.exe" if os.name == "nt" else "node")
+        worker = os.path.join(jsdir, "worker.mjs")
+        if not os.path.isfile(node) or not os.path.isfile(worker):
+            return None
+        if _jsdev_healthy(port):
+            return None
+        env = os.environ.copy()
+        env["PORT"] = str(port)
+        env["ALLOW_PRIVATE"] = "1"
+        kwargs = {"cwd": jsdir, "env": env, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        _JSDEV_PROC = subprocess.Popen([node, worker], **kwargs)
+        atexit.register(stop_jsdev_worker)
+        for _ in range(40):
+            if _jsdev_healthy(port):
+                break
+            if _JSDEV_PROC.poll() is not None:
+                break
+            time.sleep(0.2)
+        return _JSDEV_PROC
+    except Exception as e:
+        print("[jsdev] start failed:", e, flush=True)
+        return None
 
 
 def run_runner():
@@ -152,6 +229,8 @@ def main():
     os.environ["PLAYER_INTERNAL"] = "http://127.0.0.1:%d" % player_port
     os.environ["LAN_PORT"] = str(admin_port)
     os.environ["PLAYER_BASE"] = "http://127.0.0.1:%d" % player_port
+
+    start_jsdev_worker(res_dir)
 
     admin_dir = os.path.join(res_dir, "admin")
     player_dir = os.path.join(res_dir, "player")

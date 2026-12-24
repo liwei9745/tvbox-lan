@@ -35,3 +35,6 @@ apps/tvbox-lan-android/app/release-key.jks
 *.jks
 # 本机设备连接凭据（绝不入库/备份）
 .private/
+# bundled Node runtime created by release workflows
+tools/jsdev/node
+tools/jsdev/node.exe
