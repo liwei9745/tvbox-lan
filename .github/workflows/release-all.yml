@@ -283,10 +283,10 @@ jobs:
           cp -r tools/jsdev apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/jsdev
           python3 --version
           python3 -m pip install --upgrade pip
-      - name: Prepare embedded Node.js runtime (nodejs-mobile)
+      - name: Prepare embedded Node.js runtime (nodejs-mobile-lite)
         run: |
           set -e
-          curl -L --fail -sS -o /tmp/nodejs-mobile-android.zip https://github.com/digidem/nodejs-mobile/releases/download/v24.24.0-0/nodejs-mobile-android-24.24.0-0.zip
+          curl -L --fail -sS -o /tmp/nodejs-mobile-android.zip https://github.com/digidem/nodejs-mobile/releases/download/v24.24.0-0/nodejs-mobile-android-lite-24.24.0-0.zip
           rm -rf /tmp/nodejs-mobile-android
           mkdir -p /tmp/nodejs-mobile-android
           unzip -q /tmp/nodejs-mobile-android.zip 'bin/*/libnode.so' -d /tmp/nodejs-mobile-android

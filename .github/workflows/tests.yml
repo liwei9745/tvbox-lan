@@ -1,0 +1,41 @@
+name: Unit Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: player/requirements.txt
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r player/requirements.txt
+      - name: Run unit tests
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -B -m unittest discover -s tests -p "test*.py" -v
+  js-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Syntax check jsdev scripts
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find tools/jsdev -name '*.mjs' -type f | sort)
+          for f in "${files[@]}"; do node --check "$f"; done
+          echo "node --check ${#files[@]} files OK"

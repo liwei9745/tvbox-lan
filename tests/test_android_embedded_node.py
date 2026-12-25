@@ -12,7 +12,9 @@ class AndroidEmbeddedNodeContractTests(unittest.TestCase):
         cm = (ROOT / "apps/tvbox-lan-android/app/src/main/cpp/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("libnode.so", cm)
         wf = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
-        self.assertIn("nodejs-mobile-android-24.24.0-0.zip", wf)
+        self.assertIn("nodejs-mobile-android-lite-24.24.0-0.zip", wf)
+        self.assertIn("nodejs-mobile-android-lite-24.24.0-0.zip", (ROOT / ".github/workflows/release-all.yml").read_text(encoding="utf-8"))
+        self.assertNotIn("nodejs-mobile-android-24.24.0-0.zip", wf)
         self.assertIn("lib/%s/libnode.so", wf)
         for a in ("arm64-v8a", "armeabi-v7a", "x86_64"): self.assertIn(a, wf)
 
