@@ -10489,7 +10489,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.46"
+RELEASE_VERSION = "0.3.47"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -10558,7 +10558,7 @@ def detection_capabilities(runtime, host=""):
     js_engine = {"mode": js_mode, "online": js_online, "state": "ready" if js_online else "",
                  "version": str(js_health.get("node") or ""), "error": ""}
     if js_online:
-        for _k in ("active", "queued", "limit"):
+        for _k in ("active", "queued", "limit", "uptimeSec", "startedAt", "rssMb", "heapUsedMb", "jobs"):
             if _k in js_health:
                 js_engine[_k] = js_health.get(_k)
     if not js_online:

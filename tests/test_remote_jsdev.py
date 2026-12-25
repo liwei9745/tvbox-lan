@@ -32,7 +32,7 @@ class RemoteJsDevTests(unittest.TestCase):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
              patch.object(a.runtime_checks, "detect", return_value=base), \
              patch.object(a.runtime_checks, "ready", return_value=True) as ready, \
-             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2}) as sj, \
+             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}) as sj, \
              patch.object(a.player_clients, "scan", return_value=[]), \
              patch.object(a.device_links, "online_adb_targets", return_value=[]), \
              patch.object(a.player_clients, "load_binding", return_value={}):
@@ -48,13 +48,15 @@ class RemoteJsDevTests(unittest.TestCase):
         with patch.object(a, "load_settings", return_value={"js": {}}), \
              patch.object(a.runtime_checks, "detect", return_value=base()), \
              patch.object(a.runtime_checks, "ready", return_value=True), \
-             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2}), \
+             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}), \
              patch.object(a.player_clients, "scan", return_value=[]), \
              patch.object(a.device_links, "online_adb_targets", return_value=[]), \
              patch.object(a.player_clients, "load_binding", return_value={}):
             caps = a.detection_capabilities({"kind": "android"})
         self.assertEqual((caps["jsEngine"]["mode"], caps["jsEngine"]["state"], caps["jsEngine"]["version"]), ("embedded", "ready", "v24.24.0"))
         self.assertEqual(caps["jsEngine"].get("limit"), 2)
+        self.assertEqual(caps["jsEngine"].get("rssMb"), 58)
+        self.assertEqual(caps["jsEngine"]["jobs"]["failed"], 1)
         with tempfile.TemporaryDirectory() as d:
             Path(d, "node_executor.json").write_text(json.dumps({"state": "failed", "message": "node::Start 返回 1"}), encoding="utf-8")
             with patch.object(a, "ROOT", d), patch.object(a, "load_settings", return_value={"js": {}}), \
@@ -110,6 +112,12 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertIn("runningAppProcesses", ma)
         self.assertIn("Process.killProcess", ma)
         self.assertIn("btnRestartNode", ui)
+        self.assertIn("JOB_STATS", w)
+        self.assertIn("jobs: JOB_STATS", w)
+        self.assertIn("uptimeSec", w)
+        self.assertIn("rssMb", w)
+        self.assertIn("btnCopyJsDiag", ui)
+        self.assertIn("navigator.clipboard", ui)
 
 if __name__ == "__main__":
     unittest.main()

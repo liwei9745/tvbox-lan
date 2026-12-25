@@ -91,14 +91,14 @@ export default async function settingsPage(root){
           '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
         '<div class="hint">默认使用本机执行器：Docker/桌面端用 JS_DEV，Android 手机/TV 已内置 Node（127.0.0.1:18097），无需填写远程地址。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复内置/本机执行器。</div>' +
         '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
-        '<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="btnRestartNode" type="button">重启 App 重载内置 Node</button></div>' +
+        '<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="btnRestartNode" type="button">重启 App 重载内置 Node</button><button class="btn ghost sm" id="btnCopyJsDiag" type="button">复制 JS 诊断</button></div>' +
         '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg"></span></div>' +
       '</div>');
 
     const _je = ((rt.capabilities || {}).jsEngine) || {};
     const _jeEl = $("#jsDevState");
     if(_jeEl){
-      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "");
+      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "") + (typeof _je.rssMb === "number" ? " · 内存 " + _je.rssMb + " MB" : "");
       else if(_je.state === "starting") _jeEl.textContent = "当前 JS 引擎：内置 Node 启动中…（稍后刷新能力）" + (_je.error ? " · " + _je.error : "");
       else if(_je.mode === "remote") _jeEl.textContent = "当前 JS 引擎：远程执行器未连通" + (_je.error ? " · " + _je.error : "");
       else _jeEl.textContent = "当前 JS 引擎：未就绪" + (_je.error ? " · " + _je.error : "");
@@ -283,6 +283,14 @@ export default async function settingsPage(root){
     $("#btnRestartNode").addEventListener("click", () => {
       if(window.TVBoxHost && typeof window.TVBoxHost.restartApp === "function") { toast("正在重启 App…"); window.TVBoxHost.restartApp(); }
       else location.reload();
+    });
+    $("#btnCopyJsDiag").addEventListener("click", async () => {
+      const diag = {time: new Date().toISOString(), href: location.href, jsEngine: ((rt.capabilities || {}).jsEngine) || {}};
+      const text = JSON.stringify(diag, null, 2);
+      let ok = false;
+      try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) {}
+      if (!ok) { try { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch (e) {} }
+      toast(ok ? "已复制 JS 诊断" : "复制失败，请从日志查看诊断", !ok);
     });
     $("#btnTestNet").addEventListener("click", async () => {
       const el = $("#netEgress"); el.textContent = "测试中…";

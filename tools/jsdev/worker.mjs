@@ -53,10 +53,23 @@ const WORKER_MAX_OLD_MB = Math.max(64, Number(process.env.JSDEV_WORKER_MAX_OLD_M
 let JOB_ACTIVE = 0, JOB_LIMIT = 2;
 try { JOB_LIMIT = Math.max(1, Math.min(8, Number(process.env.JSDEV_MAX_CONCURRENT) || 2)); } catch {}
 const JOB_WAITERS = [];
+const JOB_STATS = { total: 0, succeeded: 0, failed: 0, lastMs: 0, lastAt: 0, lastError: "" };
 async function withJobSlot(fn) {
   while (JOB_ACTIVE >= JOB_LIMIT) await new Promise((r) => JOB_WAITERS.push(r));
   JOB_ACTIVE++;
-  try { return await fn(); }
+  const t0 = Date.now();
+  try {
+    const r = await fn();
+    JOB_STATS.total++;
+    JOB_STATS.lastMs = Date.now() - t0;
+    JOB_STATS.lastAt = Date.now();
+    if (r && typeof r === "object" && r.ok === false) { JOB_STATS.failed++; JOB_STATS.lastError = String(r.error || "failed").slice(0, 200); }
+    else JOB_STATS.succeeded++;
+    return r;
+  } catch (e) {
+    JOB_STATS.total++; JOB_STATS.failed++; JOB_STATS.lastMs = Date.now() - t0; JOB_STATS.lastAt = Date.now(); JOB_STATS.lastError = String(e && e.message || e).slice(0, 200);
+    throw e;
+  }
   finally { JOB_ACTIVE--; const next = JOB_WAITERS.shift(); if (next) next(); }
 }
 function hasEmbeddedProxy() { return process.env.TVBOX_JSDEV_EMBEDDED === "1" && !!CURRENT_PROXY; }
@@ -592,7 +605,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Content-Length": b.length });
     res.end(b);
   };
-  if (url.pathname === "/health") return send(200, { ok: true, service: "tvbox-jsdev", node: process.version, active: JOB_ACTIVE, queued: JOB_WAITERS.length, limit: JOB_LIMIT });
+  if (url.pathname === "/health") {
+    const mm = process.memoryUsage();
+    return send(200, { ok: true, service: "tvbox-jsdev", node: process.version, active: JOB_ACTIVE, queued: JOB_WAITERS.length, limit: JOB_LIMIT,
+      uptimeSec: Math.round(process.uptime()), startedAt: Math.round(Date.now() - process.uptime() * 1000), rssMb: Math.round(mm.rss / 1048576), heapUsedMb: Math.round(mm.heapUsed / 1048576), jobs: JOB_STATS });
+  }
   if (JSDEV_TOKEN) {
     const got = String(req.headers["x-jsdev-token"] || "");
     const a = Buffer.from(got), b = Buffer.from(JSDEV_TOKEN);
