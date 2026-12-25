@@ -13,7 +13,8 @@ class AndroidEmbeddedNodeContractTests(unittest.TestCase):
         self.assertIn("libnode.so", cm)
         wf = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         self.assertIn("nodejs-mobile-android-24.24.0-0.zip", wf)
-        self.assertIn("lib/arm64-v8a/libnode.so", wf)
+        self.assertIn("lib/%s/libnode.so", wf)
+        for a in ("arm64-v8a", "armeabi-v7a", "x86_64"): self.assertIn(a, wf)
 
     def test_embedded_worker_threads_paths(self):
         w = (ROOT / "tools/jsdev/worker.mjs").read_text(encoding="utf-8")

@@ -119,7 +119,8 @@ class LifecycleStaticTests(unittest.TestCase):
             text = wf.read_text(encoding="utf-8")
             if wf.name == "android.yml" or "\n  android:\n" in text:
                 segment = text if wf.name == "android.yml" else text.split("\n  android:\n",1)[1]
-                self.assertIn("lib/armeabi-v7a/libpython3.11.so", segment); self.assertIn("lib/arm64-v8a/libpython3.11.so", segment); self.assertIn("lib/x86_64/libpython3.11.so", segment)
+                self.assertIn("lib/%s/libnode.so", segment); self.assertIn("lib/%s/%s", segment); self.assertIn("('libnode.so', 'libpython3.11.so')", segment)
+                for a in ("armeabi-v7a", "arm64-v8a", "x86_64"): self.assertIn(a, segment)
 
     def test_device_confirmations_are_inline_and_import_qr_is_wired(self):
         page = (ROOT / "admin/assets/pages/devices.js").read_text(encoding="utf-8")
