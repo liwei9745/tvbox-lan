@@ -446,8 +446,7 @@ jobs:
         run: |
           set -e
           VERSION="${GITHUB_REF_NAME#v}"
-          shopt -s nullglob
-          APKS=(dist/app-*-release.apk)
+          mapfile -t APKS < <(find dist -type f -name 'app-*-release.apk' | sort)
           test "${#APKS[@]}" -eq 8
           for f in "${APKS[@]}"; do
             base="${f##*/}"

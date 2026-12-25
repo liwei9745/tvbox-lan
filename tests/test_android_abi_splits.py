@@ -15,7 +15,7 @@ class AndroidAbiSplitTests(unittest.TestCase):
             self.assertIn("universal APK missing ABIs", w)
             self.assertIn("split APK must have exactly one ABI", w)
         self.assertIn('test "${#APKS[@]}" -eq 8', r)
-        self.assertIn('app-*-release.apk', r)
+        self.assertIn("find dist -type f -name 'app-*-release.apk'", r)
         self.assertIn('TVBox-LAN-${VERSION}-android-${suffix}.apk', r)
         self.assertIn("-android-mobile-arm64-v8a.apk", r); self.assertIn("-android-tv-arm64-v8a.apk", r)
         self.assertNotIn("app-mobile-release.apk", r); self.assertNotIn("app-tv-release.apk", r)
