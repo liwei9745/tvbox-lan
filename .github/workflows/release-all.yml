@@ -312,24 +312,13 @@ jobs:
         run: |
           set -e
           python3 - <<'PY'
-          import zipfile, sys, glob
+          import zipfile, sys, glob, os
           apks = sorted(glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True))
-          print("APKs:", apks)
-          if len(apks) != 2:
-              sys.exit("expected exactly 2 flavored APKs (mobile + tv), got %d" % len(apks))
-          need = [
-            'assets/tvbox/admin/admin.py',
-            'assets/tvbox/admin/app.html',
-            'assets/tvbox/player/player.py',
-            'assets/chaquopy/app.imy',
-            'lib/armeabi-v7a/libpython3.11.so',
-            'lib/arm64-v8a/libpython3.11.so',
-            'lib/x86_64/libpython3.11.so',
-            'lib/arm64-v8a/libnode.so',
-            'lib/armeabi-v7a/libnode.so',
-            'lib/x86_64/libnode.so',
-            'assets/tvbox/tools/jsdev/worker.mjs',
-          ]
+          print("APKs:", len(apks), apks)
+          if len(apks) != 8:
+              sys.exit("expected 8 flavored ABI APKs (2 editions x 3 ABIs + universal), got %d" % len(apks))
+          abis_all = ('armeabi-v7a', 'arm64-v8a', 'x86_64')
+          need = ['assets/tvbox/admin/admin.py', 'assets/tvbox/admin/app.html', 'assets/tvbox/player/player.py', 'assets/chaquopy/app.imy', 'assets/tvbox/tools/jsdev/worker.mjs']
           for apk in apks:
               z = zipfile.ZipFile(apk)
               names = z.namelist()
@@ -337,7 +326,17 @@ jobs:
               if missing:
                   print("MISSING:", apk, missing)
                   sys.exit(1)
-              print("APK verified:", apk, len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
+              libs = [a for a in abis_all if ('lib/%s/libnode.so' % a) in names]
+              if 'universal' in os.path.basename(apk):
+                  if set(libs) != set(abis_all):
+                      sys.exit("universal APK missing ABIs: %s %s" % (apk, libs))
+              elif len(libs) != 1:
+                  sys.exit("split APK must have exactly one ABI: %s %s" % (apk, libs))
+              for a in libs:
+                  for lib in ('libnode.so', 'libpython3.11.so'):
+                      if ('lib/%s/%s' % (a, lib)) not in names:
+                          sys.exit("missing %s for %s in %s" % (lib, a, apk))
+              print("APK verified:", os.path.basename(apk), len(names), "entries, size", round(os.path.getsize(apk)/1048576, 2), "MB", libs)
           PY
       - name: Verify APK signing certificate
         run: |
@@ -346,7 +345,7 @@ jobs:
           if [ -z "$APKSIGNER" ]; then APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -1); fi
           test -x "$APKSIGNER"
           mapfile -t APKS < <(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | sort)
-          test "${#APKS[@]}" -eq 2
+          test "${#APKS[@]}" -eq 8
           for APK in "${APKS[@]}"; do
             "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
             grep -q "CN=TVBox-LAN" /tmp/apk-certs.txt
@@ -447,12 +446,16 @@ jobs:
         run: |
           set -e
           VERSION="${GITHUB_REF_NAME#v}"
-          MOBILE=$(find dist -type f -name 'app-mobile-release.apk' -print -quit)
-          TV=$(find dist -type f -name 'app-tv-release.apk' -print -quit)
-          test -n "$MOBILE"; test -n "$TV"
-          cp "$MOBILE" "dist/TVBox-LAN-${VERSION}-android-mobile.apk"
-          cp "$TV" "dist/TVBox-LAN-${VERSION}-android-tv.apk"
-          rm -f "$MOBILE" "$TV"
+          shopt -s nullglob
+          APKS=(dist/app-*-release.apk)
+          test "${#APKS[@]}" -eq 8
+          for f in "${APKS[@]}"; do
+            base="${f##*/}"
+            suffix="${base#app-}"
+            suffix="${suffix%-release.apk}"
+            test "$suffix" != "$base"
+            mv "$f" "dist/TVBox-LAN-${VERSION}-android-${suffix}.apk"
+          done
           for f in dist/tvbox-lan-server-*.zip; do
             [ -e "$f" ] || continue
             suffix="${f#dist/tvbox-lan-server-}"
@@ -471,8 +474,9 @@ jobs:
             同一个版本、同一个 Release，全部平台下载都在这里，不用再跨版本找。
 
             ### 下载哪个？
-            - **Android 手机 / 平板** → `TVBox-LAN-<版本>-android-mobile.apk`（内置服务端 + 工作台）
-            - **Android TV** → `TVBox-LAN-<版本>-android-tv.apk`（独立电视版，leanback 入口 + TV 界面）
+            - **Android 手机 / 平板** → `TVBox-LAN-<版本>-android-mobile-arm64-v8a.apk`（绝大多数现代手机；旧机选 `-armeabi-v7a.apk`，x86 模拟器选 `-x86_64.apk`，不确定选 `-universal.apk` 兼容全部 ABI）
+            - **Android TV** → `TVBox-LAN-<版本>-android-tv-arm64-v8a.apk`（独立电视版，leanback 入口 + TV 界面；旧 TV 设备/不确定请选对应的 `-armeabi-v7a.apk` 或 `-universal.apk`）
+            - Android APK 现在是 **按 ABI 拆分的瘦身包**，比原来 109MB 的 universal 包小；universal 仍保留兼容。
             - **Windows x64** → `TVBox-LAN-<版本>-win-x64.exe`
             - **macOS arm64** → `TVBox-LAN-<版本>-mac-arm64.dmg`
             - **Linux x64** → `TVBox-LAN-<版本>-linux-x86_64.AppImage` 或 `.deb`

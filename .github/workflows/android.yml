@@ -85,31 +85,32 @@ jobs:
       - name: Verify APK contents
         run: |
           set -e
-          APK=$(find apps/tvbox-lan-android/app/build/outputs/apk -name "*.apk" | head -1)
-          echo "APK: $APK"
           python3 - <<'PY'
-          import zipfile, sys, glob
-          apk = glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True)[0]
-          z = zipfile.ZipFile(apk)
-          names = z.namelist()
-          need = [
-            'assets/tvbox/admin/admin.py',
-            'assets/tvbox/admin/app.html',
-            'assets/tvbox/player/player.py',
-            'assets/chaquopy/app.imy',
-            'lib/armeabi-v7a/libpython3.11.so',
-            'lib/arm64-v8a/libpython3.11.so',
-            'lib/x86_64/libpython3.11.so',
-            'lib/arm64-v8a/libnode.so',
-            'lib/armeabi-v7a/libnode.so',
-            'lib/x86_64/libnode.so',
-            'assets/tvbox/tools/jsdev/worker.mjs',
-          ]
-          missing = [n for n in need if n not in names]
-          if missing:
-              print("MISSING:", missing)
-              sys.exit(1)
-          print("APK verified:", len(names), "entries, size", round(len(open(apk,'rb').read())/1048576, 2), "MB")
+          import zipfile, sys, glob, os
+          apks = sorted(glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True))
+          print("APKs:", len(apks), apks)
+          if len(apks) != 8:
+              sys.exit("expected 8 flavored ABI APKs (2 editions x 3 ABIs + universal), got %d" % len(apks))
+          abis_all = ('armeabi-v7a', 'arm64-v8a', 'x86_64')
+          need = ['assets/tvbox/admin/admin.py', 'assets/tvbox/admin/app.html', 'assets/tvbox/player/player.py', 'assets/chaquopy/app.imy', 'assets/tvbox/tools/jsdev/worker.mjs']
+          for apk in apks:
+              z = zipfile.ZipFile(apk)
+              names = z.namelist()
+              missing = [n for n in need if n not in names]
+              if missing:
+                  print("MISSING:", apk, missing)
+                  sys.exit(1)
+              libs = [a for a in abis_all if ('lib/%s/libnode.so' % a) in names]
+              if 'universal' in os.path.basename(apk):
+                  if set(libs) != set(abis_all):
+                      sys.exit("universal APK missing ABIs: %s %s" % (apk, libs))
+              elif len(libs) != 1:
+                  sys.exit("split APK must have exactly one ABI: %s %s" % (apk, libs))
+              for a in libs:
+                  for lib in ('libnode.so', 'libpython3.11.so'):
+                      if ('lib/%s/%s' % (a, lib)) not in names:
+                          sys.exit("missing %s for %s in %s" % (lib, a, apk))
+              print("APK verified:", os.path.basename(apk), len(names), "entries, size", round(os.path.getsize(apk)/1048576, 2), "MB", libs)
           PY
       - name: Upload APK
         uses: actions/upload-artifact@v4

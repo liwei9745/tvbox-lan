@@ -112,7 +112,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
 - 设备连接页「本机播放器客户端自动连接」：自动扫描回环 9978–9998；Android 客户端内还能枚举已安装的 FongMi / OK系包并经 `TVBoxHost` 冷启动，等 `/device` 本地 API 上线后自动绑定，持久化到 `data/player_client.json`（uuid / port / packageName / autoWake）。下次打开设备页或开始真机实测会自动唤醒已绑定客户端；可手动解除绑定；测试结束不会自动关闭客户端。
 - 设备页已移除「最终播放 URL」手动输入。所有逐源播放验证都在检测中心：「真机实测」勾选后按源通过 `/api/player-clients/source-context` 自动取该源的最终播放 URL，再经 `/action push` + `/media` 判定；不同源各自传入自己的 URL。
-- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。Android APK 不内置 Node。从 v0.3.41 起，Android/TV 可在「设置 → 网络与分流 → 远程 JS 执行器」填写局域网上 tvbox-jsdev 的地址（如 `http://192.168.100.5:18097`）与令牌，复用该执行器做 JS 预检；宿主机需设 `JSDEV_BIND_IP=0.0.0.0` 公开 18097，并务必配置 `JSDEV_TOKEN`。
+- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。从 v0.3.41 起，Android/TV 可在「设置 → 网络与分流 → 远程 JS 执行器」填写局域网上 tvbox-jsdev 的地址（如 `http://192.168.100.5:18097`）与令牌，复用该执行器做 JS 预检；宿主机需设 `JSDEV_BIND_IP=0.0.0.0` 公开 18097，并务必配置 `JSDEV_TOKEN`。
 - 从 v0.3.42 起，Android 版（手机/TV）内置 nodejs-mobile Node 24，运行时自动启动本地 jsdev worker，普通 JS 预检与 Conflux 扩展检测均可本机独立完成，不需要 Docker 或远程 JS 执行器。仍可在设置里填远程地址来覆盖本机执行器。内嵌模式用 `worker_threads` 隔离执行，并用 SharedArrayBuffer/Atomics.wait 做同步 HTTP；libnode 含 arm64-v8a/armeabi-v7a/x86_64，其中 arm64-v8a 已在真机验证，ARMv7 尚待真机确认。
 - v0.3.43：`/api/runtime` 的 `capabilities.jsEngine` 会显示 JS 引擎状态（mode、online、version、state、error）；设置页和检测中心显示内置 Node 是否就绪/失败原因，并移除过时的「Android TV 未内置 Node」文案。Android 内嵌模式的同步 HTTP 现在也遵循设置里的代理（HTTP/HTTPS CONNECT）。
 - v0.3.44：内嵌 JS 任务并发限 2（可调 JSDEV_MAX_CONCURRENT）、每个 worker 内存上限 256MB（JSDEV_WORKER_MAX_OLD_MB）、/health 报告 active/queued/limit；设置页增加「重启 App 重载内置 Node」按钮（TVBoxHost.restartApp）。v0.3.45 修正：重启时同时结束 :server 服务进程（Node 所在）与主进程，避免只重启 Activity、Node 未重载。内嵌代理覆盖 JS 源码下载、ESM 拉取与 Conflux ctx.http，并支持重定向。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
@@ -122,7 +122,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 Android 应用已内置完整服务端（Chaquopy Python 3.11 + 全部依赖 + 管理后台 + 试播），装完打开就自动起服务并进入工作台：
 
-- 下载 `TVBox-LAN-<版本>-android-mobile.apk`（手机/平板）或 `TVBox-LAN-<版本>-android-tv.apk`（Android TV）（https://github.com/liwei9745/tvbox-lan/releases/latest ）；
+- 从 v0.3.46 起 APK 按 ABI 拆分：下载 `TVBox-LAN-<版本>-android-mobile-arm64-v8a.apk`（绝大多数现代手机）或 `TVBox-LAN-<版本>-android-tv-arm64-v8a.apk`（Android TV）；旧 32 位设备选 `-armeabi-v7a.apk`，x86_64 模拟器选 `-x86_64.apk`，不确定选 `-universal.apk`（兼容全部 ABI，体积最大）。也可到 https://github.com/liwei9745/tvbox-lan/releases/latest 选择；
 - 手机版与电视版分开打包（不同包名；电视版带 leanback 启动入口 + TV banner，无需触摸屏）；
 - 从 v0.3.0 起，Android / Windows / macOS / Linux / 独立服务端共用同一个版本号，全部资产放在同一个 GitHub Release 里。
 - 其他设备（电视/电脑）连 `http://手机IP:18090/arcane.json` 即可使用手机上的源；
