@@ -65,6 +65,11 @@ class MainActivity : AppCompatActivity() {
                         android.util.Log.e("TVBoxLan", "restart schedule failed", e)
                         return@runOnUiThread
                     }
+                    try {
+                        val amgr = applicationContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                        val spid = amgr.runningAppProcesses?.firstOrNull { it.processName == applicationContext.packageName + ":server" }?.pid
+                        if (spid != null && spid > 0) android.os.Process.killProcess(spid)
+                    } catch (e: Exception) { android.util.Log.e("TVBoxLan", "kill server process failed", e) }
                     android.os.Process.killProcess(android.os.Process.myPid())
                 }
                 return true

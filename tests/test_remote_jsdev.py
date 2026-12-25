@@ -106,6 +106,8 @@ class RemoteJsDevTests(unittest.TestCase):
         ma = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("fun restartApp(): Boolean", ma)
         self.assertIn("ALARM_SERVICE", ma)
+        self.assertIn('":server"', ma)
+        self.assertIn("runningAppProcesses", ma)
         self.assertIn("Process.killProcess", ma)
         self.assertIn("btnRestartNode", ui)
 
