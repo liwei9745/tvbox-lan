@@ -11,6 +11,7 @@ import vm from "node:vm";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { parentPort, workerData } from "node:worker_threads";
+import { syncFetch } from "./lib/sync-http.mjs";
 
 const CONFLUX_WORKER = !!(workerData && workerData.__confluxWorker);
 const argv = CONFLUX_WORKER ? (workerData.args || []) : process.argv.slice(2);
@@ -69,6 +70,14 @@ async function httpRequest(method, url, options) {
       body = JSON.stringify(cfg.body);
       if (!headers["Content-Type"]) headers["Content-Type"] = "application/json";
     }
+  }
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1" && proxy) {
+    const sr = syncFetch(finalUrl, { method, headers, body, timeout: cfg.timeoutMs || timeoutMs, proxy });
+    if (sr.error) { const err = new Error("request failed: " + sr.error); err.status = 0; throw err; }
+    const ct = String((sr.headers["content-type"] || sr.headers["Content-Type"] || "")).toLowerCase();
+    let data = sr.content;
+    if (ct.indexOf("json") >= 0) { try { data = JSON.parse(sr.content); } catch { data = sr.content; } }
+    return { status: sr.code, data, headers: sr.headers || {} };
   }
   let res;
   try {

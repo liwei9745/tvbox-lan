@@ -10489,7 +10489,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.42"
+RELEASE_VERSION = "0.3.43"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

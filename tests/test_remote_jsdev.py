@@ -82,6 +82,8 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertIn("jsDevState", ui)
         st = (ROOT / "admin/assets/pages/stage.js").read_text(encoding="utf-8")
         self.assertIn("JS 引擎：", st)
+        cf = (ROOT / "tools/jsdev/conflux-run.mjs").read_text(encoding="utf-8")
+        self.assertIn("TVBOX_JSDEV_EMBEDDED === \"1\" && proxy", cf)  # embedded conflux ctx.http proxy
         nb = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/NodeBridge.kt").read_text(encoding="utf-8")
         for x in ("node_executor.json", "starting", "running", "exited", "failed"):
             self.assertIn(x, nb)
