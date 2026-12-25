@@ -51,6 +51,26 @@ class MainActivity : AppCompatActivity() {
         setContentView(safeRoot)
         web.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface
+            fun restartApp(): Boolean {
+                if (!adminPageActive) return false
+                runOnUiThread {
+                    try {
+                        val it = android.content.Intent(applicationContext, MainActivity::class.java)
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        val pi = android.app.PendingIntent.getActivity(applicationContext, 18097, it,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                        val am = getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
+                        am.set(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 800, pi)
+                    } catch (e: Exception) {
+                        android.util.Log.e("TVBoxLan", "restart schedule failed", e)
+                        return@runOnUiThread
+                    }
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+                return true
+            }
+
+            @android.webkit.JavascriptInterface
             fun showKeyboard() {
                 runOnUiThread {
                     val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager

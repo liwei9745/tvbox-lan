@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { loadSpider, setProxy as setHostProxy } from "./lib/catvod-host.mjs";
+import { syncFetch } from "./lib/sync-http.mjs";
 
 if (process.env.TVBOX_JSDEV_EMBEDDED === "1") {
   try { process.chdir(process.env.HOME || process.env.TMPDIR || "/"); } catch {}
@@ -34,6 +35,7 @@ try {
 let BASE_DISPATCHER = null;
 function applyProxy(proxy) {
   const p = String(proxy || "").trim();
+  CURRENT_PROXY = p;
   if (setHostProxy) setHostProxy(p);
   if (!ProxyAgent || !setGlobalDispatcher) return;
   try {
@@ -46,6 +48,30 @@ function applyProxy(proxy) {
   } catch { /* ignore */ }
 }
 
+let CURRENT_PROXY = "";
+const WORKER_MAX_OLD_MB = Math.max(64, Number(process.env.JSDEV_WORKER_MAX_OLD_MB) || 256);
+let JOB_ACTIVE = 0, JOB_LIMIT = 2;
+try { JOB_LIMIT = Math.max(1, Math.min(8, Number(process.env.JSDEV_MAX_CONCURRENT) || 2)); } catch {}
+const JOB_WAITERS = [];
+async function withJobSlot(fn) {
+  while (JOB_ACTIVE >= JOB_LIMIT) await new Promise((r) => JOB_WAITERS.push(r));
+  JOB_ACTIVE++;
+  try { return await fn(); }
+  finally { JOB_ACTIVE--; const next = JOB_WAITERS.shift(); if (next) next(); }
+}
+function hasEmbeddedProxy() { return process.env.TVBOX_JSDEV_EMBEDDED === "1" && !!CURRENT_PROXY; }
+function syncFetchResponse(url, init = {}) {
+  const headers = {};
+  const h = init.headers;
+  if (h) {
+    if (typeof h.forEach === "function") h.forEach((v, k) => { headers[k] = v; });
+    else for (const [k, v] of Object.entries(h)) headers[k] = v;
+  }
+  const r = syncFetch(String(url), { method: init.method || "GET", headers, body: init.body, timeout: Number(init.timeout) || 25000, proxy: CURRENT_PROXY });
+  if (r.error) throw new Error(r.error);
+  return { ok: r.code >= 200 && r.code < 300, status: r.code, headers: { get: (k) => r.headers[String(k).toLowerCase()] ?? r.headers[k] ?? null },
+           text: async () => r.content, arrayBuffer: async () => Buffer.from(r.content, "utf8"), json: async () => JSON.parse(r.content) };
+}
 const BUNDLE_CACHE = new Map();  // url -> { text, ts }
 const CACHE_TTL = 6 * 3600 * 1000;
 const UA = "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 TVBox-LAN-jsdev";
@@ -53,7 +79,7 @@ async function fetchText(url, timeout = 25000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeout);
   try {
-    const r = await fetch(url, { headers: { "User-Agent": UA }, signal: ctl.signal });
+    const r = hasEmbeddedProxy() ? syncFetchResponse(url, { headers: { "User-Agent": UA }, timeout }) : await fetch(url, { headers: { "User-Agent": UA }, signal: ctl.signal });
     if (!r.ok) throw new Error("HTTP " + r.status);
     return await r.text();
   } finally { clearTimeout(t); }
@@ -217,7 +243,7 @@ function freeTcpPort() {
 
 async function catpawFetchJson(url, timeoutMs) {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const r = hasEmbeddedProxy() ? syncFetchResponse(url, { timeout: timeoutMs }) : await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     const text = await r.text();
     let json = null;
     try { json = JSON.parse(text); } catch {}
@@ -296,7 +322,7 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
   let name = "inline.js";
   if (url) {
     try {
-      const r = await fetch(url, { headers: { "User-Agent": "TVBox-LAN-jsdev" } });
+      const r = hasEmbeddedProxy() ? syncFetchResponse(url, { headers: { "User-Agent": "TVBox-LAN-jsdev" }, timeout: 25000 }) : await fetch(url, { headers: { "User-Agent": "TVBox-LAN-jsdev" } });
       if (!r.ok) return { ok: false, error: "下载失败 HTTP " + r.status, url };
       const buf = Buffer.from(await r.arrayBuffer());
       if (buf.length > MAX_SCRIPT) return { ok: false, error: "脚本过大" };
@@ -500,7 +526,7 @@ function runIsolatedThread(payload, timeoutMs) {
     };
     timer = setTimeout(() => finish({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true }), timeoutMs);
     try {
-      worker = new Worker(new URL(import.meta.url), { workerData: { __jsdevSingle: true, payload } });
+      worker = new Worker(new URL(import.meta.url), { workerData: { __jsdevSingle: true, payload }, resourceLimits: { maxOldGenerationSizeMb: WORKER_MAX_OLD_MB } });
     } catch (e) {
       return finish({ ok: false, error: "内置执行线程启动失败：" + String(e && e.message || e).slice(-200) });
     }
@@ -541,7 +567,7 @@ function runConflux(payload, timeoutMs = 120000) {
       let settled = false, worker, timer;
       const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); try { if (worker) worker.terminate(); } catch {} resolve(r); };
       timer = setTimeout(() => finish({ ok: false, error: "Conflux 扩展执行超时" }), timeoutMs);
-      try { worker = new Worker(new URL("./conflux-run.mjs", import.meta.url), { workerData: { __confluxWorker: true, args: args.slice(1) } }); }
+      try { worker = new Worker(new URL("./conflux-run.mjs", import.meta.url), { workerData: { __confluxWorker: true, args: args.slice(1) }, resourceLimits: { maxOldGenerationSizeMb: WORKER_MAX_OLD_MB } }); }
       catch (e) { return finish({ ok: false, error: "Conflux 执行线程启动失败：" + String(e && e.message || e).slice(-200) }); }
       worker.once("message", (m) => finish(m));
       worker.once("error", (e) => finish({ ok: false, error: "Conflux 执行线程异常：" + String(e && e.message || e).slice(-200) }));
@@ -566,7 +592,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Content-Length": b.length });
     res.end(b);
   };
-  if (url.pathname === "/health") return send(200, { ok: true, service: "tvbox-jsdev", node: process.version });
+  if (url.pathname === "/health") return send(200, { ok: true, service: "tvbox-jsdev", node: process.version, active: JOB_ACTIVE, queued: JOB_WAITERS.length, limit: JOB_LIMIT });
   if (JSDEV_TOKEN) {
     const got = String(req.headers["x-jsdev-token"] || "");
     const a = Buffer.from(got), b = Buffer.from(JSDEV_TOKEN);
@@ -581,11 +607,11 @@ const server = http.createServer(async (req, res) => {
     }
     const data = JSON.parse(body || "{}");
     if (url.pathname === "/conflux") {
-      const r = await runConflux(data, 150000);
+      const r = await withJobSlot(() => runConflux(data, 150000));
       return send(200, r);
     }
     if (url.pathname === "/test") {
-      const r = await runIsolated(data, 120000);
+      const r = await withJobSlot(() => runIsolated(data, 120000));
       return send(200, r);
     }
     if (url.pathname === "/scan") {
@@ -607,14 +633,15 @@ const server = http.createServer(async (req, res) => {
         deduped.push(u);
       }
       const urls = deduped.slice(0, 40);
-      const results = [];
-      for (const u of urls) {
-        const rr = await runIsolated({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }, 90000);
-        results.push(rr);
-      }
-      const okCount = results.filter((r) => r.ok).length;
-      const passedCount = results.filter((r) => r.passed).length;
-      return send(200, { ok: true, total: results.length, okCount, passedCount, duplicates, results });
+      const locked = await withJobSlot(async () => {
+        const results = [];
+        for (const u of urls) {
+          const rr = await runIsolated({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }, 90000);
+          results.push(rr);
+        }
+        return { results, okCount: results.filter((r) => r.ok).length, passedCount: results.filter((r) => r.passed).length };
+      });
+      return send(200, { ok: true, total: locked.results.length, okCount: locked.okCount, passedCount: locked.passedCount, duplicates, results: locked.results });
     }
     return send(404, { error: "not found" });
   } catch (e) {

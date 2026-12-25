@@ -77,9 +77,21 @@ function viaProxy(target, o, proxy) {
     cr.end();
   });
 }
+async function viaProxyFollow(target, o, proxy, depth = 0) {
+  const r = await viaProxy(target, o, proxy);
+  if ([301, 302, 303, 307, 308].includes(r.code)) {
+    const loc = r.headers.location || r.headers.Location;
+    if (loc && depth < 5) {
+      const no = Object.assign({}, o);
+      if (r.code === 303) { no.method = "GET"; no.body = null; }
+      return viaProxyFollow(new URL(loc, target).href, no, proxy, depth + 1);
+    }
+  }
+  return r;
+}
 try {
   if (workerData && workerData.proxy) {
-    const r = await viaProxy(url, opt, workerData.proxy);
+    const r = await viaProxyFollow(url, opt, workerData.proxy);
     finish(1, { code: r.code, content: r.content, headers: r.headers });
   } else {
     const ctl = new AbortController();

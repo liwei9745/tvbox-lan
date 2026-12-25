@@ -91,13 +91,14 @@ export default async function settingsPage(root){
           '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
         '<div class="hint">默认使用本机执行器：Docker/桌面端用 JS_DEV，Android 手机/TV 已内置 Node（127.0.0.1:18097），无需填写远程地址。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复内置/本机执行器。</div>' +
         '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
+        '<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="btnRestartNode" type="button">重启 App 重载内置 Node</button></div>' +
         '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg"></span></div>' +
       '</div>');
 
     const _je = ((rt.capabilities || {}).jsEngine) || {};
     const _jeEl = $("#jsDevState");
     if(_jeEl){
-      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中";
+      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "");
       else if(_je.state === "starting") _jeEl.textContent = "当前 JS 引擎：内置 Node 启动中…（稍后刷新能力）" + (_je.error ? " · " + _je.error : "");
       else if(_je.mode === "remote") _jeEl.textContent = "当前 JS 引擎：远程执行器未连通" + (_je.error ? " · " + _je.error : "");
       else _jeEl.textContent = "当前 JS 引擎：未就绪" + (_je.error ? " · " + _je.error : "");
@@ -278,6 +279,10 @@ export default async function settingsPage(root){
         if(msg) msg.textContent = ok ? "已连接，JS 预检可用" : "未连接：请检查地址、令牌和 18097 映射";
         toast(ok ? "已保存：JS 预检可用" : "已保存，但 JS 执行器未就绪", !ok);
       }catch(e){ if(msg) msg.textContent = "保存失败：" + e.message; toast(e.message, true); }
+    });
+    $("#btnRestartNode").addEventListener("click", () => {
+      if(window.TVBoxHost && typeof window.TVBoxHost.restartApp === "function") { toast("正在重启 App…"); window.TVBoxHost.restartApp(); }
+      else location.reload();
     });
     $("#btnTestNet").addEventListener("click", async () => {
       const el = $("#netEgress"); el.textContent = "测试中…";
