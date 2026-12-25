@@ -10,8 +10,17 @@
 import vm from "node:vm";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import { parentPort, workerData } from "node:worker_threads";
 
-const argv = process.argv.slice(2);
+const CONFLUX_WORKER = !!(workerData && workerData.__confluxWorker);
+const argv = CONFLUX_WORKER ? (workerData.args || []) : process.argv.slice(2);
+let __confluxEmitted = false;
+function emit(obj) {
+  if (__confluxEmitted) return;
+  __confluxEmitted = true;
+  if (CONFLUX_WORKER) { try { parentPort.postMessage(obj); parentPort.close(); } catch {} }
+  else console.log(JSON.stringify(obj));
+}
 const target = argv[0];
 function opt(name, def) {
   const i = argv.indexOf("--" + name);
@@ -136,7 +145,8 @@ const sandbox = {
 
 async function main() {
   if (!target) {
-    console.log(JSON.stringify({ ok: false, error: "缺少扩展地址" }));
+    emit({ ok: false, error: "缺少扩展地址" });
+    if (CONFLUX_WORKER) return;
     process.exit(1);
   }
   const src = await fetchSource(target);
@@ -158,7 +168,7 @@ async function main() {
     extensions: (pkg.extensions || []).map((e) => ({ type: e.type, id: e.id, title: e.title }))
   };
   if (mode === "meta" || !mode) {
-    console.log(JSON.stringify(meta));
+    emit(meta);
     return;
   }
   const exts = pkg.extensions || [];
@@ -171,10 +181,10 @@ async function main() {
   if (mode === "search") out = await ext.search(ctx, payload);
   else if (mode === "playback") out = await ext.sources(ctx, payload);
   else out = await ext.load(ctx, payload);
-  console.log(JSON.stringify({ ok: true, extType: mode, extId: ext.id, result: out }));
+  emit({ ok: true, extType: mode, extId: ext.id, result: out });
 }
 
 main().catch((e) => {
-  console.log(JSON.stringify({ ok: false, error: String(e && e.message || e), code: e && e.code || "" }));
-  process.exit(1);
+  emit({ ok: false, error: String(e && e.message || e), code: e && e.code || "" });
+  if (!CONFLUX_WORKER) process.exit(1);
 });

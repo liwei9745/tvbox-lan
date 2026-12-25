@@ -536,6 +536,18 @@ function runConflux(payload, timeoutMs = 120000) {
     args.push("--input", typeof payload.input === "string" ? payload.input : JSON.stringify(payload.input));
   }
   if (payload.proxy) args.push("--proxy", String(payload.proxy));
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") {
+    return new Promise((resolve) => {
+      let settled = false, worker, timer;
+      const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); try { if (worker) worker.terminate(); } catch {} resolve(r); };
+      timer = setTimeout(() => finish({ ok: false, error: "Conflux 扩展执行超时" }), timeoutMs);
+      try { worker = new Worker(new URL("./conflux-run.mjs", import.meta.url), { workerData: { __confluxWorker: true, args: args.slice(1) } }); }
+      catch (e) { return finish({ ok: false, error: "Conflux 执行线程启动失败：" + String(e && e.message || e).slice(-200) }); }
+      worker.once("message", (m) => finish(m));
+      worker.once("error", (e) => finish({ ok: false, error: "Conflux 执行线程异常：" + String(e && e.message || e).slice(-200) }));
+      worker.once("exit", (code) => finish({ ok: false, error: "Conflux 执行线程退出：" + code }));
+    });
+  }
   return new Promise((resolve) => {
     execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
       (err, stdout, stderr) => {
