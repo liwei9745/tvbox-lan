@@ -1,49 +1,109 @@
-# 第三阶段：JS 运行时可行性与离线验收
+# TVBox-LAN JS 运行时开发计划与策略
 
-建议先在桌面端验证一个随包、可审计的 CatVod 单文件样例。Android 手机和 TV 继续做静态识别与校验，另行验证隔离引擎。**样例返回预期 JSON，不代表外部包可执行、源可播放或可发布。**
+> 对齐版本：**v0.3.47**（2026-12-26）　下一目标：**v0.3.48**
+>
+> 本文件已替换旧版《第三阶段：JS 运行时可行性与离线验收》。旧版写于 Android 未内嵌 Node 之前；其中「Android 不提供 Node 执行器 / 仅桌面离线自检」的描述已经过时。
 
-本轮落地：桌面「帮助 → JS 离线自检」使用 Electron utilityProcess 启动固定样例，分发在 resources/js-demo 下；脚本按 LF 规范化后核对 SHA-256，10 秒超时。也可在仓库根运行 `node apps/tvbox-lan-desktop/offline-demo.cjs`。只验证随包样例，不接受外部输入，不开启端口，不修改 nodeRunner 或源数据。Windows 安装后冒烟流程会执行同一自检。下述其他引擎、权限隔离和外部脚本兼容工作仍为计划。
+## 1. 目标与原则
 
-## 现有能力与缺口
+- Android 手机 / TV 在 **没有 Docker、没有远程电脑** 时也能做普通 JS 预检与 Conflux 扩展检测。
+- 节点执行能力用真实 `/health` 证明；没有真机验证的 ABI / 系统版本不得写成「已验证」。
+- `node:vm`、超时、worker_threads **都不是安全沙箱**；只允许导入可信 JS 源，不把 JS executor 暴露公网。
+- 默认使用完整 nodejs-mobile（full）。lite 仅作为手动可选实验，因为 lite 没有 `Intl`。
+- 失败要显式暴露并尽量自动降级（例如远程执行器失败回退内置 Node），不能静默失败。
 
-| 对象 | 仓库证据与实际含义 |
-| --- | --- |
-| 单文件爬虫 | `tools/jsdev/run-spider.mjs` 通过 `lib/catvod-host.mjs` 在 Node `vm` 中调用首页、分类、详情、搜索和播放解析函数。宿主模拟部分客户端 API；`req/http` 依赖 `curl.exe`，`local` 读写工具目录的 `.store.json`。不能直接假设 Linux、macOS、Android 上行为相同。 |
-| 工作台执行器 | `tools/jsdev/worker.mjs` 提供 `/health`、`/test`、`/scan`、`/conflux`。单测和批扫按任务启动 `--single` 子进程，分别限时 120/90 秒；深测 `passed` 只要求有首页分类且分类列表非空，不要求详情、播放成功。`/health` 不执行样例。 |
-| 模块和扩展 | Worker 尝试加载可选 `esbuild`、`undici`，但 `tools/jsdev/package.json` 未声明这两项。ESM 自动打包要求 URL，部分依赖仅有占位实现；部分 T3 入口可经 `__spider.__jsEvalReturn()` 识别。`conflux-run.mjs` 使用另一套 `definePackage` 接口，即使只读元数据也先执行脚本。不能统一按普通爬虫处理。 |
-| 首页包 | `tools/jsdev/webhome/build-webhome.mjs` 生成首页脚本及校验文件。`admin/admin.py` 的 `bundle_harvest` 下载、比对摘要并提取候选 URL；`md5_ok` 可为真、假或无期望值时的空值，与 `ok` 分开。`index.js.md5` 不是爬虫入口，校验一致也不是可信来源证明。 |
+## 2. 当前基线（v0.3.47，2026-12-26）
 
-### 构建与运行分开判断
+### 2.1 Android 内嵌 Node
 
-- **Electron 一体包**：`.github/workflows/integrated-desktop.yml` 与 `release-all.yml` 的桌面任务使用 Node 20 构建，Windows x64、macOS arm64、Linux x64 先用 PyInstaller 打包 Python 服务，再由 `apps/tvbox-lan-desktop/package.json` 将 `server-dist` 作为额外资源。`server/pyinstaller.spec` 未列入 jsdev 或独立 Node；`main.js` 启动或复用本地服务，渲染进程开启上下文隔离及沙箱、关闭 Node 集成。构建机有 Node、主进程能用 Node 都不等于安装包已启动执行器。
-- **独立服务与容器**：`server/standalone.py` 默认 `JS_DEV` 指向回环地址的 18097 端口。`server/Dockerfile` 全合一镜像从 `node:22-bookworm-slim` 复制 node 并包含 `tools/jsdev`，入口脚本会启动 18097 的 worker；`docker-compose.yml` 另加 `tvbox-jsdev` 服务，admin 的 `JS_DEV` 指向它。独立服务端 zip 与桌面一体版在release-all中由 setup-node 把 node(.exe) 拷到 `tools/jsdev`，`server/standalone.py` 自动启动 worker并随进程退出清理。Windows 源码开发可手工 `PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs` 并把 admin 的 JS_DEV 指到它。
-- **Android 手机 / TV**：`apps/tvbox-lan-android/` 下的 Gradle 配置为 AGP 8.5.2、Kotlin 1.9.24、Chaquopy 16.1.0 / Python 3.11、minSdk 24、compile/target 35、armeabi-v7a / arm64-v8a / x86_64。`android.yml` 与 `release-all.yml` 用 JDK 17、Gradle 8.7，准备 admin、player 和 tools/catpaw 资源，没有 jsdev 或独立 JS 引擎。`ServerService.kt` 启动 Chaquopy，`tvbox_boot.py` 进程内运行双服务，默认把 `JS_DEV` 指向禁用占位端口。`MainActivity.kt` 的 WebView 只作为工作台界面，不应承载导入脚本。
+- nodejs-mobile **Node 24.24.0**；`NodeBridge.kt` 用 `node::Start` 在 `:server` 进程启动 `tools/jsdev/worker.mjs`，监听 `127.0.0.1:18097`。
+- `worker_threads` 隔离执行：普通 JS 检测在 Worker 中跑 `runOne`；Conflux 在独立 Worker 中跑 `conflux-run.mjs`。
+- `workerData` / `parentPort` 回传结果；启动后 `process.chdir(HOME)` 解决 Android 上相对路径 EROFS 问题。
+- 同步 HTTP 用 SharedArrayBuffer + Atomics.wait（Android 没有 curl.exe）；`syncFetch` 支持 HTTP 代理 + HTTPS CONNECT 隧道 + 重定向。
+- 代理覆盖 `req/http`、JS 源码下载、ESM 拉取和 Conflux `ctx.http`；沿用设置里的 `net.proxy_url`。
+- NodeBridge 把状态写到 `tvbox-data/node_executor.json`：`starting / running / exited / failed` + exit code/错误信息。
+- 设置页「重启 App 重载内置 Node」通过 `TVBoxHost.restartApp()`：先杀掉 `:server` 进程（Node 所在），再杀主进程；AlarmManager 重新打开 MainActivity → 新 `:server` → 新 Node（v0.3.45 修复）。
 
-`admin/runtime_checks.py` 当前通过 `/health` 的 `ok` 和服务名 `tvbox-jsdev` 同时设置 `nodeRunner` 与 `jsRuntime`，另有 `jsStatic`、`md5Check`。Android 不探测 Node；`admin/admin.py` 的 `node_ready` 和 `js_dev_call` 也明确拦截 Android。无执行器时 `/api/js/test`、`/api/js/scan`、`/api/js/batch` 返回 503。`admin/assets/pages/stage.js` 用 `nodeRunner` 控制批扫等入口。**不可为点亮自检而把这些通用开关设为真。**
+### 2.2 资源保护
 
-## 验证策略与后续工作
+- JS 任务并发：`JSDEV_MAX_CONCURRENT` 默认 **2**（1–8），排队等待，`/health` 报告 `active/queued/limit`。
+- 每个 worker 的 V8 old space 上限：`JSDEV_WORKER_MAX_OLD_MB` 默认 **256MB**。
+- 单任务超时由既有 `/test`（120s）/`/scan`（90s 每源）/`/conflux`（150s）控制。
 
-1. **仅支持固定样例。** 仅在用户手动选择菜单或安装器冒烟测试时运行，不提供可接收源码的入口。使用经审核并固定摘要的 `tools/jsdev/samples/spider-demo.js`；不接收 URL、源码、路径、代理、站点 key 或外部依赖。不走 `bundle_harvest`、批扫或一键检测。`js_scan` 即便不转正也会写判定并可能降级已有站点。
-2. **先验证桌面离线进程。** 使用 Electron 内置 Node 和最小自检脚本，置于 ASAR 外资源，利用进程消息单次返回结果，不启动监听端口。不直接复用原 Worker 的 `/tmp/`、`/app/conflux-run.mjs`、URL `pathname` 和 `process.execPath` 假设；后者在 Electron 下不一定是独立 Node。只复用动作约定，替换有副作用的宿主。再对 macOS arm64、Linux x64 分别检查架构、执行权限、签名及无系统 Node 环境。
-3. **独立记录结果。** 建议以 `engine / profile / action / status / elapsedMs / reason` 返回本次诊断，区分未安装、未授权、格式不支持、超时、返回结构错误和通过；只标记 `offline-demo`，不写源库、发布清单或播放结论。ESM、多文件包、依赖客户端桥接的 WebHome、drpy、Conflux、加密或未知格式均不进入此路径。
-4. **Android 单独立项。** 若确需端内执行，先评估能覆盖两个 ABI 与最低 API 的嵌入式引擎（如 QuickJS）及其许可、体积、内存/中断控制。用不导出、隔离 UID 的独立服务和受限 IPC 运行同一个离线样例，不给 WebView 注入执行桥。引擎不是 Node；需单独声明支持的动作和宿主接口，不能靠修改 `JS_DEV` 解锁。未通过前保留现有降级。
+### 2.3 状态、指标与诊断
 
-### 离线验收表
+- `/api/runtime → capabilities.jsEngine`：`mode / online / state / version / error / active / queued / limit / uptimeSec / startedAt / rssMb / heapUsedMb / jobs`。
+- `jobs` 统计：`total / succeeded / failed / lastMs / lastAt / lastError`。
+- v0.3.47 设置页显示「内存 xx MB」，新增「复制 JS 诊断」按钮，可一键复制含 jsEngine 指标的 JSON。
+- `node_executor.json` 失败原因、Fallback 提示、远程 unreachable 状态都在界面上可见。
 
-| 检查 | 预期结果 |
-| --- | --- |
-| 固定样例首页、分类、搜索 | 首页恰有电影、电视剧、动漫三类；分类 `tid=2, pg=1` 返回 `2-a`、`2-b`；搜索词“测试”返回“测试 搜索结果”。校验实际字段，不只看退出码或 `passed`。 |
-| 扩展到详情、播放解析 | 详情传数组 `ids=["2-a"]`，返回相同 ID；播放解析 `parse=0`，回传输入地址，不请求媒体。现有 Worker 深测给详情传字符串，而样例取 `ids[0]`，不能据其布尔值判定 ID 正确。 |
-| 禁用、运行时缺失、错误服务、未知包 | 未执行且给出原因，不把环境问题记作坏源；静态检查仍可用。沿用 `tests/test_runtime_checks.py` 的模拟服务思路，覆盖 Android 手机与 TV 均不探测 Node。 |
-| 输入越界、任务挂起、输出超限、进程退出 | 用模拟适配器验证拒绝和回收；下一次正常样例仍能跑。检查无监听、无外连、无跨任务存储、无残留子进程和临时文件，站点及发布状态前后相同。 |
+### 2.4 构建与发布
 
-## 外部代码执行前必须满足的隔离条件
+- Android build：AGP ABI splits（arm64-v8a / armeabi-v7a / x86_64）+ `universalApk=true`；每次构建 **8 个 APK**（mobile + TV × 3 ABI + universal）。
+- v0.3.46 尺寸（full nodejs-mobile）：armeabi-v7a **51.79 MiB**、arm64-v8a **53.23 MiB**、x86_64 **54.51 MiB**、universal **104.06 MiB**。
+- 两个 workflow 的 Verify：每个 split 只允许本 ABI 的 libnode/libpython；universal 必须三 ABI 全含。
+- `nodejs-mobile-lite` 试验：split 约 **46.05 / 47.45 / 48.64 MiB**，universal **86.68 MiB**；代价是 **没有 Intl**（`typeof Intl === undefined`）。所以正式 Release 永远默认 full；`android.yml` 支持手动 `workflow_dispatch` 输入 `node_runtime=lite`。
+- CI：`.github/workflows/tests.yml` 在 push / PR / workflow_dispatch 自动运行 189 个 Python 单测（Python 3.11 + player/requirements.txt）和全部 `tools/jsdev/**/*.mjs` 的 `node --check`。
+- Release：`tests.yml` 通过后 bump main → 推 tag `vX.Y.Z` → GitHub Actions Unified Release → 15 个资产（8 Android + 7 其他平台），检查 latest / `isPrerelease=false` → 补 release notes。
+- v0.3.47 是当前 latest 正式版，15 assets。
 
-- **权限与生命周期**：`node:vm`、普通子进程和超时都不是权限边界。每任务使用操作系统强制的低权限隔离环境；只读引擎和输入、独立临时目录、内存态 `local`，不继承用户环境、凭据、工作台数据或可写共享目录。禁止启动其他程序。不能落实隔离的平台保持关闭。
-- **网络与入口**：离线配置在系统层禁网，禁用 `req/http`、代理、依赖下载、原生桥和任意文件访问。当前 Worker 默认监听所有网卡，入口 URL 检查不覆盖全部宿主请求和模块加载，不能直接随客户端开放。若未来确需联网，应另设受控代理，限制目标、协议、解析地址、重定向、响应大小和时限，拒绝本机、私网、链路本地及元数据地址。
-- **资源与数据**：父进程独立计时，对 CPU、内存、进程数、并发、输入输出和日志设硬上限；超限终止整个任务进程树并在所有退出路径清理。校验 IPC 消息来源、结构和大小，只返回脱敏摘要。隔离不可用、校验失败或权限不明时拒绝执行，不退回主进程、Python 服务或页面直接求值。
+### 2.5 已验证矩阵
 
+| 项目 | 结果 |
+|---|---|
+| HK1 / Android 11 / **armeabi-v7a** | v0.3.47 已实测：Node v24.24.0 ready、JS 预检通过、设置页/诊断复制正常、restartApp 真机成功 |
+| 用户手机 / arm64-v8a | 已实测 JS 预检通过 |
+| x86_64 split | 未真机 / 模拟器确认 |
+| Android 7–15 / HyperOS | 仅 Android 11 真机覆盖，其他未验证 |
+| 长时间 / 大源 / 多源并发 | 未系统压测 |
+| ABI 拆分包 install | armeabi-v7a split 真机成功；arm64-v8a 手机用户验证通过 |
 
-## CatPaw CommonJS 猫爪源
+## 3. 本轮 P2-1：远程执行器失败自动回退（v0.3.48）
 
-部分「猫影视Node index」是 CatPaw 引导壳（CommonJS，导出 start/stop，并 require node:http/https/fs 等内置模块，下载并启动自己的 Fastify 服务）。jsdev worker 现在自动识别（module.exports + require + start），在隔离子进程里提供 catServerFactory / catDartServerPort、用临时 DEV_HTTP_PORT 调 start({sites:{list:[]}})，再请求 /check（run=true）与 /config（站点），请求 stop 后返回 catpaw:true。admin js_scan 将其判为 catpaw_ok（猫爪服务可用），计入 okCount 且不再降级已转正源。普通 CatVod/FongMi JS 源仍走原 vm sandbox 路径。
+### 问题
+
+设置里填了远程 JS 地址后，如果远程不可达，`node_ready()` / `/api/js/*` 会直接不可用，即使内置 Node 是好的。
+
+### 设计
+
+- 新增 `admin.js_dev_active(force=False)`：带约 2 秒缓存，返回 `base/token/healthy/health/configured_remote/using_remote/fallback/fallback_error`。
+- 远程配置存在时先探测 `remote/health`（1.2s timeout）。远程失败就用 `JS_DEV` 的 `/health` 再探测；本地健康则回退。
+- `detection_capabilities`、`node_ready`、`js_dev_call` 统一用 `js_dev_active()`；`js_dev_call` 若远程中途失败还会 force 重新解析并重试本地一次。
+- `jsEngine` 回退时：`mode=embedded/local`、`online=true`、`state=ready`、`fallback=true`、`fallbackFrom=remote`、`error` 提示「远程 JS 执行器未连通，已回退内置/本机 Node」。
+- 设置页保存测试与 UI 状态要明确显示回退，不能误报「已连接」。
+
+### 验收标准
+
+1. 远程 down + 本地 up：`nodeRunner=true`、`jsEngine.fallback=true`、`jsEngine.fallbackFrom=remote`；JS `/test` 成功。
+2. `js_dev_call` 的请求 URL 指向本地 JS_DEV base。
+3. 远程 up：仍用远程，`mode=remote`，`fallback=false`。
+4. 远程 down + 本地也 down：`online=false`、`state=unreachable`、错误可见。
+5. 设置保存后 UI 显示「远程未连通，已自动回退内置/本机 Node」。
+6. 更新 test_remote_jsdev（含新 fallback 用例）；全量 189 tests 通过。
+
+## 4. 后续 P2 backlog（按优先级）
+
+1. **P2-2 排队超时 + 任务取消**：当前等待可无限；加队列等待上限（约60s）、`/api/js/*` busy 返回、单任务取消入口、排队时间显示。
+2. **P2-3 诊断 v2**：最近 N 次任务环形记录（耗时/成功失败/错误摘要），诊断 JSON 增加 app 版本、ABI、Node 版本、内存、uptime。
+3. **P2-4 能效 / 内存**：先测 `dumpsys meminfo` PSS 和启动耗时；评估首次 JS 预检才启动 Node / 低内存设备降低并发上限。当前 rssMb 是 Node 所在 `:server` 进程的 RSS（含 Python 与共享库），不要当纯 Node 堆。
+4. **P2-5 工程可靠性**：把 worker 并发/队列/代理/health 集成测试加入 CI；Windows desktop smoke 安装器出现过一次 `0xC0000005`，可加安装器重试；发布资产完整性检查可自动。
+5. **P2-6 设备矩阵**：x86_64 模拟器、Android 7/8/10/12/13/15、HyperOS 冒烟（安装 → JS 预检 → Conflux → 重启 Node）。
+6. **P2-7 文档清理**：持续同步本文件、README、release notes；旧版本 notes 的错误 ABI 声明以最新更正为准。
+
+## 5. 发布与验证策略
+
+- 小步提交到 `feat/true-device-batch` / main；每次改完先跑 `python -B -m unittest discover -s tests -p "test*.py"`，并检查 `node --check tools/jsdev/**/*.mjs`。
+- 先分支 `workflow_dispatch android.yml` 得到新 APK，装 HK1（armeabi-v7a）实测；成功后才 bump tag 发 Unified Release。
+- 发布后必须验证：run conclusion=success、release latest 且非 prerelease、资产数量/命名/大小、release notes。
+- 失败不掩盖：例如 Windows desktop job 一次失败后，`gh run rerun --failed` 重试；记录清楚是哪一步、是否通过。
+- 未验证的 ABI / 设备要直说「未验证」；若之前写错（HK1 曾被写成 arm64），要更正 release notes + README。
+- 安全边界：JS executor 默认只听 `127.0.0.1:18097`；对外暴露必须配置 `JSDEV_TOKEN`，不要把后台或执行器暴露公网。
+
+## 6. 主要代码入口
+
+- `tools/jsdev/worker.mjs`：worker 入口、队列、health、代理 fetch、resourceLimits、job 统计。
+- `tools/jsdev/lib/sync-http.mjs` / `sync-http-worker.mjs`：同步 HTTP / 代理 / 重定向。
+- `admin/admin.py`：`js_dev_active`、`detection_capabilities`、`js_dev_call`、`node_ready`。
+- `admin/assets/pages/settings.js` / `stage.js`：JS 引擎状态、复制诊断、fallback 提示。
+- `apps/tvbox-lan-android/.../NodeBridge.kt` / `MainActivity.kt` / `ServerService.kt`：内嵌 Node、state 文件、restartApp。
+- `.github/workflows/tests.yml` / `android.yml` / `release-all.yml`：CI、ABI split、Unified Release。

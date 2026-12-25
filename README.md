@@ -117,6 +117,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - v0.3.43：`/api/runtime` 的 `capabilities.jsEngine` 会显示 JS 引擎状态（mode、online、version、state、error）；设置页和检测中心显示内置 Node 是否就绪/失败原因，并移除过时的「Android TV 未内置 Node」文案。Android 内嵌模式的同步 HTTP 现在也遵循设置里的代理（HTTP/HTTPS CONNECT）。
 - v0.3.44：内嵌 JS 任务并发限 2（可调 JSDEV_MAX_CONCURRENT）、每个 worker 内存上限 256MB（JSDEV_WORKER_MAX_OLD_MB）、/health 报告 active/queued/limit；设置页增加「重启 App 重载内置 Node」按钮（TVBoxHost.restartApp）。v0.3.45 修正：重启时同时结束 :server 服务进程（Node 所在）与主进程，避免只重启 Activity、Node 未重载。 可选实验：GitHub Actions 手动运行 Build Android App 时可设 `node_runtime=lite`，使用 nodejs-mobile-lite（约省 5–6MiB，但无 Intl）；正式 Release 仍默认 full。内嵌代理覆盖 JS 源码下载、ESM 拉取与 Conflux ctx.http，并支持重定向。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
 - v0.3.47：`/health` 与 `capabilities.jsEngine` 增加 `uptimeSec`、`startedAt`、`rssMb`、`heapUsedMb`、`jobs{total,succeeded,failed,lastMs,lastAt,lastError}`；设置页显示内存并新增「复制 JS 诊断」按钮。用户手机端 arm64-v8a JS 预检已实测通过。
+- v0.3.48：远程 JS 执行器的 `/health` 失败时自动回退内置/本机 Node，`jsEngine` 显示 `fallback:true` / `fallbackFrom:"remote"`，设置页提示「远程未连通，已自动回退内置/本机 Node」。`docs/js-runtime-plan.md` 已更新为 v0.3.47 基线 + P2 计划（含本轮 fallback 设计）。
 - 从 v0.3.36 起，JS 预检支持 **CatPaw 猫爪源 CommonJS 引导壳**（`module.exports/export start` + Node 内置 `require`）：worker 在隔离子进程里 require 并调用 `start(config)`，提供 `catServerFactory`，启动临时端口后校验 `/check` 与 `/config` 站点数，返回 `catpaw_ok`（显示「猫爪服务可用」），计入通过并可自动转正，不会把已转正猫爪源降级。单个 JS 源大小上限已提高到 16MB（10MB 级 CatPaw bundle 可测）。
 
 ## 移动端（Android 手机 / 平板 / 电视）

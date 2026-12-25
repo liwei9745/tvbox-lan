@@ -9121,14 +9121,65 @@ def js_dev_config():
     return JS_DEV, JS_DEV_TOKEN
 
 
+_JS_DEV_ACTIVE_CACHE = {}
+
+
+def js_dev_active(force=False):
+    """Resolve the active JS executor. A configured remote wins only when healthy;
+    otherwise fall back to the local JS_DEV worker (embedded/local). Results are cached briefly."""
+    try:
+        js = (load_settings() or {}).get("js") or {}
+    except Exception:
+        js = {}
+    url = str(js.get("dev_url") or "").strip().rstrip("/")
+    token = str(js.get("token") or "").strip()
+    local_base = str(JS_DEV or "").strip().rstrip("/")
+    local_token = JS_DEV_TOKEN
+    key = (url, token, local_base, local_token)
+    now = time.time()
+    cache = _JS_DEV_ACTIVE_CACHE
+    if not force and cache.get("key") == key and now - cache.get("ts", 0.0) < 2.0:
+        return cache.get("value") or {}
+    if url:
+        h = runtime_checks.service_json(url, "/health")
+        if h.get("service") == "tvbox-jsdev":
+            out = {"base": url, "token": token, "healthy": True, "health": h, "configured_remote": True,
+                   "using_remote": True, "fallback": False, "fallback_error": ""}
+        else:
+            lh = runtime_checks.service_json(local_base, "/health") if local_base and local_base != url else {}
+            if lh.get("service") == "tvbox-jsdev":
+                out = {"base": local_base, "token": local_token, "healthy": True, "health": lh, "configured_remote": True,
+                       "using_remote": False, "fallback": True, "fallback_error": "远程 JS 执行器未连通，已回退内置/本机 Node"}
+            else:
+                out = {"base": url, "token": token, "healthy": False, "health": {}, "configured_remote": True,
+                       "using_remote": False, "fallback": False, "fallback_error": "远程 JS 执行器未连通"}
+    else:
+        lh = runtime_checks.service_json(local_base, "/health") if local_base else {}
+        ok = lh.get("service") == "tvbox-jsdev"
+        out = {"base": local_base, "token": local_token, "healthy": ok, "health": lh if ok else {}, "configured_remote": False,
+               "using_remote": False, "fallback": False, "fallback_error": ""}
+    cache["key"] = key; cache["ts"] = now; cache["value"] = out
+    return out
+
+
 def js_dev_call(path, payload, timeout=120):
-    base, token = js_dev_config()
-    data = json.dumps(payload).encode("utf-8")
-    _headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
-    if token: _headers["X-JSDev-Token"] = token
-    req = Request(base + path, data=data, headers=_headers)
-    with urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+    st = js_dev_active()
+    def _post(base, token):
+        data = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
+        if token: headers["X-JSDev-Token"] = token
+        req = Request(base + path, data=data, headers=headers)
+        with urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    try:
+        return _post(st["base"], st["token"])
+    except Exception:
+        # The remote may have died between health probe and call; force a re-resolve and retry local fallback once.
+        if st.get("using_remote") and JS_DEV and str(JS_DEV).rstrip("/") != st["base"]:
+            st2 = js_dev_active(force=True)
+            if st2.get("fallback") and st2.get("base") != st["base"]:
+                return _post(st2["base"], st2["token"])
+        raise
 
 
 def js_canon(u):
@@ -10489,7 +10540,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.47"
+RELEASE_VERSION = "0.3.48"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -10540,23 +10591,20 @@ _NETWORK_SLOTS = threading.BoundedSemaphore(3)
 def detection_capabilities(runtime, host=""):
     if not host:
         host = str((load_settings().get("tv") or {}).get("host") or "").strip()
-    js_base, _ = js_dev_config()
+    js_act = js_dev_active()
+    js_base = js_act["base"]
     caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, js_base, ADB_AGENT, host)
-    if runtime["kind"] == "android":
-        # Android 已内置 Node，也允许在设置里配置远程 jsdev；以真实 /health 为准。
-        js_up = runtime_checks.ready(js_base, "tvbox-jsdev")
-        caps["nodeRunner"] = js_up
-        caps["jsRuntime"] = js_up
-    try:
-        js_cfg = (load_settings().get("js") or {})
-    except Exception:
-        js_cfg = {}
-    js_remote = bool(str(js_cfg.get("dev_url") or "").strip())
-    js_mode = "remote" if js_remote else ("embedded" if runtime.get("kind") == "android" else "local")
-    js_online = bool(caps.get("nodeRunner"))
-    js_health = runtime_checks.service_json(js_base, "/health") if js_online else {}
+    js_online = bool(js_act.get("healthy"))
+    caps["nodeRunner"] = js_online
+    caps["jsRuntime"] = js_online
+    js_mode = "remote" if (js_act.get("using_remote") or (js_act.get("configured_remote") and not js_act.get("fallback"))) else ("embedded" if runtime.get("kind") == "android" else "local")
+    js_health = js_act.get("health") or {}
     js_engine = {"mode": js_mode, "online": js_online, "state": "ready" if js_online else "",
                  "version": str(js_health.get("node") or ""), "error": ""}
+    if js_act.get("fallback"):
+        js_engine["fallback"] = True
+        js_engine["fallbackFrom"] = "remote"
+        js_engine["error"] = str(js_act.get("fallback_error") or "远程 JS 执行器未连通，已回退内置/本机 Node")
     if js_online:
         for _k in ("active", "queued", "limit", "uptimeSec", "startedAt", "rssMb", "heapUsedMb", "jobs"):
             if _k in js_health:
@@ -10574,6 +10622,8 @@ def detection_capabilities(runtime, host=""):
             js_engine["error"] = str(jst.get("message") or "")
         else:
             js_engine["state"] = "unreachable" if js_mode == "remote" else "unavailable"
+            if js_act.get("configured_remote"):
+                js_engine["error"] = str(js_act.get("fallback_error") or "")
     caps["jsEngine"] = js_engine
     caps["localPlaybackTest"] = runtime.get("kind") == "android"
     # 真机实测可用条件：ADB 在线设备或本机回环发现 FongMi API。
@@ -10605,8 +10655,7 @@ def detection_capabilities(runtime, host=""):
 
 
 def node_ready():
-    base, _ = js_dev_config()
-    return runtime_checks.ready(base, "tvbox-jsdev")
+    return bool(js_dev_active().get("healthy"))
 
 
 def update_runtime():

@@ -98,7 +98,7 @@ export default async function settingsPage(root){
     const _je = ((rt.capabilities || {}).jsEngine) || {};
     const _jeEl = $("#jsDevState");
     if(_jeEl){
-      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "") + (typeof _je.rssMb === "number" ? " · 内存 " + _je.rssMb + " MB" : "");
+      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "") + (typeof _je.rssMb === "number" ? " · 内存 " + _je.rssMb + " MB" : "") + (_je.fallback ? " · 已回退内置/本机 Node（远程未连通）" : "");
       else if(_je.state === "starting") _jeEl.textContent = "当前 JS 引擎：内置 Node 启动中…（稍后刷新能力）" + (_je.error ? " · " + _je.error : "");
       else if(_je.mode === "remote") _jeEl.textContent = "当前 JS 引擎：远程执行器未连通" + (_je.error ? " · " + _je.error : "");
       else _jeEl.textContent = "当前 JS 引擎：未就绪" + (_je.error ? " · " + _je.error : "");
@@ -275,9 +275,10 @@ export default async function settingsPage(root){
       try{
         await api("/api/settings", { section:"js", values:{ dev_url: $("#setJsDevUrl").value.trim(), token: $("#setJsDevToken").value.trim() } });
         const rt = await api("/api/runtime");
+        const je = (rt.capabilities && rt.capabilities.jsEngine) || {};
         const ok = !!(rt.capabilities && rt.capabilities.nodeRunner);
-        if(msg) msg.textContent = ok ? "已连接，JS 预检可用" : "未连接：请检查地址、令牌和 18097 映射";
-        toast(ok ? "已保存：JS 预检可用" : "已保存，但 JS 执行器未就绪", !ok);
+        if(msg) msg.textContent = je.fallback ? "远程未连通，已自动回退内置/本机 Node" : ok ? "已连接，JS 预检可用" : "未连接：请检查地址、令牌和 18097 映射";
+        toast(je.fallback ? "已保存：远程未连通，已回退内置/本机 Node" : ok ? "已保存：JS 预检可用" : "已保存，但 JS 执行器未就绪", !ok && !je.fallback);
       }catch(e){ if(msg) msg.textContent = "保存失败：" + e.message; toast(e.message, true); }
     });
     $("#btnRestartNode").addEventListener("click", () => {

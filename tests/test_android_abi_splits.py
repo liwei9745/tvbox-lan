@@ -22,5 +22,8 @@ class AndroidAbiSplitTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("android-mobile-arm64-v8a.apk", readme)
         self.assertNotIn("Android APK 不内置 Node", readme)
+        plan = (ROOT / "docs/js-runtime-plan.md").read_text(encoding="utf-8")
+        for h in ("v0.3.47", "P2-1", "js_dev_active", "nodejs-mobile-lite", "189"): self.assertIn(h, plan)
+        self.assertNotIn("Android 不启动 Node", plan)
 if __name__ == "__main__":
     unittest.main()

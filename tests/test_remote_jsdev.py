@@ -15,6 +15,8 @@ def load_admin():
 a = load_admin()
 
 class RemoteJsDevTests(unittest.TestCase):
+    def setUp(self):
+        a._JS_DEV_ACTIVE_CACHE.clear()
     def test_js_dev_config_override_and_fallback(self):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097/", "token": " abc "}}):
             self.assertEqual(a.js_dev_config(), ("http://192.168.100.5:18097", "abc"))
@@ -23,9 +25,39 @@ class RemoteJsDevTests(unittest.TestCase):
 
     def test_node_ready_uses_configured_remote_worker(self):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
-             patch.object(a.runtime_checks, "ready", return_value=True) as ready:
+             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0"}) as sj:
             self.assertTrue(a.node_ready())
-            ready.assert_called_once_with("http://192.168.100.5:18097", "tvbox-jsdev")
+            sj.assert_called_once_with("http://192.168.100.5:18097", "/health")
+
+    def test_remote_down_falls_back_to_embedded_worker(self):
+        remote = "http://192.168.100.5:18097"
+        local = "http://127.0.0.1:18097"
+        health = {"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}
+        base = {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
+        with patch.object(a, "JS_DEV", local), \
+             patch.object(a, "load_settings", return_value={"js": {"dev_url": remote}}), \
+             patch.object(a.runtime_checks, "service_json", side_effect=lambda b, path: health if b == local else {}) as sj, \
+             patch.object(a.runtime_checks, "detect", return_value=base), \
+             patch.object(a.player_clients, "scan", return_value=[]), \
+             patch.object(a.device_links, "online_adb_targets", return_value=[]), \
+             patch.object(a.player_clients, "load_binding", return_value={}):
+            st = a.js_dev_active(force=True)
+            self.assertTrue(st["fallback"] and st["healthy"])
+            self.assertEqual(st["base"], local)
+            self.assertTrue(a.node_ready())
+            class R:
+                def __enter__(self): return self
+                def __exit__(self, *x): return False
+                def read(self): return b'{"ok": true}'
+            with patch.object(a, "urlopen", return_value=R()) as uo:
+                a.js_dev_call("/test", {"ok": True})
+            self.assertTrue(uo.call_args[0][0].full_url.startswith(local + "/test"))
+            caps = a.detection_capabilities({"kind": "android"})
+        je = caps["jsEngine"]
+        self.assertEqual((je["mode"], je["state"], je["online"]), ("embedded", "ready", True))
+        self.assertTrue(je["fallback"]); self.assertEqual(je["fallbackFrom"], "remote")
+        self.assertIn("已回退", je["error"])
+        self.assertTrue(caps["nodeRunner"])
 
     def test_android_capabilities_can_use_remote_worker(self):
         base = {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
@@ -38,7 +70,6 @@ class RemoteJsDevTests(unittest.TestCase):
              patch.object(a.player_clients, "load_binding", return_value={}):
             caps = a.detection_capabilities({"kind": "android"})
         self.assertTrue(caps["nodeRunner"] and caps["jsRuntime"])
-        ready.assert_called_once_with("http://192.168.100.5:18097", "tvbox-jsdev")
         sj.assert_called_once_with("http://192.168.100.5:18097", "/health")
         je = caps["jsEngine"]
         self.assertEqual((je["mode"], je["online"], je["state"], je["version"]), ("remote", True, "ready", "v24.24.0"))
@@ -57,11 +88,12 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertEqual(caps["jsEngine"].get("limit"), 2)
         self.assertEqual(caps["jsEngine"].get("rssMb"), 58)
         self.assertEqual(caps["jsEngine"]["jobs"]["failed"], 1)
+        a._JS_DEV_ACTIVE_CACHE.clear()
         with tempfile.TemporaryDirectory() as d:
             Path(d, "node_executor.json").write_text(json.dumps({"state": "failed", "message": "node::Start 返回 1"}), encoding="utf-8")
             with patch.object(a, "ROOT", d), patch.object(a, "load_settings", return_value={"js": {}}), \
                  patch.object(a.runtime_checks, "detect", return_value=base()), \
-                 patch.object(a.runtime_checks, "ready", return_value=False), \
+                 patch.object(a.runtime_checks, "service_json", return_value={}), \
                  patch.object(a.player_clients, "scan", return_value=[]), \
                  patch.object(a.device_links, "online_adb_targets", return_value=[]), \
                  patch.object(a.player_clients, "load_binding", return_value={}):
@@ -118,6 +150,9 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertIn("rssMb", w)
         self.assertIn("btnCopyJsDiag", ui)
         self.assertIn("navigator.clipboard", ui)
+        self.assertIn("fallback", ui)
+        self.assertIn("已回退内置/本机 Node", ui)
+        self.assertIn("已自动回退", st)
 
 if __name__ == "__main__":
     unittest.main()

@@ -93,7 +93,7 @@ function setCapabilities(rt, initial){
   else {
     if(!caps.pythonRuntime) notes.push("试播服务未就绪");
     const jeng = caps.jsEngine || null;
-    if(caps.nodeRunner && jeng) notes.push("JS 引擎：" + (jeng.mode === "embedded" ? "内置 Node" : jeng.mode === "remote" ? "远程执行器" : "本机执行器") + (jeng.version ? " " + jeng.version : "") + " 运行中");
+    if(caps.nodeRunner && jeng) notes.push("JS 引擎：" + (jeng.mode === "embedded" ? "内置 Node" : jeng.mode === "remote" ? "远程执行器" : "本机执行器") + (jeng.version ? " " + jeng.version : "") + " 运行中" + (jeng.fallback ? "（远程未连通，已自动回退）" : ""));
     if(!caps.nodeRunner){
       if(jeng && jeng.mode === "embedded" && jeng.state === "starting") notes.push("内置 Node 启动中，稍后点刷新能力");
       else if(jeng && jeng.error) notes.push("JS 预检未就绪：" + jeng.error);
