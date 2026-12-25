@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import importlib.util, os, tempfile, unittest
+import importlib.util, json, os, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,12 +32,40 @@ class RemoteJsDevTests(unittest.TestCase):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
              patch.object(a.runtime_checks, "detect", return_value=base), \
              patch.object(a.runtime_checks, "ready", return_value=True) as ready, \
+             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0"}) as sj, \
              patch.object(a.player_clients, "scan", return_value=[]), \
              patch.object(a.device_links, "online_adb_targets", return_value=[]), \
              patch.object(a.player_clients, "load_binding", return_value={}):
             caps = a.detection_capabilities({"kind": "android"})
         self.assertTrue(caps["nodeRunner"] and caps["jsRuntime"])
         ready.assert_called_once_with("http://192.168.100.5:18097", "tvbox-jsdev")
+        sj.assert_called_once_with("http://192.168.100.5:18097", "/health")
+        je = caps["jsEngine"]
+        self.assertEqual((je["mode"], je["online"], je["state"], je["version"]), ("remote", True, "ready", "v24.24.0"))
+
+    def test_embedded_js_engine_status_and_failure_state(self):
+        def base(): return {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
+        with patch.object(a, "load_settings", return_value={"js": {}}), \
+             patch.object(a.runtime_checks, "detect", return_value=base()), \
+             patch.object(a.runtime_checks, "ready", return_value=True), \
+             patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0"}), \
+             patch.object(a.player_clients, "scan", return_value=[]), \
+             patch.object(a.device_links, "online_adb_targets", return_value=[]), \
+             patch.object(a.player_clients, "load_binding", return_value={}):
+            caps = a.detection_capabilities({"kind": "android"})
+        self.assertEqual((caps["jsEngine"]["mode"], caps["jsEngine"]["state"], caps["jsEngine"]["version"]), ("embedded", "ready", "v24.24.0"))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "node_executor.json").write_text(json.dumps({"state": "failed", "message": "node::Start 返回 1"}), encoding="utf-8")
+            with patch.object(a, "ROOT", d), patch.object(a, "load_settings", return_value={"js": {}}), \
+                 patch.object(a.runtime_checks, "detect", return_value=base()), \
+                 patch.object(a.runtime_checks, "ready", return_value=False), \
+                 patch.object(a.player_clients, "scan", return_value=[]), \
+                 patch.object(a.device_links, "online_adb_targets", return_value=[]), \
+                 patch.object(a.player_clients, "load_binding", return_value={}):
+                caps = a.detection_capabilities({"kind": "android"})
+        self.assertFalse(caps["nodeRunner"])
+        self.assertEqual(caps["jsEngine"]["state"], "failed")
+        self.assertEqual(caps["jsEngine"]["error"], "node::Start 返回 1")
 
     def test_remote_executor_ui_and_compose_contract(self):
         ui = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
@@ -46,6 +74,24 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertIn("def js_dev_config():", s); self.assertIn("elif sec == \"js\":", s)
         c = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("${JSDEV_BIND_IP:-127.0.0.1}:18097:18097", c)
+
+    def test_embedded_node_status_ui_and_proxy_contract(self):
+        ui = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
+        self.assertNotIn("Android TV 未内置 Node", ui)
+        self.assertIn("已内置 Node", ui)
+        self.assertIn("jsDevState", ui)
+        st = (ROOT / "admin/assets/pages/stage.js").read_text(encoding="utf-8")
+        self.assertIn("JS 引擎：", st)
+        nb = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/NodeBridge.kt").read_text(encoding="utf-8")
+        for x in ("node_executor.json", "starting", "running", "exited", "failed"):
+            self.assertIn(x, nb)
+        host = (ROOT / "tools/jsdev/lib/catvod-host.mjs").read_text(encoding="utf-8")
+        self.assertIn("_sp.proxy = ACTIVE_PROXY", host)
+        sx = (ROOT / "tools/jsdev/lib/sync-http.mjs").read_text(encoding="utf-8")
+        self.assertIn("proxy: String(opt.proxy", sx)
+        sw = (ROOT / "tools/jsdev/lib/sync-http-worker.mjs").read_text(encoding="utf-8")
+        self.assertIn("viaProxy", sw)
+        self.assertIn("CONNECT", sw)
 
 if __name__ == "__main__":
     unittest.main()

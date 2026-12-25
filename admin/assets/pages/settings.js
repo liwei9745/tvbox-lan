@@ -63,12 +63,13 @@ export default async function settingsPage(root){
   }
   async function load(){
     if(svTimer){ clearInterval(svTimer); svTimer=null; }
-    let st = {}, state = {}, pub = {}, creds = [], ro = {};
+    let st = {}, state = {}, pub = {}, creds = [], ro = {}, rt = {capabilities:{}};
     try{ st = await api("/api/settings"); }catch(e){}
     try{ state = await api("/api/state"); }catch(e){}
     try{ pub = await api("/api/publish"); }catch(e){}
     try{ creds = (await api("/api/creds")).items || []; }catch(e){}
     try{ ro = (await api("/api/rollout")).config || {}; }catch(e){}
+    try{ rt = await api("/api/runtime"); }catch(e){}
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
     const sites = state.sites || [];
@@ -84,13 +85,23 @@ export default async function settingsPage(root){
       '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnTestNet">测试出网</button>' +
         '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>' +
       '<div class="jsdev-setup" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">' +
-        '<div class="field"><span>远程 JS 执行器地址（Android/TV 可选）</span>' +
+        '<div class="field"><span>远程 JS 执行器地址（可选，覆盖内置/本机）</span>' +
           '<input id="setJsDevUrl" value="' + esc((st.js || {}).dev_url || "") + '" placeholder="例如 http://192.168.100.5:18097"></div>' +
         '<div class="field"><span>JS 执行器令牌（可选，对应 JSDEV_TOKEN）</span>' +
           '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
-        '<div class="hint">Docker/桌面端默认使用本机 Node 执行器；Android TV 未内置 Node，可填飞牛或电脑上开放的 tvbox-jsdev 地址。远程地址需要宿主机映射 18097，并建议设置 JSDEV_TOKEN。</div>' +
+        '<div class="hint">默认使用本机执行器：Docker/桌面端用 JS_DEV，Android 手机/TV 已内置 Node（127.0.0.1:18097），无需填写远程地址。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复内置/本机执行器。</div>' +
+        '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
         '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg"></span></div>' +
       '</div>');
+
+    const _je = ((rt.capabilities || {}).jsEngine) || {};
+    const _jeEl = $("#jsDevState");
+    if(_jeEl){
+      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中";
+      else if(_je.state === "starting") _jeEl.textContent = "当前 JS 引擎：内置 Node 启动中…（稍后刷新能力）" + (_je.error ? " · " + _je.error : "");
+      else if(_je.mode === "remote") _jeEl.textContent = "当前 JS 引擎：远程执行器未连通" + (_je.error ? " · " + _je.error : "");
+      else _jeEl.textContent = "当前 JS 引擎：未就绪" + (_je.error ? " · " + _je.error : "");
+    }
 
     $("#cScan").innerHTML = card("扫描",
       '<div class="field"><span>引擎自动扫描间隔（小时）</span>' +

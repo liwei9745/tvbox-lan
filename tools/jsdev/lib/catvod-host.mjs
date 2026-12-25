@@ -52,7 +52,7 @@ function curl(args, timeout = 25000) {
 
 function curlSync(url, options = {}) {
   const opt = typeof options === "string" ? { method: options } : (options || {});
-  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") return syncFetch(url, opt);
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") { const _sp = Object.assign({}, opt); if (!_sp.proxy) _sp.proxy = ACTIVE_PROXY; return syncFetch(url, _sp); }
   const args = [];
   const headers = opt.headers || opt.header || {};
   for (const [k, v] of Object.entries(headers)) args.push("-H", k + ": " + v);

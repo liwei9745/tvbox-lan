@@ -16,7 +16,7 @@ export function syncFetch(url, options = {}) {
   let w;
   try {
     w = new Worker(new URL("./sync-http-worker.mjs", import.meta.url), {
-      workerData: { sab, url, opt: { method: String(opt.method || (body ? "POST" : "GET")).toUpperCase(), headers, body: body === undefined ? null : String(body), timeout } }
+      workerData: { sab, url, proxy: String(opt.proxy || ''), opt: { method: String(opt.method || (body ? "POST" : "GET")).toUpperCase(), headers, body: body === undefined ? null : String(body), timeout } }
     });
   } catch (e) { return { code: 0, content: "", headers: {}, error: "同步请求线程启动失败：" + String(e && e.message || e).slice(0, 200) }; }
   const wait = Atomics.wait(ia, 0, 0, timeout + 5000);

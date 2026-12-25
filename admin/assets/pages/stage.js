@@ -92,7 +92,13 @@ function setCapabilities(rt, initial){
   if(!rt.capabilities) notes.push("能力读取失败，请刷新重试");
   else {
     if(!caps.pythonRuntime) notes.push("试播服务未就绪");
-    if(!caps.nodeRunner) notes.push(rt.kind === "android" ? "JS 预检未启用：到 设置→网络与分流→远程 JS 执行器 填飞牛地址" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
+    const jeng = caps.jsEngine || null;
+    if(caps.nodeRunner && jeng) notes.push("JS 引擎：" + (jeng.mode === "embedded" ? "内置 Node" : jeng.mode === "remote" ? "远程执行器" : "本机执行器") + (jeng.version ? " " + jeng.version : "") + " 运行中");
+    if(!caps.nodeRunner){
+      if(jeng && jeng.mode === "embedded" && jeng.state === "starting") notes.push("内置 Node 启动中，稍后点刷新能力");
+      else if(jeng && jeng.error) notes.push("JS 预检未就绪：" + jeng.error);
+      else notes.push(rt.kind === "android" ? "JS 预检未启用：内置 Node 尚未就绪（可重新打开 App 或配置远程 JS 执行器）" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
+    }
     if(!caps.devicePlaybackTest) notes.push("真机实测不可用：请先在设备连接页 ADB 连接或扫描本机客户端");
     else if(localClients > 0) notes.push("已发现本机 FongMi API ×" + localClients);
     else if(caps.localPlayerClientSaved) notes.push("已绑定本机客户端" + (caps.localPlayerAutoWake ? "，可自动唤醒" : ""));

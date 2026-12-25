@@ -10543,10 +10543,34 @@ def detection_capabilities(runtime, host=""):
     js_base, _ = js_dev_config()
     caps = runtime_checks.detect(runtime["kind"], PLAYER_INTERNAL, js_base, ADB_AGENT, host)
     if runtime["kind"] == "android":
-        # Android 未内置 Node，但可在设置里配置远程 jsdev；以真实 /health 为准。
+        # Android 已内置 Node，也允许在设置里配置远程 jsdev；以真实 /health 为准。
         js_up = runtime_checks.ready(js_base, "tvbox-jsdev")
         caps["nodeRunner"] = js_up
         caps["jsRuntime"] = js_up
+    try:
+        js_cfg = (load_settings().get("js") or {})
+    except Exception:
+        js_cfg = {}
+    js_remote = bool(str(js_cfg.get("dev_url") or "").strip())
+    js_mode = "remote" if js_remote else ("embedded" if runtime.get("kind") == "android" else "local")
+    js_online = bool(caps.get("nodeRunner"))
+    js_health = runtime_checks.service_json(js_base, "/health") if js_online else {}
+    js_engine = {"mode": js_mode, "online": js_online, "state": "ready" if js_online else "",
+                 "version": str(js_health.get("node") or ""), "error": ""}
+    if not js_online:
+        if js_mode == "embedded":
+            try:
+                jst = _read_json(os.path.join(ROOT, "node_executor.json"), {}) or {}
+            except Exception:
+                jst = {}
+            state = str(jst.get("state") or "starting")
+            if state == "running":
+                state = "unresponsive"
+            js_engine["state"] = state
+            js_engine["error"] = str(jst.get("message") or "")
+        else:
+            js_engine["state"] = "unreachable" if js_mode == "remote" else "unavailable"
+    caps["jsEngine"] = js_engine
     caps["localPlaybackTest"] = runtime.get("kind") == "android"
     # 真机实测可用条件：ADB 在线设备或本机回环发现 FongMi API。
     try:
