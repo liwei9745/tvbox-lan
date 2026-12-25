@@ -5,6 +5,15 @@ on:
     tags:
       - "android-v*"
   workflow_dispatch:
+    inputs:
+      node_runtime:
+        description: "nodejs-mobile runtime (full=default, lite=smaller, no Intl)"
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - lite
 
 permissions:
   contents: write
@@ -14,6 +23,7 @@ env:
   ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
   ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
   ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+  NODE_RUNTIME: ${{ inputs.node_runtime || 'full' }}
 
 jobs:
   build:
@@ -49,10 +59,17 @@ jobs:
           cp -r tools/jsdev apps/tvbox-lan-android/app/src/main/assets/tvbox/tools/jsdev
           python3 --version
           python3 -m pip install --upgrade pip
-      - name: Prepare embedded Node.js runtime (nodejs-mobile-lite)
+      - name: Prepare embedded Node.js runtime (nodejs-mobile)
         run: |
           set -e
-          curl -L --fail -sS -o /tmp/nodejs-mobile-android.zip https://github.com/digidem/nodejs-mobile/releases/download/v24.24.0-0/nodejs-mobile-android-lite-24.24.0-0.zip
+          FLAVOR="${NODE_RUNTIME:-full}"
+          if [ "$FLAVOR" = "lite" ]; then
+            NODE_ZIP="nodejs-mobile-android-lite-24.24.0-0.zip"
+          else
+            NODE_ZIP="nodejs-mobile-android-24.24.0-0.zip"
+          fi
+          echo "nodejs-mobile runtime: $FLAVOR ($NODE_ZIP)"
+          curl -L --fail -sS -o /tmp/nodejs-mobile-android.zip "https://github.com/digidem/nodejs-mobile/releases/download/v24.24.0-0/$NODE_ZIP"
           rm -rf /tmp/nodejs-mobile-android
           mkdir -p /tmp/nodejs-mobile-android
           unzip -q /tmp/nodejs-mobile-android.zip 'bin/*/libnode.so' -d /tmp/nodejs-mobile-android
