@@ -1,0 +1,33 @@
+# -*- coding: utf-8 -*-
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class AndroidEmbeddedNodeContractTests(unittest.TestCase):
+    def test_native_bridge_and_workflows(self):
+        nb = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/NodeBridge.kt").read_text(encoding="utf-8")
+        for s in ("System.loadLibrary(\"node\")", "TVBOX_JSDEV_EMBEDDED", "JSDEV_HOST", "NODE_OPTIONS", "startNodeWithArguments"):
+            self.assertIn(s, nb)
+        cm = (ROOT / "apps/tvbox-lan-android/app/src/main/cpp/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("libnode.so", cm)
+        wf = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn("nodejs-mobile-android-24.24.0-0.zip", wf)
+        self.assertIn("lib/arm64-v8a/libnode.so", wf)
+
+    def test_embedded_worker_threads_paths(self):
+        w = (ROOT / "tools/jsdev/worker.mjs").read_text(encoding="utf-8")
+        self.assertIn("function runIsolatedThread", w)
+        self.assertIn("TVBOX_JSDEV_EMBEDDED", w)
+        self.assertIn("__confluxWorker", w)
+        self.assertIn("args: args.slice(1)", w)
+        c = (ROOT / "tools/jsdev/conflux-run.mjs").read_text(encoding="utf-8")
+        self.assertIn("parentPort.postMessage", c)
+        self.assertIn("workerData.args", c)
+        h = (ROOT / "tools/jsdev/lib/catvod-host.mjs").read_text(encoding="utf-8")
+        self.assertIn("syncFetch", h)
+        self.assertTrue((ROOT / "tools/jsdev/lib/sync-http.mjs").exists())
+        self.assertTrue((ROOT / "tools/jsdev/lib/sync-http-worker.mjs").exists())
+
+if __name__ == "__main__":
+    unittest.main()

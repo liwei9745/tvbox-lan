@@ -325,6 +325,10 @@ jobs:
             'lib/armeabi-v7a/libpython3.11.so',
             'lib/arm64-v8a/libpython3.11.so',
             'lib/x86_64/libpython3.11.so',
+            'lib/arm64-v8a/libnode.so',
+            'lib/armeabi-v7a/libnode.so',
+            'lib/x86_64/libnode.so',
+            'assets/tvbox/tools/jsdev/worker.mjs',
           ]
           for apk in apks:
               z = zipfile.ZipFile(apk)
