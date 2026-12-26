@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-import importlib.util, json, os, tempfile, unittest
+import importlib.util, json, os, tempfile, threading, unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +19,9 @@ a = load_admin()
 class RemoteJsDevTests(unittest.TestCase):
     def setUp(self):
         a._JS_DEV_ACTIVE_CACHE.clear()
+        attempt = patch.object(a, "_JS_DEV_EMBEDDED_ATTEMPT", None)
+        attempt.start()
+        self.addCleanup(attempt.stop)
     def test_js_dev_config_override_and_fallback(self):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097/", "token": " abc "}}):
             self.assertEqual(a.js_dev_config(), ("http://192.168.100.5:18097", "abc"))
@@ -50,7 +55,7 @@ class RemoteJsDevTests(unittest.TestCase):
 
     def test_cancelled_single_source_scan_keeps_results_unchanged(self):
         job_id = "single-source-test-01"
-        executor = {"base": "http://127.0.0.1:18097", "token": ""}
+        executor = {"base": "http://127.0.0.1:18097", "token": "", "healthy": True}
         def post(st, path, payload, timeout):
             self.assertIs(st, executor)
             self.assertEqual(payload["jobId"], job_id)
@@ -60,7 +65,7 @@ class RemoteJsDevTests(unittest.TestCase):
             self.assertEqual(payload["urls"], ["http://localhost/test.js"])
             self.assertTrue(a.js_dev_cancel(job_id)["ok"])
             return {"ok": False, "code": "cancelled"}
-        with patch.object(a, "node_ready", return_value=True), patch.object(a, "js_dev_active", return_value=executor), \
+        with patch.object(a, "js_dev_active", return_value=executor), \
              patch.object(a, "js_sources", return_value=[{"key": "test", "api": "http://localhost/test.js"}]), \
              patch.object(a, "js_dev_post", side_effect=post), patch.object(a, "atomic_write") as write:
             result = a.js_scan(keys=["test"], job_id=job_id, proxy="", demote_bad=False)
@@ -140,6 +145,159 @@ class RemoteJsDevTests(unittest.TestCase):
         self.assertFalse(caps["nodeRunner"])
         self.assertEqual(caps["jsEngine"]["state"], "failed")
         self.assertEqual(caps["jsEngine"]["error"], "node::Start 返回 1")
+
+    @contextmanager
+    def lazy_android(self, starter, health, *, remote="", local="http://127.0.0.1:18097", kind="android"):
+        with patch.object(a, "JS_DEV", local), \
+             patch.object(a, "JSDEV_STARTER", side_effect=starter) as start, \
+             patch.object(a, "update_runtime", return_value={"kind": kind, "arch": "aarch64"}), \
+             patch.object(a, "load_settings", return_value={"js": {"dev_url": remote}}), \
+             patch.object(a.runtime_checks, "service_json", side_effect=health), \
+             patch.object(a.runtime_checks, "detect", side_effect=lambda *args: {}), \
+             patch.object(a.player_clients, "scan", return_value=[]), \
+             patch.object(a.device_links, "online_adb_targets", return_value=[]), \
+             patch.object(a.player_clients, "load_binding", return_value={}):
+            yield start
+
+    def test_lazy_healthy_remote_does_not_start(self):
+        remote = "http://192.168.100.5:18097"
+        def health(base, path):
+            self.assertEqual((base, path), (remote, "/health"))
+            return {"service": "tvbox-jsdev"}
+        with self.lazy_android(lambda: True, health, remote=remote) as start, \
+             patch.object(a, "js_dev_post", return_value={"ok": True}) as post:
+            self.assertTrue(a.js_dev_call("/test", {"jobId": "remote-test-healthy-1"})["ok"])
+            self.assertEqual(post.call_args.args[0]["base"], remote)
+            engine = a.detection_capabilities({"kind": "android"})["jsEngine"]
+            self.assertEqual(engine["mode"], "remote")
+            self.assertNotIn("canStart", engine)
+            self.assertNotIn("jobCancellation", engine)
+            start.assert_not_called()
+
+    def test_lazy_passive_endpoints_and_empty_scan_do_not_start(self):
+        with self.lazy_android(lambda: True, lambda *_: {}, remote="http://elsewhere:18097") as start, \
+             patch.object(a, "_read_json", return_value={"pid": os.getpid() + 1, "state": "failed", "message": "stale"}), \
+             patch.object(a, "js_sources", return_value=[]):
+            caps = a.detection_capabilities({"kind": "android"})
+            self.assertFalse(caps["nodeRunner"])
+            self.assertEqual(caps["jsEngine"]["error"], "")
+            for engine in (caps["jsEngine"], a.js_diagnostics()["jsEngine"]):
+                self.assertEqual(engine["mode"], "embedded")
+                self.assertEqual(engine["state"], "dormant")
+                self.assertTrue(engine["canStart"] and engine["jobCancellation"])
+            self.assertFalse(a.node_ready())
+            self.assertTrue(a.js_scan()["ok"])
+            self.assertTrue(a.js_scan(start_embedded=False)["skipped"])
+            start.assert_not_called()
+
+    def test_only_executing_a_conflux_scan_starts_the_embedded_worker(self):
+        online = False
+        def launch():
+            nonlocal online
+            online = True
+            return True
+        def health(*_):
+            return {"service": "tvbox-jsdev"} if online else {}
+        cfg = {"sites": [{"key": "cfx", "conflux": {"url": "https://example.test/cfx.js"}}]}
+        result = {"ok": True, "result": {"items": [{"title": "Fixture"}]}}
+        with self.lazy_android(launch, health) as start, \
+             patch.object(a, "load_cfg", return_value=cfg), \
+             patch.object(a, "js_dev_post", return_value=result) as post, \
+             patch.object(a, "atomic_write"), patch.object(a, "record_add"):
+            self.assertTrue(a.conflux_scan(start_embedded=False)["skipped"])
+            self.assertEqual(a.conflux_scan(keys=["missing"])["total"], 0)
+            start.assert_not_called()
+            post.assert_not_called()
+            self.assertEqual(a.conflux_scan(keys=["cfx"])["okCount"], 1)
+            start.assert_called_once_with()
+            self.assertEqual(post.call_args.args[1], "/conflux")
+
+    def test_lazy_hook_is_not_used_for_other_platforms_or_addresses(self):
+        cases = [("linux", "http://127.0.0.1:18097"), ("android", "http://127.0.0.1:18098"),
+                 ("android", "http://localhost:18097"), ("android", "http://example.test:18097")]
+        for kind, local in cases:
+            with self.subTest(kind=kind, local=local), \
+                 self.lazy_android(lambda: True, lambda *_: {}, local=local, kind=kind) as start:
+                self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
+                self.assertNotIn("canStart", a.detection_capabilities({"kind": kind})["jsEngine"])
+                start.assert_not_called()
+
+    def test_lazy_remote_transport_recovery_does_not_replay_cancellable_work(self):
+        remote = "http://192.168.100.5:18097"
+        local = "http://127.0.0.1:18097"
+        online = {remote: True, local: False}
+        def health(base, _):
+            return {"service": "tvbox-jsdev", "jobCancellation": True} if online[base] else {}
+        def launch():
+            online[local] = True
+            return True
+        def post(st, path, payload, timeout):
+            if st["base"] == remote:
+                online[remote] = False
+                raise OSError("connection dropped after submission")
+            return {"ok": True}
+        with self.lazy_android(launch, health, remote=remote) as start, \
+             patch.object(a, "js_dev_post", side_effect=post) as send:
+            self.assertTrue(a.node_ready())  # Cache a positive probe before the transport failure.
+            with self.assertRaises(OSError):
+                a.js_dev_call("/test", {"jobId": "remote-failed-job-01"})
+            start.assert_not_called()
+            self.assertEqual(send.call_count, 1)
+            self.assertFalse(a.node_ready())  # This also caches a negative probe.
+            self.assertTrue(a.js_dev_call("/test", {"jobId": "local-followup-job-01"})["ok"])
+            start.assert_called_once_with()
+            self.assertEqual([c.args[0]["base"] for c in send.call_args_list], [remote, local])
+            self.assertTrue(a.node_ready())
+            self.assertTrue(a.js_dev_active()["fallback"])
+
+    def test_timed_out_starter_is_not_retried_and_late_health_recovers(self):
+        online = False
+        status = {"pid": os.getpid(), "state": "starting", "message": "port readiness timeout"}
+        def health(*_):
+            return {"service": "tvbox-jsdev"} if online else {}
+        with self.lazy_android(lambda: False, health) as start, \
+             patch.object(a, "_read_json", return_value=status):
+            self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
+            self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
+            engine = a.detection_capabilities({"kind": "android"})["jsEngine"]
+            self.assertEqual(engine["state"], "failed")
+            self.assertNotIn("canStart", engine)
+            online = True
+            self.assertTrue(a.js_diagnostics()["jsEngine"]["online"])
+            self.assertTrue(a.node_ready())
+            start.assert_called_once_with()
+
+    def test_concurrent_first_requests_share_startup_and_can_cancel_before_dispatch(self):
+        entered, release, online = threading.Event(), threading.Event(), threading.Event()
+        first = "startup-cancel-job-01"
+        def launch():
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release starter")
+            online.set()
+            return True
+        def health(*_):
+            return {"service": "tvbox-jsdev"} if online.is_set() else {}
+        with self.lazy_android(launch, health) as start, \
+             patch.object(a, "js_dev_post", return_value={"ok": True}) as post, \
+             ThreadPoolExecutor(max_workers=5) as pool:
+            cancelled = pool.submit(a.js_dev_call, "/test", {"jobId": first})
+            try:
+                self.assertTrue(entered.wait(5))
+                others = [pool.submit(a.js_dev_call, "/test", {"jobId": "startup-other-job-%02d" % i})
+                          for i in range(3)]
+                engine = pool.submit(a.js_diagnostics).result(2)["jsEngine"]
+                self.assertEqual(engine["state"], "starting")
+                self.assertTrue(engine["canStart"] and engine["jobCancellation"])
+                self.assertEqual(a.js_dev_cancel(first), {"ok": True})
+                post.assert_not_called()
+            finally:
+                release.set()
+            self.assertEqual(cancelled.result(5), {"ok": False, "code": "cancelled"})
+            self.assertTrue(all(f.result(5)["ok"] for f in others))
+            start.assert_called_once_with()
+            self.assertEqual(post.call_count, 3)
+            self.assertEqual(a.js_dev_cancel(first)["code"], "job_not_found")
 
     def test_remote_executor_ui_and_compose_contract(self):
         ui = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")

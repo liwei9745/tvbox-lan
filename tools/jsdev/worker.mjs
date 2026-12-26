@@ -21,7 +21,7 @@ import { loadSpider, setProxy as setHostProxy } from "./lib/catvod-host.mjs";
 import { syncFetch } from "./lib/sync-http.mjs";
 
 if (process.env.TVBOX_JSDEV_EMBEDDED === "1") {
-  try { process.chdir(process.env.HOME || process.env.TMPDIR || "/"); } catch {}
+  try { process.chdir(process.env.TVBOX_JSDEV_HOME || process.env.HOME || process.env.TMPDIR || "/"); } catch {}
 }
 
 const require = createRequire(import.meta.url);
@@ -267,7 +267,7 @@ async function bundleEsm(entryUrl) {
   return { text, warnings };
 }
 
-const PORT = Number(process.env.PORT || 18097);
+const PORT = Number((process.env.TVBOX_JSDEV_EMBEDDED === "1" && process.env.TVBOX_JSDEV_PORT) || process.env.PORT || 18097);
 const JSDEV_HOST = process.env.JSDEV_HOST || "127.0.0.1";
 const JSDEV_TOKEN = process.env.JSDEV_TOKEN || "";
 const ACTIONS = {

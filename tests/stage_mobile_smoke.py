@@ -2,6 +2,7 @@
 
 Full suite: python -B tests/stage_mobile_smoke.py
 TV remote only: python -B tests/stage_mobile_smoke.py --tv-js-cancellation
+Cold JS UI only: python -B tests/stage_mobile_smoke.py --lazy-js
 """
 
 from argparse import ArgumentParser
@@ -272,7 +273,7 @@ def focus_js_precheck_with_dpad(page, button):
     )
 
 
-def check_js_cancellation(browser, mobile=False, *, tv=False):
+def check_js_cancellation(browser, mobile=False, *, tv=False, cold=False):
     width = 390 if mobile else 1280
     with browser.new_context(viewport={"width": width, "height": 800},
                              is_mobile=mobile, has_touch=mobile, reduced_motion="reduce",
@@ -281,8 +282,10 @@ def check_js_cancellation(browser, mobile=False, *, tv=False):
         mock_requests(context, "android", errors)
         context.route(ORIGIN + "/api/runtime", lambda r: r.fulfill(json={
             "kind": "android", "tvMode": tv,
-            "capabilities": {"nodeRunner": True, "cmsDirect": True,
-                             "jsEngine": {"online": True, "jobCancellation": True}}}))
+            "capabilities": {"nodeRunner": not cold, "cmsDirect": True,
+                             "jsEngine": {"online": not cold, "jobCancellation": True,
+                                          "mode": "embedded", "canStart": cold,
+                                          "state": "dormant" if cold else "ready"}}}))
         scan_url, cancel_url = ORIGIN + "/api/js/scan", ORIGIN + "/api/js/cancel"
         context.route(scan_url, lambda r: scans.append(r))
         context.route(cancel_url, lambda r: cancels.append(r))
@@ -302,6 +305,9 @@ def check_js_cancellation(browser, mobile=False, *, tv=False):
                 button.press("Enter")
 
         expect(button).to_be_enabled()
+        if cold:
+            expect(page.locator("#capInfo")).to_contain_text("首次运行 JS 检测时自动启动")
+            assert not scans and not cancels
         if tv:
             focus_js_precheck_with_dpad(page, button)
         with page.expect_request(scan_url) as scan:
@@ -343,16 +349,105 @@ def check_js_cancellation(browser, mobile=False, *, tv=False):
         assert not errors, errors
 
 
+def check_lazy_js_tools(browser):
+    with browser.new_context(service_workers="block", reduced_motion="reduce") as context:
+        errors, calls = [], []
+        mock_requests(context, "android", errors)
+        engine = {"mode": "embedded", "state": "dormant", "online": False, "canStart": True}
+        context.route(ORIGIN + "/api/runtime", lambda route: route.fulfill(json={
+            "kind": "android", "capabilities": {"nodeRunner": False, "cmsDirect": True, "jsEngine": engine},
+        }))
+
+        def fulfill(route, payload):
+            if route.request.method == "GET":
+                return route.fallback()
+            calls.append(route.request.post_data_json)
+            return route.fulfill(json=payload)
+
+        context.route(ORIGIN + "/api/js/scan", lambda r: fulfill(r, {"ok": True, "total": 0}))
+        context.route(ORIGIN + "/api/js/batch", lambda r: fulfill(r, {"ok": True, "total": 1}))
+        context.route(ORIGIN + "/api/check/quick", lambda r: fulfill(r, {"started": True}))
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/?nosse=1#/stage")
+        expect(page.locator("#capInfo")).to_contain_text("内置 Node 待启动")
+        expect(page.locator("#optJs")).to_be_checked()
+        page.locator("#btnAdv").click()
+        assert not calls, calls
+        engine["state"] = "starting"
+        page.locator("#capRefresh").click()
+        expect(page.locator("#capInfo")).to_contain_text("内置 Node 启动中，JS 检测将等待就绪")
+        expect(page.locator("#optJs")).to_be_checked()
+        page.locator("#btnJsScan").click()
+        expect(page.locator("#jsMsg")).to_have_text("配置里没有 JS 源")
+        page.locator("#jsBatchUrls").fill("https://fixture.invalid/spider.js")
+        page.locator("#jsBatchRun").click()
+        expect(page.locator("#jsMsg")).to_contain_text("批量完成")
+        with page.expect_response(ORIGIN + "/api/check/quick", timeout=5000) as quick:
+            page.locator("#btnQuick").click()
+        assert quick.value.request.method == "POST"
+        assert calls == [{"promote": True, "deep": False},
+                         {"urls": ["https://fixture.invalid/spider.js"], "deep": True},
+                         {"deep": False, "auto_promote": True, "tv": False, "js": True}], calls
+        assert not errors, errors
+
+
+def check_lazy_js_settings(browser):
+    with browser.new_context(service_workers="block", reduced_motion="reduce") as context:
+        errors, writes, statuses = [], [], []
+        mock_requests(context, "android", errors)
+        engine = {"mode": "embedded", "state": "dormant", "online": False, "canStart": True}
+
+        def runtime(route):
+            statuses.append(route.request.method)
+            route.fulfill(json={"kind": "android", "capabilities": {"nodeRunner": engine["online"], "jsEngine": engine}})
+
+        def settings(route):
+            if route.request.method == "POST":
+                writes.append(route.request.post_data_json)
+                engine["fallback"] = not engine["online"]
+            route.fulfill(json={"ok": True})
+
+        context.route(ORIGIN + "/api/runtime", runtime)
+        context.route(ORIGIN + "/api/settings", settings)
+        for endpoint in ("/api/publish", "/api/creds", "/api/rollout", "/api/service/status", "/api/emulator/ctl?act=status"):
+            context.route(ORIGIN + endpoint, lambda route: route.fulfill(json={"ok": False}))
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/?nosse=1#/settings")
+        expect(page.locator("#jsDevState")).to_contain_text("内置 Node 待启动")
+        assert not writes
+        page.locator("#setJsDevUrl").fill("http://executor.invalid:18097")
+        button = page.locator("#btnSaveJsDev")
+        button.press("Enter")
+        expect(page.locator("#jsDevMsg")).to_contain_text("远程未连通；已切换到内置 Node，首次运行")
+        expect(button).to_be_focused()
+        engine.update(mode="remote", state="ready", online=True, canStart=False)
+        button.press("Enter")
+        expect(page.locator("#jsDevMsg")).to_have_text("已保存：远程执行器已连接，JS 预检可用")
+        expect(page.locator("#jsDevState")).to_contain_text("远程执行器 · 运行中")
+        assert writes == [{"section": "js", "values": {"dev_url": "http://executor.invalid:18097", "token": ""}}] * 2
+        assert statuses and set(statuses) == {"GET"}, statuses
+        assert not errors, errors
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--tv-js-cancellation", action="store_true",
                         help="Run only the simulated D-pad and Enter cancellation check.")
+    parser.add_argument("--lazy-js", action="store_true", help="Run only the cold JS UI checks.")
     args = parser.parse_args()
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome") as browser:
-            print("stage: simulated TV remote JS cancellation", flush=True)
-            check_js_cancellation(browser, tv=True)
+            if not args.lazy_js:
+                print("stage: simulated TV remote JS cancellation", flush=True)
+                check_js_cancellation(browser, tv=True)
             if not args.tv_js_cancellation:
+                print("stage/settings: cold JS controls and cancellation", flush=True)
+                check_js_cancellation(browser, cold=True)
+                check_lazy_js_tools(browser)
+                check_lazy_js_settings(browser)
+            if not args.tv_js_cancellation and not args.lazy_js:
                 for mobile in (False, True):
                     check_js_cancellation(browser, mobile)
                 # Compact auto-fit grid through 900px; desktop wraps after six flex items.

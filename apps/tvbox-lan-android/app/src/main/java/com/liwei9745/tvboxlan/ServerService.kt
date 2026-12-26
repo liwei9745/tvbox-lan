@@ -15,6 +15,7 @@ import com.chaquo.python.PyObject
 import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Callable
 
 class ServerService : Service() {
     companion object {
@@ -139,10 +140,17 @@ class ServerService : Service() {
     }
     private fun startPythonServer(){
         val py=Python.getInstance();val dataDir=File(filesDir,"tvbox-data");dataDir.mkdirs();val resDir=File(filesDir,"tvbox-res");extractAssets(resDir)
-        NodeBridge.ensureStarted(this)
+        val ctx = applicationContext
+        val starter = if (BuildConfig.JSDEV_ON_DEMAND) {
+            NodeBridge.prepareOnDemand(ctx)
+            Callable<Boolean> { running && NodeBridge.ensureStarted(ctx) }
+        } else {
+            NodeBridge.ensureStarted(ctx)
+            null
+        }
         // Separate TV/mobile flavors: the server label follows the published edition, not the device form factor.
         val tv = BuildConfig.IS_TV_EDITION
-        bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv)
+        bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv,starter)
     }
     private fun publishHealth(isRunning:Boolean){
         try {

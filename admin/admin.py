@@ -88,6 +88,7 @@ MEDIA_PROBE = os.environ.get("MEDIA_PROBE", "http://172.17.0.1:18098").rstrip("/
 ADB_AGENT = os.environ.get("ADB_AGENT", "http://172.17.0.1:18099").rstrip("/")
 JS_DEV = os.environ.get("JS_DEV", "http://172.17.0.1:18097").rstrip("/")
 JS_DEV_TOKEN = os.environ.get("JSDEV_TOKEN", "")
+JSDEV_STARTER = None  # Installed by Android boot only for on-demand embedded Node.
 JS_TEST_FILE = os.path.join(ROOT, "data", "js_test.json")
 JS_BATCH_FILE = os.path.join(ROOT, "data", "js_batch.json")
 SUB_TEST_FILE = os.path.join(ROOT, "data", "sub_test.json")
@@ -1002,7 +1003,7 @@ def jscheck_loop():
             if not task_enabled("jscheck"):
                 continue
             if js_sources():
-                js_scan(promote=True, deep=True, demote_bad=True)
+                js_scan(promote=True, deep=True, demote_bad=True, start_embedded=False)
         except Exception:
             time.sleep(600)
 
@@ -5530,7 +5531,7 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             if path == "/api/service/preferences":
                 return self.api_service_preferences(body)
 
-            if path in ("/api/js/scan", "/api/js/test", "/api/js/batch") and not node_ready():
+            if path in ("/api/js/scan", "/api/js/test", "/api/js/batch") and not js_available_for_execution():
                 return self.send_json({"error": "Node 执行器未就绪，未执行 JS"}, 503)
             if path == "/api/import-js":
                 return self.api_import_js(body)
@@ -8672,7 +8673,7 @@ def engine_loop():
             except Exception:
                 pass
             try:
-                conflux_scan()
+                conflux_scan(start_embedded=False)
             except Exception:
                 pass
         except Exception:
@@ -8974,7 +8975,7 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
         tv_host += ":5555"
     caps = detection_capabilities(update_runtime(), tv_host)
     skipped = []
-    if js_check and not caps["nodeRunner"]:
+    if js_check and not (caps["nodeRunner"] or (caps.get("jsEngine") or {}).get("canStart")):
         skipped.append("JS 与 Conflux：Node 执行器未就绪")
         js_check = False
     if tv_check and not caps["devicePlaybackTest"]:
@@ -9140,11 +9141,82 @@ def js_dev_config():
 
 
 _JS_DEV_ACTIVE_CACHE = {}
+_JS_DEV_CACHE_LOCK = threading.Lock()
+_JS_DEV_EMBEDDED_LOCK = threading.Lock()
+_JS_DEV_EMBEDDED_ATTEMPT = None
+_JS_DEV_EMBEDDED_URL = "http://127.0.0.1:18097"
 
 
-def js_dev_active(force=False):
-    """Resolve the active JS executor. A configured remote wins only when healthy;
-    otherwise fall back to the local JS_DEV worker (embedded/local). Results are cached briefly."""
+def js_embedded_starter(local_base):
+    if (local_base == _JS_DEV_EMBEDDED_URL and callable(JSDEV_STARTER)
+            and update_runtime()["kind"] == "android"):
+        return JSDEV_STARTER
+    return None
+
+
+def js_embedded_status(starter=None):
+    default = "starting"
+    if starter is not None:
+        attempt = _JS_DEV_EMBEDDED_ATTEMPT
+        default = attempt[1] if attempt is not None and attempt[0] is starter else "dormant"
+    try:
+        status = _read_json(os.path.join(ROOT, "node_executor.json"), {}) or {}
+        # Files survive process restarts. Only the current Android server owns this status.
+        if starter is not None and (status.get("pid") != os.getpid() or status.get("state") == "dormant"):
+            status = {}
+        state = str(status.get("state") or default)
+        if default == "failed" and state == "starting":
+            state = "failed"
+        error = str(status.get("message") or "")
+    except Exception:
+        state, error = default, ""
+    return ("unresponsive" if state == "running" else state), error
+
+
+def js_dev_invalidate():
+    with _JS_DEV_CACHE_LOCK:
+        cache = _JS_DEV_ACTIVE_CACHE
+        cache["generation"] = cache.get("generation", 0) + 1
+        cache.pop("entry", None)
+
+
+def js_dev_probe(url, token, local_base, local_token, starter, force=False):
+    key = (url, token, local_base, local_token, starter)
+    now = time.monotonic()
+    with _JS_DEV_CACHE_LOCK:
+        cache = _JS_DEV_ACTIVE_CACHE
+        generation = cache.get("generation", 0)
+        entry = cache.get("entry")
+        if not force and entry and entry[0] == key and now - entry[1] < 2.0:
+            return entry[2]
+
+    h = runtime_checks.service_json(url, "/health") if url else {}
+    remote_ok = h.get("service") == "tvbox-jsdev"
+    if remote_ok:
+        out = {"base": url, "token": token, "healthy": True, "health": h, "configured_remote": True,
+               "using_remote": True, "fallback": False, "fallback_error": ""}
+    else:
+        lh = runtime_checks.service_json(local_base, "/health") if local_base and local_base != url else {}
+        local_ok = lh.get("service") == "tvbox-jsdev"
+        fallback = bool(url and local_ok)
+        select_local = local_ok or not url or starter is not None
+        out = {"base": local_base if select_local else url, "token": local_token if select_local else token,
+               "healthy": local_ok, "health": lh if local_ok else {}, "configured_remote": bool(url),
+               "using_remote": False, "fallback": fallback,
+               "fallback_error": ("远程 JS 执行器未连通，已回退内置/本机 Node" if fallback else
+                                  "远程 JS 执行器未连通" if url else "")}
+        if starter is not None:
+            out["embedded_selected"] = True
+    with _JS_DEV_CACHE_LOCK:
+        entry = cache.get("entry")
+        if generation == cache.get("generation", 0) and (not entry or entry[1] <= now):
+            cache["entry"] = (key, now, out)
+    return out
+
+
+def js_dev_active(force=False, *, start_embedded=False):
+    """Prefer a healthy remote; only execution may start the approved embedded worker."""
+    global _JS_DEV_EMBEDDED_ATTEMPT
     try:
         js = (load_settings() or {}).get("js") or {}
     except Exception:
@@ -9152,32 +9224,44 @@ def js_dev_active(force=False):
     url = str(js.get("dev_url") or "").strip().rstrip("/")
     token = str(js.get("token") or "").strip()
     local_base = str(JS_DEV or "").strip().rstrip("/")
-    local_token = JS_DEV_TOKEN
-    key = (url, token, local_base, local_token)
-    now = time.time()
-    cache = _JS_DEV_ACTIVE_CACHE
-    if not force and cache.get("key") == key and now - cache.get("ts", 0.0) < 2.0:
-        return cache.get("value") or {}
-    if url:
-        h = runtime_checks.service_json(url, "/health")
-        if h.get("service") == "tvbox-jsdev":
-            out = {"base": url, "token": token, "healthy": True, "health": h, "configured_remote": True,
-                   "using_remote": True, "fallback": False, "fallback_error": ""}
-        else:
-            lh = runtime_checks.service_json(local_base, "/health") if local_base and local_base != url else {}
-            if lh.get("service") == "tvbox-jsdev":
-                out = {"base": local_base, "token": local_token, "healthy": True, "health": lh, "configured_remote": True,
-                       "using_remote": False, "fallback": True, "fallback_error": "远程 JS 执行器未连通，已回退内置/本机 Node"}
-            else:
-                out = {"base": url, "token": token, "healthy": False, "health": {}, "configured_remote": True,
-                       "using_remote": False, "fallback": False, "fallback_error": "远程 JS 执行器未连通"}
-    else:
-        lh = runtime_checks.service_json(local_base, "/health") if local_base else {}
-        ok = lh.get("service") == "tvbox-jsdev"
-        out = {"base": local_base, "token": local_token, "healthy": ok, "health": lh if ok else {}, "configured_remote": False,
-               "using_remote": False, "fallback": False, "fallback_error": ""}
-    cache["key"] = key; cache["ts"] = now; cache["value"] = out
-    return out
+    starter = js_embedded_starter(local_base)
+    args = (url, token, local_base, JS_DEV_TOKEN, starter)
+    out = js_dev_probe(*args, force=force)
+    if not start_embedded or out["healthy"] or not out.get("embedded_selected"):
+        return out
+
+    # Do not let concurrent first requests launch repeatedly or use a cached negative probe.
+    # Passive status reads never wait for this lock.
+    with _JS_DEV_EMBEDDED_LOCK:
+        out = js_dev_probe(*args, force=True)
+        if out["healthy"]:
+            return out
+        attempt = _JS_DEV_EMBEDDED_ATTEMPT
+        if ((attempt is not None and attempt[0] is starter)
+                or js_embedded_status(starter)[0] not in ("dormant", "starting")):
+            return out
+        _JS_DEV_EMBEDDED_ATTEMPT = (starter, "starting")
+        js_dev_invalidate()
+        try:
+            started = bool(starter())
+        except Exception:
+            started = False
+        _JS_DEV_EMBEDDED_ATTEMPT = (starter, "starting" if started else "failed")
+        js_dev_invalidate()
+        return js_dev_probe(*args, force=True)
+
+
+def js_engine_mode(active, kind):
+    if active.get("configured_remote") and not active.get("fallback") and not active.get("embedded_selected"):
+        return "remote"
+    return "embedded" if kind == "android" else "local"
+
+
+def js_embedded_pending(active):
+    """Return lifecycle state, error and whether this build can start the selected worker."""
+    starter = js_embedded_starter(active.get("base")) if active.get("embedded_selected") else None
+    state, error = js_embedded_status(starter)
+    return state, error, starter is not None and state in ("dormant", "starting")
 
 
 def js_diagnostics():
@@ -9194,9 +9278,14 @@ def js_diagnostics():
             abi = "x86_64" if sys.maxsize > 2**32 else "x86"
     active = js_dev_active(force=True)
     health = active.get("health") or {}
-    mode = "remote" if active.get("configured_remote") and not active.get("fallback") else (
-        "embedded" if kind == "android" else "local")
+    mode = js_engine_mode(active, kind)
     engine = {"mode": mode, "online": bool(active.get("healthy")), "fallback": bool(active.get("fallback"))}
+    if mode == "embedded" and not engine["online"] and active.get("embedded_selected"):
+        state, _, can_start = js_embedded_pending(active)
+        if state in ("dormant", "starting", "unresponsive", "failed", "exited"):
+            engine["state"] = state
+        if can_start:
+            engine.update(canStart=True, jobCancellation=True)
     version = health.get("node")
     if isinstance(version, str) and re.fullmatch(r"v?[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}", version):
         engine["version"] = version
@@ -9265,14 +9354,18 @@ def js_dev_post(st, path, payload, timeout):
 
 def js_dev_cancel(job_id):
     with _JS_JOB_LOCK:
-        st = _JS_JOB_ROUTES.get(job_id)
-    if st is None:
-        return {"ok": False, "code": "job_not_found", "error": "任务未找到或已结束"}
+        route = _JS_JOB_ROUTES.get(job_id)
+        if route is None:
+            return {"ok": False, "code": "job_not_found", "error": "任务未找到或已结束"}
+        st = route["executor"]
+        if st is None:
+            # Startup/probing may block; an accepted cancellation must prevent dispatch.
+            route["cancelled"] = True
+            return {"ok": True}
     return js_dev_post(st, "/cancel", {"jobId": job_id}, timeout=5)
 
 
-def js_dev_call(path, payload, timeout=185):
-    st = js_dev_active()
+def js_dev_call(path, payload, timeout=185, *, start_embedded=True):
     job_id = payload.get("jobId")
     if job_id is not None:
         if not js_job_id(job_id):
@@ -9280,23 +9373,38 @@ def js_dev_call(path, payload, timeout=185):
         with _JS_JOB_LOCK:
             if job_id in _JS_JOB_ROUTES:
                 return {"ok": False, "code": "job_exists", "error": "任务编号已存在"}
-            _JS_JOB_ROUTES[job_id] = st
+            route = {"executor": None, "cancelled": False}
+            _JS_JOB_ROUTES[job_id] = route
         try:
+            st = js_dev_active(start_embedded=start_embedded)
+            with _JS_JOB_LOCK:
+                if route["cancelled"]:
+                    return {"ok": False, "code": "cancelled"}
+                route["executor"] = st
             # Do not replay cancellable work when remote completion is unknown.
-            return js_dev_post(st, path, payload, timeout)
+            try:
+                return js_dev_post(st, path, payload, timeout)
+            except HTTPError:
+                raise
+            except Exception:
+                if st.get("using_remote"):
+                    js_dev_invalidate()
+                raise
         finally:
             with _JS_JOB_LOCK:
                 _JS_JOB_ROUTES.pop(job_id, None)
+    st = js_dev_active(start_embedded=start_embedded)
     try:
         return js_dev_post(st, path, payload, timeout)
     except HTTPError:
         raise
     except Exception:
         if st.get("using_remote") and JS_DEV and str(JS_DEV).rstrip("/") != st["base"]:
-            st2 = js_dev_active(force=True)
+            st2 = js_dev_active(force=True, start_embedded=start_embedded)
             if st2.get("fallback") and st2.get("base") != st["base"]:
                 return js_dev_post(st2, path, payload, timeout)
         raise
+
 
 def js_canon(u):
     try:
@@ -9401,9 +9509,10 @@ def js_batch(urls, deep=False, proxy=None):
         pass
     return {"ok": True, "total": len(results), "counts": counts, "results": results}
 
-def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True, job_id=None):
+def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True, job_id=None,
+            *, start_embedded=True):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
-    if not node_ready():
+    if not js_available_for_execution(start_embedded=start_embedded):
         return {"ok": False, "error": "Node 执行器未就绪", "skipped": True}
     sites = js_sources()
     if isinstance(keys, list) and keys:
@@ -9432,7 +9541,8 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
     urls = [js_abs_url(x["api"]) for x in sites]
     try:
         r = js_dev_call("/scan", {"urls": urls, "action": action, "deep": bool(deep),
-                                      "proxy": proxy, **({"jobId": job_id} if job_id else {})}, timeout=1800)
+                                      "proxy": proxy, **({"jobId": job_id} if job_id else {})}, timeout=1800,
+                        start_embedded=start_embedded)
     except Exception as e:
         return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
     if r.get("ok") is False:
@@ -9734,9 +9844,9 @@ def conflux_import(catalog_url="https://maxbo718.github.io/conflux-subscribe/cat
     return {"ok": True, "total": total, "added": added}
 
 
-def conflux_scan(keys=None):
+def conflux_scan(keys=None, *, start_embedded=True):
     """对扩展源跑 list 入口检测，结果写 data/conflux_probe.json。"""
-    if not node_ready():
+    if not js_available_for_execution(start_embedded=start_embedded):
         return {"ok": False, "error": "Node 执行器未就绪", "skipped": True}
     with LOCK:
         cfg = load_cfg()
@@ -9751,7 +9861,7 @@ def conflux_scan(keys=None):
         url = str((x.get("conflux") or {}).get("url") or x.get("api") or "")
         payload = {"url": url, "extType": "list", "extId": "", "input": {"params": {}, "page": 1}, "proxy": js_proxy()}
         try:
-            r = js_dev_call("/conflux", payload, timeout=215)
+            r = js_dev_call("/conflux", payload, timeout=215, start_embedded=start_embedded)
         except Exception as e:
             r = {"ok": False, "error": "运行时不可用：%s" % str(e)[:80]}
         items = ((r.get("result") or {}).get("items") or [])
@@ -10717,7 +10827,7 @@ def detection_capabilities(runtime, host=""):
     js_online = bool(js_act.get("healthy"))
     caps["nodeRunner"] = js_online
     caps["jsRuntime"] = js_online
-    js_mode = "remote" if (js_act.get("using_remote") or (js_act.get("configured_remote") and not js_act.get("fallback"))) else ("embedded" if runtime.get("kind") == "android" else "local")
+    js_mode = js_engine_mode(js_act, runtime["kind"])
     js_health = js_act.get("health") or {}
     js_engine = {"mode": js_mode, "online": js_online, "state": "ready" if js_online else "",
                  "version": str(js_health.get("node") or ""), "error": ""}
@@ -10731,15 +10841,10 @@ def detection_capabilities(runtime, host=""):
                 js_engine[_k] = js_health.get(_k)
     if not js_online:
         if js_mode == "embedded":
-            try:
-                jst = _read_json(os.path.join(ROOT, "node_executor.json"), {}) or {}
-            except Exception:
-                jst = {}
-            state = str(jst.get("state") or "starting")
-            if state == "running":
-                state = "unresponsive"
-            js_engine["state"] = state
-            js_engine["error"] = str(jst.get("message") or "")
+            state, error, can_start = js_embedded_pending(js_act)
+            js_engine.update(state=state, error=error)
+            if can_start:
+                js_engine.update(canStart=True, jobCancellation=True)
         else:
             js_engine["state"] = "unreachable" if js_mode == "remote" else "unavailable"
             if js_act.get("configured_remote"):
@@ -10776,6 +10881,13 @@ def detection_capabilities(runtime, host=""):
 
 def node_ready():
     return bool(js_dev_active().get("healthy"))
+
+
+def js_available_for_execution(*, start_embedded=True):
+    active = js_dev_active()
+    if active.get("healthy"):
+        return True
+    return bool(start_embedded and active.get("embedded_selected") and js_embedded_pending(active)[2])
 
 
 def update_runtime():

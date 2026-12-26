@@ -6,6 +6,10 @@ on:
       - "android-v*"
   workflow_dispatch:
     inputs:
+      jsdev_on_demand:
+        description: "Enable on-demand embedded Node (experiment/jsdev-on-demand only)"
+        type: boolean
+        default: false
       node_runtime:
         description: "nodejs-mobile runtime (full=default, lite=smaller, no Intl)"
         required: false
@@ -87,6 +91,7 @@ jobs:
       - name: Build APK (Release if keystore exists, else Debug)
         working-directory: apps/tvbox-lan-android
         env:
+          TVBOX_JSDEV_ON_DEMAND: ${{ github.ref == 'refs/heads/experiment/jsdev-on-demand' && inputs.jsdev_on_demand == true && '1' || '0' }}
           ANDROID_STORE_FILE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release-key.jks' || '' }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

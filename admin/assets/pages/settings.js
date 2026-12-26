@@ -20,6 +20,15 @@ function setTab(){
   const t = q.get("tab");
   return SET_TABS.some(x => x.id === t) ? t : "net";
 }
+function jsEngineStatus(je){
+  const localWait = je.state === "starting" ? "内置 Node 启动中" : "内置 Node 待启动，首次运行 JS 检测时自动启动";
+  const fallback = je.fallback ? " · 远程未连通，已切换到内置/本机 Node" : "";
+  if(je.online) return (je.mode === "embedded" ? "内置 Node" : je.mode === "remote" ? "远程执行器" : "本机执行器") + (je.version ? " " + je.version : "") + " · 运行中" + (je.limit ? " · 并发 " + (je.active || 0) + "/" + je.limit : "") + ((je.queued || 0) > 0 ? " · 排队 " + je.queued : "") + (typeof je.rssMb === "number" ? " · 内存 " + je.rssMb + " MB" : "") + fallback;
+  if(je.canStart === true) return localWait + fallback;
+  const error = je.error ? " · " + je.error : "";
+  if(je.state === "starting") return localWait + "（稍后刷新能力）" + fallback + error;
+  return (je.mode === "remote" ? "远程执行器未连通" : "未就绪") + fallback + error;
+}
 export default async function settingsPage(root){
   const curTab = setTab();
   let svTimer = null;
@@ -92,17 +101,11 @@ export default async function settingsPage(root){
         '<div class="hint">默认使用本机执行器：Docker/桌面端用 JS_DEV，Android 手机/TV 已内置 Node（127.0.0.1:18097），无需填写远程地址。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复内置/本机执行器。</div>' +
         '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
         '<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="btnRestartNode" type="button">重启 App 重载内置 Node</button><button class="btn ghost sm" id="btnCopyJsDiag" type="button">复制 JS 诊断</button></div>' +
-        '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg"></span></div>' +
+        '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg" role="status"></span></div>' +
       '</div>');
 
-    const _je = ((rt.capabilities || {}).jsEngine) || {};
-    const _jeEl = $("#jsDevState");
-    if(_jeEl){
-      if(_je.online) _jeEl.textContent = "当前 JS 引擎：" + (_je.mode === "embedded" ? "内置 Node" : _je.mode === "remote" ? "远程执行器" : "本机执行器") + (_je.version ? " " + _je.version : "") + " · 运行中" + (_je.limit ? " · 并发 " + (_je.active || 0) + "/" + _je.limit : "") + ((_je.queued || 0) > 0 ? " · 排队 " + _je.queued : "") + (typeof _je.rssMb === "number" ? " · 内存 " + _je.rssMb + " MB" : "") + (_je.fallback ? " · 已回退内置/本机 Node（远程未连通）" : "");
-      else if(_je.state === "starting") _jeEl.textContent = "当前 JS 引擎：内置 Node 启动中…（稍后刷新能力）" + (_je.error ? " · " + _je.error : "");
-      else if(_je.mode === "remote") _jeEl.textContent = "当前 JS 引擎：远程执行器未连通" + (_je.error ? " · " + _je.error : "");
-      else _jeEl.textContent = "当前 JS 引擎：未就绪" + (_je.error ? " · " + _je.error : "");
-    }
+    const jsStateEl = $("#jsDevState");
+    jsStateEl.textContent = "当前 JS 引擎：" + jsEngineStatus(rt.capabilities?.jsEngine || {});
 
     $("#cScan").innerHTML = card("扫描",
       '<div class="field"><span>引擎自动扫描间隔（小时）</span>' +
@@ -270,16 +273,37 @@ export default async function settingsPage(root){
       try{ await api("/api/settings", { section:"net", values:{ proxy_url: $("#setProxy").value.trim() } }); toast("已保存"); load(); }
       catch(e){ toast(e.message, true); }
     });
-    $("#btnSaveJsDev").addEventListener("click", async () => {
-      const msg = $("#jsDevMsg"); if(msg) msg.textContent = "保存中…";
+    $("#btnSaveJsDev").addEventListener("click", async (e) => {
+      const button = e.currentTarget, msg = $("#jsDevMsg");
+      if(button.getAttribute("aria-disabled") === "true") return;
+      button.setAttribute("aria-disabled", "true");
+      msg.textContent = "保存中…";
+      const dev_url = $("#setJsDevUrl").value.trim();
+      let saved = false;
       try{
-        await api("/api/settings", { section:"js", values:{ dev_url: $("#setJsDevUrl").value.trim(), token: $("#setJsDevToken").value.trim() } });
-        const rt = await api("/api/runtime");
-        const je = (rt.capabilities && rt.capabilities.jsEngine) || {};
-        const ok = !!(rt.capabilities && rt.capabilities.nodeRunner);
-        if(msg) msg.textContent = je.fallback ? "远程未连通，已自动回退内置/本机 Node" : ok ? "已连接，JS 预检可用" : "未连接：请检查地址、令牌和 18097 映射";
-        toast(je.fallback ? "已保存：远程未连通，已回退内置/本机 Node" : ok ? "已保存：JS 预检可用" : "已保存，但 JS 执行器未就绪", !ok && !je.fallback);
-      }catch(e){ if(msg) msg.textContent = "保存失败：" + e.message; toast(e.message, true); }
+        await api("/api/settings", { section:"js", values:{ dev_url, token: $("#setJsDevToken").value.trim() } });
+        saved = true;
+        msg.textContent = "已保存，正在检查执行器状态…";
+        const {capabilities: caps = {}} = await api("/api/runtime");
+        const je = caps.jsEngine || {};
+        jsStateEl.textContent = "当前 JS 引擎：" + jsEngineStatus(je);
+        const usable = !!(caps.nodeRunner || je.canStart === true);
+        let result;
+        if(je.fallback){
+          result = "远程未连通；" + (caps.nodeRunner ? "已回退内置/本机 Node" : je.canStart === true ? (je.state === "starting" ? "内置 Node 启动中" : "已切换到内置 Node，首次运行 JS 检测时自动启动") : "内置/本机 Node 未就绪");
+        }else if(caps.nodeRunner){
+          result = je.mode === "remote" ? "远程执行器已连接，JS 预检可用" : "JS 预检可用";
+        }else if(je.canStart === true){
+          result = jsEngineStatus(je);
+        }else{
+          result = dev_url ? "远程未连通：请检查地址、令牌和 18097 映射" : "内置/本机 JS 执行器未就绪";
+        }
+        msg.textContent = "已保存：" + result;
+        toast(msg.textContent, !usable);
+      }catch(e){
+        msg.textContent = (saved ? "已保存，但无法检查执行器状态：" : "保存失败：") + e.message;
+        toast(msg.textContent, true);
+      }finally{ button.removeAttribute("aria-disabled"); }
     });
     $("#btnRestartNode").addEventListener("click", () => {
       if(window.TVBoxHost && typeof window.TVBoxHost.restartApp === "function") { toast("正在重启 App…"); window.TVBoxHost.restartApp(); }

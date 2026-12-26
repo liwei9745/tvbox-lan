@@ -65,6 +65,12 @@ function stageText(st){
 }
 
 let runtime = {};
+function canRunJs(caps){
+  return !!(caps?.nodeRunner || caps?.jsEngine?.canStart === true);
+}
+function coldJs(caps = runtime.capabilities){
+  return !caps?.nodeRunner && caps?.jsEngine?.canStart === true;
+}
 function executionLabel(rt){
   const label = rt.label || "运行端未知";
   return rt.kind === "android" ? label + " 内置服务" : label + " 服务端";
@@ -73,13 +79,14 @@ function executionLabel(rt){
 function setCapabilities(rt, initial){
   runtime = rt;
   const caps = rt.capabilities || {};
+  const js = canRunJs(caps);
   const adb = $('[data-mode="adb"]');
   adb.disabled = !caps.adbControl;
   if(adb.disabled && MODE === "adb"){ MODE = "engine"; writeState(); }
   for(const [id, enabled] of Object.entries({
-    optJs:caps.nodeRunner, optTv:caps.devicePlaybackTest, optDeep:caps.pythonRuntime,
-    btnJsScan:caps.nodeRunner, optJsDeep:caps.nodeRunner, optJsPromote:caps.nodeRunner,
-    jsBatchRun:caps.nodeRunner, btnDeepAll:caps.pythonRuntime, btnScanAll:caps.cmsDirect
+    optJs:js, optTv:caps.devicePlaybackTest, optDeep:caps.pythonRuntime,
+    btnJsScan:js, optJsDeep:js, optJsPromote:js,
+    jsBatchRun:js, btnDeepAll:caps.pythonRuntime, btnScanAll:caps.cmsDirect
   })){
     const el = $("#" + id);
     el.disabled = !enabled;
@@ -96,7 +103,9 @@ function setCapabilities(rt, initial){
     const jeng = caps.jsEngine || null;
     if(caps.nodeRunner && jeng) notes.push("JS 引擎：" + (jeng.mode === "embedded" ? "内置 Node" : jeng.mode === "remote" ? "远程执行器" : "本机执行器") + (jeng.version ? " " + jeng.version : "") + " 运行中" + (jeng.fallback ? "（远程未连通，已自动回退）" : ""));
     if(!caps.nodeRunner){
-      if(jeng && jeng.mode === "embedded" && jeng.state === "starting") notes.push("内置 Node 启动中，稍后点刷新能力");
+      const fallback = jeng?.fallback ? "（远程未连通，已切换到内置 Node）" : "";
+      if(coldJs(caps) && jeng.state === "dormant") notes.push("内置 Node 待启动：首次运行 JS 检测时自动启动" + fallback);
+      else if(jeng?.mode === "embedded" && jeng.state === "starting") notes.push((js ? "内置 Node 启动中，JS 检测将等待就绪" : "内置 Node 启动中，稍后点刷新能力") + fallback);
       else if(jeng && jeng.error) notes.push("JS 预检未就绪：" + jeng.error);
       else notes.push(rt.kind === "android" ? "JS 预检未启用：内置 Node 尚未就绪（可重新打开 App 或配置远程 JS 执行器）" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
     }
@@ -112,6 +121,7 @@ function setCapabilities(rt, initial){
                         : (caps.localPlayerClientSaved ? "已绑定本机客户端：会先自动唤醒，再逐源推送真实播放" : "通过已连接的 ADB 设备做真机实测（需 ADB 真机控制服务可用）"));
   if(optJsBox) optJsBox.title = caps.nodeRunner
     ? "用 Node 执行器跑 JS 源首页，ESM 自动打包"
+    : coldJs(caps) ? "JS 检测会自动启动内置 Node，并等待就绪"
     : "JS 预检需 Node 执行器 tools/jsdev/worker.mjs；Android/TV 请在 设置→网络与分流→远程 JS 执行器 填 LAN 地址并保存测试";
   $("#capInfo").textContent = "检测端：" + executionLabel(rt) + (notes.length ? " · " + notes.join(" · ") : " · 检测服务就绪");
   $("#btnQuick").disabled = !caps.cmsDirect || $("#quickPbar").classList.contains("running");
@@ -366,13 +376,13 @@ export default async function stagePage(root){
   await loadSummary();
   attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
-  if(hp.get("js") === "1" && runtime.capabilities?.nodeRunner){
+  if(hp.get("js") === "1" && canRunJs(runtime.capabilities)){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
   }
   if(hp.get("run") === "1") setTimeout(() => $("#btnQuick").click(), 800);
   if(hp.get("mn") === "1") setTimeout(() => $("#btnMulti").click(), 900);
-  if(hp.get("batch") === "1" && runtime.capabilities?.nodeRunner){
+  if(hp.get("batch") === "1" && canRunJs(runtime.capabilities)){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();
   }
@@ -475,7 +485,7 @@ function filtered(){
 function canRun(x){
   const caps = runtime.capabilities || {};
   if(x.sourceType === "cms") return caps.cmsDirect;
-  if(x.sourceType === "js") return caps.nodeRunner;
+  if(x.sourceType === "js") return canRunJs(caps);
   return x.sourceType === "py" && x.sourceLocation === "local" && caps.pythonRuntime;
 }
 
@@ -526,7 +536,7 @@ function updateJsPrecheck(key, finalMessage = ""){
     button.disabled = !job && (!item || !canRun(item));
     button.setAttribute("aria-disabled", String(!!job && (!job.id || job.cancelling)));
     button.textContent = job ? (job.cancelling ? "正在取消…" : job.id ? "取消预检" : "预检中…") : "检测";
-    const label = job ? (job.cancelling ? "正在取消 JS 预检" : "等待 JS 预检结果") : finalMessage;
+    const label = job ? (job.cancelling ? "正在取消 JS 预检" : job.cold ? "首次 JS 预检可能需要等待内置 Node 启动" : "等待 JS 预检结果") : finalMessage;
     if(status.textContent !== label) status.textContent = label;
     elapsed.textContent = job ? " · 已等 " + Math.floor((Date.now() - job.started) / 1000) + " 秒" : "";
     break;
@@ -554,7 +564,7 @@ async function runJsPrecheck(key){
   }
   const id = runtime.capabilities?.jsEngine?.jobCancellation === true && globalThis.crypto?.getRandomValues
     ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("") : "";
-  const job = {id, started:Date.now(), cancelling:false};
+  const job = {id, started:Date.now(), cancelling:false, cold:coldJs()};
   JS_PRECHECKS.set(key, job);
   updateJsPrecheck(key);
   const timer = setInterval(() => updateJsPrecheck(key), 1000);
@@ -956,9 +966,10 @@ function paintJs(results){
 }
 
 async function runJsScan(){
+  if(!canRunJs(runtime.capabilities)) return;
   const card = $("#jsCard"), msg = $("#jsMsg");
   card.style.display = "";
-  msg.textContent = "执行中（Node 本地跑 homeContent）…";
+  msg.textContent = coldJs() ? "正在检测，首次运行可能需要等待内置 Node 启动…" : "执行中（Node 本地跑 homeContent）…";
   $("#jsBody").innerHTML = "";
   try{
     const r = await api("/api/js/scan", { promote: $("#optJsPromote").checked, deep: $("#optJsDeep").checked });
@@ -975,11 +986,12 @@ async function runJsScan(){
 }
 
 async function runJsBatch(){
+  if(!canRunJs(runtime.capabilities)) return;
   const card = $("#jsCard"), msg = $("#jsMsg");
   card.style.display = "";
   const urls = ($("#jsBatchUrls").value || "").split("\n").map(x => x.trim()).filter(x => /^https?:/.test(x));
   if(!urls.length){ toast("先贴至少一个 http(s) 的 spider.js 地址", true); return; }
-  msg.textContent = "批量测试 " + urls.length + " 个 URL（单源隔离，最长 90s/个）…";
+  msg.textContent = "批量测试 " + urls.length + " 个 URL（单源隔离，最长 90s/个）…" + (coldJs() ? " 首次运行可能需要等待内置 Node 启动。" : "");
   $("#jsBody").innerHTML = "";
   try{
     const r = await api("/api/js/batch", { urls, deep: true });

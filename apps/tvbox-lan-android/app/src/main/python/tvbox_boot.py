@@ -10,7 +10,7 @@ _LAST_ERROR = ""
 _STOPPED_BY_USER = False
 
 
-def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
+def boot(res_dir, data_dir, admin_port, player_port, is_tv=False, node_starter=None):
     global _SERVERS, _THREADS
     if _SERVERS: return True
     os.environ.update(ROOT=data_dir, TVBOX_RES_DIR=res_dir, TVBOX_INPROC="1",
@@ -32,6 +32,8 @@ def boot(res_dir, data_dir, admin_port, player_port, is_tv=False):
     player=load_mod("tvbox_player",os.path.join(player_dir,"player.py"))
     os.environ["PORT"] = str(admin_port)
     admin=load_mod("tvbox_admin",os.path.join(admin_dir,"admin.py"))
+    if node_starter is not None:
+        admin.JSDEV_STARTER = node_starter.call
     ps=player.start_server()
     try: ass=admin.start_server()
     except Exception: ps.server_close(); raise
