@@ -286,8 +286,9 @@ export default async function settingsPage(root){
       else location.reload();
     });
     $("#btnCopyJsDiag").addEventListener("click", async () => {
-      const diag = {time: new Date().toISOString(), href: location.href, jsEngine: ((rt.capabilities || {}).jsEngine) || {}};
-      const text = JSON.stringify(diag, null, 2);
+      let text;
+      try { text = JSON.stringify(await api("/api/js/diagnostics"), null, 2); }
+      catch (e) { toast("读取 JS 诊断失败：" + e.message, true); return; }
       let ok = false;
       try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) {}
       if (!ok) { try { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch (e) {} }

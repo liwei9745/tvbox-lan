@@ -4607,6 +4607,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     return self.send_json({"error": "hls.js 未安装"}, 404)
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
+            if path == "/api/js/diagnostics":
+                return self.send_json(js_diagnostics())
             if path == "/api/runtime":
                 runtime = update_runtime()
                 runtime["capabilities"] = detection_capabilities(runtime)
@@ -9176,6 +9178,55 @@ def js_dev_active(force=False):
                "using_remote": False, "fallback": False, "fallback_error": ""}
     cache["key"] = key; cache["ts"] = now; cache["value"] = out
     return out
+
+
+def js_diagnostics():
+    """Fresh diagnostic export, strictly allowlisted even for remote executors."""
+    runtime = update_runtime()
+    kind = runtime["kind"]
+    arch = runtime.get("arch", "").lower()
+    arch = arch if arch in ("aarch64", "arm64", "armv7l", "armv8l", "x86_64", "amd64", "i686") else "unknown"
+    abi = None
+    if kind == "android":
+        if arch in ("aarch64", "arm64", "armv7l", "armv8l"):
+            abi = "arm64-v8a" if sys.maxsize > 2**32 else "armeabi-v7a"
+        elif arch in ("x86_64", "amd64", "i686"):
+            abi = "x86_64" if sys.maxsize > 2**32 else "x86"
+    active = js_dev_active(force=True)
+    health = active.get("health") or {}
+    mode = "remote" if active.get("configured_remote") and not active.get("fallback") else (
+        "embedded" if kind == "android" else "local")
+    engine = {"mode": mode, "online": bool(active.get("healthy")), "fallback": bool(active.get("fallback"))}
+    version = health.get("node")
+    if isinstance(version, str) and re.fullmatch(r"v?[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}", version):
+        engine["version"] = version
+    def metrics(obj, keys):
+        return {k: obj[k] for k in keys if type(obj.get(k)) is int and 0 <= obj[k] < 2**53}
+    engine.update(metrics(health, ("active", "queued", "limit", "queueLimit", "queueTimeoutMs",
+                                   "uptimeSec", "startedAt", "rssMb", "heapUsedMb")))
+    jobs = health.get("jobs")
+    if isinstance(jobs, dict):
+        engine["jobs"] = metrics(jobs, ("total", "succeeded", "failed", "cancelled", "lastMs", "lastAt"))
+    history = health.get("recentJobs")
+    if isinstance(history, list):
+        recent = []
+        for item in history[-20:]:
+            if not isinstance(item, dict):
+                continue
+            task_kind, outcome = item.get("kind"), item.get("outcome")
+            if task_kind not in ("test", "scan", "conflux") or outcome not in (
+                "succeeded", "failed", "partial", "cancelled", "execution_timeout", "queue_full", "queue_timeout"
+            ):
+                continue
+            summary = metrics(item, ("finishedAt", "waitMs", "runMs"))
+            if not {"finishedAt", "waitMs"}.issubset(summary):
+                continue
+            summary.update(kind=task_kind, outcome=outcome)
+            summary.setdefault("runMs", None)
+            recent.append(summary)
+        engine["recentJobs"] = recent
+    return {"schemaVersion": 2, "generatedAt": int(time.time() * 1000), "appVersion": RELEASE_VERSION,
+            "runtime": {"kind": kind, "arch": arch, "abi": abi}, "jsEngine": engine}
 
 
 _JS_JOB_ROUTES = {}

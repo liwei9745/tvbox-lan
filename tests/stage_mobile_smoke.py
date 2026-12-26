@@ -1,5 +1,10 @@
-"""Offline stage UI smoke test: python -B tests/stage_mobile_smoke.py (Playwright + Chrome)."""
+"""Offline stage UI smoke tests (Playwright + Chrome).
 
+Full suite: python -B tests/stage_mobile_smoke.py
+TV remote only: python -B tests/stage_mobile_smoke.py --tv-js-cancellation
+"""
+
+from argparse import ArgumentParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -236,58 +241,110 @@ def smoke(browser, width, kind):
         assert not errors, errors
 
 
-def check_js_cancellation(browser, mobile):
+def focus_js_precheck_with_dpad(page, button):
+    expect(page.locator('html.tv-mode')).to_be_attached()
+    expect(page.locator('#page [data-mode=engine]')).to_be_focused()
+    # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
+    for key in ('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight'):
+        page.keyboard.press(key)
+    expect(page.locator('#fltKind')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(page.locator('[data-shot=other]')).to_be_focused()
+    page.keyboard.press('ArrowLeft')
+    expect(button).to_be_focused()
+    expect(button).to_be_in_viewport()
+    assert button.evaluate('el => getComputedStyle(el).boxShadow !== "none"'), (
+        'Missing TV remote focus highlight'
+    )
+
+
+def check_js_cancellation(browser, mobile=False, *, tv=False):
     width = 390 if mobile else 1280
     with browser.new_context(viewport={"width": width, "height": 800},
-                             is_mobile=mobile, has_touch=mobile, service_workers="block") as context:
+                             is_mobile=mobile, has_touch=mobile, reduced_motion="reduce",
+                             service_workers="block") as context:
         errors, scans, cancels = [], [], []
         mock_requests(context, "android", errors)
         context.route(ORIGIN + "/api/runtime", lambda r: r.fulfill(json={
-            "kind": "android", "capabilities": {"nodeRunner": True, "cmsDirect": True,
-            "jsEngine": {"online": True, "jobCancellation": True}}}))
-        context.route(ORIGIN + "/api/js/scan", lambda r: scans.append(r))
-        context.route(ORIGIN + "/api/js/cancel", lambda r: cancels.append(r))
+            "kind": "android", "tvMode": tv,
+            "capabilities": {"nodeRunner": True, "cmsDirect": True,
+                             "jsEngine": {"online": True, "jobCancellation": True}}}))
+        scan_url, cancel_url = ORIGIN + "/api/js/scan", ORIGIN + "/api/js/cancel"
+        context.route(scan_url, lambda r: scans.append(r))
+        context.route(cancel_url, lambda r: cancels.append(r))
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(ORIGIN + "/?nosse=1#/stage")
         button = page.locator('[data-check="other"]')
         row = button.locator("xpath=ancestor::tr")
+
         def activate():
-            button.tap() if mobile else button.press("Enter")
+            if mobile:
+                button.tap()
+            elif tv:
+                expect(button).to_be_focused()
+                page.keyboard.press("Enter")
+            else:
+                button.press("Enter")
+
         expect(button).to_be_enabled()
-        with page.expect_request("**/api/js/scan"):
+        if tv:
+            focus_js_precheck_with_dpad(page, button)
+        with page.expect_request(scan_url) as scan:
             activate()
+        assert scan.value.method == "POST"
+        scan_body = scan.value.post_data_json
+        assert scan_body["keys"] == [OTHER["key"]]
+        assert scan_body["jobId"]
         expect(button).to_have_text("取消预检")
         expect(row.locator("[data-js-elapsed]")).to_contain_text("已等")
-        with page.expect_request("**/api/js/cancel"):
+        with page.expect_request(cancel_url) as cancel:
             activate()
+        assert cancel.value.method == "POST"
+        assert cancel.value.post_data_json == {"jobId": scan_body["jobId"]}
         expect(button).to_have_text("正在取消…")
         expect(button).to_have_attribute("aria-disabled", "true")
-        assert scans[0].request.post_data_json["jobId"] == cancels[0].request.post_data_json["jobId"]
-        cancels[0].fulfill(json={"ok": True})
+        if tv:
+            activate()  # Repeated OK while cancellation is pending must not send a second POST.
+        with page.expect_response(cancel_url):
+            cancels[0].fulfill(json={"ok": True})
         expect(button).to_have_text("正在取消…")
         scans[0].fulfill(json={"ok": False, "code": "cancelled"})
         expect(row.get_by_role("status")).to_have_text("JS 预检已取消")
         expect(button).to_have_text("检测")
+        expect(button).to_be_enabled()
         if not mobile:
             expect(button).to_be_focused()
-        with page.expect_request("**/api/js/scan"):
+        with page.expect_request(scan_url) as rerun:
             activate()
-        assert scans[1].request.post_data_json["jobId"] != scans[0].request.post_data_json["jobId"]
+        assert rerun.value.method == "POST"
+        rerun_body = rerun.value.post_data_json
+        assert rerun_body["keys"] == scan_body["keys"]
+        assert rerun_body["jobId"] and rerun_body["jobId"] != scan_body["jobId"]
         scans[1].fulfill(json={"ok": True, "okCount": 1})
         expect(row.get_by_role("status")).to_contain_text("JS 首页预检通过")
+        if tv:
+            expect(button).to_be_focused()
+        assert (len(scans), len(cancels)) == (2, 1), (len(scans), len(cancels))
         assert not errors, errors
 
 
 if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--tv-js-cancellation", action="store_true",
+                        help="Run only the simulated D-pad and Enter cancellation check.")
+    args = parser.parse_args()
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome") as browser:
-            for mobile in (False, True):
-                check_js_cancellation(browser, mobile)
-            for case in ((320, 640, 3, 100), (320, 640, 3, 200), (360, 800, 3, 130),
-                         (390, 844, 3, 100), (844, 390, 3, 150), (1280, 720, 1, 100)):
-                check_status_grid(browser, *case)
-            for width in (320, 360, 375, 390, 844, 1280):
-                for kind in ("android", "docker"):
-                    smoke(browser, width, kind)
-    print("Stage smoke checks passed.")
+            print("stage: simulated TV remote JS cancellation", flush=True)
+            check_js_cancellation(browser, tv=True)
+            if not args.tv_js_cancellation:
+                for mobile in (False, True):
+                    check_js_cancellation(browser, mobile)
+                for case in ((320, 640, 3, 100), (320, 640, 3, 200), (360, 800, 3, 130),
+                             (390, 844, 3, 100), (844, 390, 3, 150), (1280, 720, 1, 100)):
+                    check_status_grid(browser, *case)
+                for width in (320, 360, 375, 390, 844, 1280):
+                    for kind in ("android", "docker"):
+                        smoke(browser, width, kind)
+    print("TV JS cancellation check passed." if args.tv_js_cancellation else "Stage smoke checks passed.")

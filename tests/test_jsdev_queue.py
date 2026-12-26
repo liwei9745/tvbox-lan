@@ -171,12 +171,32 @@ class JsdevQueueTests(unittest.TestCase):
         self.wait_health(1, 0)
         self.assertEqual(self.cancel(queued_id)[0], 404)
 
+        recent = self.request("/health")[1]["recentJobs"]
+        self.assertEqual([item["outcome"] for item in recent], ["queue_full", "cancelled"])
+        self.assertTrue(all(item["runMs"] is None for item in recent))
+
         replacement = self.executor.submit(self.request, "/test", {"script": SCRIPT})
         self.wait_health(1, 1)
         self.release.set()
         self.assert_fixture_success(running.result(timeout=WAIT))
         self.assert_fixture_success(replacement.result(timeout=WAIT))
         self.wait_health(0, 0)
+
+    def test_recent_history_is_bounded_and_does_not_store_source_content(self):
+        self.start_worker(embedded=True)
+        failure = {"script": 'function home() { throw new Error("PRIVATE_FIXTURE"); }'}
+        self.assertFalse(self.request("/test", failure)[1]["ok"])
+        failed = self.request("/health")[1]["recentJobs"][-1]
+        self.assertEqual(failed["outcome"], "failed")
+        self.assertNotIn("PRIVATE_FIXTURE", json.dumps(failed))
+        for _ in range(21):
+            self.assert_fixture_success(self.request("/test", {"script": SCRIPT}))
+        recent = self.request("/health")[1]["recentJobs"]
+        self.assertEqual(len(recent), 20)
+        self.assertEqual({item["outcome"] for item in recent}, {"succeeded"})
+        for item in recent:
+            self.assertEqual(set(item), {"kind", "outcome", "finishedAt", "waitMs", "runMs"})
+            self.assertGreaterEqual(item["runMs"], 0)
 
     def assert_running_scan_cancellation(self, *, embedded):
         self.start_worker(embedded=embedded)
@@ -220,6 +240,9 @@ class JsdevQueueTests(unittest.TestCase):
         self.assertEqual((status, body.get("code")), (503, "queue_timeout"), body)
         self.wait_health(1, 0)
         self.assertEqual(self.cancel(payload["jobId"])[0], 404)
+        last = self.request("/health")[1]["recentJobs"][-1]
+        self.assertEqual(last["outcome"], "queue_timeout")
+        self.assertIsNone(last["runMs"])
 
         retry = self.executor.submit(self.request, "/test", payload)
         self.wait_health(1, 1)

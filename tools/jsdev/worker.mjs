@@ -62,6 +62,16 @@ const QUEUE_LIMIT = boundedInt("JSDEV_QUEUE_LIMIT", 8, 0, 32);
 const QUEUE_TIMEOUT = boundedInt("JSDEV_QUEUE_TIMEOUT_MS", 60000, 10, 60000);
 const JOB_WAITERS = [];
 const JOBS = new Map();
+const RECENT_JOB_LIMIT = 20;
+const RECENT_JOBS = [];
+function recordRecentJob(kind, outcome, enqueued, started) {
+  const ended = performance.now();
+  // 允许固定类别和耗时，绝不记录源地址、脚本、输入或原始异常。
+  RECENT_JOBS.push({ kind, outcome, finishedAt: Date.now(),
+    waitMs: Math.round((started ?? ended) - enqueued),
+    runMs: started === null ? null : Math.round(ended - started) });
+  if (RECENT_JOBS.length > RECENT_JOB_LIMIT) RECENT_JOBS.shift();
+}
 const JOB_ID = /^[A-Za-z0-9_-]{16,80}$/;
 const JOB_STATS = { total: 0, succeeded: 0, failed: 0, cancelled: 0, lastMs: 0, lastAt: 0, lastError: "" };
 const cancelled = () => ({ ok: false, code: "cancelled", error: "任务已取消" });
@@ -646,7 +656,7 @@ function runConflux(payload, timeoutMs, signal) {
     execJob(args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, signal,
       (err, stdout, stderr) => {
         if (signal.aborted) return resolve(cancelled());
-        if (err && err.killed) return resolve({ ok: false, error: "Conflux 扩展执行超时" });
+        if (err && err.killed) return resolve({ ok: false, error: "Conflux 扩展执行超时", timeout: true });
         const line = String(stdout || "").trim().split("\n").pop() || "";
         try { return resolve(JSON.parse(line)); }
         catch (e) { return resolve({ ok: false, error: "扩展输出异常：" + String(stderr || line).slice(-200) }); }
@@ -665,7 +675,7 @@ const server = http.createServer(async (req, res) => {
     const mm = process.memoryUsage();
     return send(200, { ok: true, service: "tvbox-jsdev", node: process.version, active: JOB_ACTIVE, queued: JOB_WAITERS.length, limit: JOB_LIMIT,
       queueLimit: QUEUE_LIMIT, queueTimeoutMs: QUEUE_TIMEOUT, jobCancellation: true,
-      uptimeSec: Math.round(process.uptime()), startedAt: Math.round(Date.now() - process.uptime() * 1000), rssMb: Math.round(mm.rss / 1048576), heapUsedMb: Math.round(mm.heapUsed / 1048576), jobs: JOB_STATS });
+      uptimeSec: Math.round(process.uptime()), startedAt: Math.round(Date.now() - process.uptime() * 1000), rssMb: Math.round(mm.rss / 1048576), heapUsedMb: Math.round(mm.heapUsed / 1048576), jobs: JOB_STATS, recentJobs: RECENT_JOBS });
   }
   if (JSDEV_TOKEN) {
     const got = String(req.headers["x-jsdev-token"] || "");
@@ -696,8 +706,12 @@ const server = http.createServer(async (req, res) => {
     const onClose = () => job.abort();
     res.once("close", onClose);
     if (res.destroyed) job.abort();
+    const enqueued = performance.now();
+    let started = null;
+    let outcome = "failed";
     try {
       const r = await withJobSlot(async (signal) => {
+        started = performance.now();
         if (url.pathname === "/test") return runIsolated(data, 120000, signal);
         if (url.pathname === "/conflux") return runConflux(data, 150000, signal);
         const seen = new Set(), urls = [];
@@ -721,8 +735,15 @@ const server = http.createServer(async (req, res) => {
         return { ok: true, total: results.length, okCount: results.filter((r) => r.ok).length,
           passedCount: results.filter((r) => r.passed).length, duplicates, results };
       }, job.signal);
+      outcome = job.signal.aborted ? "cancelled" : r?.timeout === true ? "execution_timeout"
+        : r?.ok === false ? "failed" : url.pathname === "/scan" && r.okCount < r.total
+          ? (r.okCount ? "partial" : "failed") : "succeeded";
       if (!res.destroyed) return send(200, r);
+    } catch (e) {
+      if (e.code === "queue_full" || e.code === "queue_timeout") outcome = e.code;
+      throw e;
     } finally {
+      recordRecentJob(url.pathname.slice(1), outcome, enqueued, started);
       if (jobId) JOBS.delete(jobId);
       res.removeListener("close", onClose);
     }

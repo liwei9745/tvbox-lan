@@ -23,6 +23,25 @@ class RemoteJsDevTests(unittest.TestCase):
         with patch.object(a, "load_settings", return_value={}):
             self.assertEqual(a.js_dev_config(), (a.JS_DEV, a.JS_DEV_TOKEN))
 
+    def test_diagnostics_export_whitelists_remote_fields(self):
+        marker = "SENSITIVE_FIXTURE"
+        item = {"kind": "test", "outcome": "failed", "finishedAt": 5, "waitMs": 1,
+                "runMs": 2, "sourceUrl": marker, "error": marker}
+        health = {"node": "v24.24.0", "rssMb": 58, "heapUsedMb": marker, "uptimeSec": 12,
+                  "jobs": {"total": 2, "lastError": marker},
+                  "recentJobs": [item] * 22 + [{**item, "outcome": marker}]}
+        active = {"token": marker, "base": marker, "healthy": True, "configured_remote": True, "health": health}
+        with patch.object(a, "update_runtime", return_value={"kind": "android", "arch": "aarch64", "root": marker}):
+            with patch.object(a, "js_dev_active", return_value=active) as resolve:
+                out = a.js_diagnostics()
+        resolve.assert_called_once_with(force=True)
+        self.assertEqual(out["schemaVersion"], 2)
+        self.assertEqual(out["runtime"]["abi"], "arm64-v8a" if a.sys.maxsize > 2**32 else "armeabi-v7a")
+        self.assertEqual(out["appVersion"], a.RELEASE_VERSION)
+        self.assertEqual(out["jsEngine"]["version"], "v24.24.0")
+        self.assertEqual(len(out["jsEngine"]["recentJobs"]), 19)
+        self.assertNotIn(marker, json.dumps(out))
+
     def test_node_ready_uses_configured_remote_worker(self):
         with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
              patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0"}) as sj:
