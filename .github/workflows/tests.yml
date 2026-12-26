@@ -18,6 +18,9 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: player/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip

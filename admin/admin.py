@@ -5543,7 +5543,18 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                                        tv_check=tv_check, tv_host=tv_host, js_check=js_check, js_deep=js_deep)
                 return self.send_json({"started": bool(ok), "state": dict(QUICK),
                                        **({"error": "已有检测任务在运行"} if not ok else {})})
+            if path == "/api/js/cancel":
+                job_id = body.get("jobId")
+                if not js_job_id(job_id):
+                    return self.send_json({"ok": False, "error": "无效的 jobId"}, 400)
+                try:
+                    r = js_dev_cancel(job_id)
+                except Exception:
+                    return self.send_json({"ok": False, "error": "无法取消：执行器不可达或不支持取消"}, 502)
+                return self.send_json(r, 200 if r.get("ok") else 404)
             if path == "/api/js/test":
+                if "jobId" in body and not js_job_id(body["jobId"]):
+                    return self.send_json({"ok": False, "error": "无效的 jobId"}, 400)
                 key = str(body.get("key") or "").strip()
                 url = str(body.get("url") or "").strip()
                 script = body.get("script") or ""
@@ -5558,23 +5569,28 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     r = js_dev_call("/test", {"url": url, "script": script,
                                               "action": str(body.get("action") or "home"),
                                               "deep": bool(body.get("deep")),
-                                              "proxy": str(body.get("proxy") or js_proxy())})
+                                              "proxy": str(body.get("proxy") or js_proxy()),
+                                              **({"jobId": body["jobId"]} if "jobId" in body else {})})
                 except Exception as e:
                     return self.send_json({"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}, 502)
-                return self.send_json(r)
+                return self.send_json(r, js_job_status(r))
             if path == "/api/js/batch":
                 urls = body.get("urls") or []
                 if not isinstance(urls, list):
                     return self.send_json({"error": "urls 必须是数组"}, 400)
                 r = js_batch(urls, deep=bool(body.get("deep")), proxy=body.get("proxy", None))
-                return self.send_json(r)
+                return self.send_json(r, js_job_status(r))
             if path == "/api/js/scan":
                 keys = body.get("keys")
+                job_id = body.get("jobId")
+                if "jobId" in body and (not js_job_id(job_id) or not isinstance(keys, list)
+                                        or len(keys) != 1 or not isinstance(keys[0], str) or not keys[0]):
+                    return self.send_json({"ok": False, "error": "可取消预检需要一个源和有效的 jobId"}, 400)
                 r = js_scan(keys=keys if isinstance(keys, list) else None,
                             promote=bool(body.get("promote")),
                             deep=bool(body.get("deep")),
-                            demote_bad=bool(body.get("demote_bad", True)))
-                return self.send_json(r)
+                            demote_bad=bool(body.get("demote_bad", True)), job_id=job_id)
+                return self.send_json(r, js_job_status(r))
             if path == "/api/crawl":
                 seed = str(body.get("url") or "").strip()
                 if not seed.startswith("http"):
@@ -9162,25 +9178,74 @@ def js_dev_active(force=False):
     return out
 
 
-def js_dev_call(path, payload, timeout=120):
-    st = js_dev_active()
-    def _post(base, token):
-        data = json.dumps(payload).encode("utf-8")
-        headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
-        if token: headers["X-JSDev-Token"] = token
-        req = Request(base + path, data=data, headers=headers)
+_JS_JOB_ROUTES = {}
+_JS_JOB_LOCK = threading.Lock()
+_JS_BUSY_CODES = {"queue_full", "queue_timeout"}
+
+
+def js_job_status(result):
+    code = result.get("code")
+    return 503 if code in _JS_BUSY_CODES else 409 if code == "job_exists" else 200
+
+
+def js_job_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,80}", value) is not None
+
+
+def js_dev_post(st, path, payload, timeout):
+    headers = {"Content-Type": "application/json", "User-Agent": "tvbox-admin"}
+    if st["token"]:
+        headers["X-JSDev-Token"] = st["token"]
+    req = Request(st["base"] + path, data=json.dumps(payload).encode("utf-8"), headers=headers)
+    try:
         with urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
+    except HTTPError as e:
+        if (e.code == 503 or (path == "/cancel" and e.code == 404)):
+            try:
+                obj = json.loads(e.read(4096))
+                allowed = {"job_not_found"} if path == "/cancel" else _JS_BUSY_CODES
+                if isinstance(obj, dict) and obj.get("code") in allowed and obj.get("ok") is False:
+                    return obj
+            except (ValueError, TypeError):
+                pass
+        raise
+
+
+def js_dev_cancel(job_id):
+    with _JS_JOB_LOCK:
+        st = _JS_JOB_ROUTES.get(job_id)
+    if st is None:
+        return {"ok": False, "code": "job_not_found", "error": "任务未找到或已结束"}
+    return js_dev_post(st, "/cancel", {"jobId": job_id}, timeout=5)
+
+
+def js_dev_call(path, payload, timeout=185):
+    st = js_dev_active()
+    job_id = payload.get("jobId")
+    if job_id is not None:
+        if not js_job_id(job_id):
+            return {"ok": False, "code": "invalid_job_id", "error": "无效的 jobId"}
+        with _JS_JOB_LOCK:
+            if job_id in _JS_JOB_ROUTES:
+                return {"ok": False, "code": "job_exists", "error": "任务编号已存在"}
+            _JS_JOB_ROUTES[job_id] = st
+        try:
+            # Do not replay cancellable work when remote completion is unknown.
+            return js_dev_post(st, path, payload, timeout)
+        finally:
+            with _JS_JOB_LOCK:
+                _JS_JOB_ROUTES.pop(job_id, None)
     try:
-        return _post(st["base"], st["token"])
+        return js_dev_post(st, path, payload, timeout)
+    except HTTPError:
+        raise
     except Exception:
-        # The remote may have died between health probe and call; force a re-resolve and retry local fallback once.
         if st.get("using_remote") and JS_DEV and str(JS_DEV).rstrip("/") != st["base"]:
             st2 = js_dev_active(force=True)
             if st2.get("fallback") and st2.get("base") != st["base"]:
-                return _post(st2["base"], st2["token"])
+                return js_dev_post(st2, path, payload, timeout)
         raise
-
 
 def js_canon(u):
     try:
@@ -9252,6 +9317,8 @@ def js_batch(urls, deep=False, proxy=None):
                                     "deep": bool(deep), "proxy": proxy}, timeout=1800)
     except Exception as e:
         return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
+    if r.get("ok") is False:
+        return r
     results = []
     for i, item in enumerate(r.get("results") or []):
         src = items[i] if i < len(items) else {}
@@ -9283,7 +9350,7 @@ def js_batch(urls, deep=False, proxy=None):
         pass
     return {"ok": True, "total": len(results), "counts": counts, "results": results}
 
-def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True):
+def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, demote_bad=True, job_id=None):
     """执行器里批量测试 JS 源；返回 total/okCount/promoted/results。"""
     if not node_ready():
         return {"ok": False, "error": "Node 执行器未就绪", "skipped": True}
@@ -9314,9 +9381,11 @@ def js_scan(keys=None, promote=False, action="home", deep=False, proxy=None, dem
     urls = [js_abs_url(x["api"]) for x in sites]
     try:
         r = js_dev_call("/scan", {"urls": urls, "action": action, "deep": bool(deep),
-                                      "proxy": proxy}, timeout=1800)
+                                      "proxy": proxy, **({"jobId": job_id} if job_id else {})}, timeout=1800)
     except Exception as e:
         return {"ok": False, "error": "JS 执行器不可用：%s" % str(e)[:120]}
+    if r.get("ok") is False:
+        return r
     results = []
     for i, item in enumerate(r.get("results") or []):
         site = sites[i] if i < len(sites) else {}
@@ -9554,7 +9623,7 @@ def conflux_test(url, ext_type="", ext_id="", input_data=None):
     payload = {"url": url, "extType": str(ext_type or ""), "extId": str(ext_id or ""),
                "input": input_data, "proxy": js_proxy()}
     try:
-        return js_dev_call("/conflux", payload, timeout=200)
+        return js_dev_call("/conflux", payload, timeout=215)
     except Exception as e:
         return {"ok": False, "error": "Conflux 运行时不可用：%s" % str(e)[:120]}
 
@@ -9631,7 +9700,7 @@ def conflux_scan(keys=None):
         url = str((x.get("conflux") or {}).get("url") or x.get("api") or "")
         payload = {"url": url, "extType": "list", "extId": "", "input": {"params": {}, "page": 1}, "proxy": js_proxy()}
         try:
-            r = js_dev_call("/conflux", payload, timeout=180)
+            r = js_dev_call("/conflux", payload, timeout=215)
         except Exception as e:
             r = {"ok": False, "error": "运行时不可用：%s" % str(e)[:80]}
         items = ((r.get("result") or {}).get("items") or [])
@@ -9687,7 +9756,7 @@ def conflux_deep(keys=None):
     def call(url, typ, eid, inp):
         payload = {"url": url, "extType": typ, "extId": eid, "input": inp, "proxy": js_proxy()}
         try:
-            return js_dev_call("/conflux", payload, timeout=180)
+            return js_dev_call("/conflux", payload, timeout=215)
         except Exception as e:
             return {"ok": False, "error": str(e)[:100]}
     from concurrent.futures import ThreadPoolExecutor
@@ -10606,7 +10675,7 @@ def detection_capabilities(runtime, host=""):
         js_engine["fallbackFrom"] = "remote"
         js_engine["error"] = str(js_act.get("fallback_error") or "远程 JS 执行器未连通，已回退内置/本机 Node")
     if js_online:
-        for _k in ("active", "queued", "limit", "uptimeSec", "startedAt", "rssMb", "heapUsedMb", "jobs"):
+        for _k in ("active", "queued", "limit", "queueLimit", "queueTimeoutMs", "jobCancellation", "uptimeSec", "startedAt", "rssMb", "heapUsedMb", "jobs"):
             if _k in js_health:
                 js_engine[_k] = js_health.get(_k)
     if not js_online:

@@ -83,7 +83,7 @@
 
 ## 4. 后续 P2 backlog（按优先级）
 
-1. **P2-2 排队超时 + 任务取消**：当前等待可无限；加队列等待上限（约60s）、`/api/js/*` busy 返回、单任务取消入口、排队时间显示。
+1. **P2-2 排队超时 + 任务取消**：开发分支已实现有界 FIFO 队列（默认 8 个等待位、最长 60 秒，由 `JSDEV_QUEUE_LIMIT` / `JSDEV_QUEUE_TIMEOUT_MS` 调整）；满队或等待超时返回 HTTP 503。单源调用可向 `/api/js/test` 提交 `jobId`，并通过 `/api/js/cancel` 取消排队或执行中的同一任务。检测中心的单源 JS 检测通过 `/api/js/scan` 传递 `jobId`，同一行显示等待结果的总耗时，并允许取消；取消不写检测结果。旧执行器继续支持原预检，不显示取消按钮。尚未发布、未做 Android 真机验收。
 2. **P2-3 诊断 v2**：最近 N 次任务环形记录（耗时/成功失败/错误摘要），诊断 JSON 增加 app 版本、ABI、Node 版本、内存、uptime。
 3. **P2-4 能效 / 内存**：先测 `dumpsys meminfo` PSS 和启动耗时；评估首次 JS 预检才启动 Node / 低内存设备降低并发上限。当前 rssMb 是 Node 所在 `:server` 进程的 RSS（含 Python 与共享库），不要当纯 Node 堆。
 4. **P2-5 工程可靠性**：把 worker 并发/队列/代理/health 集成测试加入 CI；Windows desktop smoke 安装器出现过一次 `0xC0000005`，可加安装器重试；发布资产完整性检查可自动。

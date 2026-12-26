@@ -31,6 +31,7 @@ let QUICK_TIMER = null;
 let QUICK_DEVICE_PENDING = false;
 let DEVICE_BATCH_RUNNING = false;
 let ADV_OPEN = false;
+const JS_PRECHECKS = new Map();
 
 function readState(){
   const p = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -512,20 +513,81 @@ async function localPlaybackCheck(button){
   }
 }
 
+function updateJsPrecheck(key, finalMessage = ""){
+  const job = JS_PRECHECKS.get(key);
+  const rows = $("#resBody");
+  if(!rows) return;
+  for(const button of rows.querySelectorAll("[data-js-precheck]")){
+    if(button.dataset.check !== key) continue;
+    const row = button.closest("td");
+    const status = row.querySelector("[data-js-status]");
+    const elapsed = row.querySelector("[data-js-elapsed]");
+    const item = SUMMARY.items.find(x => x.key === key);
+    button.disabled = !job && (!item || !canRun(item));
+    button.setAttribute("aria-disabled", String(!!job && (!job.id || job.cancelling)));
+    button.textContent = job ? (job.cancelling ? "正在取消…" : job.id ? "取消预检" : "预检中…") : "检测";
+    const label = job ? (job.cancelling ? "正在取消 JS 预检" : "等待 JS 预检结果") : finalMessage;
+    if(status.textContent !== label) status.textContent = label;
+    elapsed.textContent = job ? " · 已等 " + Math.floor((Date.now() - job.started) / 1000) + " 秒" : "";
+    break;
+  }
+}
+
+async function runJsPrecheck(key){
+  const active = JS_PRECHECKS.get(key);
+  if(active){
+    if(!active.id || active.cancelling) return;
+    active.cancelling = true;
+    updateJsPrecheck(key);
+    try{
+      const r = await api("/api/js/cancel", {jobId:active.id});
+      if(!r.ok) throw new Error(r.error || "取消未被确认");
+      // 执行器接受取消不等于任务已经退出；由原请求确认最终结果。
+    }catch(e){
+      if(JS_PRECHECKS.get(key) === active){
+        active.cancelling = false;
+        updateJsPrecheck(key);
+        toast("未能取消：" + e.message, true);
+      }
+    }
+    return;
+  }
+  const id = runtime.capabilities?.jsEngine?.jobCancellation === true && globalThis.crypto?.getRandomValues
+    ? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("") : "";
+  const job = {id, started:Date.now(), cancelling:false};
+  JS_PRECHECKS.set(key, job);
+  updateJsPrecheck(key);
+  const timer = setInterval(() => updateJsPrecheck(key), 1000);
+  let message = "";
+  try{
+    const r = await api("/api/js/scan", {keys:[key], promote:false, demote_bad:false, ...(id ? {jobId:id} : {})});
+    if(r.code === "cancelled") message = "JS 预检已取消";
+    else if(!r.ok) throw new Error(r.error || "预检未完成");
+    else message = r.okCount ? "JS 首页预检通过，尚未验证播放" : "JS 首页预检未通过";
+    toast(message, r.code !== "cancelled" && !r.okCount);
+  }catch(e){
+    message = e.message;
+    toast(message, true);
+  }finally{
+    clearInterval(timer);
+    JS_PRECHECKS.delete(key);
+    updateJsPrecheck(key, message);
+  }
+}
+
 async function runOne(button){
   const key = button.dataset.check;
   const item = SUMMARY.items.find(x => x.key === key);
-  if(!item || !canRun(item)) return;
+  if(!item) return;
+  if(item.sourceType === "js" && (JS_PRECHECKS.has(key) || canRun(item))) return runJsPrecheck(key);
+  if(!canRun(item)) return;
   button.disabled = true;
   try{
     if(item.sourceType === "cms"){
       const r = await api("/api/cms/scan", {keys:[key]});
       toast(r.total ? "CMS 直连检测完成" : "没有匹配的 CMS 接口", !r.total);
       await loadSummary();
-    }else if(item.sourceType === "js"){
-      const r = await api("/api/js/scan", {keys:[key], promote:false, demote_bad:false});
-      if(!r.ok) throw new Error(r.error || "预检失败");
-      toast(r.okCount ? "JS 首页预检通过，尚未验证播放" : "JS 首页预检未通过", !r.okCount);
+
     }else{
       const r = await api("/api/stage", {action:"check", keys:[key]});
       toast(r.started ? "已开始单源检测" : "检测未启动", !r.started);
@@ -554,15 +616,16 @@ function paintRows(){
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
       '<td><div class="row">' +
-        '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
+        '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (x.sourceType === "js" ? ' data-js-precheck style="min-height:44px"' : '') + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
         '<button class="btn ghost sm" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
         (x.hasPlaybackCandidate && runtime.capabilities?.localPlaybackTest ? '<button class="btn ghost sm" data-playback="' + esc(x.key) + '">本机实播</button>' : "") +
         '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +
         (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm" data-promote="' + esc(x.key) + '">转正</button>' : "") +
-      "</div></td></tr>";
+      "</div>" + (x.sourceType === "js" ? '<div class="hint"><span data-js-status role="status"></span><span data-js-elapsed aria-hidden="true"></span></div>' : "") + "</td></tr>";
   }).join("");
   body.querySelectorAll("[data-network]").forEach(b => b.addEventListener("click", () => networkCheck(b)));
   body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", () => runOne(b)));
+  for(const key of JS_PRECHECKS.keys()) updateJsPrecheck(key);
   body.querySelectorAll("[data-promote]").forEach(b => b.addEventListener("click", async () => {
     try{ await api("/api/stage", { action:"promote", keys:[b.dataset.promote], view:"ok-manual" }); toast("已转正"); loadSummary(); }
     catch(e){ toast(e.message, true); }

@@ -3,6 +3,7 @@
  *   GET  /health
  *   POST /test   { url? , script?, action?, args? }   -> 跑单个源
  *   POST /scan   { urls: [..], action? }              -> 批量跑
+ *   POST /cancel { jobId }                          -> 取消排队或运行中的任务
  * 端口默认 18097（可用 PORT 覆盖）。
  */
 import http from "node:http";
@@ -50,27 +51,69 @@ function applyProxy(proxy) {
 
 let CURRENT_PROXY = "";
 const WORKER_MAX_OLD_MB = Math.max(64, Number(process.env.JSDEV_WORKER_MAX_OLD_MB) || 256);
-let JOB_ACTIVE = 0, JOB_LIMIT = 2;
-try { JOB_LIMIT = Math.max(1, Math.min(8, Number(process.env.JSDEV_MAX_CONCURRENT) || 2)); } catch {}
+function boundedInt(name, fallback, min, max) {
+  const raw = process.env[name];
+  const n = raw ? Number(raw) : fallback;
+  return Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+let JOB_ACTIVE = 0;
+const JOB_LIMIT = boundedInt("JSDEV_MAX_CONCURRENT", 2, 1, 8);
+const QUEUE_LIMIT = boundedInt("JSDEV_QUEUE_LIMIT", 8, 0, 32);
+const QUEUE_TIMEOUT = boundedInt("JSDEV_QUEUE_TIMEOUT_MS", 60000, 10, 60000);
 const JOB_WAITERS = [];
-const JOB_STATS = { total: 0, succeeded: 0, failed: 0, lastMs: 0, lastAt: 0, lastError: "" };
-async function withJobSlot(fn) {
-  while (JOB_ACTIVE >= JOB_LIMIT) await new Promise((r) => JOB_WAITERS.push(r));
-  JOB_ACTIVE++;
+const JOBS = new Map();
+const JOB_ID = /^[A-Za-z0-9_-]{16,80}$/;
+const JOB_STATS = { total: 0, succeeded: 0, failed: 0, cancelled: 0, lastMs: 0, lastAt: 0, lastError: "" };
+const cancelled = () => ({ ok: false, code: "cancelled", error: "任务已取消" });
+function jobError(status, code, message) {
+  return Object.assign(new Error(message), { status, code });
+}
+function acquireSlot(signal) {
+  if (signal.aborted) return Promise.resolve(false);
+  if (JOB_ACTIVE < JOB_LIMIT) { JOB_ACTIVE++; return Promise.resolve(true); }
+  if (JOB_WAITERS.length >= QUEUE_LIMIT) throw jobError(503, "queue_full", "JS 执行器队列已满，请稍后重试");
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      const index = JOB_WAITERS.indexOf(grant);
+      if (index !== -1) JOB_WAITERS.splice(index, 1);
+    };
+    const grant = () => { cleanup(); JOB_ACTIVE++; resolve(true); };
+    const onAbort = () => { cleanup(); resolve(false); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(jobError(503, "queue_timeout", "等待 JS 执行器超时，请稍后重试"));
+    }, QUEUE_TIMEOUT);
+    JOB_WAITERS.push(grant);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+async function withJobSlot(fn, signal) {
+  if (!await acquireSlot(signal)) return cancelled();
   const t0 = Date.now();
-  try {
-    const r = await fn();
+  const record = (error, wasCancelled) => {
     JOB_STATS.total++;
     JOB_STATS.lastMs = Date.now() - t0;
     JOB_STATS.lastAt = Date.now();
-    if (r && typeof r === "object" && r.ok === false) { JOB_STATS.failed++; JOB_STATS.lastError = String(r.error || "failed").slice(0, 200); }
+    JOB_STATS.lastError = String(error || "").slice(0, 200);
+    if (wasCancelled) JOB_STATS.cancelled++;
+    else if (error) JOB_STATS.failed++;
     else JOB_STATS.succeeded++;
-    return r;
+  };
+  try {
+    const r = signal.aborted ? cancelled() : await fn(signal);
+    const result = signal.aborted ? cancelled() : r;
+    record(result?.ok === false ? (result.error || "failed") : "", signal.aborted);
+    return result;
   } catch (e) {
-    JOB_STATS.total++; JOB_STATS.failed++; JOB_STATS.lastMs = Date.now() - t0; JOB_STATS.lastAt = Date.now(); JOB_STATS.lastError = String(e && e.message || e).slice(0, 200);
+    record(e?.message || "failed", signal.aborted);
+    if (signal.aborted) return cancelled();
     throw e;
+  } finally {
+    JOB_ACTIVE--;
+    JOB_WAITERS.shift()?.();
   }
-  finally { JOB_ACTIVE--; const next = JOB_WAITERS.shift(); if (next) next(); }
 }
 function hasEmbeddedProxy() { return process.env.TVBOX_JSDEV_EMBEDDED === "1" && !!CURRENT_PROXY; }
 function syncFetchResponse(url, init = {}) {
@@ -528,33 +571,52 @@ async function runOne({ url, script, action = "home", args = {}, deep = false, p
 function cryptoRandom() { return Math.random().toString(36).slice(2, 10); }
 
 const SELF = fileURLToPath(import.meta.url);
-function runIsolatedThread(payload, timeoutMs) {
+function runWorker(url, data, timeoutMs, label, signal) {
   return new Promise((resolve) => {
-    let settled = false, worker, timer;
-    const finish = (result) => {
-      if (settled) return; settled = true;
-      if (timer) clearTimeout(timer);
-      try { if (worker) worker.terminate(); } catch {}
+    if (signal.aborted) return resolve(cancelled());
+    let worker;
+    try { worker = new Worker(url, { workerData: data, resourceLimits: { maxOldGenerationSizeMb: WORKER_MAX_OLD_MB } }); }
+    catch (e) { return resolve({ ok: false, error: label + "启动失败：" + String(e.message).slice(-200) }); }
+    let settled = false;
+    const finish = async (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      try { await worker.terminate(); } catch {}
       resolve(result);
     };
-    timer = setTimeout(() => finish({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true }), timeoutMs);
-    try {
-      worker = new Worker(new URL(import.meta.url), { workerData: { __jsdevSingle: true, payload }, resourceLimits: { maxOldGenerationSizeMb: WORKER_MAX_OLD_MB } });
-    } catch (e) {
-      return finish({ ok: false, error: "内置执行线程启动失败：" + String(e && e.message || e).slice(-200) });
-    }
-    worker.once("message", (m) => finish(m));
-    worker.once("error", (e) => finish({ ok: false, error: "子线程执行异常：" + String(e && e.message || e).slice(-200) }));
-    worker.once("exit", (code) => finish({ ok: false, error: "子线程退出：" + code }));
+    const abort = () => finish(cancelled());
+    const timer = setTimeout(() => finish({ ok: false, error: label + "超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true }), timeoutMs);
+    signal.addEventListener("abort", abort, { once: true });
+    worker.once("message", finish);
+    worker.once("error", (e) => finish({ ok: false, error: label + "异常：" + String(e.message).slice(-200) }));
+    worker.once("exit", (code) => finish({ ok: false, error: label + "退出：" + code }));
   });
 }
 
-function runIsolated(payload, timeoutMs = 90000) {
-  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") return runIsolatedThread(payload, timeoutMs);
+function runIsolatedThread(payload, timeoutMs, signal) {
+  return runWorker(new URL(import.meta.url), { __jsdevSingle: true, payload }, timeoutMs, "内置执行线程", signal);
+}
+
+function execJob(args, options, signal, done) {
+  const child = execFile(process.execPath, args, { ...options, killSignal: "SIGKILL" }, (...result) => {
+    signal.removeEventListener("abort", abort);
+    done(...result);
+  });
+  const abort = () => { try { child.kill("SIGKILL"); } catch {} };
+  signal.addEventListener("abort", abort, { once: true });
+  return child;
+}
+
+function runIsolated(payload, timeoutMs, signal) {
+  if (signal.aborted) return Promise.resolve(cancelled());
+  if (process.env.TVBOX_JSDEV_EMBEDDED === "1") return runIsolatedThread(payload, timeoutMs, signal);
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, [SELF, "--single"],
-      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
+    const child = execJob([SELF, "--single"],
+      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, signal,
       (err, stdout, stderr) => {
+        if (signal.aborted) return resolve(cancelled());
         if (err && err.killed) return resolve({ ok: false, error: "执行超时(" + Math.round(timeoutMs / 1000) + "s)", timeout: true });
         const outLines = String(stdout || "").trim().split(/\r?\n/);
         const marked = outLines.find((x) => x.startsWith(RESULT_PREFIX));
@@ -562,11 +624,12 @@ function runIsolated(payload, timeoutMs = 90000) {
         try { return resolve(JSON.parse(txt)); }
         catch { return resolve({ ok: false, error: "子进程输出异常：" + (String(stderr || "").slice(-120) || "empty") }); }
       });
+    child.stdin.on("error", () => {});
     try { child.stdin.write(JSON.stringify(payload)); child.stdin.end(); } catch {}
   });
 }
 
-function runConflux(payload, timeoutMs = 120000) {
+function runConflux(payload, timeoutMs, signal) {
   const runner = path.join(path.dirname(SELF), "conflux-run.mjs");
   const args = [runner, String(payload.url || "")];
   if (payload.extType) args.push("--type", String(payload.extType));
@@ -575,21 +638,14 @@ function runConflux(payload, timeoutMs = 120000) {
     args.push("--input", typeof payload.input === "string" ? payload.input : JSON.stringify(payload.input));
   }
   if (payload.proxy) args.push("--proxy", String(payload.proxy));
+  if (signal.aborted) return Promise.resolve(cancelled());
   if (process.env.TVBOX_JSDEV_EMBEDDED === "1") {
-    return new Promise((resolve) => {
-      let settled = false, worker, timer;
-      const finish = (r) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); try { if (worker) worker.terminate(); } catch {} resolve(r); };
-      timer = setTimeout(() => finish({ ok: false, error: "Conflux 扩展执行超时" }), timeoutMs);
-      try { worker = new Worker(new URL("./conflux-run.mjs", import.meta.url), { workerData: { __confluxWorker: true, args: args.slice(1) }, resourceLimits: { maxOldGenerationSizeMb: WORKER_MAX_OLD_MB } }); }
-      catch (e) { return finish({ ok: false, error: "Conflux 执行线程启动失败：" + String(e && e.message || e).slice(-200) }); }
-      worker.once("message", (m) => finish(m));
-      worker.once("error", (e) => finish({ ok: false, error: "Conflux 执行线程异常：" + String(e && e.message || e).slice(-200) }));
-      worker.once("exit", (code) => finish({ ok: false, error: "Conflux 执行线程退出：" + code }));
-    });
+    return runWorker(new URL("./conflux-run.mjs", import.meta.url), { __confluxWorker: true, args: args.slice(1) }, timeoutMs, "Conflux 执行线程", signal);
   }
   return new Promise((resolve) => {
-    execFile(process.execPath, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+    execJob(args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, signal,
       (err, stdout, stderr) => {
+        if (signal.aborted) return resolve(cancelled());
         if (err && err.killed) return resolve({ ok: false, error: "Conflux 扩展执行超时" });
         const line = String(stdout || "").trim().split("\n").pop() || "";
         try { return resolve(JSON.parse(line)); }
@@ -608,6 +664,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/health") {
     const mm = process.memoryUsage();
     return send(200, { ok: true, service: "tvbox-jsdev", node: process.version, active: JOB_ACTIVE, queued: JOB_WAITERS.length, limit: JOB_LIMIT,
+      queueLimit: QUEUE_LIMIT, queueTimeoutMs: QUEUE_TIMEOUT, jobCancellation: true,
       uptimeSec: Math.round(process.uptime()), startedAt: Math.round(Date.now() - process.uptime() * 1000), rssMb: Math.round(mm.rss / 1048576), heapUsedMb: Math.round(mm.heapUsed / 1048576), jobs: JOB_STATS });
   }
   if (JSDEV_TOKEN) {
@@ -623,45 +680,55 @@ const server = http.createServer(async (req, res) => {
       if (body.length > 8 * 1024 * 1024) throw new Error("body too large");
     }
     const data = JSON.parse(body || "{}");
-    if (url.pathname === "/conflux") {
-      const r = await withJobSlot(() => runConflux(data, 150000));
-      return send(200, r);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return send(400, { error: "需要 JSON 对象" });
+    const jobId = data.jobId;
+    if (jobId !== undefined && (typeof jobId !== "string" || !JOB_ID.test(jobId))) return send(400, { error: "无效的 jobId" });
+    if (url.pathname === "/cancel") {
+      const job = JOBS.get(jobId);
+      if (!job) return send(404, { ok: false, code: "job_not_found", error: "任务未找到或已结束" });
+      job.abort();
+      return send(200, { ok: true });
     }
-    if (url.pathname === "/test") {
-      const r = await withJobSlot(() => runIsolated(data, 120000));
-      return send(200, r);
-    }
-    if (url.pathname === "/scan") {
-      // 去重：忽略会变化的查询参数（t/timestamp 等）
-      const canon = (u) => {
-        try {
-          const x = new URL(u);
-          ["t", "ts", "timestamp", "_"].forEach((k) => x.searchParams.delete(k));
-          return x.toString();
-        } catch { return u; }
-      };
-      const seen = new Set();
-      const deduped = [];
-      let duplicates = 0;
-      for (const u of (data.urls || []).filter((x) => typeof x === "string")) {
-        const c = canon(u);
-        if (seen.has(c)) { duplicates++; continue; }
-        seen.add(c);
-        deduped.push(u);
-      }
-      const urls = deduped.slice(0, 40);
-      const locked = await withJobSlot(async () => {
+    if (!["/test", "/scan", "/conflux"].includes(url.pathname)) return send(404, { error: "not found" });
+    if (jobId && JOBS.has(jobId)) return send(409, { ok: false, code: "job_exists", error: "任务编号已存在" });
+    const job = new AbortController();
+    if (jobId) JOBS.set(jobId, job);
+    const onClose = () => job.abort();
+    res.once("close", onClose);
+    if (res.destroyed) job.abort();
+    try {
+      const r = await withJobSlot(async (signal) => {
+        if (url.pathname === "/test") return runIsolated(data, 120000, signal);
+        if (url.pathname === "/conflux") return runConflux(data, 150000, signal);
+        const seen = new Set(), urls = [];
+        let duplicates = 0;
+        for (const u of (data.urls || []).filter((x) => typeof x === "string")) {
+          let canon = u;
+          try {
+            const x = new URL(u);
+            for (const k of ["t", "ts", "timestamp", "_"]) x.searchParams.delete(k);
+            canon = x.toString();
+          } catch {}
+          if (seen.has(canon)) { duplicates++; continue; }
+          seen.add(canon);
+          if (urls.length < 40) urls.push(u);
+        }
         const results = [];
         for (const u of urls) {
-          const rr = await runIsolated({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }, 90000);
-          results.push(rr);
+          if (signal.aborted) return cancelled();
+          results.push(await runIsolated({ url: u, action: data.action || "home", deep: !!data.deep, proxy: data.proxy || "" }, 90000, signal));
         }
-        return { results, okCount: results.filter((r) => r.ok).length, passedCount: results.filter((r) => r.passed).length };
-      });
-      return send(200, { ok: true, total: locked.results.length, okCount: locked.okCount, passedCount: locked.passedCount, duplicates, results: locked.results });
+        return { ok: true, total: results.length, okCount: results.filter((r) => r.ok).length,
+          passedCount: results.filter((r) => r.passed).length, duplicates, results };
+      }, job.signal);
+      if (!res.destroyed) return send(200, r);
+    } finally {
+      if (jobId) JOBS.delete(jobId);
+      res.removeListener("close", onClose);
     }
-    return send(404, { error: "not found" });
   } catch (e) {
+    if (res.destroyed) return;
+    if (e.code === "queue_full" || e.code === "queue_timeout") return send(503, { ok: false, code: e.code, error: e.message });
     return send(400, { error: String(e.message).slice(0, 200) });
   }
 });

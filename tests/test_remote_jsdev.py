@@ -29,6 +29,26 @@ class RemoteJsDevTests(unittest.TestCase):
             self.assertTrue(a.node_ready())
             sj.assert_called_once_with("http://192.168.100.5:18097", "/health")
 
+    def test_cancelled_single_source_scan_keeps_results_unchanged(self):
+        job_id = "single-source-test-01"
+        executor = {"base": "http://127.0.0.1:18097", "token": ""}
+        def post(st, path, payload, timeout):
+            self.assertIs(st, executor)
+            self.assertEqual(payload["jobId"], job_id)
+            if path == "/cancel":
+                return {"ok": True}
+            self.assertEqual(path, "/scan")
+            self.assertEqual(payload["urls"], ["http://localhost/test.js"])
+            self.assertTrue(a.js_dev_cancel(job_id)["ok"])
+            return {"ok": False, "code": "cancelled"}
+        with patch.object(a, "node_ready", return_value=True), patch.object(a, "js_dev_active", return_value=executor), \
+             patch.object(a, "js_sources", return_value=[{"key": "test", "api": "http://localhost/test.js"}]), \
+             patch.object(a, "js_dev_post", side_effect=post), patch.object(a, "atomic_write") as write:
+            result = a.js_scan(keys=["test"], job_id=job_id, proxy="", demote_bad=False)
+        self.assertEqual(result, {"ok": False, "code": "cancelled"})
+        write.assert_not_called()
+        self.assertEqual(a.js_dev_cancel(job_id)["code"], "job_not_found")
+
     def test_remote_down_falls_back_to_embedded_worker(self):
         remote = "http://192.168.100.5:18097"
         local = "http://127.0.0.1:18097"
