@@ -60,7 +60,8 @@ def bench(args):
             adb("shell", "am", "force-stop", PACKAGE)
             if any(ready(name, port) for name, port in ports.items()):
                 raise RuntimeError("A tested listener survived force-stop; aborting measurement")
-            with ThreadPoolExecutor(max_workers=len(ports)) as pool:
+            observations = ("admin",) if args.node_off else tuple(ports)
+            with ThreadPoolExecutor(max_workers=len(observations)) as pool:
                 t0 = time.monotonic()
                 def observe(name, port):
                     while time.monotonic() - t0 < 25:
@@ -68,7 +69,7 @@ def bench(args):
                             return round((time.monotonic() - t0) * 1000)
                         time.sleep(0.05)
                     raise RuntimeError(name + " did not become ready")
-                observers = {name: pool.submit(observe, name, port) for name, port in ports.items()}
+                observers = {name: pool.submit(observe, name, ports[name]) for name in observations}
                 launch = adb("shell", "am", "start", "-W", "-n", COMPONENT)
                 if "Status: ok" not in launch:
                     raise RuntimeError(launch)
@@ -82,7 +83,20 @@ def bench(args):
             if not stats:
                 raise RuntimeError("Could not parse :server PSS/RSS")
             row.update(serverPssKiB=int(stats[1]), serverRssKiB=int(stats[2]))
-            row["firstJsMs"] = first_js(ports["admin"])
+            if args.node_off:
+                if ready("node", ports["node"]):
+                    raise RuntimeError("Control APK unexpectedly started embedded Node")
+                conn = http.client.HTTPConnection("127.0.0.1", ports["admin"], timeout=10)
+                try:
+                    conn.request("GET", "/api/runtime")
+                    response = conn.getresponse()
+                    engine = json.load(response)["capabilities"]["jsEngine"]
+                    if response.status != 200 or engine["mode"] != "embedded" or engine["online"]:
+                        raise RuntimeError("Control must have embedded mode and no available executor")
+                finally:
+                    conn.close()
+            else:
+                row["firstJsMs"] = first_js(ports["admin"])
             rows.append(row)
             print(json.dumps({"run": index + 1, **row}), flush=True)
         common = set.intersection(*(set(row) for row in rows))
@@ -98,4 +112,6 @@ if __name__ == "__main__":
     parser.add_argument("--serial", required=True)
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     parser.add_argument("--idle-seconds", type=int, choices=range(1, 61), default=10)
+    parser.add_argument("--node-off", action="store_true",
+                        help="measure a control APK without a running JS executor")
     bench(parser.parse_args())
