@@ -236,9 +236,54 @@ def smoke(browser, width, kind):
         assert not errors, errors
 
 
+def check_js_cancellation(browser, mobile):
+    width = 390 if mobile else 1280
+    with browser.new_context(viewport={"width": width, "height": 800},
+                             is_mobile=mobile, has_touch=mobile, service_workers="block") as context:
+        errors, scans, cancels = [], [], []
+        mock_requests(context, "android", errors)
+        context.route(ORIGIN + "/api/runtime", lambda r: r.fulfill(json={
+            "kind": "android", "capabilities": {"nodeRunner": True, "cmsDirect": True,
+            "jsEngine": {"online": True, "jobCancellation": True}}}))
+        context.route(ORIGIN + "/api/js/scan", lambda r: scans.append(r))
+        context.route(ORIGIN + "/api/js/cancel", lambda r: cancels.append(r))
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/?nosse=1#/stage")
+        button = page.locator('[data-check="other"]')
+        row = button.locator("xpath=ancestor::tr")
+        def activate():
+            button.tap() if mobile else button.press("Enter")
+        expect(button).to_be_enabled()
+        with page.expect_request("**/api/js/scan"):
+            activate()
+        expect(button).to_have_text("取消预检")
+        expect(row.locator("[data-js-elapsed]")).to_contain_text("已等")
+        with page.expect_request("**/api/js/cancel"):
+            activate()
+        expect(button).to_have_text("正在取消…")
+        expect(button).to_have_attribute("aria-disabled", "true")
+        assert scans[0].request.post_data_json["jobId"] == cancels[0].request.post_data_json["jobId"]
+        cancels[0].fulfill(json={"ok": True})
+        expect(button).to_have_text("正在取消…")
+        scans[0].fulfill(json={"ok": False, "code": "cancelled"})
+        expect(row.get_by_role("status")).to_have_text("JS 预检已取消")
+        expect(button).to_have_text("检测")
+        if not mobile:
+            expect(button).to_be_focused()
+        with page.expect_request("**/api/js/scan"):
+            activate()
+        assert scans[1].request.post_data_json["jobId"] != scans[0].request.post_data_json["jobId"]
+        scans[1].fulfill(json={"ok": True, "okCount": 1})
+        expect(row.get_by_role("status")).to_contain_text("JS 首页预检通过")
+        assert not errors, errors
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome") as browser:
+            for mobile in (False, True):
+                check_js_cancellation(browser, mobile)
             for case in ((320, 640, 3, 100), (320, 640, 3, 200), (360, 800, 3, 130),
                          (390, 844, 3, 100), (844, 390, 3, 150), (1280, 720, 1, 100)):
                 check_status_grid(browser, *case)
