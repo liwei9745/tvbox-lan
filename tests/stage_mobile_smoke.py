@@ -405,7 +405,6 @@ def check_lazy_js_settings(browser):
         def settings(route):
             if route.request.method == "POST":
                 writes.append(route.request.post_data_json)
-                engine["fallback"] = not engine["online"]
             route.fulfill(json={"ok": True})
 
         context.route(ORIGIN + "/api/runtime", runtime)

@@ -30,8 +30,12 @@ class ServiceAPITests(unittest.TestCase):
     def test_preferences_reject_bad_limits_and_persist(self):
         code, result = self.handler.api_service_preferences({"max_retries": 10})
         self.assertEqual(code, 400)
-        code, result = self.handler.api_service_preferences({"auto_recover": False, "max_retries": 2})
+        # The service policy resolves ROOT at call time, not when admin.py is imported.
+        with patch.dict(os.environ, ROOT=self.tmp.name):
+            code, result = self.handler.api_service_preferences({"auto_recover": False, "max_retries": 2})
         self.assertEqual(code, 200); self.assertEqual(result["max_retries"], 2)
+        saved = json.loads(Path(self.tmp.name, "data", "service.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["max_retries"], 2)
 
     def test_docker_requires_opt_in(self):
         with patch.dict(os.environ, TVBOX_DOCKER_CONTROL="0"):

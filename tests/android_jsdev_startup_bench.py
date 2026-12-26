@@ -51,10 +51,11 @@ def bench(args):
         finally:
             conn.close()
 
-    def get_json(port, path):
+    def request_json(port, path, payload=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         try:
-            conn.request("GET", path)
+            body = None if payload is None else json.dumps(payload)
+            conn.request("GET" if body is None else "POST", path, body, {"Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status != 200:
                 raise RuntimeError(f"{path} returned HTTP {response.status}")
@@ -64,9 +65,17 @@ def bench(args):
 
     ports = {}
     rows = []
+    original_js = None
     try:
         for name, (port, _) in PROBES.items():
             ports[name] = int(adb("forward", "tcp:0", f"tcp:{port}"))
+        if args.unreachable_remote:
+            settings = request_json(ports["admin"], "/api/settings").get("js") or {}
+            if settings.get("dev_url") or settings.get("token"):
+                raise RuntimeError("Refusing to overwrite an existing remote executor configuration")
+            original_js = {"dev_url": "", "token": ""}
+            request_json(ports["admin"], "/api/settings",
+                         {"section": "js", "values": {"dev_url": "http://127.0.0.1:1", "token": ""}})
         for index in range(args.runs):
             adb("shell", "am", "force-stop", PACKAGE)
             if any(ready(name, port) for name, port in ports.items()):
@@ -95,13 +104,13 @@ def bench(args):
                 raise RuntimeError("Could not parse :server PSS/RSS")
             row.update(serverPssKiB=int(stats[1]), serverRssKiB=int(stats[2]))
             if args.node_off or args.on_demand:
-                engine = get_json(ports["admin"], "/api/runtime")["capabilities"]["jsEngine"]
+                engine = request_json(ports["admin"], "/api/runtime")["capabilities"]["jsEngine"]
                 if engine["mode"] != "embedded" or engine["online"]:
                     raise RuntimeError("Expected embedded mode with no available executor")
                 if args.on_demand:
                     if engine["state"] != "dormant" or engine.get("canStart") is not True:
                         raise RuntimeError("Expected a dormant executor that can be started")
-                    diag = get_json(ports["admin"], "/api/js/diagnostics")["jsEngine"]
+                    diag = request_json(ports["admin"], "/api/js/diagnostics")["jsEngine"]
                     if diag["online"]:
                         raise RuntimeError("Diagnostic request started Node")
                 if ready("node", ports["node"]):
@@ -115,13 +124,25 @@ def bench(args):
                     row["firstJsMs"] = first_js(ports["admin"])
                 if args.on_demand and not ready("node", ports["node"]):
                     raise RuntimeError("Successful JS request did not leave Node ready")
+                if args.unreachable_remote:
+                    active = request_json(ports["admin"], "/api/runtime")["capabilities"]["jsEngine"]
+                    if not (active["mode"] == "embedded" and active["online"] and active.get("fallback")):
+                        raise RuntimeError("Local fallback did not become ready")
             rows.append(row)
             print(json.dumps({"run": index + 1, **row}), flush=True)
         common = set.intersection(*(set(row) for row in rows))
         print(json.dumps({"median": {k: median(row[k] for row in rows) for k in sorted(common)}}))
     finally:
-        for port in ports.values():
-            adb("forward", "--remove", f"tcp:{port}")
+        try:
+            if original_js is not None:
+                request_json(ports["admin"], "/api/settings", {"section": "js", "values": original_js})
+                settings = request_json(ports["admin"], "/api/settings").get("js") or {}
+                if settings.get("dev_url") or settings.get("token"):
+                    raise RuntimeError("Remote JS settings were not restored")
+                print("Remote JS settings restored.", flush=True)
+        finally:
+            for port in ports.values():
+                adb("forward", "--remove", f"tcp:{port}")
 
 
 if __name__ == "__main__":
@@ -136,4 +157,9 @@ if __name__ == "__main__":
     mode.add_argument("--on-demand", action="store_true",
                       help="verify passive calls leave Node dormant, then time startup via JS")
     parser.add_argument("--parallel-first", action="store_true", help="start two concurrent first requests")
-    bench(parser.parse_args())
+    parser.add_argument("--unreachable-remote", action="store_true",
+                        help="temporarily set an unreachable loopback executor; requires empty JS settings")
+    args = parser.parse_args()
+    if args.unreachable_remote and not args.on_demand:
+        parser.error("--unreachable-remote requires --on-demand")
+    bench(args)

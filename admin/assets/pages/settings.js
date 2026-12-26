@@ -289,7 +289,8 @@ export default async function settingsPage(root){
         jsStateEl.textContent = "当前 JS 引擎：" + jsEngineStatus(je);
         const usable = !!(caps.nodeRunner || je.canStart === true);
         let result;
-        if(je.fallback){
+        const localPending = !!(dev_url && je.mode === "embedded" && !je.online && je.canStart === true);
+        if(je.fallback || localPending){
           result = "远程未连通；" + (caps.nodeRunner ? "已回退内置/本机 Node" : je.canStart === true ? (je.state === "starting" ? "内置 Node 启动中" : "已切换到内置 Node，首次运行 JS 检测时自动启动") : "内置/本机 Node 未就绪");
         }else if(caps.nodeRunner){
           result = je.mode === "remote" ? "远程执行器已连接，JS 预检可用" : "JS 预检可用";
