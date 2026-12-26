@@ -38,7 +38,8 @@ def mock_requests(context, kind, errors, busy=False):
         "/api/update/check": {"ok": True, "hasUpdate": False},
     }
     if busy:
-        statuses = ["pan"] * 10 + ["dead"] * 3 + ["untested"] * 185
+        statuses = (["pan"] * 10 + ["dead"] * 3 + ["untested"] * 185
+                    + ["searchbad"] * 2 + ["unknown"] * 4)
         items = [{"key": f"sample_{i}", "name": f"示例源 {i + 1}", "status": status}
                  for i, status in enumerate(statuses)]
         responses["/api/state"] = {"sites": items}
@@ -46,7 +47,7 @@ def mock_requests(context, kind, errors, busy=False):
             "items": items, "total": len(items), "counts": {s: statuses.count(s) for s in set(statuses)},
         }
         responses["/api/check/quick"] = {"state": {
-            "running": True, "phase": "cms-scan", "done": 99, "total": 198,
+            "running": True, "phase": "cms-scan", "done": len(items) // 2, "total": len(items),
         }}
     result = {
         "kind": "api", "status": "ok", "code": "ok", "message": "HTTP 请求成功",
@@ -94,7 +95,7 @@ def check_width(page, width):
     assert not overflow, f"Horizontal clipping at {width}px: {overflow}"
 
 
-def check_status_grid(browser, width, height, dpr, zoom):
+def check_status_grid(browser, width, height, dpr, zoom, expected_rows):
     print(f"stage filters: {width}x{height}, DPR {dpr}, text {zoom}%", flush=True)
     with browser.new_context(viewport={"width": width, "height": height}, is_mobile=width < 1000,
                              has_touch=width < 1000, device_scale_factor=dpr, reduced_motion="reduce",
@@ -111,33 +112,46 @@ def check_status_grid(browser, width, height, dpr, zoom):
             page.evaluate("document.documentElement.dataset.theme = 'light'")
         grid = page.locator("#healthChips")
         buttons = grid.get_by_role("button")
-        expect(buttons).to_have_count(6)
-        columns = buttons.evaluate_all("els => new Set(els.map(el => el.offsetLeft)).size")
-        assert columns == (6 if width >= 1000 else 2 if zoom == 200 else 3), (width, zoom, columns)
+        expected = (
+            ("all", "全部", 204), ("ok", "可用", 0), ("client", "可解析", 0),
+            ("pan", "网盘", 10), ("dead", "失效", 3), ("untested", "未检测", 185),
+            ("searchbad", "搜索异常", 2), ("unknown", "待确认", 4),
+        )
+        expect(buttons).to_have_count(len(expected))
+        # Measure each row separately: flex items in a partial desktop row expand.
+        row_sizes = buttons.evaluate_all("""els => {
+            const rows = new Map();
+            for (const el of els) rows.set(el.offsetTop, (rows.get(el.offsetTop) || 0) + 1);
+            return [...rows.values()];
+        }""")
+        assert row_sizes == expected_rows, (width, zoom, row_sizes)
         check_width(page, width)
-        for i, (name, count) in enumerate(zip(("全部", "可用", "可解析", "网盘", "失效", "未检测"),
-                                              (198, 0, 0, 10, 3, 185))):
+        min_height = 40 if width <= 900 else 64
+        for i, (chip_id, name, count) in enumerate(expected):
             button = buttons.nth(i)
+            expect(button).to_have_attribute("data-chip", chip_id)
             expect(button.locator("span")).to_have_text(name)
             expect(button.locator("b")).to_have_text(str(count))
-            assert button.evaluate("""el => {
+            assert button.evaluate("""(el, minHeight) => {
                 const b = el.getBoundingClientRect();
-                return b.height >= 44 && b.width >= 44 && [...el.children].every(child => {
+                return b.height >= minHeight && b.width >= 44 && [...el.children].every(child => {
                     const range = document.createRange();
                     range.selectNodeContents(child);
                     const r = range.getBoundingClientRect();
                     return range.getClientRects().length === 1 && r.width > 0 && r.left >= b.left &&
                         r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom;
                 });
-            }"""), f"Wrapped or clipped {name} at {width}px"
-        if width < 1000:
-            buttons.last.tap()
-        else:
-            buttons.last.press("Enter")
-        expect(buttons.last).to_have_attribute("aria-pressed", "true")
-        expect(buttons.last).to_be_focused()
-        expect(page.locator("#resBody tr")).to_have_count(185)
-        assert "f=untested" in page.url
+            }""", min_height), f"Undersized, wrapped or clipped {name} at {width}px"
+        for chip_id, count in (("untested", 185), ("searchbad", 2), ("unknown", 4)):
+            button = grid.locator(f'[data-chip="{chip_id}"]')
+            if width < 1000:
+                button.tap()
+            else:
+                button.press("Enter")
+            expect(button).to_be_focused()
+            expect(grid.locator('[aria-pressed="true"]')).to_have_attribute("data-chip", chip_id)
+            expect(page.locator("#resBody tr")).to_have_count(count)
+            assert f"f={chip_id}" in page.url
         assert not errors, errors
 
 
@@ -341,8 +355,10 @@ if __name__ == "__main__":
             if not args.tv_js_cancellation:
                 for mobile in (False, True):
                     check_js_cancellation(browser, mobile)
-                for case in ((320, 640, 3, 100), (320, 640, 3, 200), (360, 800, 3, 130),
-                             (390, 844, 3, 100), (844, 390, 3, 150), (1280, 720, 1, 100)):
+                # Compact auto-fit grid through 900px; desktop wraps after six flex items.
+                for case in ((320, 640, 3, 100, [3, 3, 2]), (320, 640, 3, 200, [3, 3, 2]),
+                             (360, 800, 3, 130, [3, 3, 2]), (390, 844, 3, 100, [4, 4]),
+                             (844, 390, 3, 150, [7, 1]), (1280, 720, 1, 100, [6, 2])):
                     check_status_grid(browser, *case)
                 for width in (320, 360, 375, 390, 844, 1280):
                     for kind in ("android", "docker"):
