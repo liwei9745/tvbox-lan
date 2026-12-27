@@ -20,6 +20,13 @@ def bench(args):
                                 capture_output=True, text=True, timeout=25, errors="replace")
         return result.stdout.strip()
 
+    def server_pid():
+        output = adb("shell", f"pidof {PACKAGE}:server || true")
+        pids = output.split()
+        if len(pids) > 1 or (pids and not pids[0].isdigit()):
+            raise RuntimeError("Expected at most one Android :server process")
+        return int(pids[0]) if pids else None
+
     def ready(name, port):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.4)
         try:
@@ -77,7 +84,10 @@ def bench(args):
             request_json(ports["admin"], "/api/settings",
                          {"section": "js", "values": {"dev_url": "http://127.0.0.1:1", "token": ""}})
         for index in range(args.runs):
+            previous_pid = server_pid() if args.verify_relaunch else None
             adb("shell", "am", "force-stop", PACKAGE)
+            if args.verify_relaunch and server_pid() is not None:
+                raise RuntimeError("Android :server process survived force-stop")
             if any(ready(name, port) for name, port in ports.items()):
                 raise RuntimeError("A tested listener survived force-stop; aborting measurement")
             observations = ("admin",) if args.node_off or args.on_demand else tuple(ports)
@@ -97,6 +107,11 @@ def bench(args):
                 activity = re.search(r"(?m)^TotalTime: *(\d+)", launch)
                 if activity:
                     row["activityTotalMs"] = int(activity[1])
+            if args.verify_relaunch:
+                new_pid = server_pid()
+                if new_pid is None or new_pid == previous_pid:
+                    raise RuntimeError("Expected a new Android :server process after relaunch")
+                row["serverPid"] = new_pid
             time.sleep(args.idle_seconds)
             mem = adb("shell", "dumpsys", "meminfo", PACKAGE + ":server")
             stats = re.search(r"TOTAL PSS:\s*(\d+)\s+TOTAL RSS:\s*(\d+)", mem)
@@ -124,6 +139,8 @@ def bench(args):
                     row["firstJsMs"] = first_js(ports["admin"])
                 if args.on_demand and not ready("node", ports["node"]):
                     raise RuntimeError("Successful JS request did not leave Node ready")
+                if args.verify_relaunch and server_pid() != row["serverPid"]:
+                    raise RuntimeError("Service process changed during the JS check")
                 if args.unreachable_remote:
                     active = request_json(ports["admin"], "/api/runtime")["capabilities"]["jsEngine"]
                     if not (active["mode"] == "embedded" and active["online"] and active.get("fallback")):
@@ -131,7 +148,7 @@ def bench(args):
             rows.append(row)
             print(json.dumps({"run": index + 1, **row}), flush=True)
         common = set.intersection(*(set(row) for row in rows))
-        print(json.dumps({"median": {k: median(row[k] for row in rows) for k in sorted(common)}}))
+        print(json.dumps({"median": {k: median(row[k] for row in rows) for k in sorted(common - {"serverPid"})}}))
     finally:
         try:
             if original_js is not None:
@@ -159,6 +176,8 @@ if __name__ == "__main__":
     parser.add_argument("--parallel-first", action="store_true", help="start two concurrent first requests")
     parser.add_argument("--unreachable-remote", action="store_true",
                         help="temporarily set an unreachable loopback executor; requires empty JS settings")
+    parser.add_argument("--verify-relaunch", action="store_true",
+                        help="assert a fresh :server PID and that JS runs in that same process")
     args = parser.parse_args()
     if args.unreachable_remote and not args.on_demand:
         parser.error("--unreachable-remote requires --on-demand")
