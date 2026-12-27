@@ -28,6 +28,30 @@ class RemoteJsDevTests(unittest.TestCase):
         with patch.object(a, "load_settings", return_value={}):
             self.assertEqual(a.js_dev_config(), (a.JS_DEV, a.JS_DEV_TOKEN))
 
+    def test_android_settings_hide_and_preserve_legacy_override(self):
+        legacy = {"js": {"dev_url": "https://legacy.invalid:18097", "token": "secret-fixture"}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, "SETTINGS_FILE", str(Path(tmp, "settings.json"))), \
+             patch.dict(os.environ, TVBOX_INPROC="1"), patch.object(a, "records_list", return_value=[]), \
+             patch.object(a, "audit"), patch.object(a, "JSDEV_STARTER", None):
+            a.save_settings(legacy)
+            view = a.settings_view()
+            self.assertNotIn("js", view)
+            self.assertEqual(view["node"], {"startup_mode": "eager"})
+            h = object.__new__(a.Handler)
+            h.path = "/api/settings"
+            h.authed = lambda: True
+            h.send_json = lambda body, code=200: (code, body)
+            h.body_json = lambda: {"section": "js", "values": {"dev_url": "", "token": ""}}
+            code, response = h.do_POST()
+            self.assertEqual(code, 400)
+            self.assertIn("仅使用内置 Node", response["error"])
+            self.assertEqual(json.loads(Path(a.SETTINGS_FILE).read_text(encoding="utf-8")), legacy)
+            h.body_json = lambda: {"section": "net", "values": {"proxy_url": ""}}
+            code, response = h.do_POST()
+            self.assertEqual(code, 200)
+            self.assertNotIn("js", response["settings"])
+            self.assertEqual(a.load_settings()["js"], legacy["js"])
+
     def test_diagnostics_export_whitelists_remote_fields(self):
         marker = "SENSITIVE_FIXTURE"
         item = {"kind": "test", "outcome": "failed", "finishedAt": 5, "waitMs": 1,
@@ -73,7 +97,7 @@ class RemoteJsDevTests(unittest.TestCase):
         write.assert_not_called()
         self.assertEqual(a.js_dev_cancel(job_id)["code"], "job_not_found")
 
-    def test_remote_down_falls_back_to_embedded_worker(self):
+    def test_non_android_remote_down_falls_back_to_local_worker(self):
         remote = "http://192.168.100.5:18097"
         local = "http://127.0.0.1:18097"
         health = {"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}
@@ -96,31 +120,40 @@ class RemoteJsDevTests(unittest.TestCase):
             with patch.object(a, "urlopen", return_value=R()) as uo:
                 a.js_dev_call("/test", {"ok": True})
             self.assertTrue(uo.call_args[0][0].full_url.startswith(local + "/test"))
-            caps = a.detection_capabilities({"kind": "android"})
+            caps = a.detection_capabilities({"kind": "server-windows"})
         je = caps["jsEngine"]
-        self.assertEqual((je["mode"], je["state"], je["online"]), ("embedded", "ready", True))
+        self.assertEqual((je["mode"], je["state"], je["online"]), ("local", "ready", True))
+        self.assertNotIn("startupMode", je)
         self.assertTrue(je["fallback"]); self.assertEqual(je["fallbackFrom"], "remote")
         self.assertIn("已回退", je["error"])
         self.assertTrue(caps["nodeRunner"])
 
-    def test_android_capabilities_can_use_remote_worker(self):
+    def test_eager_android_pins_the_worker_and_discards_legacy_credentials(self):
         base = {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
-        with patch.object(a, "load_settings", return_value={"js": {"dev_url": "http://192.168.100.5:18097"}}), \
+        with patch.dict(os.environ, TVBOX_INPROC="1"), patch.object(a, "JSDEV_STARTER", None), \
+             patch.object(a, "JS_DEV", "https://override.invalid"), patch.object(a, "JS_DEV_TOKEN", "env-token"), \
+             patch.object(a, "load_settings", return_value={"js": {"dev_url": "https://legacy.invalid", "token": "legacy-token"}}), \
              patch.object(a.runtime_checks, "detect", return_value=base), \
-             patch.object(a.runtime_checks, "ready", return_value=True) as ready, \
              patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}) as sj, \
              patch.object(a.player_clients, "scan", return_value=[]), \
              patch.object(a.device_links, "online_adb_targets", return_value=[]), \
-             patch.object(a.player_clients, "load_binding", return_value={}):
+             patch.object(a.player_clients, "load_binding", return_value={}), \
+             patch.object(a, "js_dev_post", return_value={"ok": True}) as post:
+            self.assertEqual(a.js_dev_config(), ("http://127.0.0.1:18097", ""))
             caps = a.detection_capabilities({"kind": "android"})
+            self.assertTrue(a.js_dev_call("/test", {"jobId": "android-eager-test-01"})["ok"])
+            active = post.call_args.args[0]
+            self.assertEqual((active["base"], active["token"]), ("http://127.0.0.1:18097", ""))
         self.assertTrue(caps["nodeRunner"] and caps["jsRuntime"])
-        sj.assert_called_once_with("http://192.168.100.5:18097", "/health")
+        sj.assert_called_once_with("http://127.0.0.1:18097", "/health")
         je = caps["jsEngine"]
-        self.assertEqual((je["mode"], je["online"], je["state"], je["version"]), ("remote", True, "ready", "v24.24.0"))
+        self.assertEqual((je["mode"], je["online"], je["state"], je["version"]), ("embedded", True, "ready", "v24.24.0"))
+        self.assertEqual(je["startupMode"], "eager")
+        self.assertNotIn("fallback", je)
 
     def test_embedded_js_engine_status_and_failure_state(self):
         def base(): return {"nodeRunner": False, "jsRuntime": False, "pythonRuntime": True, "adbControl": False, "devicePlaybackTest": False}
-        with patch.object(a, "load_settings", return_value={"js": {}}), \
+        with patch.dict(os.environ, TVBOX_INPROC="1"), patch.object(a, "load_settings", return_value={"js": {}}), \
              patch.object(a.runtime_checks, "detect", return_value=base()), \
              patch.object(a.runtime_checks, "ready", return_value=True), \
              patch.object(a.runtime_checks, "service_json", return_value={"ok": True, "service": "tvbox-jsdev", "node": "v24.24.0", "active": 0, "queued": 0, "limit": 2, "rssMb": 58, "uptimeSec": 12, "jobs": {"total": 2, "failed": 1}}), \
@@ -135,16 +168,18 @@ class RemoteJsDevTests(unittest.TestCase):
         a._JS_DEV_ACTIVE_CACHE.clear()
         with tempfile.TemporaryDirectory() as d:
             Path(d, "node_executor.json").write_text(json.dumps({"state": "failed", "message": "node::Start 返回 1"}), encoding="utf-8")
-            with patch.object(a, "ROOT", d), patch.object(a, "load_settings", return_value={"js": {}}), \
+            with patch.dict(os.environ, TVBOX_INPROC="1"), patch.object(a, "ROOT", d), patch.object(a, "load_settings", return_value={"js": {}}), \
                  patch.object(a.runtime_checks, "detect", return_value=base()), \
                  patch.object(a.runtime_checks, "service_json", return_value={}), \
                  patch.object(a.player_clients, "scan", return_value=[]), \
                  patch.object(a.device_links, "online_adb_targets", return_value=[]), \
                  patch.object(a.player_clients, "load_binding", return_value={}):
                 caps = a.detection_capabilities({"kind": "android"})
+                self.assertEqual(a.js_diagnostics()["jsEngine"]["startupMode"], "eager")
         self.assertFalse(caps["nodeRunner"])
         self.assertEqual(caps["jsEngine"]["state"], "failed")
         self.assertEqual(caps["jsEngine"]["error"], "node::Start 返回 1")
+        self.assertEqual(caps["jsEngine"]["startupMode"], "eager")
 
     @contextmanager
     def lazy_android(self, starter, health, *, remote="", local="http://127.0.0.1:18097", kind="android"):
@@ -159,20 +194,27 @@ class RemoteJsDevTests(unittest.TestCase):
              patch.object(a.player_clients, "load_binding", return_value={}):
             yield start
 
-    def test_lazy_healthy_remote_does_not_start(self):
+    def test_lazy_android_ignores_remote_even_after_the_worker_starts(self):
         remote = "http://192.168.100.5:18097"
+        online = False
+        def launch():
+            nonlocal online
+            online = True
+            return True
         def health(base, path):
-            self.assertEqual((base, path), (remote, "/health"))
-            return {"service": "tvbox-jsdev"}
-        with self.lazy_android(lambda: True, health, remote=remote) as start, \
+            self.assertEqual((base, path), ("http://127.0.0.1:18097", "/health"))
+            return {"service": "tvbox-jsdev"} if online else {}
+        with self.lazy_android(launch, health, remote=remote) as start, \
              patch.object(a, "js_dev_post", return_value={"ok": True}) as post:
             self.assertTrue(a.js_dev_call("/test", {"jobId": "remote-test-healthy-1"})["ok"])
-            self.assertEqual(post.call_args.args[0]["base"], remote)
+            self.assertEqual(post.call_args.args[0]["base"], "http://127.0.0.1:18097")
             engine = a.detection_capabilities({"kind": "android"})["jsEngine"]
-            self.assertEqual(engine["mode"], "remote")
+            self.assertEqual((engine["mode"], engine["state"], engine["startupMode"]),
+                             ("embedded", "ready", "on-demand"))
+            self.assertEqual(a.js_diagnostics()["jsEngine"]["startupMode"], "on-demand")
             self.assertNotIn("canStart", engine)
             self.assertNotIn("jobCancellation", engine)
-            start.assert_not_called()
+            start.assert_called_once_with()
 
     def test_lazy_passive_endpoints_and_empty_scan_do_not_start(self):
         with self.lazy_android(lambda: True, lambda *_: {}, remote="http://elsewhere:18097") as start, \
@@ -184,6 +226,7 @@ class RemoteJsDevTests(unittest.TestCase):
             for engine in (caps["jsEngine"], a.js_diagnostics()["jsEngine"]):
                 self.assertEqual(engine["mode"], "embedded")
                 self.assertEqual(engine["state"], "dormant")
+                self.assertEqual(engine["startupMode"], "on-demand")
                 self.assertTrue(engine["canStart"] and engine["jobCancellation"])
             self.assertFalse(a.node_ready())
             self.assertTrue(a.js_scan()["ok"])
@@ -212,31 +255,26 @@ class RemoteJsDevTests(unittest.TestCase):
             start.assert_called_once_with()
             self.assertEqual(post.call_args.args[1], "/conflux")
 
-    def test_lazy_hook_is_not_used_for_other_platforms_or_addresses(self):
-        cases = [("linux", "http://127.0.0.1:18097"), ("android", "http://127.0.0.1:18098"),
-                 ("android", "http://localhost:18097"), ("android", "http://example.test:18097")]
-        for kind, local in cases:
-            with self.subTest(kind=kind, local=local), \
-                 self.lazy_android(lambda: True, lambda *_: {}, local=local, kind=kind) as start:
-                self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
-                self.assertNotIn("canStart", a.detection_capabilities({"kind": kind})["jsEngine"])
-                start.assert_not_called()
+    def test_lazy_hook_is_not_used_for_other_platforms(self):
+        with self.lazy_android(lambda: True, lambda *_: {}, kind="server-linux") as start:
+            self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
+            engine = a.detection_capabilities({"kind": "server-linux"})["jsEngine"]
+            self.assertNotIn("canStart", engine)
+            self.assertNotIn("startupMode", engine)
+            start.assert_not_called()
 
-    def test_lazy_remote_transport_recovery_does_not_replay_cancellable_work(self):
+    def test_non_android_remote_transport_recovery_does_not_replay_cancellable_work(self):
         remote = "http://192.168.100.5:18097"
         local = "http://127.0.0.1:18097"
         online = {remote: True, local: False}
         def health(base, _):
             return {"service": "tvbox-jsdev", "jobCancellation": True} if online[base] else {}
-        def launch():
-            online[local] = True
-            return True
         def post(st, path, payload, timeout):
             if st["base"] == remote:
                 online[remote] = False
                 raise OSError("connection dropped after submission")
             return {"ok": True}
-        with self.lazy_android(launch, health, remote=remote) as start, \
+        with self.lazy_android(lambda: False, health, remote=remote, kind="server-linux") as start, \
              patch.object(a, "js_dev_post", side_effect=post) as send:
             self.assertTrue(a.node_ready())  # Cache a positive probe before the transport failure.
             with self.assertRaises(OSError):
@@ -244,8 +282,10 @@ class RemoteJsDevTests(unittest.TestCase):
             start.assert_not_called()
             self.assertEqual(send.call_count, 1)
             self.assertFalse(a.node_ready())  # This also caches a negative probe.
+            online[local] = True
+            a.js_dev_invalidate()
             self.assertTrue(a.js_dev_call("/test", {"jobId": "local-followup-job-01"})["ok"])
-            start.assert_called_once_with()
+            start.assert_not_called()
             self.assertEqual([c.args[0]["base"] for c in send.call_args_list], [remote, local])
             self.assertTrue(a.node_ready())
             self.assertTrue(a.js_dev_active()["fallback"])
@@ -261,6 +301,7 @@ class RemoteJsDevTests(unittest.TestCase):
             self.assertFalse(a.js_dev_active(start_embedded=True)["healthy"])
             engine = a.detection_capabilities({"kind": "android"})["jsEngine"]
             self.assertEqual(engine["state"], "failed")
+            self.assertEqual(engine["startupMode"], "on-demand")
             self.assertNotIn("canStart", engine)
             online = True
             self.assertTrue(a.js_diagnostics()["jsEngine"]["online"])
@@ -310,8 +351,9 @@ class RemoteJsDevTests(unittest.TestCase):
     def test_embedded_node_status_ui_and_proxy_contract(self):
         ui = (ROOT / "admin/assets/pages/settings.js").read_text(encoding="utf-8")
         self.assertNotIn("Android TV 未内置 Node", ui)
-        self.assertIn("已内置 Node", ui)
-        self.assertIn("jsDevState", ui)
+        self.assertIn('card("内置 Node"', ui)
+        for selector in ("cNode", "jsDevState", "nodeCurrentMode", "btnRefreshNode"):
+            self.assertIn(selector, ui)
         st = (ROOT / "admin/assets/pages/stage.js").read_text(encoding="utf-8")
         w = (ROOT / "tools/jsdev/worker.mjs").read_text(encoding="utf-8")
         self.assertIn("JS 引擎：", st)

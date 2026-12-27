@@ -503,7 +503,12 @@ def settings_view():
     tvcfg = st.get("tv") or {}
     cw = st.get("crawl") or {}
     tg = st.get("tg") or {}
-    js = st.get("js") or {}
+    if update_runtime()["kind"] == "android":
+        # Do not expose legacy endpoint credentials on Android; leave them intact on disk.
+        executor = {"node": {"startup_mode": js_embedded_startup_mode()}}
+    else:
+        js = st.get("js") or {}
+        executor = {"js": {"dev_url": str(js.get("dev_url") or ""), "token": str(js.get("token") or "")}}
     return {"tg": {"enabled": bool(tg.get("enabled")), "bot_token": str(tg.get("bot_token") or ""),
                    "chat_id": str(tg.get("chat_id") or "")},
             "legacy": {"mode": str(lg.get("mode") or "on")},
@@ -522,7 +527,7 @@ def settings_view():
                      "engine_timeout": 120, "deep_workers": 4},
             "maintenance": {"backups": backups, "disabled": disabled_n,
                             "records": len(records_list("", 400))},
-            "js": {"dev_url": str(js.get("dev_url") or ""), "token": str(js.get("token") or "")}}
+            **executor}
 
 
 PACK_CLIENTS = {
@@ -5361,6 +5366,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     else:
                         st["net"].pop("proxy_url", None)
                 elif sec == "js":
+                    if update_runtime()["kind"] == "android":
+                        return self.send_json({"error": "Android 仅使用内置 Node，不支持配置远程 JS 执行器"}, 400)
                     st.setdefault("js", {})
                     dev_url = str(vals.get("dev_url") or "").strip().rstrip("/")
                     if dev_url and not (dev_url.startswith("http://") or dev_url.startswith("https://")):
@@ -9127,17 +9134,21 @@ def start_quick_check(deep_scan=True, auto_promote=True, tv_check=False, tv_host
     return True
 
 
-def js_dev_config():
-    """Return (base_url, token): settings remote executor overrides env defaults."""
+def js_dev_remote_config():
+    """Read the saved override; callers must only use it outside Android."""
     try:
         js = (load_settings() or {}).get("js") or {}
     except Exception:
         js = {}
-    url = str(js.get("dev_url") or "").strip().rstrip("/")
-    token = str(js.get("token") or "").strip()
-    if url:
-        return url, token
-    return JS_DEV, JS_DEV_TOKEN
+    return str(js.get("dev_url") or "").strip().rstrip("/"), str(js.get("token") or "").strip()
+
+
+def js_dev_config():
+    """Return the configured (base URL, token), ignoring overrides on Android."""
+    if update_runtime()["kind"] == "android":
+        return _JS_DEV_EMBEDDED_URL, ""
+    url, token = js_dev_remote_config()
+    return (url, token) if url else (JS_DEV, JS_DEV_TOKEN)
 
 
 _JS_DEV_ACTIVE_CACHE = {}
@@ -9145,6 +9156,12 @@ _JS_DEV_CACHE_LOCK = threading.Lock()
 _JS_DEV_EMBEDDED_LOCK = threading.Lock()
 _JS_DEV_EMBEDDED_ATTEMPT = None
 _JS_DEV_EMBEDDED_URL = "http://127.0.0.1:18097"
+
+
+def js_embedded_startup_mode():
+    # Boot installs the callback only in on-demand builds. It remains available
+    # after startup, so the startup strategy is independent of worker health.
+    return "on-demand" if callable(JSDEV_STARTER) else "eager"
 
 
 def js_embedded_starter(local_base):
@@ -9215,17 +9232,16 @@ def js_dev_probe(url, token, local_base, local_token, starter, force=False):
 
 
 def js_dev_active(force=False, *, start_embedded=False):
-    """Prefer a healthy remote; only execution may start the approved embedded worker."""
+    """Android uses built-in Node; other runtimes prefer a healthy saved remote."""
     global _JS_DEV_EMBEDDED_ATTEMPT
-    try:
-        js = (load_settings() or {}).get("js") or {}
-    except Exception:
-        js = {}
-    url = str(js.get("dev_url") or "").strip().rstrip("/")
-    token = str(js.get("token") or "").strip()
-    local_base = str(JS_DEV or "").strip().rstrip("/")
+    if update_runtime()["kind"] == "android":
+        url, token = "", ""
+        local_base, local_token = _JS_DEV_EMBEDDED_URL, ""
+    else:
+        url, token = js_dev_remote_config()
+        local_base, local_token = str(JS_DEV or "").strip().rstrip("/"), JS_DEV_TOKEN
     starter = js_embedded_starter(local_base)
-    args = (url, token, local_base, JS_DEV_TOKEN, starter)
+    args = (url, token, local_base, local_token, starter)
     out = js_dev_probe(*args, force=force)
     if not start_embedded or out["healthy"] or not out.get("embedded_selected"):
         return out
@@ -9252,9 +9268,11 @@ def js_dev_active(force=False, *, start_embedded=False):
 
 
 def js_engine_mode(active, kind):
+    if kind == "android":
+        return "embedded"
     if active.get("configured_remote") and not active.get("fallback") and not active.get("embedded_selected"):
         return "remote"
-    return "embedded" if kind == "android" else "local"
+    return "local"
 
 
 def js_embedded_pending(active):
@@ -9280,7 +9298,9 @@ def js_diagnostics():
     health = active.get("health") or {}
     mode = js_engine_mode(active, kind)
     engine = {"mode": mode, "online": bool(active.get("healthy")), "fallback": bool(active.get("fallback"))}
-    if mode == "embedded" and not engine["online"] and active.get("embedded_selected"):
+    if mode == "embedded":
+        engine.update(startupMode=js_embedded_startup_mode(), state="ready" if engine["online"] else "unavailable")
+    if mode == "embedded" and not engine["online"]:
         state, _, can_start = js_embedded_pending(active)
         if state in ("dormant", "starting", "unresponsive", "failed", "exited"):
             engine["state"] = state
@@ -10831,6 +10851,8 @@ def detection_capabilities(runtime, host=""):
     js_health = js_act.get("health") or {}
     js_engine = {"mode": js_mode, "online": js_online, "state": "ready" if js_online else "",
                  "version": str(js_health.get("node") or ""), "error": ""}
+    if js_mode == "embedded":
+        js_engine["startupMode"] = js_embedded_startup_mode()
     if js_act.get("fallback"):
         js_engine["fallback"] = True
         js_engine["fallbackFrom"] = "remote"

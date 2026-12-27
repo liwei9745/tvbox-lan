@@ -393,41 +393,54 @@ def check_lazy_js_tools(browser):
 
 
 def check_lazy_js_settings(browser):
-    with browser.new_context(service_workers="block", reduced_motion="reduce") as context:
-        errors, writes, statuses = [], [], []
-        mock_requests(context, "android", errors)
-        engine = {"mode": "embedded", "state": "dormant", "online": False, "canStart": True}
+    for width, height, zoom in ((375, 812, 100), (844, 390, 200)):
+        with browser.new_context(viewport={"width": width, "height": height}, is_mobile=True,
+                                 has_touch=True, service_workers="block", reduced_motion="reduce") as context:
+            errors, writes, statuses = [], [], []
+            mock_requests(context, "android", errors)
+            engine = {"mode": "embedded", "state": "dormant", "online": False,
+                      "canStart": True, "startupMode": "on-demand"}
 
-        def runtime(route):
-            statuses.append(route.request.method)
-            route.fulfill(json={"kind": "android", "capabilities": {"nodeRunner": engine["online"], "jsEngine": engine}})
+            def runtime(route):
+                statuses.append(route.request.method)
+                route.fulfill(json={"kind": "android", "capabilities": {"nodeRunner": engine["online"], "jsEngine": engine}})
 
-        def settings(route):
-            if route.request.method == "POST":
-                writes.append(route.request.post_data_json)
-            route.fulfill(json={"ok": True})
+            def settings(route):
+                if route.request.method == "POST":
+                    writes.append(route.request.post_data_json)
+                route.fulfill(json={"js": {"dev_url": "http://legacy.invalid:18097", "token": "fixture"}})
 
-        context.route(ORIGIN + "/api/runtime", runtime)
-        context.route(ORIGIN + "/api/settings", settings)
-        for endpoint in ("/api/publish", "/api/creds", "/api/rollout", "/api/service/status", "/api/emulator/ctl?act=status"):
-            context.route(ORIGIN + endpoint, lambda route: route.fulfill(json={"ok": False}))
-        page = context.new_page()
-        page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(ORIGIN + "/?nosse=1#/settings")
-        expect(page.locator("#jsDevState")).to_contain_text("内置 Node 待启动")
-        assert not writes
-        page.locator("#setJsDevUrl").fill("http://executor.invalid:18097")
-        button = page.locator("#btnSaveJsDev")
-        button.press("Enter")
-        expect(page.locator("#jsDevMsg")).to_contain_text("远程未连通；已切换到内置 Node，首次运行")
-        expect(button).to_be_focused()
-        engine.update(mode="remote", state="ready", online=True, canStart=False)
-        button.press("Enter")
-        expect(page.locator("#jsDevMsg")).to_have_text("已保存：远程执行器已连接，JS 预检可用")
-        expect(page.locator("#jsDevState")).to_contain_text("远程执行器 · 运行中")
-        assert writes == [{"section": "js", "values": {"dev_url": "http://executor.invalid:18097", "token": ""}}] * 2
-        assert statuses and set(statuses) == {"GET"}, statuses
-        assert not errors, errors
+            context.route(ORIGIN + "/api/runtime", runtime)
+            context.route(ORIGIN + "/api/settings", settings)
+            for endpoint in ("/api/publish", "/api/creds", "/api/rollout", "/api/service/status", "/api/emulator/ctl?act=status"):
+                context.route(ORIGIN + endpoint, lambda route: route.fulfill(json={"ok": False}))
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(ORIGIN + "/?nosse=1#/settings")
+            page.evaluate("zoom => { document.documentElement.style.fontSize = zoom + '%'; }", zoom)
+            if zoom > 100:
+                page.evaluate("document.documentElement.dataset.theme = 'light'")
+            node = page.locator("#cNode")
+            expect(node).to_be_visible()
+            expect(page.locator("#jsDevState")).to_contain_text("待启动")
+            expect(page.locator("#nodeCurrentMode")).to_contain_text("按需启动")
+            expect(page.locator("#setJsDevUrl, #setJsDevToken, #btnSaveJsDev")).to_have_count(0)
+            assert "legacy.invalid" not in page.content()
+            for control in ("#btnRefreshNode", "#btnCopyJsDiag", "#btnRestartNode"):
+                expect(node.locator(control)).to_be_visible()
+            button = node.locator("#btnRefreshNode")
+            engine.update(state="ready", online=True, canStart=False, version="v24.24.0")
+            button.press("Enter")
+            expect(page.locator("#jsDevState")).to_contain_text("运行中")
+            expect(page.locator("#nodeCurrentMode")).to_contain_text("按需启动")
+            expect(button).to_be_focused()
+            engine.update(startupMode="eager")
+            button.press("Enter")
+            expect(page.locator("#nodeCurrentMode")).to_contain_text("随服务启动")
+            assert not writes
+            assert statuses and set(statuses) == {"GET"}, statuses
+            assert not errors, errors
+
 
 
 if __name__ == "__main__":

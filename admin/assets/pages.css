@@ -243,9 +243,18 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .preset-heading b{font-size:15px}
 .preset-count{flex:0 0 auto;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--text-2);font-size:12px;font-weight:600;white-space:nowrap;background:var(--surface-2)}
 .preset-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px}
-.preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;align-items:stretch;margin-top:12px}
+.preset-actions .btn{min-height:44px;max-width:100%;white-space:normal}
+.preset-run{display:grid;gap:8px;min-width:0;padding:10px 12px;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow-wrap:anywhere}
+.preset-run-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
+.preset-run progress{width:100%;height:12px;accent-color:var(--accent)}
+.preset-run [role="status"]:empty,.preset-run [role="log"]:not([tabindex]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.preset-run [role="log"]{max-height:11rem;overflow:auto}
+.preset-run [role="log"] ul{margin:0;padding-inline-start:1.25em}
+.preset-run [role="log"] li+li{margin-block-start:4px}
+.preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px;align-items:stretch;margin-top:12px}
 .preset-item{position:relative;display:flex;align-items:center;gap:11px;min-width:0;min-height:64px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);cursor:pointer;transition:border-color var(--dur-1) var(--ease),background var(--dur-1) var(--ease)}
 .preset-item:hover{border-color:var(--line-2)}
+.preset-item:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .preset-item.on{border-color:rgba(90,162,255,.55);background:rgba(90,162,255,.11)}
 .preset-item input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .preset-check{width:24px;height:24px;flex:0 0 auto;display:grid;place-items:center;border:1.5px solid var(--line-2);border-radius:7px;background:var(--bg-deep)}

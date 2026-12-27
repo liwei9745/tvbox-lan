@@ -77,7 +77,10 @@ def bench(args):
         for name, (port, _) in PROBES.items():
             ports[name] = int(adb("forward", "tcp:0", f"tcp:{port}"))
         if args.unreachable_remote:
-            settings = request_json(ports["admin"], "/api/settings").get("js") or {}
+            config = request_json(ports["admin"], "/api/settings")
+            if "js" not in config:
+                raise RuntimeError("This Android build uses only embedded Node; remote fallback testing requires the earlier experimental APK")
+            settings = config.get("js") or {}
             if settings.get("dev_url") or settings.get("token"):
                 raise RuntimeError("Refusing to overwrite an existing remote executor configuration")
             original_js = {"dev_url": "", "token": ""}

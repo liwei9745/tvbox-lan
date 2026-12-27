@@ -1,0 +1,174 @@
+# -*- coding: utf-8 -*-
+"""Headless preset import tests with synthetic, manually settled API responses."""
+import json
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+try:
+    from playwright.sync_api import Error, expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+
+ASSETS = Path(__file__).resolve().parents[1] / "admin" / "assets"
+ORIGIN = "http://preset-import.test"
+SECRET_URL = "https://demo:secret-password@fixture.invalid/index.js.md5?token=secret-token"
+
+PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/components.css">
+<link rel="stylesheet" href="/assets/pages.css">
+<main id="page"></main>
+<script>
+window.pending = [];
+window.requests = [];
+window.metaRefreshes = 0;
+window.refreshSourceMeta = async () => { metaRefreshes++; return 42; };
+window.fetch = async (path, opt) => {
+  const body = opt?.body ? JSON.parse(opt.body) : null;
+  requests.push({path, body});
+  if (path === "/api/source-catalog") return Response.json({presets:PRESET_FIXTURE});
+  if (path === "/api/runtime") return Response.json({kind:"test", capabilities:{nodeRunner:true}});
+  if (path === "/api/health/summary") return Response.json({items:[{key:"saved-js", sourceType:"js"}]});
+  if (path === "/api/js/scan") return Response.json({ok:true});
+  if (path === "/api/import-js" || path === "/api/import-url") {
+    return new Promise(resolve => pending.push((data, status) => resolve(Response.json(data, {status}))));
+  }
+  throw Error("Unexpected mock path: " + path);
+};
+</script>
+<script type="module">
+  import importPage from "/assets/pages/import.js";
+  importPage(document.querySelector("#page"));
+</script>"""
+
+
+@unittest.skipUnless(sync_playwright, "Playwright is required for preset import browser tests")
+class PresetImportUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        p = sync_playwright().start()
+        cls.addClassCleanup(p.stop)
+        for channel in (None, "chrome", "msedge"):
+            try:
+                cls.browser = p.chromium.launch(channel=channel)
+                break
+            except Error:
+                continue
+        else:
+            raise unittest.SkipTest("No local Chromium browser is available")
+        cls.addClassCleanup(cls.browser.close)
+
+    def page(self, presets, width=375):
+        page = self.browser.new_page(viewport={"width": width, "height": 740}, reduced_motion="reduce")
+        self.addCleanup(page.close)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error))
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+
+        def route(handler):
+            url = urlsplit(handler.request.url)
+            if url.netloc != "preset-import.test":
+                return handler.abort()
+            if url.path == "/":
+                return handler.fulfill(content_type="text/html", body=PAGE.replace("PRESET_FIXTURE", json.dumps(presets)))
+            if url.path.startswith("/assets/"):
+                asset = ASSETS / url.path.removeprefix("/assets/")
+                if asset.is_file():
+                    return handler.fulfill(path=str(asset))
+            return handler.abort()
+
+        page.route("**/*", route)
+        page.goto(ORIGIN)
+        expect(page.locator("#presetList input")).to_have_count(len(presets))
+        return page
+
+    @staticmethod
+    def release(page, data, status=200):
+        page.wait_for_function("pending.length === 1")
+        page.evaluate("([data, status]) => pending.shift()(data, status)", [data, status])
+
+    def test_progress_tracks_request_settlement_and_sanitizes_outcomes(self):
+        presets = [
+            {"id": "mixed", "name": "测试配置", "format": "tvbox-json", "url": "https://fixture.invalid/config"},
+            {"id": "js", "name": "测试脚本", "format": "index-js-md5", "url": SECRET_URL},
+            {"id": "fail", "name": SECRET_URL, "format": "tvbox-json", "url": SECRET_URL},
+            {"id": "empty", "name": "测试空结果", "format": "tvbox-json", "url": "https://fixture.invalid/empty"},
+        ]
+        page = self.page(presets, width=320)
+        action = page.get_by_role("button", name="导入选中接口", exact=True)
+        log = page.get_by_role("log", name="预设导入日志")
+        progress = page.get_by_role("progressbar", name="预设导入进度")
+        expect(progress).to_be_hidden()
+        action.click()
+        expect(page.locator("#presetMsg")).to_contain_text("请先勾选")
+        page.get_by_role("button", name="全选", exact=True).press("Enter")
+        action.press("Enter")
+        expect(progress).to_have_attribute("max", "4")
+        expect(progress).to_have_attribute("value", "0")
+        expect(log).to_contain_text("1/4 测试配置：开始导入")
+        expect(page.locator("#presetImport")).to_be_disabled()
+        expect(page.locator("#presetList input").first).to_be_disabled()
+
+        self.release(page, {"results": [
+            {"status": "imported", "key": "config", "file": SECRET_URL, "reason": SECRET_URL},
+            {"status": "duplicate", "reason": SECRET_URL},
+            {"status": "skipped", "reason": SECRET_URL},
+            {"status": "invalid", "reason": "HTTP Error 404 for " + SECRET_URL},
+        ]})
+        expect(progress).to_have_attribute("value", "1")
+        expect(log).to_contain_text("测试配置：部分成功（新增/更新 1 条，重复 1 条，跳过 1 条，失败 1 条）")
+        expect(log).to_contain_text("接口地址不存在（404）")
+        expect(log).to_contain_text("2/4 测试脚本：开始导入")
+        self.release(page, {"ok": True, "added": [{"key": "saved-js", "name": SECRET_URL, "api": SECRET_URL}],
+                            "items": [{"status": "local", "file": SECRET_URL}]})
+        expect(progress).to_have_attribute("value", "2")
+        expect(log).to_contain_text("测试脚本：成功（新增/更新 1 条）")
+        self.release(page, {"error": "certificate has expired at " + SECRET_URL}, 502)
+        expect(progress).to_have_attribute("value", "3")
+        expect(log).to_contain_text("预设接口 3：失败（失败 1 条）")
+        expect(log).to_contain_text("请检查设备日期和时间")
+        self.release(page, {"results": []})
+        expect(progress).to_have_attribute("value", "4")
+        expect(progress).to_have_attribute("aria-valuetext", "已处理 4 / 4 个接口")
+        expect(log).to_contain_text("测试空结果：已跳过（跳过 1 条）")
+        expect(log.get_by_role("listitem")).to_have_count(8)
+        expect(page.locator("#presetMsg")).to_have_text("预设接口处理完毕：新增/更新 2 条，重复 1 条，跳过 2 条，失败 2 条。")
+        expect(action).to_be_enabled()
+        expect(page.locator("#presetList input").first).to_be_enabled()
+        self.assertNotRegex(page.locator("#page").inner_text(), r"secret-(?:token|password)|fixture\.invalid")
+        page.wait_for_function("requests.some(x => x.path === '/api/js/scan') && metaRefreshes === 1")
+        scans = page.evaluate("requests.filter(x => x.path === '/api/js/scan')")
+        self.assertEqual(scans[0]["body"]["keys"], ["saved-js"])
+        js_import = page.evaluate("requests.find(x => x.path === '/api/import-js').body")
+        self.assertEqual(js_import, {"urls": [SECRET_URL], "origin": "预设接口目录", "sourceName": "测试脚本"})
+        self.assertTrue(page.locator("#presetCard").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+
+    def test_log_is_bounded_and_resets_for_next_run(self):
+        presets = [{"id": f"test-{i}", "name": f"测试预设 {i}", "format": "tvbox-json",
+                    "url": f"https://fixture.invalid/{i}"} for i in range(1, 23)]
+        page = self.page(presets)
+        log = page.get_by_role("log", name="预设导入日志")
+        page.get_by_role("button", name="全选", exact=True).click()
+        page.get_by_role("button", name="导入选中接口", exact=True).click()
+        for _ in presets:
+            self.release(page, {"results": [{"status": "duplicate"}]})
+        expect(log.get_by_role("listitem")).to_have_count(40)
+        expect(log.get_by_role("listitem").first).to_have_text("3/22 测试预设 3：开始导入")
+        expect(log.get_by_role("listitem").last).to_have_text("22/22 测试预设 22：已跳过（重复 1 条）")
+        expect(page.locator("#presetLogLimit")).to_be_visible()
+
+        page.get_by_role("button", name="取消全选", exact=True).click()
+        page.get_by_role("checkbox", name="测试预设 1 TVBox JSON", exact=True).check()
+        page.get_by_role("button", name="导入选中接口", exact=True).click()
+        expect(log.get_by_role("listitem")).to_have_count(1)
+        expect(page.locator("#presetLogLimit")).to_be_hidden()
+        expect(page.locator("#presetProgress")).to_have_attribute("value", "0")
+        self.release(page, {"ok": True})
+        expect(log).to_contain_text("未收到有效的导入结果")
+        expect(page.locator("#presetProgress")).to_have_attribute("value", "1")
+
+
+if __name__ == "__main__":
+    unittest.main()

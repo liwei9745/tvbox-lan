@@ -2,6 +2,49 @@
 import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 
+const PRESET_LOG_LIMIT = 40;
+const PRESET_TLS_DATE = /certificate is not yet valid|certificate has expired/i;
+function presetLabel(row, index){
+  // Catalog names are display labels, never substitute the request URL.
+  const name = String(row.name || "").trim();
+  return /^[\p{L}\p{N} _·()（）-]{1,80}$/u.test(name) ? name : "预设接口 " + (index + 1);
+}
+function presetFailure(reason){
+  // Translate known failures; never echo server messages, paths or credentials.
+  const text = String(reason || "");
+  if(PRESET_TLS_DATE.test(text)) return "HTTPS 证书未生效或已过期，请检查设备日期和时间";
+  if(/CERTIFICATE_VERIFY_FAILED|self.signed certificate|SSL|TLS/i.test(text)) return "HTTPS 证书校验或连接失败";
+  if(/(?:HTTP(?: Error)?\s*)?(?:401|403)\b|Basic 认证/i.test(text)) return "接口要求认证或拒绝访问";
+  if(/HTTP(?: Error)?\s*404\b/i.test(text)) return "接口地址不存在（404）";
+  if(/timed?\s*out|超时/i.test(text)) return "连接接口超时，可检查网络后重试";
+  if(/MD5/i.test(text) && /校验失败|没有找到/.test(text)) return "JS 文件校验失败";
+  if(/JSON 解析失败|不是 TVBox/.test(text)) return "无法解析接口配置";
+  if(/下载失败|下载 py 失败|多仓拉取失败|fetch|network/i.test(text)) return "无法获取接口内容，可检查网络后重试";
+  return "未能导入此项，请稍后重试";
+}
+function presetResult(entry, name){
+  const item = entry || {};
+  const status = ["imported", "replaced", "duplicate", "skipped"].includes(item.status) ? item.status : "invalid";
+  const reason = status === "imported" ? "已新增源" : status === "replaced" ? "已更新源" :
+    status === "duplicate" ? "源已存在，未重复添加" : status === "skipped" ? "未找到可导入的内容或格式不受支持" :
+    presetFailure(item.reason);
+  return {file:name, status, reason, key:item.key};
+}
+function presetCounts(results){
+  const counts = {ok:0, duplicate:0, skipped:0, failed:0};
+  for(const r of results){
+    if(r.status === "imported" || r.status === "replaced") counts.ok++;
+    else if(r.status === "duplicate") counts.duplicate++;
+    else if(r.status === "skipped") counts.skipped++;
+    else counts.failed++;
+  }
+  return counts;
+}
+function presetCountText(c, includeZero){
+  return [["新增/更新", c.ok], ["重复", c.duplicate], ["跳过", c.skipped], ["失败", c.failed]]
+    .filter(([, n]) => includeZero || n).map(([label, n]) => label + " " + n + " 条").join("，");
+}
+
 export default async function importPage(root){
   let files = [];
   root.innerHTML =
@@ -79,9 +122,15 @@ export default async function importPage(root){
         '<button class="btn primary sm" id="presetImport" type="button">导入选中接口</button>' +
         '<button class="btn ghost sm" id="presetExport" type="button">导出当前全部源包</button>' +
       '</div>' +
+      '<section class="preset-run" aria-labelledby="presetProgressLabel">' +
+        '<div class="preset-run-head"><b id="presetProgressLabel">预设导入进度</b><span id="presetProgressText">等待开始</span></div>' +
+        '<progress id="presetProgress" value="0" max="1" aria-labelledby="presetProgressLabel" hidden></progress>' +
+        '<div id="presetMsg" role="status"></div>' +
+        '<div id="presetLog" role="log" aria-label="预设导入日志" aria-relevant="additions"><ul></ul></div>' +
+        '<div id="presetLogLimit" class="hint" hidden>仅保留最近 40 条日志。</div>' +
+      '</section>' +
       '<div id="presetList" class="preset-grid">读取中…</div>' +
       '<div class="preset-foot">' +
-        '<div id="presetMsg" class="hint" role="status"></div>' +
         '<div class="hint">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div>' +
       '</div>' +
     '</div>' +
@@ -264,31 +313,35 @@ export default async function importPage(root){
   });
   const drop = $("#drop"), input = $("#fileInput");
   let presetRows = [];
-  const presetBoxes = () => Array.from(document.querySelectorAll("[data-preset]"));
+  const presetList = $("#presetList");
+  const presetAll = $("#presetAll"), presetImport = $("#presetImport"), presetCount = $("#presetCount");
+  const presetBoxes = () => Array.from(presetList.querySelectorAll("[data-preset]"));
   function syncPresetAll(){
     const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
-    const b = $("#presetAll"); if(b){ b.textContent = all ? "取消全选" : "全选"; b.setAttribute("aria-pressed", all ? "true" : "false"); }
+    presetAll.textContent = all ? "取消全选" : "全选";
+    presetAll.setAttribute("aria-pressed", all ? "true" : "false");
     boxes.forEach(x => { const it = x.closest(".preset-item"); if(it) it.classList.toggle("on", x.checked); });
-    const c = $("#presetCount"); if(c) c.textContent = "已选 " + boxes.filter(x => x.checked).length + " / " + boxes.length;
+    presetCount.textContent = "已选 " + boxes.filter(x => x.checked).length + " / " + boxes.length;
   }
   async function refreshSourceMeta(){
     try{ if(typeof window.refreshSourceMeta === "function") return await window.refreshSourceMeta(); }catch(_){}
     return null;
   }
-  $("#presetList").addEventListener("change", e => { if(e.target && e.target.matches("[data-preset]")) syncPresetAll(); });
-  $("#presetAll").addEventListener("click", () => {
+  presetList.addEventListener("change", e => { if(e.target && e.target.matches("[data-preset]")) syncPresetAll(); });
+  presetAll.addEventListener("click", () => {
     const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
     boxes.forEach(x => { x.checked = !all; }); syncPresetAll();
   });
   api("/api/source-catalog").then(d => {
+    if(!presetList.isConnected) return;
     presetRows = d.presets || [];
-    $("#presetList").innerHTML = presetRows.length ? presetRows.map(x => '<label class="preset-item">'
-      + '<input type="checkbox" data-preset="' + esc(x.id) + '" aria-label="' + esc((x.name || "") + " " + (x.format || "")) + '">'
+    presetList.innerHTML = presetRows.length ? presetRows.map((x, i) => '<label class="preset-item">'
+      + '<input type="checkbox" data-preset="' + esc(x.id) + '">'
       + '<span class="preset-check" aria-hidden="true"></span>'
-      + '<span class="preset-text"><span class="preset-name">' + esc(x.name) + '</span>'
-      + '<span class="preset-fmt">' + esc(x.format || "接口") + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
+      + '<span class="preset-text"><span class="preset-name">' + esc(presetLabel(x, i)) + '</span>'
+      + '<span class="preset-fmt">' + (x.format === "index-js-md5" ? "index-js-md5" : "TVBox JSON") + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
     syncPresetAll();
-  }).catch(e => { $("#presetList").textContent = "接口目录读取失败：" + e.message; });
+  }).catch(() => { presetList.textContent = "接口目录读取失败，请刷新页面后重试。"; });
   async function sourcePackRequest(body){
     const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok||!j.ok) throw Error(j.error||"源包操作失败"); return j;
   }
@@ -302,42 +355,81 @@ export default async function importPage(root){
     try{const r=await sourcePackRequest({data:b64}); $("#sourcePackMsg").textContent="包含 "+(r.preview?.total||0)+" 个源；新增 "+(r.preview?.add?.length||0)+"，重复 "+(r.preview?.duplicate?.length||0)+"，冲突 "+(r.preview?.conflict?.length||0); $("#sourcePackApply").disabled=false;}catch(e){$("#sourcePackMsg").textContent="检查失败："+e.message; $("#sourcePackApply").disabled=true;}
   });
   $("#sourcePackApply").addEventListener("click",async()=>{if(!sourcePackData)return; if(!confirm("合并导入源包？新增源进入候选区，重复项跳过。"))return; try{const r=await sourcePackRequest({action:"apply",data:sourcePackData,confirm:true});$("#sourcePackMsg").textContent="已新增 "+r.added+" 个源"; }catch(e){toast(e.message,true)}});
-  $("#presetImport").addEventListener("click", async () => {
-    const ids = Array.from(document.querySelectorAll("[data-preset]:checked")).map(x => x.dataset.preset);
-    const rows = presetRows.filter(x => ids.includes(x.id));
-    if(!rows.length) return toast("先勾选接口", true);
-    const btn = $("#presetImport"); btn.disabled = true; btn.textContent = "正在导入…";
+  const progress = $("#presetProgress"), progressText = $("#presetProgressText"), presetMsg = $("#presetMsg");
+  const presetLog = $("#presetLog"), presetLogList = presetLog.querySelector("ul"), presetLogLimit = $("#presetLogLimit");
+  const importResult = $("#impResult");
+  function logPreset(text){
+    const following = presetLog.scrollHeight - presetLog.scrollTop - presetLog.clientHeight <= 4;
+    const item = document.createElement("li");
+    item.textContent = text;
+    presetLogList.appendChild(item);
+    if(presetLogList.childElementCount > PRESET_LOG_LIMIT){
+      presetLogList.firstElementChild.remove();
+      presetLogLimit.hidden = false;
+    }
+    if(following) presetLog.scrollTop = presetLog.scrollHeight;
+  }
+  function setPresetProgress(done, total){
+    const text = "已处理 " + done + " / " + total + " 个接口";
+    progress.max = total;
+    progress.value = done;
+    progress.setAttribute("aria-valuetext", text);
+    progressText.textContent = text;
+  }
+  async function importPreset(row, name){
+    const isJs = row.format === "index-js-md5";
+    const response = await api(isJs ? "/api/import-js" : "/api/import-url", {
+      urls:[row.url], origin:"预设接口目录", sourceName:row.name
+    });
+    if(!response || response.error || response.ok === false ||
+      (isJs ? !Array.isArray(response.added) || !Array.isArray(response.items) : !Array.isArray(response.results))){
+      return [{file:name, status:"invalid", reason:"未收到有效的导入结果，请稍后重试"}];
+    }
+    const items = isJs ? jsImportResults(response, "") : response.results;
+    return items.length ? items.map(item => presetResult(item, name)) :
+      [{file:name, status:"skipped", reason:"接口没有返回可导入的内容"}];
+  }
+  presetImport.addEventListener("click", async () => {
+    if(presetImport.disabled) return;
+    const boxes = presetBoxes();
+    const ids = new Set(boxes.filter(x => x.checked).map(x => x.dataset.preset));
+    const rows = presetRows.map((row, index) => ({row, name:presetLabel(row, index)})).filter(x => ids.has(x.row.id));
+    if(!rows.length){ presetMsg.textContent = "请先勾选要导入的接口。"; return; }
+    presetImport.disabled = presetAll.disabled = true;
+    boxes.forEach(box => { box.disabled = true; });
+    presetImport.textContent = "正在导入…";
+    presetMsg.textContent = "";
+    presetLogList.replaceChildren();
+    presetLog.setAttribute("tabindex", "0");
+    presetLogLimit.hidden = true;
+    setPresetProgress(0, rows.length);
+    progress.hidden = false;
     const results = [];
     try{
-      for(let i=0;i<rows.length;i++){
-        const x=rows[i]; const msg=$("#presetMsg"); if(msg) msg.textContent="正在导入 "+(i+1)+"/"+rows.length+"："+x.name;
-        try{
-          if(x.format === "index-js-md5"){
-            const r=await api("/api/import-js",{urls:[x.url],origin:"预设接口目录",sourceName:x.name});
-            const added=r.added||[];
-            const seen=new Set(added.map(a=>a.api));
-            for(const a of added) results.push({file:a.api||a.name||x.url,status:"imported",key:a.key,reason:"已新增 JS 源："+(a.name||"")});
-            for(const it of (r.items||[])){
-              if(it.status==="local"||it.status==="remote") continue;
-              if(it.status==="duplicate") results.push({file:it.file||x.url,status:"duplicate",reason:it.reason||"源已存在，已跳过"});
-              else results.push({file:it.file||x.url,status:it.status||"skipped",reason:it.reason||""});
-            }
-          } else {
-            const r=await api("/api/import-url",{urls:[x.url],origin:"预设接口目录",sourceName:x.name});
-            for(const y of (r.results||[])) results.push(Object.assign({},y,{file:y.file||x.url}));
-          }
-        }catch(e){ results.push({file:x.name+"（"+x.url+"）",status:"invalid",reason:e.message||String(e)}); }
+      for(let i=0; i<rows.length; i++){
+        const {row, name} = rows[i];
+        const prefix = (i+1) + "/" + rows.length + " " + name + "：";
+        logPreset(prefix + "开始导入");
+        let items;
+        try{ items = await importPreset(row, name); }
+        catch(e){ items = [{file:name, status:"invalid", reason:presetFailure(e?.message)}]; }
+        for(const item of items) results.push(item);
+        const c = presetCounts(items);
+        const outcome = c.ok ? (c.skipped || c.failed ? "部分成功" : "成功") : c.failed ? "失败" : "已跳过";
+        const detail = items.find(item => item.status === "invalid") || items.find(item => item.status === "skipped");
+        setPresetProgress(i+1, rows.length);
+        logPreset(prefix + outcome + "（" + presetCountText(c, false) + "）" + (detail ? "。" + detail.reason : ""));
       }
-      const ok=results.filter(y=>["imported","replaced"].includes(y.status)).length;
-      const dup=results.filter(y=>y.status==="duplicate").length;
-      const bad=results.length-ok-dup;
-      if(results.length) show(results);
-      const totalSites=await refreshSourceMeta();
-      const msg=$("#presetMsg"); if(msg) msg.textContent="导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条，失败 "+bad+" 条"+(totalSites!==null?"；当前共 "+totalSites+" 个源":"");
-      if(msg && results.some(y => /CERTIFICATE_VERIFY_FAILED|certificate is not yet valid|certificate has expired/i.test(String(y.reason || "")))) msg.textContent += "；检测到设备系统时间不正确，HTTPS 证书尚未生效。请到 Android 设置 → 日期和时间，开启自动设置时间后再试。";
-      autoCheck(results);
-      toast("预设接口导入完成：新增/更新 "+ok+" 条，重复 "+dup+" 条", !ok && bad>0);
-    } finally { btn.disabled=false; btn.textContent="导入选中接口"; }
+      if(!presetImport.isConnected) return;
+      const counts = presetCounts(results);
+      presetMsg.textContent = "预设接口处理完毕：" + presetCountText(counts, true) + "。";
+      show(results, importResult);
+      autoCheck(results, {resultBox:importResult, safeErrors:true});
+    } finally {
+      presetImport.disabled = presetAll.disabled = false;
+      presetImport.textContent = "导入选中接口";
+      boxes.forEach(box => { box.disabled = false; });
+    }
   });
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
   function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
@@ -477,7 +569,7 @@ export default async function importPage(root){
     catch(e){ toast(e.message, true); }
   });
 
-  async function autoCheck(results){
+  async function autoCheck(results, {resultBox = $("#impResult"), safeErrors = false} = {}){
     if(!results || !results.length) return;
     if(!$("#impAuto") || !$("#impAuto").checked) return;
     const keys = [...new Set(results.filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean))];
@@ -495,13 +587,13 @@ export default async function importPage(root){
       if(pyKeys.length){ try{ const r = await api("/api/stage", {action:"check", keys:pyKeys}); if(r.started) started += pyKeys.length; }catch(e){} }
       const other = keys.length - cmsKeys.length - pyKeys.length - jsKeys.length;
       if(started){
-        const box = $("#impResult");
+        const box = resultBox;
         if(box) box.insertAdjacentHTML("beforeend", '<div class="hint" style="margin-top:8px">已自动开始检测 ' + started + ' 个源：<a href="#/stage">去检测中心看结果</a>' + (other ? ('；另有 ' + other + ' 个客户端源不支持服务端自动检测，可用本机实播/客户端验证') : '') + '</div>');
         toast("已自动开始检测 " + started + " 个源");
       }else if(keys.length){
         toast("本次新增源暂不支持自动检测：" + (other || keys.length) + " 个，可用本机实播/客户端验证", false);
       }
-    }catch(e){ toast("自动检测失败：" + e.message, true); }
+    }catch(e){ toast(safeErrors ? "未能启动自动检测，请稍后到检测中心重试" : "自动检测失败：" + e.message, true); }
   }
 
   const jsFile = $("#jsFile");
@@ -559,14 +651,14 @@ export default async function importPage(root){
       autoCheck(results);
     }catch(e){ $("#catMsg").textContent = "导入失败：" + e.message; }
   });
-  function show(results){
+  function show(results, resultBox = $("#impResult")){
     const count = (st) => results.filter(x => x.status === st).length;
     const ok = count("imported") + count("replaced");
     const dup = count("duplicate");
     const bad = results.length - ok - dup;
     const statusLabel = { imported:"已导入", replaced:"已替换", duplicate:"已存在", skipped:"已跳过", invalid:"失败", local:"已下载", remote:"已登记" };
     const statusClass = (st) => st === "imported" || st === "replaced" ? "ok" : st === "duplicate" || st === "skipped" ? "warn" : "bad";
-    $("#impResult").innerHTML = card("导入结果",
+    resultBox.innerHTML = card("导入结果",
       '<div class="row" style="gap:6px">' + tag("成功 " + ok, "ok") + (dup ? tag("已存在 " + dup, "warn") : "") +
       (bad ? tag("未导入 " + bad, "bad") : "") + tag("共 " + results.length + " 条") + "</div>" +
       '<div class="imp-result-list">' +
