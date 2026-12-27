@@ -1001,20 +1001,22 @@ def task_in_window(task, now=None):
     return cur >= a or cur < b
 
 
-def jscheck_loop():
-    while True:
+def jscheck_loop(stop):
+    while not stop.is_set():
         try:
-            time.sleep(6 * 3600)
+            if stop.wait(6 * 3600):
+                return
             if not task_enabled("jscheck"):
                 continue
             if js_sources():
                 js_scan(promote=True, deep=True, demote_bad=True, start_embedded=False)
         except Exception:
-            time.sleep(600)
+            if stop.wait(600):
+                return
 
 
-def crawl_loop():
-    while True:
+def crawl_loop(stop):
+    while not stop.is_set():
         try:
             hrs = 12.0
             try:
@@ -1023,7 +1025,8 @@ def crawl_loop():
                     hrs = float(v)
             except Exception:
                 pass
-            time.sleep(max(600, int(hrs * 3600)))
+            if stop.wait(max(600, int(hrs * 3600))):
+                return
             if not task_enabled("crawl"):
                 continue
             now_ts = int(time.time())
@@ -1037,7 +1040,8 @@ def crawl_loop():
             if due and not CRAWL_JOB["running"]:
                 run_crawls(ids=[t["id"] for t in due], scan=True)
         except Exception:
-            time.sleep(600)
+            if stop.wait(600):
+                return
 
 
 def _crawl_add_jar(cfg, name, api, spider, have, tag=None):
@@ -7874,22 +7878,18 @@ def monitor_once(limit=30):
     return len(rows), changed
 
 
-def monitor_loop():
-    while True:
+def monitor_loop(stop):
+    while not stop.is_set():
         try:
             interval = max(300, load_rollout()["interval"])
-            time.sleep(interval)
+            if stop.wait(interval):
+                return
             if not task_enabled("monitor"):
                 continue
             monitor_once()
         except Exception:
-            time.sleep(300)
-
-
-def start_monitor():
-    t = threading.Thread(target=monitor_loop, daemon=True)
-    t.start()
-    return t
+            if stop.wait(300):
+                return
 
 
 # ---------------------------------------------------------------- 深度扫描（多线路/多集/多策略）
@@ -8664,27 +8664,31 @@ def start_engine_scan(keys=None):
     return True
 
 
-def engine_loop():
+def engine_loop(stop):
     """定时引擎扫描（默认每 6 小时），失败不影响主流程"""
-    while True:
+    while not stop.is_set():
         try:
             try:
                 hrs = float((load_settings().get("scan") or {}).get("auto_hours") or ENGINE_AUTO_HOURS)
             except Exception:
                 hrs = ENGINE_AUTO_HOURS
-            time.sleep(max(1800, int(hrs * 3600)))
+            if stop.wait(max(1800, int(hrs * 3600))):
+                return
             if not task_enabled("engine"):
                 continue
             try:
                 cms_scan()
             except Exception:
                 pass
+            if stop.is_set():
+                return
             try:
                 conflux_scan(start_embedded=False)
             except Exception:
                 pass
         except Exception:
-            time.sleep(600)
+            if stop.wait(600):
+                return
 
 
 
@@ -11122,7 +11126,33 @@ def gh_update_check(asset=None, force=False):
             "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
 
 
-class _DualStackHTTPServer(ThreadingHTTPServer):
+class _AdminHTTPServer(ThreadingHTTPServer):
+    def __init__(self, *args, **kwargs):
+        self._stop_background = threading.Event()
+        self._background_threads = []
+        super().__init__(*args, **kwargs)
+
+    def start_background(self):
+        for name, loop in (("monitor", monitor_loop), ("engine", engine_loop),
+                           ("crawl", crawl_loop), ("jscheck", jscheck_loop)):
+            thread = threading.Thread(target=loop, args=(self._stop_background,),
+                                      daemon=True, name="admin-" + name)
+            thread.start()
+            self._background_threads.append(thread)
+
+    def server_close(self):
+        self._stop_background.set()
+        try:
+            super().server_close()
+        finally:
+            # Wake idle loops promptly. An in-flight job must finish its current work.
+            deadline = time.monotonic() + 1
+            for thread in self._background_threads:
+                if thread is not threading.current_thread():
+                    thread.join(max(0, deadline - time.monotonic()))
+
+
+class _DualStackHTTPServer(_AdminHTTPServer):
     address_family = socket.AF_INET6
 
     def server_bind(self):
@@ -11143,7 +11173,7 @@ def make_http_server(host=None, port=None, handler=None):
             return _DualStackHTTPServer(("::", port), handler)
         except OSError:
             pass
-    return ThreadingHTTPServer((host, port), handler)
+    return _AdminHTTPServer((host, port), handler)
 
 
 def start_server():
@@ -11155,10 +11185,7 @@ def start_server():
     load_liveness()
     srv = make_http_server()
     try:
-        start_monitor()
-        threading.Thread(target=engine_loop, daemon=True, name="admin-engine").start()
-        threading.Thread(target=crawl_loop, daemon=True, name="admin-crawl").start()
-        threading.Thread(target=jscheck_loop, daemon=True, name="admin-jscheck").start()
+        srv.start_background()
     except Exception:
         srv.server_close()
         raise
