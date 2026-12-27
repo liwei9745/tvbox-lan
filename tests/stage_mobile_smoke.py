@@ -448,9 +448,11 @@ if __name__ == "__main__":
     parser.add_argument("--tv-js-cancellation", action="store_true",
                         help="Run only the simulated D-pad and Enter cancellation check.")
     parser.add_argument("--lazy-js", action="store_true", help="Run only the cold JS UI checks.")
+    parser.add_argument("--bundled-chromium", action="store_true",
+                        help="Use Playwright-managed Chromium instead of system Chrome.")
     args = parser.parse_args()
     with sync_playwright() as playwright:
-        with playwright.chromium.launch(channel="chrome") as browser:
+        with playwright.chromium.launch(channel=None if args.bundled_chromium else "chrome") as browser:
             if not args.lazy_js:
                 print("stage: simulated TV remote JS cancellation", flush=True)
                 check_js_cancellation(browser, tv=True)

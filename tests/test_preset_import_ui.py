@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Headless preset import tests with synthetic, manually settled API responses."""
 import json
+import os
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -8,6 +9,8 @@ from urllib.parse import urlsplit
 try:
     from playwright.sync_api import Error, expect, sync_playwright
 except ImportError:
+    if os.environ.get("TVBOX_REQUIRE_BROWSER_TESTS") == "1":
+        raise
     sync_playwright = None
 
 ASSETS = Path(__file__).resolve().parents[1] / "admin" / "assets"
@@ -50,6 +53,10 @@ class PresetImportUiTests(unittest.TestCase):
     def setUpClass(cls):
         p = sync_playwright().start()
         cls.addClassCleanup(p.stop)
+        if os.environ.get("TVBOX_REQUIRE_BROWSER_TESTS") == "1":
+            cls.browser = p.chromium.launch()
+            cls.addClassCleanup(cls.browser.close)
+            return
         for channel in (None, "chrome", "msedge"):
             try:
                 cls.browser = p.chromium.launch(channel=channel)

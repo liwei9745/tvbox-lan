@@ -29,6 +29,24 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python -B -m unittest discover -s tests -p "test*.py" -v
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+      - name: Verify preset import progress and logs
+        env:
+          TVBOX_REQUIRE_BROWSER_TESTS: "1"
+        run: python -B -m unittest discover -s tests -p test_preset_import_ui.py -v
+      - name: Verify Android Node settings and detection center
+        run: python -B tests/stage_mobile_smoke.py --bundled-chromium
   js-syntax:
     runs-on: ubuntu-latest
     steps:
