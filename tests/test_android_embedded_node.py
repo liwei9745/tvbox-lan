@@ -19,7 +19,8 @@ class AndroidEmbeddedNodeContractTests(unittest.TestCase):
         rwf = (ROOT / ".github/workflows/release-all.yml").read_text(encoding="utf-8")
         self.assertIn("nodejs-mobile-android-24.24.0-0.zip", rwf)
         self.assertNotIn("nodejs-mobile-android-lite-24.24.0-0.zip", rwf)
-        self.assertIn("lib/%s/libnode.so", wf)
+        self.assertIn("tools/verify_android_apks.py", wf)
+        self.assertIn("lib/%s/libnode.so", rwf)
         for a in ("arm64-v8a", "armeabi-v7a", "x86_64"): self.assertIn(a, wf)
 
     def test_embedded_worker_threads_paths(self):

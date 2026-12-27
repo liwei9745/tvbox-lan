@@ -10,10 +10,12 @@ class AndroidAbiSplitTests(unittest.TestCase):
     def test_workflows_verify_and_publish_split_apks(self):
         a = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         r = (ROOT / ".github/workflows/release-all.yml").read_text(encoding="utf-8")
-        for w in (a, r):
-            self.assertIn("expected 8 flavored ABI APKs", w)
-            self.assertIn("universal APK missing ABIs", w)
-            self.assertIn("split APK must have exactly one ABI", w)
+        self.assertIn("tools/verify_android_apks.py", a)
+        self.assertIn("app/build/outputs/apk/**/*.apk", a)
+        self.assertIn("app/build/outputs/apk/SHA256SUMS", a)
+        self.assertIn("expected 8 flavored ABI APKs", r)
+        self.assertIn("universal APK missing ABIs", r)
+        self.assertIn("split APK must have exactly one ABI", r)
         self.assertIn('test "${#APKS[@]}" -eq 8', r)
         self.assertIn("find dist -type f -name 'app-*-release.apk'", r)
         self.assertIn('TVBox-LAN-${VERSION}-android-${suffix}.apk', r)

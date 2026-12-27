@@ -36,6 +36,8 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true"
         android:supportsRtl="true">
+        <meta-data android:name="com.liwei9745.tvboxlan.JSDEV_MODE" android:value="${jsdevMode}" />
+        <meta-data android:name="com.liwei9745.tvboxlan.SOURCE_COMMIT" android:value="${sourceCommit}" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

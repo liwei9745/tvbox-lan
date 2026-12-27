@@ -115,12 +115,14 @@ class LifecycleStaticTests(unittest.TestCase):
         svc = (ANDROID / "java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
         boot = (ROOT / "apps/tvbox-lan-android/app/src/main/python/tvbox_boot.py").read_text(encoding="utf-8")
         self.assertIn("listener_health_json", boot); self.assertIn("JSONObject(raw)", svc); self.assertNotIn(".toJava(Map::class.java)", svc)
-        for wf in (ROOT / ".github/workflows/android.yml", ROOT / ".github/workflows/release-all.yml"):
-            text = wf.read_text(encoding="utf-8")
-            if wf.name == "android.yml" or "\n  android:\n" in text:
-                segment = text if wf.name == "android.yml" else text.split("\n  android:\n",1)[1]
-                self.assertIn("lib/%s/libnode.so", segment); self.assertIn("lib/%s/%s", segment); self.assertIn("('libnode.so', 'libpython3.11.so')", segment)
-                for a in ("armeabi-v7a", "arm64-v8a", "x86_64"): self.assertIn(a, segment)
+        manual = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/verify_android_apks.py", manual)
+        for a in ("armeabi-v7a", "arm64-v8a", "x86_64"): self.assertIn(a, manual)
+        release = (ROOT / ".github/workflows/release-all.yml").read_text(encoding="utf-8")
+        if "\n  android:\n" in release:
+            segment = release.split("\n  android:\n", 1)[1]
+            self.assertIn("lib/%s/libnode.so", segment); self.assertIn("lib/%s/%s", segment); self.assertIn("('libnode.so', 'libpython3.11.so')", segment)
+            for a in ("armeabi-v7a", "arm64-v8a", "x86_64"): self.assertIn(a, segment)
 
     def test_device_confirmations_are_inline_and_import_qr_is_wired(self):
         page = (ROOT / "admin/assets/pages/devices.js").read_text(encoding="utf-8")

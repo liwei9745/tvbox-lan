@@ -28,6 +28,8 @@ env:
   ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
   ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
   NODE_RUNTIME: ${{ inputs.node_runtime || 'full' }}
+  TVBOX_JSDEV_ON_DEMAND: ${{ github.ref == 'refs/heads/experiment/jsdev-on-demand' && inputs.jsdev_on_demand == true && '1' || '0' }}
+  TVBOX_SOURCE_COMMIT: ${{ github.sha }}
 
 jobs:
   build:
@@ -49,7 +51,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           ls "$ANDROID_HOME" | head -20
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.7"
@@ -89,56 +91,58 @@ jobs:
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/tvbox-lan-android/app/release-key.jks
       - name: Build APK (Release if keystore exists, else Debug)
+        id: build_apks
         working-directory: apps/tvbox-lan-android
         env:
-          TVBOX_JSDEV_ON_DEMAND: ${{ github.ref == 'refs/heads/experiment/jsdev-on-demand' && inputs.jsdev_on_demand == true && '1' || '0' }}
           ANDROID_STORE_FILE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release-key.jks' || '' }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TVBOX_SOURCE_COMMIT"
           if [ -f "app/release-key.jks" ]; then
             echo "Building signed RELEASE APK..."
             gradle --no-daemon assembleRelease
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
             echo "Building DEBUG APK (no keystore secret configured)..."
             gradle --no-daemon assembleDebug
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
           fi
-      - name: Verify APK contents
+      - name: Verify signed APKs and write SHA256SUMS
+        env:
+          BUILD_TYPE: ${{ steps.build_apks.outputs.build_type }}
         run: |
-          set -e
-          python3 - <<'PY'
-          import zipfile, sys, glob, os
-          apks = sorted(glob.glob('apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk', recursive=True))
-          print("APKs:", len(apks), apks)
-          if len(apks) != 8:
-              sys.exit("expected 8 flavored ABI APKs (2 editions x 3 ABIs + universal), got %d" % len(apks))
-          abis_all = ('armeabi-v7a', 'arm64-v8a', 'x86_64')
-          need = ['assets/tvbox/admin/admin.py', 'assets/tvbox/admin/app.html', 'assets/tvbox/player/player.py', 'assets/chaquopy/app.imy', 'assets/tvbox/tools/jsdev/worker.mjs']
-          for apk in apks:
-              z = zipfile.ZipFile(apk)
-              names = z.namelist()
-              missing = [n for n in need if n not in names]
-              if missing:
-                  print("MISSING:", apk, missing)
-                  sys.exit(1)
-              libs = [a for a in abis_all if ('lib/%s/libnode.so' % a) in names]
-              if 'universal' in os.path.basename(apk):
-                  if set(libs) != set(abis_all):
-                      sys.exit("universal APK missing ABIs: %s %s" % (apk, libs))
-              elif len(libs) != 1:
-                  sys.exit("split APK must have exactly one ABI: %s %s" % (apk, libs))
-              for a in libs:
-                  for lib in ('libnode.so', 'libpython3.11.so'):
-                      if ('lib/%s/%s' % (a, lib)) not in names:
-                          sys.exit("missing %s for %s in %s" % (lib, a, apk))
-              print("APK verified:", os.path.basename(apk), len(names), "entries, size", round(os.path.getsize(apk)/1048576, 2), "MB", libs)
-          PY
+          set -euo pipefail
+          if [ "$BUILD_TYPE" = release ]; then
+            keystore="apps/tvbox-lan-android/app/release-key.jks"
+            alias="$ANDROID_KEY_ALIAS"
+            export VERIFY_STORE_PASSWORD="$ANDROID_STORE_PASSWORD"
+          else
+            keystore="$HOME/.android/debug.keystore"
+            alias=androiddebugkey
+            export VERIFY_STORE_PASSWORD=android
+          fi
+          signer=$(keytool -exportcert -keystore "$keystore" -alias "$alias" \
+            -storepass:env VERIFY_STORE_PASSWORD | sha256sum)
+          unset VERIFY_STORE_PASSWORD
+          mode=eager
+          if [ "$TVBOX_JSDEV_ON_DEMAND" = 1 ]; then mode=on-demand; fi
+          apk_root=apps/tvbox-lan-android/app/build/outputs/apk
+          python3 tools/verify_android_apks.py "$apk_root" \
+            --build-type "$BUILD_TYPE" --mode "$mode" --commit "$TVBOX_SOURCE_COMMIT" \
+            --signer-sha256 "${signer%% *}" \
+            --apksigner "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          (cd "$apk_root" && sha256sum --check SHA256SUMS)
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: tvbox-lan-android
-          path: apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk
+          path: |
+            apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk
+            apps/tvbox-lan-android/app/build/outputs/apk/SHA256SUMS
           if-no-files-found: error
 
   release:

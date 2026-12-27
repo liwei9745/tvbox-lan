@@ -2,6 +2,13 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'com.chaquo.python'
 
+// One source for the runtime flag and the metadata sealed inside the APK.
+def jsdevOnDemand = providers.environmentVariable("TVBOX_JSDEV_ON_DEMAND").orElse("0").get() == "1"
+def sourceCommit = providers.environmentVariable("TVBOX_SOURCE_COMMIT").orElse("unknown").get()
+if (!(sourceCommit == "unknown" || sourceCommit ==~ /[0-9a-f]{40}/)) {
+    throw new GradleException("TVBOX_SOURCE_COMMIT must be a full lowercase Git SHA")
+}
+
 android {
     namespace 'com.liwei9745.tvboxlan'
     compileSdk 35
@@ -14,8 +21,12 @@ android {
         targetSdk 35
         versionCode 52
         versionName "0.3.48"
-        manifestPlaceholders = [appName: "TVBox-LAN"]
-        buildConfigField "boolean", "JSDEV_ON_DEMAND", (System.getenv("TVBOX_JSDEV_ON_DEMAND") == "1").toString()
+        manifestPlaceholders = [
+            appName: "TVBox-LAN",
+            jsdevMode: jsdevOnDemand ? "on-demand" : "eager",
+            sourceCommit: "git:${sourceCommit}"
+        ]
+        buildConfigField "boolean", "JSDEV_ON_DEMAND", jsdevOnDemand.toString()
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
@@ -104,5 +115,4 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
 }
-
 
