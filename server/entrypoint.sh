@@ -39,7 +39,14 @@ ADMIN_PID=$!
 ROOT=/srv PORT=8001 HOST=0.0.0.0 python3 -u /srv/player/player.py &
 PLAYER_PID=$!
 
-trap 'kill $NGINX_PID $ADMIN_PID $PLAYER_PID $JSDEV_PID 2>/dev/null; wait; exit 0' TERM INT
-wait -n $NGINX_PID $ADMIN_PID $PLAYER_PID $JSDEV_PID 2>/dev/null || true
+trap 'kill $NGINX_PID $ADMIN_PID $PLAYER_PID $JSDEV_PID 2>/dev/null; wait || true; exit 0' TERM INT
+
+# 镜像里的 /bin/sh 是 dash，没有 bash 的 wait -n。轮询所有子进程；
+# 任意一个退出就整体停止并交给 Docker restart 策略，避免容器“空转”。
+while kill -0 "$NGINX_PID" 2>/dev/null && kill -0 "$ADMIN_PID" 2>/dev/null \
+      && kill -0 "$PLAYER_PID" 2>/dev/null && kill -0 "$JSDEV_PID" 2>/dev/null; do
+  sleep 1
+done
 kill $NGINX_PID $ADMIN_PID $PLAYER_PID $JSDEV_PID 2>/dev/null || true
 wait
+exit 1

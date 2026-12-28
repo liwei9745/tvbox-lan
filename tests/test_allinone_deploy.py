@@ -69,6 +69,15 @@ class AllInOneImageTests(unittest.TestCase):
         self.assertLess(generated, text.index("worker.mjs"))
         self.assertLess(generated, text.index("admin/admin.py"))
 
+    def test_entrypoint_uses_posix_supervision(self):
+        # 镜像基于 Debian slim，/bin/sh 是 dash，不支持 wait -n。
+        text = (ROOT / "server" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"(?m)^\s*wait\s+-n\b")
+        self.assertIn("while kill -0", text)
+        self.assertIn("sleep 1", text)
+        self.assertIn("exit 1", text)
+        self.assertTrue(text.startswith("#!/bin/sh\n"))
+
 
 class StandaloneNodeTests(unittest.TestCase):
     def test_bundled_node_wins_when_present(self):
