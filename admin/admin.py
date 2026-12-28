@@ -3923,6 +3923,17 @@ class Handler(BaseHTTPRequestHandler):
         asset = release["asset"]
         if not re.fullmatch(r"TVBox-LAN-[A-Za-z0-9._+-]+", asset):
             return self.send_json({"error": "安装包名称无效"}, 400)
+        # 更新前自动备份（同一目标版本 30 分钟内复用已有备份；失败不阻断下载）。
+        backup_name = ""
+        if release.get("hasUpdate"):
+            try:
+                b = create_update_backup(str(release.get("latest") or ""))
+                if b.get("ok"):
+                    backup_name = b.get("name") or ""
+                else:
+                    audit("update-backup-failed", b.get("error") or "")
+            except Exception as e:
+                audit("update-backup-failed", str(e)[:120])
         routes = [s for s in release["sources"] if s.get("ok") and route in ("auto", s["id"])]
         size = release.get("assetSize") or 0
         sha = release.get("assetSha256") or ""
@@ -3965,6 +3976,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store, no-transform")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("X-TVBox-Update-Source", src["id"])
+            if backup_name:
+                self.send_header("X-TVBox-Update-Backup", backup_name)
             self.end_headers()
             digest = hashlib.sha256()
             received = 0
@@ -3990,6 +4003,19 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         finally:
             up.close()
+
+    def api_update_backup_download(self, query):
+        qs = parse_qs(query)
+        name = (qs.get("name") or [""])[0]
+        if not re.fullmatch(r"pre-update-[A-Za-z0-9._-]+\.zip", name or ""):
+            return self.send_json({"error": "无效的备份文件名"}, 400)
+        path = os.path.join(BACKUPS, name)
+        if not os.path.isfile(path):
+            return self.send_json({"error": "备份文件不存在"}, 404)
+        with open(path, "rb") as fh:
+            data = fh.read()
+        audit("update-backup-download", name)
+        return self.send_file(data, name, "application/zip")
 
     def api_backup_zip_download(self, query):
         qs = {k: v[0] for k, v in parse_qs(query).items()}
@@ -4685,6 +4711,13 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json(gh_update_check((_qs.get("asset") or "").strip() or None, _qs.get("force") == "1"))
             if path == "/api/update/download":
                 return self.api_update_download(urlparse(self.path).query)
+            if path == "/api/update/notice":
+                ensure_update_notice_async()
+                return self.send_json(update_notice_view())
+            if path == "/api/update/backups":
+                return self.send_json({"ok": True, "backups": list_update_backups()})
+            if path == "/api/update/backup/download":
+                return self.api_update_backup_download(urlparse(self.path).query)
             if path == "/api/backup/zip":
                 return self.api_backup_zip_download(urlparse(self.path).query)
             if path == "/api/backup/groups":
@@ -5117,6 +5150,10 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                                            "error": str(e)[:120]})
             if path == "/api/lives":
                 return self.api_lives(body)
+            if path == "/api/update/backup":
+                res = create_update_backup(str(body.get("next") or body.get("latest") or "").strip(),
+                                           force=bool(body.get("force")))
+                return self.send_json(res, 200 if res.get("ok") else 400)
             if path == "/api/backup":
                 with LOCK:
                     name = backup_cfg("manual")
@@ -10878,7 +10915,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.50"
+RELEASE_VERSION = "0.3.51"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -11267,11 +11304,199 @@ def gh_update_check(asset=None, force=False):
         with _UPDATE_LOCK:
             _UPDATE_CACHE["probe"][asset] = {"ts": time.time(), "sources": sources}
     best = next((s for s in sources if s.get("ok")), None)
-    return {"ok": True, "current": RELEASE_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
-            "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION), "assets": assets, "asset": asset,
-            "assetSize": meta.get("size", 0), "assetSha256": meta.get("sha256", ""),
-            "sources": sources, "best": best, "runtime": update_runtime(), "source": latest.get("source"), "source_id": latest.get("source_id"),
-            "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
+    result = {"ok": True, "current": RELEASE_VERSION, "latest": ver, "tag": latest.get("tag") or ("v" + ver),
+              "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION), "assets": assets, "asset": asset,
+              "assetSize": meta.get("size", 0), "assetSha256": meta.get("sha256", ""),
+              "sources": sources, "best": best, "runtime": update_runtime(), "source": latest.get("source"), "source_id": latest.get("source_id"),
+              "html_url": latest.get("html_url"), "notes": latest.get("notes") or "", "checkedAt": int(time.time())}
+    _apply_update_notice(result)
+    return result
+
+
+# ===== 更新提醒（服务端定时检查 + 侧栏徽标）与更新前自动备份 =====
+
+UPDATE_NOTICE_TTL = 300
+PRE_UPDATE_KEEP = 3
+PRE_UPDATE_REUSE_SECONDS = 1800
+_UPDATE_NOTICE_LOCK = threading.Lock()
+_UPDATE_NOTICE = {"ts": 0.0, "data": None, "running": False}
+_UPDATE_BACKUP_LOCK = threading.Lock()
+
+
+def _update_check_enabled():
+    return os.environ.get("TVBOX_UPDATE_CHECK", "1") != "0"
+
+
+def _update_check_delay():
+    try:
+        return max(5, int(os.environ.get("TVBOX_UPDATE_CHECK_DELAY", "60")))
+    except Exception:
+        return 60
+
+
+def _update_check_interval():
+    try:
+        return max(300, int(os.environ.get("TVBOX_UPDATE_CHECK_INTERVAL", "21600")))
+    except Exception:
+        return 21600
+
+
+def _apply_update_notice(result):
+    now_ts = time.time()
+    data = {"ok": bool(result.get("ok")), "current": RELEASE_VERSION,
+            "latest": str(result.get("latest") or ""),
+            "hasUpdate": bool(result.get("hasUpdate")),
+            "tag": result.get("tag") or "", "html_url": result.get("html_url") or "",
+            "checkedAt": int(result.get("checkedAt") or now_ts),
+            "source": result.get("source") or "", "error": result.get("error") or ""}
+    with _UPDATE_NOTICE_LOCK:
+        prev = _UPDATE_NOTICE.get("data") or {}
+        if not data["ok"] and prev:
+            data["hasUpdate"] = bool(prev.get("hasUpdate"))
+            data["latest"] = prev.get("latest") or data["latest"]
+            data["tag"] = prev.get("tag") or data["tag"]
+            data["html_url"] = prev.get("html_url") or data["html_url"]
+            data["checkedAt"] = prev.get("checkedAt") or data["checkedAt"]
+            data["stale"] = True
+        else:
+            data["stale"] = False
+        _UPDATE_NOTICE["ts"] = now_ts
+        _UPDATE_NOTICE["data"] = data
+    return data
+
+
+def refresh_update_notice(force=False):
+    with _UPDATE_NOTICE_LOCK:
+        if _UPDATE_NOTICE.get("running"):
+            return _UPDATE_NOTICE.get("data")
+        if (not force and _UPDATE_NOTICE.get("data") is not None
+                and time.time() - _UPDATE_NOTICE.get("ts", 0) < UPDATE_NOTICE_TTL):
+            return _UPDATE_NOTICE.get("data")
+        _UPDATE_NOTICE["running"] = True
+    try:
+        latest = _up_latest(force=force)
+        if not latest or not latest.get("ok"):
+            return _apply_update_notice({"ok": False, "current": RELEASE_VERSION,
+                                         "error": (latest or {}).get("error") or "无法获取最新版本"})
+        ver = str(latest.get("version") or "")
+        return _apply_update_notice({"ok": True, "current": RELEASE_VERSION, "latest": ver,
+                                     "hasUpdate": _up_tuple(ver) > _up_tuple(RELEASE_VERSION),
+                                     "tag": latest.get("tag") or ("v" + ver),
+                                     "html_url": latest.get("html_url") or "",
+                                     "source": latest.get("source") or "", "checkedAt": int(time.time())})
+    except Exception as e:
+        return _apply_update_notice({"ok": False, "current": RELEASE_VERSION, "error": str(e)[:160]})
+    finally:
+        with _UPDATE_NOTICE_LOCK:
+            _UPDATE_NOTICE["running"] = False
+
+
+def ensure_update_notice_async():
+    if not _update_check_enabled():
+        return
+    with _UPDATE_NOTICE_LOCK:
+        if _UPDATE_NOTICE.get("running"):
+            return
+        if _UPDATE_NOTICE.get("data") is not None and time.time() - _UPDATE_NOTICE.get("ts", 0) < UPDATE_NOTICE_TTL:
+            return
+    threading.Thread(target=refresh_update_notice, kwargs={"force": False}, daemon=True,
+                     name="admin-update-notice").start()
+
+
+def update_notice_view():
+    with _UPDATE_NOTICE_LOCK:
+        data = dict(_UPDATE_NOTICE.get("data") or {})
+        running = bool(_UPDATE_NOTICE.get("running"))
+    if not data:
+        return {"ok": False, "current": RELEASE_VERSION, "latest": "", "hasUpdate": False,
+                "pending": bool(running or _update_check_enabled()), "checkedAt": 0, "error": ""}
+    data["pending"] = running
+    data["enabled"] = _update_check_enabled()
+    return data
+
+
+def update_notice_loop(stop_event):
+    """定时查询最新版本（不探测下载线路），供侧栏更新提醒使用。"""
+    if stop_event.wait(_update_check_delay()):
+        return
+    while not stop_event.is_set():
+        if _update_check_enabled():
+            try:
+                refresh_update_notice(force=False)
+            except Exception:
+                pass
+        if stop_event.wait(_update_check_interval()):
+            return
+
+
+def _pre_update_backup_files():
+    try:
+        os.makedirs(BACKUPS, exist_ok=True)
+        names = [f for f in os.listdir(BACKUPS) if f.startswith("pre-update-") and f.endswith(".zip")]
+    except OSError:
+        return []
+    out = []
+    for fname in names:
+        path = os.path.join(BACKUPS, fname)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out.append((st.st_mtime, fname, st.st_size))
+    out.sort(reverse=True)
+    return out
+
+
+def _update_backup_view(name, size=0, mtime=None):
+    return {"name": name, "size": int(size or 0), "createdAt": int(mtime or 0),
+            "download": "/api/update/backup/download?name=" + quote(name)}
+
+
+def list_update_backups(limit=5):
+    return [_update_backup_view(fname, size, mtime) for mtime, fname, size in _pre_update_backup_files()[:limit]]
+
+
+def create_update_backup(next_version="", force=False):
+    """更新前自动备份：完整可移植 ZIP（不含密钥）+ 配置 JSON 快照，保留最近几份。"""
+    ver = re.sub(r"[^0-9A-Za-z._-]", "", str(next_version or ""))[:32] or "next"
+    with _UPDATE_BACKUP_LOCK:
+        if not force:
+            prefix = "pre-update-v%s-to-v%s-" % (RELEASE_VERSION, ver)
+            for mtime, fname, size in _pre_update_backup_files():
+                if fname.startswith(prefix) and time.time() - mtime < PRE_UPDATE_REUSE_SECONDS:
+                    return dict(_update_backup_view(fname, size, mtime), ok=True, reused=True)
+        try:
+            data, _name, manifest = portable_backup.build_backup(ROOT, RELEASE_VERSION, "full", False)
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:200]}
+        stamp = time.strftime("%Y%m%d-%H%M%S") + "-%03d" % int((time.time() % 1) * 1000)
+        fname = "pre-update-v%s-to-v%s-%s.zip" % (RELEASE_VERSION, ver, stamp)
+        path = os.path.join(BACKUPS, fname)
+        tmp = path + ".tmp"
+        try:
+            os.makedirs(BACKUPS, exist_ok=True)
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, path)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return {"ok": False, "error": "写入备份失败：" + str(e)[:160]}
+        try:
+            backup_cfg("pre-update")
+        except Exception:
+            pass
+        for _mtime, old, _size in _pre_update_backup_files()[PRE_UPDATE_KEEP:]:
+            try:
+                os.remove(os.path.join(BACKUPS, old))
+            except OSError:
+                pass
+        summary = manifest.get("summary") or {}
+        audit("update-backup", "%s (%d entries)" % (fname, int(summary.get("files") or 0)))
+        return dict(_update_backup_view(fname, len(data)), ok=True, reused=False,
+                    summary=summary, files=int(summary.get("files") or 0), bytes=int(summary.get("bytes") or 0))
 
 
 class _AdminHTTPServer(ThreadingHTTPServer):
@@ -11282,7 +11507,8 @@ class _AdminHTTPServer(ThreadingHTTPServer):
 
     def start_background(self):
         for name, loop in (("monitor", monitor_loop), ("engine", engine_loop),
-                           ("crawl", crawl_loop), ("jscheck", jscheck_loop)):
+                           ("crawl", crawl_loop), ("jscheck", jscheck_loop),
+                           ("update", update_notice_loop)):
             thread = threading.Thread(target=loop, args=(self._stop_background,),
                                       daemon=True, name="admin-" + name)
             thread.start()

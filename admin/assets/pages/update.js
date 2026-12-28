@@ -42,6 +42,7 @@ export default async function updatePage(root){
         '<span class="hint" id="updLineHint">自动使用实测质量最好的可用线路</span>' +
       '</div>' +
       '<div id="updSummary" style="margin-top:12px"><div class="hint">检测中…（最长约十几秒）</div></div>' +
+      '<div id="updBackup" class="hint" style="margin-top:8px"></div>' +
       '<div id="updProgress" aria-live="polite" style="margin-top:12px"></div>' +
       '<div id="updSources" style="margin-top:12px"></div>',
       '<span class="hint">检测不会安装更新</span>') + '</div>';
@@ -51,6 +52,8 @@ export default async function updatePage(root){
   const center = $("#updateCenter", root);
   const box = $("#updProgress", center);
   let last = null, activeNative = false, ackTimer, preferred;
+  let backups = [], backupInfo = null, backupFor = "", backupBusy = false, backupError = "";
+  let nativeQueue = [], nativeIndex = 0, nativeUserCancelled = false;
   function savedLine(){ try{ return preferred || localStorage.getItem(LS_LINE) || "auto"; }catch(e){ return "auto"; } }
   function chosenSource(){
     if(!S) return null;
@@ -60,6 +63,69 @@ export default async function updatePage(root){
       if(s) return s;
     }
     return S.best || null;
+  }
+
+  function orderedSources(firstId){
+    const ok = (S?.sources || []).filter(s => s.ok);
+    if(!ok.length) return [];
+    let first = firstId ? ok.find(s => s.id === firstId) : (chosenSource() || ok[0]);
+    if(!first) first = ok[0];
+    return [first, ...ok.filter(s => s.id !== first.id)];
+  }
+  function renderBackup(){
+    const el = $("#updBackup"); if(!el) return;
+    const note = S?.hasUpdate ? "下载更新前会自动创建当前配置与源脚本的完整 ZIP 备份（不含密钥），保留最近 3 份。" : "可手动备份当前配置与源脚本（不含密钥），保留最近 3 份。";
+    const items = backupInfo ? [backupInfo, ...backups.filter(b => b.name !== backupInfo.name)] : backups;
+    let html = '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<span class="hint"><b>更新前自动备份</b>：' + esc(note) + '</span>' +
+      '<button class="btn ghost sm" id="updBackupNow" type="button">立即备份</button></div>';
+    if(backupBusy) html += '<div class="hint" style="margin-top:4px">正在创建备份…</div>';
+    if(backupError) html += '<div class="hint" style="margin-top:4px;color:var(--warn)">备份失败：' + esc(backupError) + '</div>';
+    if(items.length){
+      html += '<div class="hint" style="margin-top:4px">最近备份：' + items.slice(0,3).map(b =>
+        esc(b.name) + ' · ' + fmtBytes(b.size) + ' · <a href="' + esc(b.download || "#") + '">下载备份</a>').join('　') + '</div>';
+    }
+    el.innerHTML = html;
+  }
+  async function loadBackups(){
+    try{
+      const r = await api("/api/update/backups");
+      backups = r?.backups || [];
+      renderBackup(); syncButtons();
+    }catch(e){}
+  }
+  async function ensureUpdateBackup(){
+    if(!S?.hasUpdate) return null;
+    const key = S.latest || S.tag || "";
+    if(backupInfo && backupFor === key) return backupInfo;
+    if(backupBusy) return null;
+    backupBusy = true; backupError = "";
+    renderBackup(); syncButtons();
+    try{
+      const r = await api("/api/update/backup", {next: S.latest || ""});
+      if(r?.ok && r.name){
+        backupInfo = r; backupFor = key; backupError = "";
+        backups = [r, ...backups.filter(b => b.name !== r.name)].slice(0,5);
+        return r;
+      }
+      backupError = r?.error || "自动备份失败";
+    }catch(e){ backupError = e.message || String(e); }
+    finally{ backupBusy = false; renderBackup(); syncButtons(); }
+    return null;
+  }
+  async function manualBackup(){
+    if(backupBusy || dlBusy || busy) return;
+    backupBusy = true; backupError = "";
+    renderBackup(); syncButtons();
+    try{
+      const r = await api("/api/update/backup", {next: S?.latest || "", force: true});
+      if(r?.ok && r.name){
+        backupInfo = r; backupFor = S?.latest || "";
+        backups = [r, ...backups.filter(b => b.name !== r.name)].slice(0,5);
+        toast("已创建备份：" + r.name);
+      } else backupError = r?.error || "备份失败";
+    }catch(e){ backupError = e.message || String(e); }
+    finally{ backupBusy = false; renderBackup(); syncButtons(); }
   }
 
   function render(){
@@ -92,7 +158,7 @@ export default async function updatePage(root){
     lopt += lines.map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + (s.ok ? ' · ' + esc(s.ms) + ' ms' : ' · 失败') + '</option>').join("");
     $("#updLine").innerHTML = lopt;
     $("#updLine").value = lineVal;
-    $("#updLineHint").textContent = lineVal === "auto" ? "自动使用实测质量最好的可用线路" : "手动指定线路（选择会记住）";
+    $("#updLineHint").textContent = lineVal === "auto" ? "自动使用实测质量最好的可用线路；下载失败会自动换下一条" : "手动指定线路（选择会记住）；下载失败会自动尝试其他可用线路";
 
     const chosen = chosenSource();
     const apk = rt.kind === "android" && isAndroidApk(S.asset);
@@ -132,6 +198,7 @@ export default async function updatePage(root){
         '</tbody></table>'
       : native && !S.hasUpdate ? "" : empty("没有线路探测结果", "稍后重试");
 
+    renderBackup();
     syncButtons();
     // Docker 容器更新说明：显示容器内 cwd/root/data 与宿主机建议命令
     const dbox = $("#updRuntimeBox");
@@ -162,7 +229,7 @@ export default async function updatePage(root){
   }
 
   function syncButtons(){
-    center.querySelectorAll("#updCheck,#updGo,#updLine,#updAsset,[data-src],#updRetry,#updInstall").forEach(b => {
+    center.querySelectorAll("#updCheck,#updGo,#updLine,#updAsset,[data-src],#updRetry,#updInstall,#updBackupNow").forEach(b => {
       b.disabled = busy || dlBusy;
     });
   }
@@ -183,6 +250,8 @@ export default async function updatePage(root){
       if(!r?.ok || !r.asset) throw new Error(r?.error || "没有找到适用的安装包");
       if(!dlBusy && last && last.asset !== r.asset){ box.replaceChildren(); last = null; activeNative = false; }
       S = r; render();
+      if(typeof window.__setUpdateNotice === "function") window.__setUpdateNotice({hasUpdate: r.hasUpdate, latest: r.latest});
+      try{ if(r.hasUpdate) localStorage.setItem("tvbox.updateToast", r.latest || ""); }catch(e){}
     }catch(e){
       if(!center.isConnected) return;
       S = null;
@@ -211,6 +280,7 @@ export default async function updatePage(root){
     if(status === "saved") bar.value = 100;
     else if(pct !== null) bar.value = pct;
     else bar.removeAttribute("value");
+    const preparing = status === "preparing";
     const downloading = status === "downloading";
     bar.hidden = !downloading && status !== "saved" && status !== "verifying";
     const size = got > 0 || total > 0 ? fmtBytes(got) + (pct === null ? "" : " / " + fmtBytes(total) + " · " + pct + "%") : "";
@@ -218,7 +288,7 @@ export default async function updatePage(root){
     $("#updCancel", box).hidden = !downloading;
     $("#updRetry", box).hidden = install || !["error", "cancelled"].includes(status);
     $("#updInstall", box).hidden = !install;
-    dlBusy = downloading || ["verifying", "permission", "installing"].includes(status);
+    dlBusy = preparing || downloading || ["verifying", "permission", "installing"].includes(status);
     syncButtons();
   }
 
@@ -231,6 +301,16 @@ export default async function updatePage(root){
     clearTimeout(ackTimer);
     if(!activeNative || !$("#updBar", box) || state.asset !== last?.asset) showProgress(state.asset, state.source);
     activeNative = true;
+    if(state.status === "error" && !nativeUserCancelled && nativeQueue.length && nativeIndex < nativeQueue.length - 1){
+      const failed = nativeQueue[nativeIndex] || {name: state.source || "当前线路"};
+      nativeIndex++;
+      const next = nativeQueue[nativeIndex];
+      last = { asset:state.asset, id:next.id };
+      if($("#updFile", box)) $("#updFile", box).textContent = state.asset + " · " + next.name;
+      paint("downloading", "线路 " + (failed.name || failed.id || "当前") + " 失败，已自动切换到 " + next.name + "…");
+      sendNative(() => window.TVBoxAndroid.startUpdate(state.asset, next.id));
+      return;
+    }
     last = { asset:state.asset, id:state.source };
     paint(state.status, state.message || "正在下载…", state.received, state.total, state.canRetryInstall);
   }
@@ -251,76 +331,112 @@ export default async function updatePage(root){
 
   async function startDownload(sourceId){
     if(dlBusy || busy || !S?.asset) return;
-    const src = sourceId ? S.sources.find(x => x.id === sourceId) : chosenSource();
-    if(!src?.ok) return toast("请重新检测或选择可用线路", true);
+    const first = sourceId ? (S.sources || []).find(x => x.id === sourceId) : chosenSource();
+    if(!first?.ok) return toast("请重新检测或选择可用线路", true);
     const asset = S.asset;
-    last = { asset, id:src.id };
-    const qs = new URLSearchParams({asset, source:src.id});
-    const url = new URL("/api/update/download?" + qs, location.origin).href;
-    showProgress(asset, src.name);
-    paint("downloading", "正在连接下载线路…");
+    const queue = orderedSources(first.id);
+    if(!queue.length) return toast("当前没有可用下载线路", true);
     const bridge = window.TVBoxAndroid;
-    if(bridge && typeof bridge.startUpdate === "function"){
-      if(!isAndroidApk(asset) || S.runtime?.kind !== "android" || !S.hasUpdate){
-        paint("error", "本机只能安装更高版本的 Android APK，请检查版本和安装包。");
-        return;
-      }
-      activeNative = true;
+    const nativeMode = bridge && typeof bridge.startUpdate === "function";
+    if(nativeMode && (!isAndroidApk(asset) || S.runtime?.kind !== "android" || !S.hasUpdate)){
+      return toast("本机只能安装更高版本的 Android APK，请检查版本和安装包。", true);
+    }
+    activeNative = false;
+    nativeQueue = []; nativeIndex = 0; nativeUserCancelled = false;
+    last = { asset, id:first.id };
+    showProgress(asset, first.name);
+    if(S.hasUpdate){
+      paint("preparing", "正在自动备份当前配置与源脚本（不含密钥）…");
+      const backup = await ensureUpdateBackup();
+      if(!center.isConnected) return;
+      if(backup) paint("preparing", "已自动备份，正在准备下载…");
+      else if(backupError) paint("preparing", "自动备份失败，继续更新：" + backupError);
+    }
+    if(nativeMode){
+      nativeQueue = queue;
+      nativeIndex = 0; nativeUserCancelled = false; activeNative = true;
+      const src = queue[0];
+      last = { asset, id:src.id };
+      if($("#updFile", box)) $("#updFile", box).textContent = asset + " · " + src.name;
+      paint("downloading", "正在下载安装包…");
       sendNative(() => bridge.startUpdate(asset, src.id));
       return;
     }
-    activeNative = false;
     if(typeof bridge?.openDownload === "function"){
       try{
-        bridge.openDownload(url);
+        const qs = new URLSearchParams({asset, source:first.id});
+        bridge.openDownload(new URL("/api/update/download?" + qs, location.origin).href);
         paint("external", "已请求系统浏览器下载，请在浏览器查看进度并打开安装包。");
       }catch(e){ paint("error", "打开浏览器失败，请重试"); }
       return;
     }
-    const ctl = new AbortController();
-    abortCtl = ctl;
-    let timeout, timedOut = false;
-    function resetTimeout(){
-      clearTimeout(timeout);
-      timeout = setTimeout(() => { timedOut = true; ctl.abort(); }, 90000);
-    }
-    try{
-      resetTimeout();
-      const res = await fetch(url, {signal:ctl.signal, cache:"no-store"});
-      if(res.status !== 200){
-        const error = await res.json().catch(() => ({}));
-        throw new Error(error.error || "HTTP " + res.status);
+    let retryNote = "";
+    for(let i = 0; i < queue.length; i++){
+      const src = queue[i];
+      if(!center.isConnected) return;
+      last = { asset, id:src.id };
+      if($("#updFile", box)) $("#updFile", box).textContent = asset + " · " + src.name;
+      paint("downloading", i === 0 ? "正在连接下载线路…" : (retryNote || ("正在重试线路 " + src.name + "…")));
+      retryNote = "";
+      const ctl = new AbortController();
+      abortCtl = ctl;
+      let timeout, timedOut = false;
+      function resetTimeout(){
+        clearTimeout(timeout);
+        timeout = setTimeout(() => { timedOut = true; ctl.abort(); }, 90000);
       }
-      if(!res.body || !res.body.getReader) throw new Error("浏览器不支持流式下载，请使用最新版浏览器");
-      if(/text\/|json/i.test(res.headers.get("Content-Type") || "")) throw new Error("线路未返回安装包");
-      const total = Number(res.headers.get("X-TVBox-Update-Size") || res.headers.get("Content-Length") || 0);
-      const reader = res.body.getReader(), chunks = [];
-      let got = 0, lastPaint = -Infinity;
-      while(true){
-        const step = await reader.read();
-        if(ctl.signal.aborted) throw new DOMException("已取消", "AbortError");
-        if(step.done) break;
+      try{
         resetTimeout();
-        chunks.push(step.value); got += step.value.byteLength;
-        if(total && got > total) throw new Error("下载大小超出预期");
-        if(performance.now() - lastPaint >= 100){
-          paint("downloading", "正在下载", got, total);
-          lastPaint = performance.now();
+        const qs = new URLSearchParams({asset, source:src.id});
+        const url = new URL("/api/update/download?" + qs, location.origin).href;
+        const res = await fetch(url, {signal:ctl.signal, cache:"no-store"});
+        if(res.status !== 200){
+          const error = await res.json().catch(() => ({}));
+          throw new Error(error.error || "HTTP " + res.status);
         }
+        if(!res.body || !res.body.getReader) throw new Error("浏览器不支持流式下载，请使用最新版浏览器");
+        if(/text\/|json/i.test(res.headers.get("Content-Type") || "")) throw new Error("线路未返回安装包");
+        const total = Number(res.headers.get("X-TVBox-Update-Size") || res.headers.get("Content-Length") || 0);
+        const reader = res.body.getReader(), chunks = [];
+        let got = 0, lastPaint = -Infinity;
+        while(true){
+          const step = await reader.read();
+          if(ctl.signal.aborted) throw new DOMException("已取消", "AbortError");
+          if(step.done) break;
+          resetTimeout();
+          chunks.push(step.value); got += step.value.byteLength;
+          if(total && got > total) throw new Error("下载大小超出预期");
+          if(performance.now() - lastPaint >= 100){
+            paint("downloading", "正在下载", got, total);
+            lastPaint = performance.now();
+          }
+        }
+        if(!got || (total && got !== total)) throw new Error("文件不完整，请更换线路");
+        const file = URL.createObjectURL(new Blob(chunks, {type:"application/octet-stream"}));
+        const a = document.createElement("a");
+        a.href = file; a.download = asset; a.textContent = "再次保存安装包";
+        box.firstElementChild.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(file); a.remove(); }, 120000);
+        const hint = S.runtime?.kind === "docker" ? "请按上方 Docker 指引更新容器" : "请打开下载的文件完成安装或解压";
+        paint("saved", "下载完成，已请求保存。" + hint, got, got);
+        return;
+      }catch(e){
+        const cancelled = ctl.signal.aborted && !timedOut;
+        ctl.abort();
+        abortCtl = null;
+        clearTimeout(timeout);
+        if(cancelled){ paint("cancelled", "已取消下载"); return; }
+        const reason = timedOut ? "连接超时" : (e.message || "下载失败");
+        if(i === queue.length - 1){
+          paint("error", "下载失败：" + reason + "（已尝试 " + queue.length + " 条线路）");
+          return;
+        }
+        retryNote = "线路 " + src.name + " 失败（" + reason + "），已自动切换下一条";
+      }finally{
+        clearTimeout(timeout);
+        if(abortCtl === ctl) abortCtl = null;
       }
-      if(!got || (total && got !== total)) throw new Error("文件不完整，请更换线路");
-      const file = URL.createObjectURL(new Blob(chunks, {type:"application/octet-stream"}));
-      const a = document.createElement("a");
-      a.href = file; a.download = asset; a.textContent = "再次保存安装包";
-      box.firstElementChild.appendChild(a); a.click();
-      setTimeout(() => { URL.revokeObjectURL(file); a.remove(); }, 120000);
-      const hint = S.runtime?.kind === "docker" ? "请按上方 Docker 指引更新容器" : "请打开下载的文件完成安装或解压";
-      paint("saved", "下载完成，已请求保存。" + hint, got, got);
-    }catch(e){
-      const cancelled = ctl.signal.aborted && !timedOut;
-      ctl.abort();
-      paint(cancelled ? "cancelled" : "error", cancelled ? "已取消下载" : "下载失败：" + (timedOut ? "连接超时，请切换线路" : e.message));
-    }finally{ clearTimeout(timeout); abortCtl = null; }
+    }
   }
 
   $("#updCheck").addEventListener("click", () => check(true, S?.asset || ""));
@@ -335,12 +451,14 @@ export default async function updatePage(root){
     const b = e.target.closest("button");
     if(!b || b.disabled) return;
     if(b.id === "updGo" || b.dataset.src) startDownload(b.dataset.src);
+    if(b.id === "updBackupNow") manualBackup();
     if(b.id === "updRetry"){
       if(!S || S.asset !== last?.asset) return toast("请重新检测版本后下载", true);
-      startDownload(last.id);
+      const line = savedLine();
+      startDownload(line !== "auto" ? line : undefined);
     }
     if(b.id === "updCancel"){
-      if(activeNative) sendNative(() => window.TVBoxAndroid.cancelUpdate());
+      if(activeNative){ nativeUserCancelled = true; sendNative(() => window.TVBoxAndroid.cancelUpdate()); }
       else abortCtl?.abort();
     }
     if(b.id === "updInstall"){
@@ -349,6 +467,7 @@ export default async function updatePage(root){
     }
   });
   window.__updCheck = () => check(true, S?.asset || "");
+  loadBackups();
   const checking = check(false, "");
   try{ if(window.TVBoxAndroid?.updateStatus) nativeState(JSON.parse(window.TVBoxAndroid.updateStatus())); }catch(e){}
   await checking;

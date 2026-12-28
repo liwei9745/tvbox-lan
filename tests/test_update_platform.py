@@ -117,7 +117,7 @@ class UpdatePlatformTests(unittest.TestCase):
         gradle = (ANDROID / "app/build.gradle").read_text(encoding="utf-8")
         self.assertEqual(a.RELEASE_VERSION, desktop["version"])
         self.assertIn('versionName "%s"' % a.RELEASE_VERSION, gradle)
-        self.assertRegex(gradle, r"versionCode\s+54\b")
+        self.assertRegex(gradle, r"versionCode\s+55\b")
 
     def test_android_native_sources_accept_new_asset_names(self):
         apk = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/ApkDownload.kt").read_text(encoding="utf-8")

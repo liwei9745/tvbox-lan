@@ -92,7 +92,7 @@
         <nav class="nav">
           <a href="#/settings" data-route="settings"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>设置</span></a>
           <a href="#/devices" data-route="devices"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-phone"/></svg><span>设备连接</span></a>
-          <a href="#/update" data-route="update"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>版本更新</span></a>
+          <a href="#/update" data-route="update"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>版本更新</span><span class="nav-badge" id="navUpdateBadge" hidden>新版本</span></a>
           <a href="#/backup" data-route="backup"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-archive"/></svg><span>备份与回滚</span></a>
           <a href="#/compat" data-route="compat"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-external"/></svg><span>兼容与回滚</span></a>
           <a href="#/github" data-route="github"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-github"/></svg><span>GitHub 推送</span></a>
@@ -391,18 +391,46 @@ if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) 
   if(txt) txt.textContent = running ? "任务进行中" : "已连接";
 });
 
-/* 自动检测更新：每个浏览器 24h 最多查询一次；发现新版本仅提示（不自动下载/安装）。 */
-setTimeout(async () => {
+/* 更新提醒：服务端后台定时检查 + 缓存接口；侧栏显示徽标，同一版本每个浏览器只弹一次提示（不自动下载/安装）。 */
+let updateNoticeTimer = null;
+function applyUpdateNotice(n){
+  const link = document.querySelector('#sideNav a[data-route="update"]');
+  const badge = $("#navUpdateBadge");
+  if(!link) return;
+  if(n?.hasUpdate){
+    if(badge) badge.hidden = false;
+    link.title = "发现新版本 v" + (n.latest || "") + "，点击查看";
+    link.setAttribute("aria-label", "版本更新，发现新版本 v" + (n.latest || ""));
+  } else {
+    if(badge) badge.hidden = true;
+    if(link.title.startsWith("发现新版本")) link.title = "";
+    link.removeAttribute("aria-label");
+  }
+}
+window.__setUpdateNotice = applyUpdateNotice;
+async function pollUpdateNotice(){
+  clearTimeout(updateNoticeTimer);
   try{
-    const KEY = 'tvbox.updateCheck';
-    let last = 0;
-    try{ last = Number(localStorage.getItem(KEY) || 0); }catch(e){}
-    if(location.hash.includes("update") || (last && Date.now() - last < 24 * 3600 * 1000)) return;
-    const st = await api('/api/update/check');
-    if(st?.ok){ try{ localStorage.setItem(KEY, String(Date.now())); }catch(e){} }
-    if(st && st.ok && st.hasUpdate){ toast('发现新版本 v' + st.latest + '，到「版本更新」查看', false); }
-  }catch(e){}
-}, 5000);
+    const n = await api("/api/update/notice");
+    applyUpdateNotice(n);
+    if(n?.pending && !n.checkedAt){
+      updateNoticeTimer = setTimeout(pollUpdateNotice, 4000);
+      return;
+    }
+    if(n?.hasUpdate && n.latest && !location.hash.startsWith("#/update")){
+      let notified = "";
+      try{ notified = localStorage.getItem("tvbox.updateToast") || ""; }catch(e){}
+      if(notified !== n.latest){
+        try{ localStorage.setItem("tvbox.updateToast", n.latest); }catch(e){}
+        toast("发现新版本 v" + n.latest + "，到「版本更新」查看", false);
+      }
+    }
+    updateNoticeTimer = setTimeout(pollUpdateNotice, 5 * 60 * 1000);
+  }catch(e){
+    updateNoticeTimer = setTimeout(pollUpdateNotice, 60 * 1000);
+  }
+}
+setTimeout(pollUpdateNotice, 1500);
 </script>
 </body>
 </html>
