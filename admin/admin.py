@@ -11,6 +11,7 @@
 """
 
 import base64
+import gzip
 import hashlib
 import io
 import ipaddress
@@ -26,6 +27,7 @@ import tarfile
 import threading
 import time
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import http.client
@@ -49,6 +51,8 @@ import device_links
 import player_clients
 import validation_evidence
 import source_agent
+import health_score
+import doh_pin
 import subscription_policy
 
 ROOT = os.environ.get("ROOT", "/srv")
@@ -95,6 +99,7 @@ SUB_TEST_FILE = os.path.join(ROOT, "data", "sub_test.json")
 TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
 HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
+HEALTH_LOCK = threading.Lock()
 VIEWS_FILE = os.path.join(ROOT, "data", "views.json")
 BUNDLES_FILE = os.path.join(ROOT, "data", "bundles.json")
 ENGINE_BASE = os.environ.get("ENGINE_BASE", "http://172.17.0.1:18101").rstrip("/")
@@ -2183,33 +2188,155 @@ def save_stage(d):
     atomic_write(STAGE_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
 
 
-def _fetch_json(url, timeout=20):
-    req = Request(url, headers={"User-Agent": BARE_UA})
-    with urlopen(req, timeout=timeout) as r:
-        raw = r.read(5 * 1024 * 1024)
-    return json.loads(raw.decode("utf-8", "replace"))
+_FETCH_LIMIT = 5 * 1024 * 1024
+_FETCH_RETRIES = 1
+_FETCH_BACKOFF = 0.35
+_RETRY_AFTER_CAP = 2.0
 
 
-def _media_check(url, timeout=15):
-    """HTTP Range（带 Referer/UA）→ ffprobe → 代理 三重探测，返回 (ok, ct)。"""
+class _TruncatedBody(Exception):
+    pass
+
+
+def _retry_after_seconds(headers):
+    try:
+        raw = headers.get("Retry-After") if headers is not None else None
+        if raw is None:
+            return 0.0
+        return max(0.0, min(float(str(raw).strip()), _RETRY_AFTER_CAP))
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+
+
+def _gunzip_limited(raw, limit):
+    """Decompress gzip with a hard output cap (compressed bytes are already capped)."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            out = gz.read(limit + 1)
+    except (OSError, EOFError, zlib.error):
+        raise
+    if len(out) > limit:
+        raise _TruncatedBody("truncated response: gzip output exceeds limit")
+    return out
+
+
+def _http_get_bytes(url, timeout=20, retries=_FETCH_RETRIES, backoff=_FETCH_BACKOFF,
+                    headers=None, limit=_FETCH_LIMIT):
+    """GET bytes with gzip transparency and bounded retries.
+
+    Retries only 408/429/5xx and connection/timeout/truncation failures; a 404 or
+    other 4xx is surfaced immediately.  The final failure is re-raised unchanged
+    so callers such as _cms_transient_exception keep their 429 detection.
+    """
+    h = {"User-Agent": BARE_UA, "Accept": "application/json, text/plain, */*",
+         "Accept-Encoding": "gzip"}
+    if headers:
+        h.update(headers)
+    attempts = max(1, int(retries) + 1)
+    last = None
+    for attempt in range(attempts):
+        try:
+            req = Request(url, headers=h)
+            with urlopen(req, timeout=timeout) as r:
+                raw = r.read(limit)
+                hdrs = r.headers
+                enc = (hdrs.get("Content-Encoding") or "").lower()
+                cl = str(hdrs.get("Content-Length") or "").strip()
+                if cl.isdigit() and int(cl) <= limit and len(raw) != int(cl):
+                    raise _TruncatedBody("truncated response: Content-Length %s but read %d" % (cl, len(raw)))
+                if "gzip" in enc:
+                    raw = _gunzip_limited(raw, limit)
+                return {"data": raw, "headers": dict(hdrs.items()),
+                        "status": int(getattr(r, "status", 200) or 200),
+                        "url": r.geturl() or url, "attempts": attempt + 1}
+        except HTTPError as e:
+            status = int(getattr(e, "code", 0) or 0)
+            if (status in (408, 429) or 500 <= status < 600) and attempt < attempts - 1:
+                wait = max(float(backoff or 0) * (2 ** attempt), _retry_after_seconds(e.headers))
+                if wait > 0:
+                    time.sleep(min(wait, _RETRY_AFTER_CAP))
+                continue
+            e.close()
+            raise
+        except (OSError, TimeoutError, http.client.HTTPException, _TruncatedBody,
+                EOFError, zlib.error) as e:
+            last = e
+            if attempt < attempts - 1:
+                wait = float(backoff or 0) * (2 ** attempt)
+                if wait > 0:
+                    time.sleep(min(wait, _RETRY_AFTER_CAP))
+                continue
+            raise
+    raise last if last is not None else RuntimeError("GET failed")
+
+
+def _fetch_json(url, timeout=20, retries=_FETCH_RETRIES, backoff=_FETCH_BACKOFF, headers=None):
+    res = _http_get_bytes(url, timeout=timeout, retries=retries, backoff=backoff, headers=headers)
+    text = res["data"].decode("utf-8", "replace").lstrip("\ufeff")
+    return json.loads(text)
+
+
+def _network_error_for_doh(exc):
+    """True only for transport-style failures; HTTP status errors never trigger DoH."""
+    if isinstance(exc, HTTPError):
+        return False
+    if isinstance(exc, doh_pin.DohError):
+        return True
+    if isinstance(exc, (http.client.HTTPException, _TruncatedBody, TimeoutError,
+                        ConnectionError, OSError, EOFError, zlib.error)):
+        return True
+    return is_net_failure(str(exc))
+
+
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+
+def _redact_urls(text):
+    """Strip embedded playback URLs/tokens from errors before persisting or exposing."""
+    return _URL_RE.sub("[url]", str(text or ""))
+
+
+def _media_check_detail(url, timeout=15, headers=None):
+    """HTTP Range（带 Referer/UA）→ ffprobe（MEDIA_PROBE）→ 代理 三重探测。
+
+    Returns {ok, ct, via, error_code, probe, error} and never raises.  The
+    legacy (ok, ct) pair is still available through _media_check().
+    """
     u0 = urlparse(url)
     hdr = {"User-Agent": BARE_UA, "Referer": "%s://%s/" % (u0.scheme, u0.netloc)}
+    if isinstance(headers, dict):
+        hdr.update(headers)
+    out = {"ok": False, "ct": "", "via": "", "error_code": "", "probe": {}, "error": ""}
     try:
         r = _fetch_head(url, hdr, timeout=timeout)
         ct = (r.get("ct") or "").lower()
         b = r.get("body") or b""
+        out["ct"] = ct
         if r.get("ok") and (_is_media_ct(ct) or b[:7].upper() == b"#EXTM3U"):
-            return True, ct
-    except Exception:
-        pass
+            out.update(ok=True, via="head", error_code="OK")
+            return out
+    except Exception as e:
+        out["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:100]))[:200]
     try:
-        pr = Request("http://172.17.0.1:18098/probe?url=" + quote(url, safe=""), headers={"User-Agent": "tvbox-admin"})
-        with urlopen(pr, timeout=40) as rr:
-            pj = json.loads(rr.read())
-        if pj.get("ok"):
-            return True, (pj.get("codec") or "ffprobe")
-    except Exception:
-        pass
+        pj = _probe_media(url, hdr, timeout=max(30, timeout + 25))
+        if isinstance(pj, dict):
+            out["probe"] = {k: pj.get(k) for k in ("video", "audio", "width", "height", "fps",
+                                                   "bit_rate", "format", "duration", "error",
+                                                   "error_code", "elapsed_ms")
+                            if pj.get(k) not in (None, "")}
+            if "error" in out["probe"]:
+                out["probe"]["error"] = _redact_urls(out["probe"]["error"])[:300]
+            if pj.get("ok"):
+                # Prefer a media content-type; a text/html HEAD must not mask the real codec/format.
+                ct = out["ct"] if _is_media_ct(out["ct"]) else str(pj.get("format") or "ffprobe")
+                out.update(ok=True, via="ffprobe", error_code="OK", ct=ct)
+                return out
+            out["error_code"] = str(pj.get("error_code") or "")
+            if pj.get("error"):
+                out["error"] = _redact_urls(pj.get("error"))[:200]
+    except Exception as e:
+        out["error_code"] = "PROBE_UNAVAILABLE"
+        out["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:80]))[:200]
     try:
         p = net_proxy_url()
         if p and url.startswith("http"):
@@ -2222,14 +2349,22 @@ def _media_check(url, timeout=15):
                 ct = (r2.headers.get("Content-Type") or "").lower()
                 body = r2.read(2048)
             if _is_media_ct(ct) or body[:7].upper() == b"#EXTM3U":
-                return True, ct + "(proxy)"
+                out.update(ok=True, via="proxy", error_code="OK", ct=ct + "(proxy)")
+                return out
     except Exception:
         pass
-    return False, ""
+    return out
+
+
+def _media_check(url, timeout=15):
+    """Backward-compatible wrapper: Range → ffprobe → proxy, return (ok, ct)."""
+    res = _media_check_detail(url, timeout=timeout)
+    return bool(res.get("ok")), str(res.get("ct") or "")
 
 
 NET_FAIL_HINTS = ("timed out", "timeout", "connection", "remote end", "getaddrinfo",
-                  "temporary failure", "name or service", "connection reset", "12306")
+                  "temporary failure", "name or service", "connection reset", "12306",
+                  "incomplete read", "truncated", "remote disconnected")
 def is_net_failure(text):
     t = str(text or "").lower()
     return any(h in t for h in NET_FAIL_HINTS)
@@ -2237,33 +2372,45 @@ def is_net_failure(text):
 _CMS_POLLUTION_WORD = "zzqx9k2m7v"
 
 def _cms_transient_exception(exc):
-    try:
-        if int(getattr(exc, "code", 0) or 0) == 429:
-            return True
-    except Exception:
-        pass
+    """429/408/504 and transport/truncation failures are transient; other HTTP errors are not."""
+    if isinstance(exc, HTTPError):
+        try:
+            return int(getattr(exc, "code", 0) or 0) in (408, 429, 504)
+        except Exception:
+            return False
+    if isinstance(exc, doh_pin.DohError):
+        return True
+    if isinstance(exc, (http.client.HTTPException, _TruncatedBody, TimeoutError,
+                        ConnectionError, OSError, EOFError, zlib.error)):
+        return True
     return is_net_failure(str(exc))
 
 
-def _cms_search_probe(base, word, timeout=15):
-    """One CMS search request for the P1 search gate; return state + count, never raise."""
+def _cms_search_probe(base, word, timeout=15, fetcher=None):
+    """One CMS search request for the P1 search gate; return state + count + ms, never raise."""
     sep = "&" if "?" in base else "?"
     url = base + sep + "ac=videolist&wd=" + quote(str(word), safe="")
+    t0 = time.time()
+    fetch = fetcher or _fetch_json
+    def _done(state, **kw):
+        kw["ms"] = int((time.time() - t0) * 1000)
+        kw["state"] = state
+        return kw
     try:
-        doc = _fetch_json(url, timeout=timeout)
+        doc = fetch(url, timeout=timeout)
     except Exception as e:
-        return {"state": "unknown" if _cms_transient_exception(e) else "list_only",
-                "error": str(e)[:120]}
+        return _done("unknown" if _cms_transient_exception(e) else "list_only",
+                     error=str(e)[:120])
     if not isinstance(doc, dict):
-        return {"state": "list_only", "error": "搜索响应不是 JSON 对象"}
+        return _done("list_only", error="搜索响应不是 JSON 对象")
     if "list" not in doc:
-        return {"state": "list_only", "error": "搜索响应没有 list 字段"}
+        return _done("list_only", error="搜索响应没有 list 字段")
     lst = doc.get("list")
     if lst is None:
-        return {"state": "ok", "count": 0}
+        return _done("ok", count=0)
     if not isinstance(lst, list):
-        return {"state": "list_only", "error": "搜索响应 list 不是数组"}
-    return {"state": "ok", "count": len(lst)}
+        return _done("list_only", error="搜索响应 list 不是数组")
+    return _done("ok", count=len(lst))
 
 
 def fetch_json_proxy(url, timeout=20):
@@ -2284,37 +2431,90 @@ def cms_probe(api, timeout=15):
            "plays": 0, "source": "cms", "error": "", "net": False, "via_proxy": False,
            "transient": False, "search_state": "unchecked", "search_checked": False,
            "search_items": 0, "pollution_items": 0, "search_error": "", "search_keyword": "",
-           "search_self_ok": None}
+           "search_self_ok": None, "search_ms": 0, "detail_ok": False,
+           "detail_checked": False, "detail_ms": 0, "detail_transient": False,
+           "media_error": "", "via_doh": False, "doh": {}}
     base = str(api or "").rstrip("/")
     if not base.startswith("http"):
         out["error"] = "非绝对地址"
         return out
     sep = "&" if "?" in base else "?"
+    _probe_timeout = timeout
+    _deadline = time.monotonic() + max(30.0, float(timeout) * 5.0)
+
+    def _time_left(default):
+        rem = _deadline - time.monotonic()
+        if rem <= 0.2:
+            raise TimeoutError("cms_probe deadline exceeded")
+        return max(0.2, min(float(default), rem))
+
+    def _decode_doh_json(resp):
+        if int(resp.get("status") or 0) != 200:
+            raise doh_pin.DohFetchError("DoH HTTP %s" % resp.get("status"))
+        try:
+            return json.loads(resp["body"].decode("utf-8", "replace").lstrip("\ufeff"))
+        except (UnicodeError, ValueError) as e:
+            raise doh_pin.DohFetchError("DoH 响应不是 JSON: %s" % str(e)[:80]) from e
+
+    def _json_fetch(url, timeout=None):
+        """Use the same transport for the whole probe (direct, or DoH after fallback)."""
+        t = _time_left(_probe_timeout if timeout is None else timeout)
+        if out.get("via_doh"):
+            return _decode_doh_json(doh_pin.fetch(url, timeout=t, deadline=_deadline))
+        return _fetch_json(url, timeout=t)
+
+    def _doh_list(reason):
+        """Fallback ac=list via DoH-pinned fetch; records evidence, never raises."""
+        try:
+            resp = doh_pin.fetch(base + sep + "ac=list", timeout=_time_left(timeout), deadline=_deadline)
+            doc_d = _decode_doh_json(resp)
+        except Exception as de:
+            out["doh"] = {"ok": False, "reason": reason, "error": str(de)[:120]}
+            return None
+        lst_d = [x for x in (doc_d.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
+        out["doh"] = {"ok": bool(lst_d), "reason": reason, "ip": resp.get("ip") or "",
+                      "final": str(resp.get("final") or "")[:200],
+                      "hops": int(resp.get("hops") or 0)}
+        if lst_d:
+            out["via_doh"] = True
+            out["via_proxy"] = False
+            out["net"] = False
+            out["transient"] = False
+        return doc_d
+
     try:
-        doc = _fetch_json(base + sep + "ac=list", timeout=timeout)
+        doc = _json_fetch(base + sep + "ac=list", timeout=timeout)
     except Exception as e:
-        err = str(e)[:80]
+        raw_err = str(e)
+        err = raw_err[:80]
         out["transient"] = _cms_transient_exception(e)
         try:
-            doc = fetch_json_proxy(base + sep + "ac=list", timeout=timeout)
+            doc = fetch_json_proxy(base + sep + "ac=list", timeout=_time_left(timeout))
             out["via_proxy"] = True
             out["transient"] = False
         except Exception:
-            if is_net_failure(err):
-                out["net"] = True
-                out["error"] = "服务端不可达（需客户端/代理验证）: %s" % err[:60]
-            else:
-                out["error"] = "ac=list 失败: %s" % err[:60]
-            return out
+            doc = _doh_list("list-network-failure") if _network_error_for_doh(e) else None
+            if doc is None:
+                net_like = is_net_failure(raw_err) and not isinstance(e, HTTPError)
+                if net_like:
+                    out["net"] = True
+                    out["error"] = "服务端不可达（需客户端/代理验证）: %s" % err[:60]
+                else:
+                    out["error"] = "ac=list 失败: %s" % err[:60]
+                return out
     lst = [x for x in (doc.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
-    if not lst and not out.get("via_proxy"):
+    if not lst and not out.get("via_proxy") and not out.get("via_doh") and not out.get("doh"):
         try:
-            doc2 = fetch_json_proxy(base + sep + "ac=list", timeout=timeout)
+            doc2 = fetch_json_proxy(base + sep + "ac=list", timeout=_time_left(timeout))
             lst = [x for x in (doc2.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
             if lst:
                 out["via_proxy"] = True
         except Exception:
             pass
+    if not lst and not out.get("via_doh") and not out.get("doh"):
+        doc_d = _doh_list("empty-list")
+        if doc_d is not None:
+            lst = [x for x in (doc_d.get("list") or []) if isinstance(x, dict) and x.get("vod_id")]
     if not lst:
         out["error"] = "列表为空"
         out["net"] = True
@@ -2331,7 +2531,8 @@ def cms_probe(api, timeout=15):
     if not sample:
         sample = "你好"
     out["search_keyword"] = sample[:40]
-    sr = _cms_search_probe(base, sample, timeout=timeout)
+    t_search = time.time()
+    sr = _cms_search_probe(base, sample, timeout=timeout, fetcher=_json_fetch)
     if sr.get("state") == "unknown":
         out["search_state"] = "unknown"; out["search_error"] = sr.get("error") or "搜索请求超时"
     elif sr.get("state") != "ok":
@@ -2344,7 +2545,7 @@ def cms_probe(api, timeout=15):
             out["search_items"] = good_count
         else:
             # A missing result for one long/odd title is not enough to call the search broken.
-            fb = _cms_search_probe(base, "你好", timeout=timeout)
+            fb = _cms_search_probe(base, "你好", timeout=timeout, fetcher=_json_fetch)
             if fb.get("state") == "ok" and int(fb.get("count") or 0) > 0:
                 out["search_state"] = "pending"
                 out["search_self_ok"] = False
@@ -2357,22 +2558,29 @@ def cms_probe(api, timeout=15):
             else:
                 out["search_state"] = "unsearchable"; out["search_error"] = "源自己的标题与你好都搜不到内容"
         if out.get("search_state") == "pending":
-            neg = _cms_search_probe(base, _CMS_POLLUTION_WORD, timeout=timeout)
+            neg = _cms_search_probe(base, _CMS_POLLUTION_WORD, timeout=timeout, fetcher=_json_fetch)
             if neg.get("state") == "ok" and int(neg.get("count") or 0) > 0:
                 out["search_state"] = "polluting"; out["pollution_items"] = int(neg.get("count") or 0)
             elif neg.get("state") != "ok":
                 out["search_state"] = "unknown"; out["search_error"] = "污染词检查未完成：" + (neg.get("error") or "")
             else:
                 out["search_state"] = "ok"
+    out["search_ms"] = int((time.time() - t_search) * 1000)
+    out["detail_checked"] = True
+    t_detail = time.time()
     for item in lst[:2]:
         vid = item.get("vod_id")
         try:
-            doc2 = _fetch_json(base + sep + "ac=detail&ids=" + quote(str(vid), safe=""), timeout=timeout + 15)
+            doc2 = _json_fetch(base + sep + "ac=detail&ids=" + quote(str(vid), safe=""), timeout=timeout + 15)
         except Exception as e:
             out["error"] = "ac=detail 失败: %s" % str(e)[:50]
+            if is_net_failure(str(e)) or _cms_transient_exception(e):
+                out["detail_transient"] = True
             continue
         vod = (doc2.get("list") or [{}])[0] if (doc2.get("list") or []) else {}
         play = str(vod.get("vod_play_url") or "")
+        if play.strip():
+            out["detail_ok"] = True
         parts = []
         for line in play.split("$$"):
             for seg in line.split("#"):
@@ -2380,19 +2588,26 @@ def cms_probe(api, timeout=15):
                     parts.append(seg.rsplit("$", 1)[1].strip())
                 elif seg.startswith("http"):
                     parts.append(seg.strip())
-        out["plays"] = len(parts)
+        out["plays"] = max(int(out.get("plays") or 0), len(parts))
         for url in parts[:4]:
             url = str(url).strip()
             if not url.startswith("http"):
                 continue
-            ok, ct = _media_check(url)
+            md = _media_check_detail(url)
+            ok = bool(md.get("ok"))
+            ct = str(md.get("ct") or "")
             out["engine_ok"] = True
             out["direct"] = url
             if ok:
                 out["media_ok"] = True
                 out["media_ct"] = (ct or "")[:40]
+                out["media_error"] = ""
+                out["detail_ms"] = int((time.time() - t_detail) * 1000)
                 return out
+            if not out.get("media_error"):
+                out["media_error"] = str(md.get("error_code") or md.get("error") or "")[:160]
         out["error"] = out["error"] or "播放地址非媒体"
+    out["detail_ms"] = int((time.time() - t_detail) * 1000)
     return out
 
 
@@ -2435,7 +2650,7 @@ def start_cms_scan(keys=None):
                     if site is not None:
                         ss = str(res.get("search_state") or "unchecked")
                         sbad = ss in ("polluting", "unsearchable", "list_only")
-                        transient = bool(res.get("transient")) or ss == "unknown"
+                        transient = bool(res.get("transient")) or bool(res.get("net")) or ss == "unknown"
                         if res["media_ok"] and not sbad and ss != "unknown":
                             retry_remove(k)
                             health_update(k, True)
@@ -2457,6 +2672,10 @@ def start_cms_scan(keys=None):
                             health_update(k, False)
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
                             save_cfg(cfg2, "cms-fail")
+                try:
+                    _record_cms_health(k, res)
+                except Exception:
+                    pass
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
         finally:
@@ -2612,7 +2831,10 @@ def api_library(qs):
         fail_n = int(h.get("fail") or 0)
         if ok_n + fail_n:
             rate = round(ok_n * 100.0 / (ok_n + fail_n))
+        hres = health_score.evaluate(h)
         rows.append({"key": k, "name": name, "stage": stage, "status": status,
+                     "healthScore": hres["score"], "healthStatus": hres["status"],
+                     "healthBreakdown": hres["breakdown"],
                      "engine_ok": bool(e.get("engine_ok")), "media_ok": bool(e.get("media_ok")),
                      "pan": pan, "rate": rate, "tier": d.get("tier") or "",
                      "error": ("" if status == "ok" else (_reason or e.get("error") or d.get("fail") or ""))[:120],
@@ -2626,6 +2848,9 @@ def api_library(qs):
         rows.sort(key=lambda r: r["name"])
     elif sort == "rate":
         rows.sort(key=lambda r: (-(r["rate"] if r["rate"] is not None else -1), r["name"]))
+    elif sort == "health":
+        rows.sort(key=lambda r: (1 if r["healthStatus"] == "unknown" else 0,
+                                 -(r.get("healthScore") or 0), r["name"]))
     else:
         order = {"ok": 0, "client": 1, "pan": 2, "dead": 3, "untested": 4}
         rows.sort(key=lambda r: (order.get(r["status"], 9), -(r["rate"] or 0), r["name"]))
@@ -4849,9 +5074,13 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 for k, it in h.items():
                     ok = int(it.get("ok") or 0)
                     bad = int(it.get("fail") or 0)
+                    hres = health_score.evaluate(it)
                     out[k] = {"ok": ok, "fail": bad,
                               "rate": (round(ok * 100.0 / (ok + bad)) if (ok + bad) else None),
-                              "last_ok": it.get("last_ok"), "last_fail": it.get("last_fail")}
+                              "last_ok": it.get("last_ok"), "last_fail": it.get("last_fail"),
+                              "healthScore": hres["score"], "healthStatus": hres["status"],
+                              "healthBreakdown": hres["breakdown"],
+                              "dims": (it.get("dims") if isinstance(it.get("dims"), dict) else {})}
                 return self.send_json({"items": out})
             if path == "/api/cms/scan":
                 return self.send_json(cms_scan(body.get("keys") if isinstance(body.get("keys"), list) else None))
@@ -6550,7 +6779,13 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             if source_key:
                 ev = validation_evidence.record_playback(ROOT, source_key, result, str(body.get("url") or ""), port)
                 result["sourceKey"] = source_key
-                if ev: result["evidence"] = validation_evidence.public_for(ev)
+                if ev:
+                    result["evidence"] = validation_evidence.public_for(ev)
+                    try:
+                        health_record(source_key, "play", bool(ev.get("ok")),
+                                      ts=int(ev.get("checkedAt") or time.time()))
+                    except Exception:
+                        pass
             return self.send_json(result)
         return self.send_json({"ok": False, "error": "未知客户端探测操作"}, 400)
 
@@ -8056,7 +8291,39 @@ def _probe_media(url, headers=None, timeout=30):
         with urlopen(MEDIA_PROBE + "/probe" + q, timeout=timeout) as r:
             return json.loads(r.read())
     except Exception as e:
-        return {"ok": None, "error": "%s: %s" % (type(e).__name__, str(e)[:80])}
+        return {"ok": None, "error": "%s: %s" % (type(e).__name__, str(e)[:80]),
+                "error_code": "PROBE_UNAVAILABLE"}
+
+
+_MEDIA_HARD_FAIL_CODES = frozenset({
+    "FFMPEG_INVALID_DATA", "NO_STREAMS", "HTTP_UNAUTHORIZED", "HTTP_FORBIDDEN",
+    "HTTP_NOT_FOUND", "HTTP_4XX", "HTTP_5XX",
+})
+_MEDIA_PROBE_ENV_CODES = frozenset({
+    "FFPROBE_NOT_FOUND", "PROBE_UNAVAILABLE", "FFMPEG_TIMEOUT", "NETWORK",
+})
+
+
+def _should_downgrade_probe(probe, hls):
+    """Only hard media failures downgrade a tier; probe/environment failures do not.
+
+    Mirrors the old behaviour for legacy probe responses that have no error_code:
+    non-HLS unknown failures downgrade, HLS unknown failures stay unless the error
+    text names codec/invalid-data problems.
+    """
+    if not isinstance(probe, dict) or probe.get("ok") is not False:
+        return False
+    code = str(probe.get("error_code") or "").upper()
+    if code in _MEDIA_HARD_FAIL_CODES:
+        return True
+    if code in _MEDIA_PROBE_ENV_CODES:
+        return False
+    err = str(probe.get("error") or "").lower()
+    if any(m in err for m in ("invalid data", "no streams", "could not find codec",
+                              "server returned 4", "server returned 5",
+                              "http error 4", "http error 5", "codec")):
+        return True
+    return not bool(hls)
 
 
 def _deep_check_one(key, max_lines=2, max_eps=2):
@@ -8146,16 +8413,23 @@ def _deep_check_one(key, max_lines=2, max_eps=2):
             try:
                 pr = _probe_media(best["url"], best.get("headers") or {})
                 out["probe_ok"] = pr.get("ok")
-                out["probe"] = {k: pr.get(k) for k in ("video", "audio", "height", "format", "error") if pr.get(k) is not None}
-                if out["tier"] in ("direct", "client") and pr.get("ok") is False:
-                    err = str(pr.get("error") or "")
-                    if (not out.get("hls")) or ("codec" in err.lower()) or ("invalid data" in err.lower()):
-                        out["tier"] = "weak"
-                        out["fail"] = "能拉到但解不了码：" + err[-60:]
-                        out["score"] = max(0, int(out.get("score") or 0) - 20)
+                out["probe_error_code"] = str(pr.get("error_code") or "")
+                out["probe"] = {k: pr.get(k) for k in ("video", "audio", "width", "height", "fps",
+                                                        "bit_rate", "format", "duration", "error",
+                                                        "error_code", "elapsed_ms")
+                                if pr.get(k) not in (None, "")}
+                if "error" in out["probe"]:
+                    out["probe"]["error"] = _redact_urls(out["probe"]["error"])[:300]
+                if out["tier"] in ("direct", "client") and _should_downgrade_probe(pr, out.get("hls")):
+                    err = _redact_urls(str(pr.get("error") or "") or str(pr.get("error_code") or ""))
+                    out["tier"] = "weak"
+                    out["fail"] = "能拉到但解不了码：" + err[-90:]
+                    out["score"] = max(0, int(out.get("score") or 0) - 20)
             except Exception:
                 pass
-            if out["tier"] in ("dead", "weak"):
+            if out["tier"] == "weak" and out.get("fail"):
+                pass  # keep the concrete ffprobe/probe error for diagnosis
+            elif out["tier"] in ("dead", "weak"):
                 out["fail"] = "拉不到媒体（%d 次尝试）" % out["tried"]
         else:
             out["tier"] = "parse" if out.get("parse") else ("local" if out.get("local") else "dead")
@@ -8356,7 +8630,8 @@ def start_tvverify(host, keys, client=None):
                     site = next((x for x in cfg2["sites"] if x.get("key") == k), None)
                     if site is not None:
                         v = items[k]["verdict"]
-                        health_update(k, v == "ok")
+                        if v in ("ok", "fail"):
+                            health_update(k, v == "ok")  # ADB/device "error" is infra, not playback
                         if v == "ok" and (site.get("stage") or "") != "promoted":
                             site["stage"] = "promoted"
                             site["stage_view"] = "ok-engine"
@@ -8621,17 +8896,144 @@ def load_health():
     return d if isinstance(d, dict) and "items" in d else {"items": {}}
 
 
-def health_update(key, ok):
-    d = load_health()
-    it = d["items"].get(key) or {"ok": 0, "fail": 0, "last_ok": 0, "last_fail": 0}
+HEALTH_DIMS = ("search", "detail", "play")
+
+
+def _health_new_item():
+    return {"ok": 0, "fail": 0, "last_ok": 0, "last_fail": 0,
+            "dims": {d: {"ok": 0, "fail": 0, "last_ok": 0, "last_fail": 0,
+                         "last_ms": 0, "last_count": 0} for d in HEALTH_DIMS}}
+
+
+def _health_item(d, key):
+    """Get/create one health item and backfill legacy counters into play dims."""
+    items = d.setdefault("items", {})
+    it = items.get(key)
+    if not isinstance(it, dict):
+        it = _health_new_item()
+    if not isinstance(it.get("dims"), dict):
+        it["dims"] = {}
+    for dim in HEALTH_DIMS:
+        if not isinstance(it["dims"].get(dim), dict):
+            it["dims"][dim] = {"ok": 0, "fail": 0, "last_ok": 0, "last_fail": 0,
+                               "last_ms": 0, "last_count": 0}
+    play = it["dims"]["play"]
+    legacy_play = int(it.get("ok") or 0) + int(it.get("fail") or 0)
+    if (int(play.get("ok") or 0) + int(play.get("fail") or 0)) == 0 and legacy_play > 0:
+        play["ok"] = int(it.get("ok") or 0)
+        play["fail"] = int(it.get("fail") or 0)
+        play["last_ok"] = int(it.get("last_ok") or 0)
+        play["last_fail"] = int(it.get("last_fail") or 0)
+    return it
+
+
+def _health_touch(item, dim, ok, ts, latency_ms=None, count=None):
+    d = item["dims"].setdefault(dim, {})
     if ok:
-        it["ok"] = int(it.get("ok") or 0) + 1
-        it["last_ok"] = int(time.time())
+        d["ok"] = int(d.get("ok") or 0) + 1
+        d["last_ok"] = int(ts)
     else:
-        it["fail"] = int(it.get("fail") or 0) + 1
-        it["last_fail"] = int(time.time())
-    d["items"][key] = it
+        d["fail"] = int(d.get("fail") or 0) + 1
+        d["last_fail"] = int(ts)
+    if latency_ms is not None:
+        try:
+            d["last_ms"] = max(0, int(latency_ms))
+        except (TypeError, ValueError):
+            pass
+    if count is not None:
+        try:
+            d["last_count"] = max(0, int(count))
+        except (TypeError, ValueError):
+            pass
+
+
+def _health_save(d):
     atomic_write(HEALTH_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def health_update(key, ok):
+    """Legacy availability/playback update: top-level ok/fail + play dim."""
+    if not key:
+        return
+    ts = int(time.time())
+    with HEALTH_LOCK:
+        d = load_health()
+        it = _health_item(d, key)
+        _health_touch(it, "play", bool(ok), ts)
+        if ok:
+            it["ok"] = int(it.get("ok") or 0) + 1
+            it["last_ok"] = ts
+        else:
+            it["fail"] = int(it.get("fail") or 0) + 1
+            it["last_fail"] = ts
+        it["updated"] = ts
+        d["items"][key] = it
+        _health_save(d)
+
+
+def health_record_many(key, records):
+    """Add one or more dimension outcomes in a single atomic write.
+
+    records: iterable of {"dim": search|detail|play, "ok": bool,
+                          "latency_ms": int?, "count": int?, "ts": int?}
+    Only dims are changed; legacy top-level ok/fail stays untouched so the old
+    /api/health rate keeps its historical meaning.
+    """
+    if not key or not records:
+        return
+    now_ts = int(time.time())
+    valid = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        dim = str(rec.get("dim") or "")
+        if dim not in HEALTH_DIMS:
+            continue
+        try:
+            ts = int(rec.get("ts") or now_ts)
+        except (TypeError, ValueError):
+            ts = now_ts
+        valid.append((dim, bool(rec.get("ok")), ts, rec.get("latency_ms"), rec.get("count")))
+    if not valid:
+        return
+    with HEALTH_LOCK:
+        d = load_health()
+        it = _health_item(d, key)
+        for dim, ok, ts, latency_ms, count in valid:
+            _health_touch(it, dim, ok, ts, latency_ms, count)
+        it["updated"] = now_ts
+        d["items"][key] = it
+        _health_save(d)
+
+
+def health_record(key, dim, ok, latency_ms=None, count=None, ts=None):
+    health_record_many(key, [{"dim": dim, "ok": ok, "latency_ms": latency_ms,
+                             "count": count, "ts": ts}])
+
+
+def _record_cms_health(key, res):
+    """Persist search/detail dimensions from a cms_probe result (best-effort)."""
+    if not key or not isinstance(res, dict):
+        return
+    recs = []
+    if res.get("search_checked"):
+        ss = str(res.get("search_state") or "")
+        if ss == "ok":
+            recs.append({"dim": "search", "ok": True,
+                         "latency_ms": res.get("search_ms"),
+                         "count": res.get("search_items")})
+        elif ss in ("polluting", "unsearchable", "list_only"):
+            recs.append({"dim": "search", "ok": False,
+                         "latency_ms": res.get("search_ms"),
+                         "count": res.get("search_items")})
+    if res.get("detail_checked"):
+        if res.get("detail_ok"):
+            # A later successful detail must not be suppressed by an earlier transient failure.
+            recs.append({"dim": "detail", "ok": True, "latency_ms": res.get("detail_ms")})
+        elif not res.get("detail_transient"):
+            recs.append({"dim": "detail", "ok": False, "latency_ms": res.get("detail_ms")})
+    if recs:
+        health_record_many(key, recs)
 
 
 def health_rate(key):
@@ -8763,7 +9165,8 @@ def start_engine_scan(keys=None):
                             site["engine_fails"] = int(site.get("engine_fails") or 0) + 1
                             if not res.get("pan"):
                                 retry_add(k, "engine", res.get("error") or "")
-                            health_update(k, False)
+                            if not res.get("engine_infra"):
+                                health_update(k, False)  # engine infra outage is not a source fail
                             save_cfg(cfg2, "engine-fail")
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
@@ -9009,8 +9412,10 @@ def health_summary():
     cfx = load_conflux().get("items") or {}
     mn = load_multinode().get("items") or {}
     pbe_all = validation_evidence.load(ROOT).get("items") or {}
+    hl = load_health().get("items") or {}
     items = []
     counts = {"ok": 0, "client": 0, "pan": 0, "dead": 0, "untested": 0, "searchbad": 0, "unknown": 0}
+    hcounts = {"good": 0, "warn": 0, "bad": 0, "unknown": 0}
     for x in cfg["sites"]:
         k = x.get("key")
         e = eng.get(k)
@@ -9031,6 +9436,8 @@ def health_summary():
                 st = "dead"
                 reason = "外部节点也不可达（%d 个节点全失败）" % m.get("total", 0)
         counts[st] += 1
+        hres = health_score.evaluate(hl.get(k) or {})
+        hcounts[hres["status"]] += 1
         _imp_ts = int(x.get("imported_at") or 0)
         _imp_date = ""
         _imp_est = False
@@ -9075,11 +9482,15 @@ def health_summary():
                       "searchItems": int((eng.get(k) or {}).get("search_items") or 0),
                       "pollutionItems": int((eng.get(k) or {}).get("pollution_items") or 0),
                       "searchError": str((eng.get(k) or {}).get("search_error") or "")[:160],
+                      "mediaError": str((eng.get(k) or {}).get("media_error") or "")[:120],
+                      "viaDoh": bool((eng.get(k) or {}).get("via_doh")),
                       "playback": validation_evidence.public_for(pbe_all.get(k)),
                       "playbackOk": bool((pbe_all.get(k) or {}).get("ok")),
                       "playbackAt": int((pbe_all.get(k) or {}).get("checkedAt") or 0),
+                      "healthScore": hres["score"], "healthStatus": hres["status"],
+                      "healthBreakdown": hres["breakdown"],
                       "hasPlaybackCandidate": bool(_playback_candidate(eng.get(k) or {}, deep.get(k) or {}))})
-    return {"total": len(items), "counts": counts, "items": items,
+    return {"total": len(items), "counts": counts, "health_counts": hcounts, "items": items,
             "playback_ok_count": sum(1 for it in items if it.get("playbackOk")),
             "engine_ts": load_engine().get("ts"), "deep_ts": load_deep().get("updated")}
 
@@ -10187,7 +10598,25 @@ def cms_scan(keys=None, progress=False):
             if progress and QUICK.get("running"):
                 QUICK["done"] = counter[0]
                 QUICK["total"] = len(targets)
-        return {"key": x.get("key"), "name": x.get("name"), "engine_ok": bool(p.get("engine_ok")),
+        key = x.get("key")
+        try:
+            _record_cms_health(key, p)
+        except Exception:
+            pass
+        # Mirror the async start_cms_scan health/play semantics for this path.
+        try:
+            ss = str(p.get("search_state") or "unchecked")
+            sbad = ss in ("polluting", "unsearchable", "list_only")
+            transient = bool(p.get("transient")) or bool(p.get("net")) or ss == "unknown"
+            if p.get("media_ok") and not sbad and ss != "unknown":
+                health_update(key, True)
+            elif sbad or transient:
+                pass
+            else:
+                health_update(key, False)
+        except Exception:
+            pass
+        return {"key": key, "name": x.get("name"), "engine_ok": bool(p.get("engine_ok")),
                 "media_ok": bool(p.get("media_ok")), "media_ct": p.get("media_ct") or "",
                 "direct": p.get("direct") or "", "plays": int(p.get("plays") or 0),
                 "error": str(p.get("error") or "")[:120], "source": "cms-scan",
@@ -10199,7 +10628,14 @@ def cms_scan(keys=None, progress=False):
                 "pollution_items": int(p.get("pollution_items") or 0),
                 "search_error": str(p.get("search_error") or "")[:120],
                 "search_keyword": str(p.get("search_keyword") or "")[:40],
-                "search_self_ok": p.get("search_self_ok")}
+                "search_self_ok": p.get("search_self_ok"),
+                "search_ms": int(p.get("search_ms") or 0),
+                "detail_ok": bool(p.get("detail_ok")), "detail_checked": bool(p.get("detail_checked")),
+                "detail_ms": int(p.get("detail_ms") or 0),
+                "detail_transient": bool(p.get("detail_transient")),
+                "media_error": str(p.get("media_error") or "")[:120],
+                "via_doh": bool(p.get("via_doh")),
+                "doh": p.get("doh") if isinstance(p.get("doh"), dict) else {}}
     with ThreadPoolExecutor(max_workers=8) as ex:
         new = list(ex.map(one, targets))
     ok = sum(1 for r in new if r["engine_ok"])
@@ -10601,7 +11037,16 @@ def load_engine():
                         "pollution_items": int(r.get("pollution_items") or 0),
                         "search_error": r.get("search_error") or "",
                         "search_keyword": r.get("search_keyword") or "",
-                        "search_self_ok": r.get("search_self_ok")}
+                        "search_self_ok": r.get("search_self_ok"),
+                        "search_ms": int(r.get("search_ms") or 0),
+                        "detail_ok": bool(r.get("detail_ok")),
+                        "detail_checked": bool(r.get("detail_checked")),
+                        "detail_ms": int(r.get("detail_ms") or 0),
+                        "detail_transient": bool(r.get("detail_transient")),
+                        "media_error": r.get("media_error") or "",
+                        "via_doh": bool(r.get("via_doh")),
+                        "doh": r.get("doh") if isinstance(r.get("doh"), dict) else {},
+                        "via_proxy": bool(r.get("via_proxy")), "net": bool(r.get("net"))}
     ok = sum(1 for v in items.values() if v.get("engine_ok"))
     media = sum(1 for v in items.values() if v.get("media_ok"))
     return {"items": items, "ts": d.get("ts"), "total": len(items), "ok": ok, "media": media}

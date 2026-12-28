@@ -16,7 +16,8 @@ def _evidence(x):
     for key, label in (("status", "统一状态"), ("searchState", "搜索状态"), ("searchItems", "自搜命中"),
                        ("pollutionItems", "垃圾词命中"), ("searchError", "搜索错误"), ("engine_ok", "engine_ok"),
                        ("media_ok", "media_ok"), ("tier", "deep tier"), ("tv", "tv"),
-                       ("playbackOk", "本机实播通过")):
+                       ("playbackOk", "本机实播通过"), ("viaDoh", "DoH 复验"),
+                       ("mediaError", "媒体错误")):
         v = x.get(key)
         if v not in (None, ""): e.append("%s=%s" % (label, v))
     return e

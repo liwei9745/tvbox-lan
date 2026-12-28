@@ -7,7 +7,7 @@ const FILTERS = [
   { id:"pan", label:"网盘" }, { id:"dead", label:"失效" }, { id:"untested", label:"未检测" }
 ];
 const SORTS = [
-  { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"stage", label:"按状态" }
+  { id:"name", label:"按名称" }, { id:"rate", label:"按可用率" }, { id:"health", label:"按健康分" }, { id:"stage", label:"按状态" }
 ];
 const P = { q:"", f:"all", sort:"name", page:1, size:24, tag:"", js:"", mn:"" };
 let SEL = new Set();
@@ -33,6 +33,26 @@ function writeState(){
   if(P.js) p.set("js", P.js);
   if(P.mn) p.set("mn", P.mn);
   history.replaceState({}, "", "#/library" + (p.toString() ? "?" + p.toString() : ""));
+}
+
+function healthTag(it){
+  const st = it.healthStatus || "unknown";
+  const sc = it.healthScore;
+  if(st === "unknown" || sc === null || sc === undefined){
+    return '<span class="tag" title="健康分（影子模式，仅展示/排序，不参与发布）">健康 —</span>';
+  }
+  const cls = st === "good" ? "ok" : st === "warn" ? "warn" : "bad";
+  return '<span class="tag ' + cls + '" title="健康分（影子模式，仅展示/排序，不参与发布）">健康 ' + sc + "</span>";
+}
+
+function healthDetail(it){
+  const b = it.healthBreakdown || {};
+  if(!b || !b.samples) return "暂无维度样本（需先检测一次）";
+  const rec = Number(b.play_recency || 0);
+  return "成功权重 " + (b.weighted_success || 0) + " / 失败权重 " + (b.weighted_fail || 0) +
+    " · 基础 " + (b.base || 0) + " · 命中奖励 +" + (b.search_count_bonus || 0) +
+    " · 搜索延迟 -" + (b.search_latency_penalty || 0) + " · 详情延迟 -" + (b.detail_latency_penalty || 0) +
+    " · 最近播放 " + (rec >= 0 ? "+" : "") + rec + " · 样本 " + b.samples;
 }
 
 export default async function libraryPage(root){
@@ -227,6 +247,7 @@ export default async function libraryPage(root){
         (it.js_verdict && it.js_verdict !== "ok_full" && it.js_verdict !== "catpaw_ok" ? '<span class="tag warn" title="JS 源检测结论">' +
           ({ needs_proxy:"JS需代理", home_only:"JS仅首页", not_spider:"非JS爬虫", timeout:"JS超时" }[it.js_verdict] || it.js_verdict) + "</span>" : "") +
         '<span class="tag ' + (it.rate >= 90 ? "ok" : it.rate >= 50 ? "warn" : "bad") + '">' + (it.rate || 0) + "%</span>" +
+        healthTag(it) +
         (it.mn_tag ? '<span class="tag ' + (it.mn_code === "ok" ? "ok" : it.mn_code === "fail" ? "bad" : "warn") + '" title="外部拨测 ' + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + '">' + esc(it.mn_tag) + " " + (it.mn_ok || 0) + "/" + (it.mn_total || 0) + "</span>" : "") +
         (it.pan ? '<span class="tag warn">网盘</span>' : "") +
       "</div>" +
@@ -323,7 +344,9 @@ async function openDetail(it){
       '<div class="row" style="gap:8px">' +
         '<span class="tag ' + (it.status === "ok" ? "ok" : it.status === "dead" ? "bad" : "warn") + '">' + esc(it.status) + "</span>" +
         '<span class="tag">' + esc(it.stage || "plain") + "</span>" +
-        '<span class="tag">可用率 ' + (it.rate || 0) + "%</span></div>" +
+        '<span class="tag">可用率 ' + (it.rate || 0) + "%</span>" +
+        healthTag(it) + "</div>" +
+      '<div class="field"><span>健康分（影子模式）</span><div>' + esc(healthDetail(it)) + "</div></div>" +
       '<div class="field"><span>key</span><div class="mono">' + esc(it.key) + "</div></div>" +
       '<div class="field"><span>分组</span><div>' + esc(site.group || "-") + "</div></div>" +
       '<div class="field"><span>接口</span><div class="mono" style="word-break:break-all">' + esc(site.api || "-") + "</div></div>" +
