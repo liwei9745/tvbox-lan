@@ -248,6 +248,20 @@ def smoke(browser, width, kind):
             else:
                 expect(box).to_be_visible()
                 expect(box).to_be_enabled()
+        expect(page.locator("#quickOptsHelp")).to_contain_text("可多选")
+        expect(page.locator("#quickBaseState")).to_contain_text("始终执行")
+        expect(page.locator("#optDeep")).to_be_enabled()
+        expect(page.locator("#optAuto")).to_be_checked()
+        expect(page.locator("#optAutoState")).to_contain_text("取消则只检测不发布")
+        if kind == "android":
+            expect(page.locator("#quickOptCount")).to_have_text("已勾选 2 项")
+            expect(page.locator("#optDeepState")).to_contain_text("可用")
+            expect(page.locator("#optTvState")).to_contain_text("不可用")
+            expect(page.locator("#optJsState")).to_contain_text("不可用")
+        else:
+            expect(page.locator("#quickOptCount")).to_have_text("已勾选 3 项")
+            expect(page.locator("#optJsState")).to_contain_text("可用")
+            expect(page.locator("#optTvState")).to_contain_text("可用")
         page.locator('[data-shot="other"]').click()
         expect(page.locator(".drawer .dbody")).to_contain_text("统一状态")
         page.keyboard.press("Escape")
@@ -260,7 +274,8 @@ def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
     expect(page.locator('#page [data-mode=engine]')).to_be_focused()
     # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
-    for key in ('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight'):
+    # The new multi-select quick-option cards sit above the status chips and filters.
+    for key in ((['ArrowDown'] * 6) + (['ArrowRight'] * 7)):
         page.keyboard.press(key)
     expect(page.locator('#fltKind')).to_be_focused()
     page.keyboard.press('ArrowDown')

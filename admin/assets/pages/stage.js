@@ -75,6 +75,27 @@ function executionLabel(rt){
   const label = rt.label || "运行端未知";
   return rt.kind === "android" ? label + " 内置服务" : label + " 服务端";
 }
+function setQuickOptState(id, available, availableText, unavailableText){
+  const box = $("#" + id), wrap = $("#" + id + "Wrap"), state = $("#" + id + "State");
+  if(box) box.title = available ? availableText : unavailableText;
+  if(wrap){ wrap.classList.toggle("is-available", !!available); wrap.classList.toggle("is-disabled", !available); }
+  if(state) state.textContent = available ? availableText : unavailableText;
+}
+function syncQuickOpts(){
+  const boxes = Array.from(document.querySelectorAll("#quickCard .quick-opt input[type=checkbox]"));
+  let selected = 0;
+  for(const box of boxes){
+    const wrap = box.closest(".quick-opt");
+    if(box.checked) selected++;
+    if(wrap){
+      wrap.classList.toggle("is-checked", box.checked);
+      wrap.classList.toggle("is-disabled", box.disabled);
+      wrap.classList.toggle("is-available", !box.disabled);
+    }
+  }
+  const cnt = $("#quickOptCount");
+  if(cnt) cnt.textContent = "已勾选 " + selected + " 项";
+}
 
 function setCapabilities(rt, initial){
   runtime = rt;
@@ -83,8 +104,10 @@ function setCapabilities(rt, initial){
   const adb = $('[data-mode="adb"]');
   adb.disabled = !caps.adbControl;
   if(adb.disabled && MODE === "adb"){ MODE = "engine"; writeState(); }
+  const localClients = Number(caps.localPlayerClients || 0);
+  const tvReady = !!(caps.devicePlaybackTest && (localClients > 0 || caps.localPlayerClientSaved || caps.adbControl));
   for(const [id, enabled] of Object.entries({
-    optJs:js, optTv:caps.devicePlaybackTest, optDeep:caps.pythonRuntime,
+    optJs:js, optTv:tvReady, optDeep:caps.pythonRuntime,
     btnJsScan:js, optJsDeep:js, optJsPromote:js,
     jsBatchRun:js, btnDeepAll:caps.pythonRuntime, btnScanAll:caps.cmsDirect
   })){
@@ -95,12 +118,11 @@ function setCapabilities(rt, initial){
       else if(initial && ["optDeep", "optJs", "optJsPromote"].includes(id)) el.checked = true;
     }
   }
-  const localClients = Number(caps.localPlayerClients || 0);
+  const jeng = caps.jsEngine || null;
   const notes = [];
   if(!rt.capabilities) notes.push("能力读取失败，请刷新重试");
   else {
     if(!caps.pythonRuntime) notes.push("试播服务未就绪");
-    const jeng = caps.jsEngine || null;
     if(caps.nodeRunner && jeng) notes.push("JS 引擎：" + (jeng.mode === "embedded" ? "内置 Node" : jeng.mode === "remote" ? "远程执行器" : "本机执行器") + (jeng.version ? " " + jeng.version : "") + " 运行中" + (jeng.fallback ? "（远程未连通，已自动回退）" : ""));
     if(!caps.nodeRunner){
       const fallback = jeng?.fallback ? "（远程未连通，已切换到内置 Node）" : "";
@@ -123,8 +145,43 @@ function setCapabilities(rt, initial){
     ? "用 Node 执行器跑 JS 源首页，ESM 自动打包"
     : coldJs(caps) ? "JS 检测会自动启动内置 Node，并等待就绪"
     : "JS 预检需 Node 执行器 tools/jsdev/worker.mjs；Android/TV 请在 设置→网络与分流→远程 JS 执行器 填 LAN 地址并保存测试";
+  // 一键检测的四个选项彼此独立，均可按需多选；不可用项直接写明缺少的运行条件。
+  const baseOk = !!caps.cmsDirect;
+  const baseState = $("#quickBaseState");
+  if(baseState){
+    baseState.textContent = baseOk ? "基础 CMS 直连：可用（始终执行，无需勾选）" : "基础 CMS 直连：不可用（检测服务未就绪或配置中没有 CMS 源）";
+    baseState.classList.toggle("is-unavailable", !baseOk);
+  }
+  const quickBtn = $("#btnQuick");
+  if(quickBtn) quickBtn.title = baseOk ? "执行基础 CMS 直连，并按勾选追加选中的检测项" : "基础 CMS 直连不可用，无法开始一键检测";
+  setQuickOptState("optDeep", !!caps.pythonRuntime,
+    "可用：试播服务就绪，会补查未通过的源",
+    "不可用：试播服务未就绪（需先运行 tvbox-player）");
+  setQuickOptState("optAuto", true,
+    "可用：检测通过的源会自动转正；取消则只检测不发布", "");
+  let tvState = "不可用：请先在「设备连接」连接 ADB，或扫描并绑定本机 FongMi 客户端";
+  if(!tvReady && caps.devicePlaybackTest && caps.adbConnected && !caps.adbControl) tvState = "不可用：ADB 已连接，但 ADB 真机控制服务未就绪";
+  else if(!tvReady && caps.devicePlaybackTest) tvState = "不可用：真机实测控制服务未就绪（请检查 ADB 控制或本机客户端）";
+  if(tvReady){
+    if(localClients > 0) tvState = "可用：发现本机 FongMi API ×" + localClients + "，会逐源推送真实播放";
+    else if(caps.localPlayerClientSaved) tvState = "可用：已绑定本机客户端，将自动唤醒并逐源实播";
+    else if(caps.adbConnected) tvState = "可用：ADB 已连接，将逐源做真机验证";
+    else tvState = "可用：将逐源做真机实测";
+  }
+  setQuickOptState("optTv", tvReady, tvState, tvState);
+  let jsOn = "可用：Node 执行器就绪，将运行 JS 源首页测试";
+  let jsOff = "不可用：未接入 Node 执行器（请启动 tools/jsdev 或配置远程 JS 执行器）";
+  if(js && coldJs(caps) && jeng?.state === "dormant") jsOn = "可用：首次运行会自动启动内置 Node，并等待就绪";
+  else if(js && (coldJs(caps) || jeng?.state === "starting")) jsOn = "可用：内置 Node 启动中，检测会自动等待就绪";
+  else if(js && jeng?.mode === "remote") jsOn = "可用：远程 Node 执行器已连接" + (jeng.version ? "（" + jeng.version + "）" : "");
+  else if(js && jeng?.mode === "embedded") jsOn = "可用：内置 Node " + (jeng.version || "") + " 运行中";
+  if(jeng?.mode === "embedded" && jeng?.state === "starting") jsOff = "不可用：内置 Node 启动中，请稍后刷新状态";
+  else if(jeng?.error) jsOff = "不可用：" + jeng.error;
+  else if(rt.kind === "android") jsOff = "不可用：内置 Node 尚未就绪（可重新打开 App 或检查远程执行器）";
+  setQuickOptState("optJs", js, jsOn, jsOff);
   $("#capInfo").textContent = "检测端：" + executionLabel(rt) + (notes.length ? " · " + notes.join(" · ") : " · 检测服务就绪");
-  $("#btnQuick").disabled = !caps.cmsDirect || $("#quickPbar").classList.contains("running");
+  $("#btnQuick").disabled = !baseOk || $("#quickPbar").classList.contains("running");
+  syncQuickOpts();
   paintMode();
 }
 
@@ -187,17 +244,24 @@ export default async function stagePage(root){
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
     '<div class="card" id="quickCard">' +
-      '<div class="row" style="gap:8px">' +
-        "<b>一键检测</b>" +
-        '<span class="hint" id="healthMsg">读取中…</span>' +
-        '<span style="margin-left:auto"></span>' +
-        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optDeep" disabled>深度复核</label>' +
-        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optAuto" checked>自动转正</label>' +
-        '<label class="row hint" style="gap:5px" title="需先在设备连接中 ADB 连接，或扫描本机客户端发现设备"><input type="checkbox" id="optTv" disabled>真机实测</label>' +
-        '<label class="row hint" style="gap:5px" title="Node 执行器跑 JS 源 homeContent，ESM 自动打包"><input type="checkbox" id="optJs" disabled>JS 预检</label>' +
-        '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
-        '<button class="btn ghost" id="btnAdv">高级工具</button>' +
-      "</div>" +
+      '<div class="quick-head">' +
+        '<div class="quick-heading"><b>一键检测</b><span class="hint" id="healthMsg">读取中…</span></div>' +
+        '<div class="quick-head-actions">' +
+          '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
+          '<button class="btn ghost" id="btnAdv">高级工具</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="quick-opts" role="group" aria-labelledby="quickOptsTitle" aria-describedby="quickOptsHelp">' +
+        '<div class="quick-opts-head"><b id="quickOptsTitle">可选检测项</b><span class="hint">可多选，互不影响</span><span class="quick-opt-count" id="quickOptCount">已勾选 1 项</span></div>' +
+        '<p class="hint quick-opts-help" id="quickOptsHelp">点「一键检测」时，基础 CMS 直连始终执行；下面各项按需勾选、可多选且互不影响。灰色项表示当前缺少条件，不可用原因写在对应卡片里。</p>' +
+        '<div class="quick-opt-grid">' +
+          '<label class="quick-opt" id="optDeepWrap" for="optDeep"><input type="checkbox" id="optDeep" disabled><span class="quick-opt-text"><b>深度复核</b><span class="quick-opt-desc">对未通过的源补查分类 / 详情 / 播放</span><span class="quick-opt-state" id="optDeepState">读取中…</span></span></label>' +
+          '<label class="quick-opt" id="optAutoWrap" for="optAuto"><input type="checkbox" id="optAuto" checked><span class="quick-opt-text"><b>自动转正</b><span class="quick-opt-desc">检测通过的候选源自动发布</span><span class="quick-opt-state" id="optAutoState">可用：可取消，仅检测则不发布</span></span></label>' +
+          '<label class="quick-opt" id="optTvWrap" for="optTv"><input type="checkbox" id="optTv" disabled><span class="quick-opt-text"><b>真机实测</b><span class="quick-opt-desc">逐源推送真实播放（较慢）</span><span class="quick-opt-state" id="optTvState">读取中…</span></span></label>' +
+          '<label class="quick-opt" id="optJsWrap" for="optJs"><input type="checkbox" id="optJs" disabled><span class="quick-opt-text"><b>JS 预检</b><span class="quick-opt-desc">运行 JS / Conflux 源首页测试</span><span class="quick-opt-state" id="optJsState">读取中…</span></span></label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hint quick-base-state" id="quickBaseState">基础 CMS 直连：读取中…</div>' +
       '<div id="healthChips" role="group" aria-label="按检测状态筛选" style="margin-top:12px"></div>' +
       '<details id="provFilters"' + (window.matchMedia("(max-width: 768px)").matches ? "" : " open") + '>' +
         '<summary><b>分类筛选</b> <span class="hint" id="provCount"></span></summary>' +
@@ -210,7 +274,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="provReset" type="button">清除分类</button>' +
         '</div>' +
       '</details>' +
-      '<div class="hint" style="margin-top:8px">一键检测从 CMS 直连开始，按勾选项复核。单条「网络」只检查连通性或本地 JS 摘要，不代表可播放。</div>' +
+      '<div class="hint" style="margin-top:8px">基础检查始终从 CMS 直连开始；上面四项是彼此独立的可选附加检测或发布策略，可任意组合。</div>' +
     "</div>" +
     '<div class="card" id="advCard" style="display:none">' +
       '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
@@ -293,6 +357,8 @@ export default async function stagePage(root){
     MODE = b.dataset.mode; writeState(); paintMode();
   }));
   $("#btnQuick").addEventListener("click", startQuick);
+  document.querySelectorAll("#quickCard .quick-opt input[type=checkbox]").forEach(box => box.addEventListener("change", syncQuickOpts));
+  syncQuickOpts();
   $("#btnScanAll").addEventListener("click", async () => {
     const b = $("#btnScanAll");
     b.disabled = true; b.textContent = "CMS 检测中…";

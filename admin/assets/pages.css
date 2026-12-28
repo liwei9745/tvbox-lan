@@ -160,6 +160,41 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
   #resQ{order:1;width:100%;min-height:44px;font-size:16px}
 }
 
+.quick-head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.quick-heading{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 260px}
+.quick-heading b{font-size:15px}
+#healthMsg{overflow-wrap:anywhere}
+.quick-head-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.quick-opts{margin-top:12px;min-width:0}
+.quick-opts-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.quick-opts-head>b{font-size:14px}
+.quick-opt-count{margin-left:auto;border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--text-2);font-size:12px;font-weight:600;white-space:nowrap;background:var(--surface-2)}
+.quick-opts-help{margin:6px 0 0;line-height:1.55}
+.quick-opt-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.quick-opt{position:relative;display:flex;align-items:flex-start;gap:10px;min-width:0;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);cursor:pointer;transition:border-color var(--dur-1) var(--ease),background var(--dur-1) var(--ease)}
+.quick-opt:hover{border-color:var(--line-2)}
+.quick-opt:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px rgba(90,162,255,.24)}
+.quick-opt.is-checked{border-color:rgba(90,162,255,.55);background:rgba(90,162,255,.10)}
+.quick-opt.is-disabled{background:var(--surface);cursor:not-allowed}
+.quick-opt.is-disabled b,.quick-opt.is-disabled .quick-opt-desc{color:var(--muted)}
+.quick-opt input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent);cursor:pointer}
+.quick-opt.is-disabled input{cursor:not-allowed}
+.quick-opt-text{display:flex;flex-direction:column;gap:3px;min-width:0}
+.quick-opt-text b{font-size:14px;color:var(--text)}
+.quick-opt-desc,.quick-opt-state{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.quick-opt-desc{color:var(--muted)}
+.quick-opt-state{color:var(--text-2)}
+.quick-opt.is-disabled .quick-opt-state{color:var(--warn)}
+.quick-base-state{margin-top:10px}
+.quick-base-state.is-unavailable{color:var(--warn)}
+@media (min-width:769px){
+  .tv-mode .quick-head-actions .btn{min-height:48px;padding:0 20px;font-size:15px}
+  .tv-mode .quick-opt-grid{gap:12px}
+  .tv-mode .quick-opt{padding:14px 16px;min-height:96px}
+  .tv-mode .quick-opt input{width:22px;height:22px;margin-top:3px}
+  .tv-mode .quick-opt-text b{font-size:16px}
+  .tv-mode .quick-opt-desc,.tv-mode .quick-opt-state{font-size:13px}
+}
 @media (max-width:768px){
   #quickBar{display:grid;grid-template-columns:auto minmax(0,1fr);position:sticky;top:var(--bar-top,64px);
     z-index:12;background:var(--surface);padding:10px 12px;border-radius:var(--r);border:1px solid var(--line)}
@@ -169,16 +204,13 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
   #provFilters label{width:100%;display:grid;grid-template-columns:5em minmax(0,1fr)}
   #provFilters select{width:100%;max-width:none!important;font-size:16px}
   #provReset{width:100%}
-  #quickCard>.row:first-child{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
-  #quickCard>.row:first-child>b{grid-column:span 2}
-  #quickCard>.row:first-child>.btn{white-space:normal;padding-inline:4px}
-  #quickCard>.row:first-child>span:empty{display:none}
-  #healthMsg{grid-column:3/-1;text-align:right;overflow-wrap:anywhere}
-  #quickCard>.row:first-child>label{min-height:44px;flex-wrap:nowrap}
-  #quickCard>.row:first-child>.btn{grid-column:span 2}
-}
-@media (max-width:520px){
-  #quickCard>.row:first-child>label{grid-column:span 2}
+  .quick-head{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+  .quick-head-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;margin-left:0}
+  .quick-head-actions .btn{width:100%;padding-inline:8px;white-space:normal}
+  .quick-opt-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+  .quick-opt{padding:10px 11px}
+  .quick-opt input{width:20px;height:20px}
+  .quick-opt-count{margin-left:0}
 }
 
 /* 进度条（一键检测/引擎扫描） */
