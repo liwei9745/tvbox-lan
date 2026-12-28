@@ -9,17 +9,24 @@ from playwright.sync_api import expect, sync_playwright
 ADMIN = Path(__file__).resolve().parents[1] / "admin"
 ORIGIN = "https://update.invalid"
 DOWNLOAD = ORIGIN + "/api/update/download"
-ASSET = "TVBox-LAN-1.2.3-android.apk"
+ASSET = "TVBox-LAN-1.2.3-android-mobile-arm64-v8a.apk"
+UNIVERSAL = "TVBox-LAN-1.2.3-android-mobile-universal.apk"
+LEGACY_ASSET = "TVBox-LAN-1.2.3-android.apk"
+TV_ASSET = "TVBox-LAN-1.2.3-android-tv-arm64-v8a.apk"
+SERVER_ASSET = "TVBox-LAN-1.2.3-server-windows-x64.zip"
 PAYLOAD = bytes(range(256)) * 256
 BEST = {"id": "direct", "name": "GitHub 直连", "ok": True, "ms": 42}
 UPDATE = {
     "ok": True, "current": "1.2.2", "latest": "1.2.3", "hasUpdate": True,
-    "runtime": {"kind": "android", "label": "Android"}, "source": "fixture",
-    "asset": ASSET, "assets": [ASSET, "TVBox-LAN-1.2.3-server-windows-x64.zip"],
+    "runtime": {"kind": "android", "label": "Android", "androidEdition": "mobile",
+                "androidAbi": "arm64-v8a", "assetSuffix": "-android-mobile-arm64-v8a.apk",
+                "assetUniversal": "-android-mobile-universal.apk"},
+    "source": "fixture", "asset": ASSET,
+    "assets": [ASSET, UNIVERSAL, LEGACY_ASSET, TV_ASSET, SERVER_ASSET],
     "best": BEST, "sources": [
         BEST,
-        {"id": "ghfast", "name": "ghfast.top", "ok": True, "ms": 158},
-        {"id": "moeyy", "name": "github.moeyy.xyz", "ok": False, "ms": 6042,
+        {"id": "ghproxyorg", "name": "gh-proxy.org", "ok": True, "ms": 158},
+        {"id": "ghproxycom", "name": "gh-proxy.com", "ok": False, "ms": 6042,
          "error": "The read operation timed out"},
     ],
 }
@@ -37,6 +44,8 @@ def mock_requests(context, downloads, errors):
                 if ADMIN / "assets" in file.parents and file.is_file():
                     mime = {".js": "text/javascript", ".css": "text/css"}.get(file.suffix)
                     return route.fulfill(path=file, content_type=mime)
+            if path == "/api/runtime":
+                return route.fulfill(json={"kind": "android", "label": "Android", "capabilities": {}})
             if path == "/api/state":
                 return route.fulfill(json={"sites": []})
             if path == "/api/update/check":
@@ -94,6 +103,13 @@ def check_browser(page, downloads):
             return new Response(stream, {headers: res.headers});
         };
     }""")
+    assets = page.locator("#updAsset option").evaluate_all("els => els.map(e => e.value)")
+    assert assets == [ASSET, UNIVERSAL, LEGACY_ASSET, TV_ASSET, SERVER_ASSET], assets
+    page.locator("#updLine").select_option("ghproxyorg")
+    expect(page.locator("#updLineHint")).to_contain_text("手动指定线路")
+    expect(page.locator("#updSummary")).to_contain_text("手动指定线路")
+    page.locator("#updLine").select_option("auto")
+    expect(page.locator("#updLineHint")).to_contain_text("自动使用实测质量最好的可用线路")
     page.locator("#updGo").tap()
     expect(page.locator("#updBar")).to_be_visible()
     expect(page.locator("#updBar")).to_have_js_property("value", 50)
@@ -150,8 +166,11 @@ def check_native(page, downloads):
 
     # The native WebView injects its bridge in onPageFinished, not at script load.
     page.evaluate(NATIVE)
-    start = ["start", ASSET, "ghfast"]
-    page.locator("#updLine").select_option("ghfast")
+    assets = page.locator("#updAsset option").evaluate_all("els => els.map(e => e.value)")
+    assert assets == [ASSET, UNIVERSAL, LEGACY_ASSET], assets
+    expect(page.locator("#updGo")).to_contain_text("下载并安装")
+    start = ["start", ASSET, "ghproxyorg"]
+    page.locator("#updLine").select_option("ghproxyorg")
     page.locator("#updGo").tap()
     assert page.evaluate("calls") == [start], (page.evaluate("calls"), downloads)
     emit("downloading", received=1024, total=4096, message="正在下载安装包")

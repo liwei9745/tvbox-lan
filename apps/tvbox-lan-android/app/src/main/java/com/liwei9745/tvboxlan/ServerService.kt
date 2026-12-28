@@ -151,7 +151,9 @@ class ServerService : Service() {
         }
         // Separate TV/mobile flavors: the server label follows the published edition, not the device form factor.
         val tv = BuildConfig.IS_TV_EDITION
-        bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv,starter)
+        // 在线更新按当前版本选择手机/TV 与 ABI 对应的 APK；universal 安装包也以设备主 ABI 为准。
+        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: ""
+        bootModule=py.getModule("tvbox_boot");bootModule!!.callAttr("boot",resDir.absolutePath,dataDir.absolutePath,ADMIN_PORT,PLAYER_PORT,tv,starter,abi)
     }
     private fun publishHealth(isRunning:Boolean){
         try {

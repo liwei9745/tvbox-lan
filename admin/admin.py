@@ -10878,7 +10878,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.49"
+RELEASE_VERSION = "0.3.50"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -10886,20 +10886,24 @@ IMPORT_PAIR_LOCK = threading.Lock()
 IMPORT_PAIRS = {}
 UPDATE_REPO = "liwei9745/tvbox-lan"
 UPDATE_API_URL = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
+# 实测可用线路（2026-12）：直连 + 三个 GitHub 加速镜像。
+# 定期检查：版本 API 可经镜像访问；下载时按 Range 实测延迟自动选最优，也允许手动指定。
 UPDATE_MIRRORS = [
     ("direct", "GitHub 直连", ""),
-    ("ghfast", "ghfast.top", "https://ghfast.top/"),
-    ("ghproxy", "ghproxy.net", "https://ghproxy.net/"),
+    ("ghproxynet", "ghproxy.net", "https://ghproxy.net/"),
+    ("ghproxyorg", "gh-proxy.org", "https://gh-proxy.org/"),
     ("ghproxycom", "gh-proxy.com", "https://gh-proxy.com/"),
-    ("moeyy", "github.moeyy.xyz", "https://github.moeyy.xyz/"),
 ]
 _UPDATE_LOCK = threading.Lock()
 _UPDATE_CACHE = {"latest_ts": 0.0, "latest": None, "probe": {}}
 
 
 def _up_guess_assets(ver):
-    return [
-        "TVBox-LAN-%s-android.apk" % ver,
+    """镜像只能给出 tag 时的候选资产名；与 unified release 的实际命名保持一致。"""
+    apks = ["TVBox-LAN-%s-android-%s-%s.apk" % (ver, edition, abi)
+            for edition in ("mobile", "tv")
+            for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "universal")]
+    return apks + [
         "TVBox-LAN-%s-win-x64.exe" % ver,
         "TVBox-LAN-%s-mac-arm64.dmg" % ver,
         "TVBox-LAN-%s-linux-x86_64.AppImage" % ver,
@@ -10907,6 +10911,8 @@ def _up_guess_assets(ver):
         "TVBox-LAN-%s-server-windows-x64.zip" % ver,
         "TVBox-LAN-%s-server-macos-arm64.zip" % ver,
         "TVBox-LAN-%s-server-linux-x64.zip" % ver,
+        # v0.3.48 及更早版本的旧命名，保留兼容
+        "TVBox-LAN-%s-android.apk" % ver,
     ]
 
 
@@ -11000,6 +11006,22 @@ def js_available_for_execution(*, start_embedded=True):
     return bool(start_embedded and active.get("embedded_selected") and js_embedded_pending(active)[2])
 
 
+def _android_abi():
+    """Android 当前 ABI：优先用 Kotlin 传入的 Build.SUPPORTED_ABIS[0]，其次平台探测。"""
+    try:
+        import platform as _pl
+        raw = str(os.environ.get("TVBOX_ANDROID_ABI") or _pl.machine() or "").strip().lower()
+    except Exception:
+        raw = str(os.environ.get("TVBOX_ANDROID_ABI") or "").strip().lower()
+    table = {
+        "arm64-v8a": "arm64-v8a", "aarch64": "arm64-v8a", "arm64": "arm64-v8a",
+        "armeabi-v7a": "armeabi-v7a", "armv7l": "armeabi-v7a", "armv8l": "armeabi-v7a",
+        "x86_64": "x86_64", "amd64": "x86_64", "x86": "x86_64",
+        "universal": "universal",
+    }
+    return table.get(raw, "universal")
+
+
 def update_runtime():
     """当前运行环境：给更新页自动选对平台资产，并给 Docker / 收件箱提示提供真实路径。"""
     try:
@@ -11007,9 +11029,13 @@ def update_runtime():
         arch = _pl.machine()
     except Exception:
         arch = ""
+    edition = abi = ""
     if os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel"):
-        kind = "android"; suffix = "-android.apk"
-        label = "Android TV" if os.environ.get("TVBOX_ANDROID_TV") == "1" else "Android 手机 / 平板"
+        kind = "android"
+        edition = "tv" if os.environ.get("TVBOX_ANDROID_TV") == "1" else "mobile"
+        abi = _android_abi()
+        suffix = "-android-%s-%s.apk" % (edition, abi)
+        label = "Android TV" if edition == "tv" else "Android 手机 / 平板"
     elif os.environ.get("TVBOX_DESKTOP") == "1":
         if sys.platform.startswith("win"):
             kind = "desktop-windows"; label = "Windows 桌面版"; suffix = "-win-x64.exe"
@@ -11031,6 +11057,9 @@ def update_runtime():
            "dataRel": os.path.relpath(DATA, ROOT).replace(os.sep, "/"),
            "inboxRel": os.path.relpath(INBOX, ROOT).replace(os.sep, "/"),
            "isDocker": kind == "docker"}
+    out["androidEdition"] = edition if kind == "android" else ""
+    out["androidAbi"] = abi if kind == "android" else ""
+    out["assetUniversal"] = ("-android-%s-universal.apk" % edition) if kind == "android" else ""
     if kind == "docker":
         out["dockerUpdate"] = {
             "cwd": os.getcwd(), "root": ROOT, "data": DATA,
@@ -11044,7 +11073,22 @@ def update_runtime():
 
 
 def _up_default_asset(assets):
-    suffix = update_runtime().get("assetSuffix") or ""
+    rt = update_runtime()
+    suffix = rt.get("assetSuffix") or ""
+    if rt.get("kind") == "android":
+        # 优先精确匹配当前版本 × 当前 ABI，其次 universal、旧命名，最后同版本任意 ABI。
+        for want in (suffix, rt.get("assetUniversal") or "", "-android.apk"):
+            if not want:
+                continue
+            for a in assets:
+                if a.endswith(want):
+                    return a
+        edition = rt.get("androidEdition") or ""
+        marker = "-android-%s-" % edition if edition else ""
+        for a in assets:
+            if marker and marker in a and a.endswith(".apk"):
+                return a
+        return ""
     for a in assets:
         if suffix and a.endswith(suffix):
             return a
@@ -11054,64 +11098,84 @@ def _up_default_asset(assets):
     return ""
 
 
+def _up_atom_from(prefix, mid, name, timeout=10):
+    url = prefix + "https://github.com/" + UPDATE_REPO + "/releases.atom"
+    req = Request(url, headers={"User-Agent": UA_FETCH})
+    with urlopen(req, timeout=timeout) as r:
+        final = r.geturl() or url
+        text = r.read(600000).decode("utf-8", "replace")
+    m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", final + " " + text)
+    if not m:
+        return None
+    tag = m.group(1)
+    ver = tag[1:] if tag.lower().startswith("v") else tag
+    if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", ver):
+        return None
+    return {"ok": True, "version": ver, "tag": "v" + ver, "assets": _up_guess_assets(ver),
+            "source": "直接 Atom" if mid == "direct" else "镜像 Atom " + name, "source_id": mid,
+            "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
+            "published_at": None, "notes": ""}
+
+
 def _up_atom_latest():
     try:
-        url = "https://github.com/" + UPDATE_REPO + "/releases.atom"
-        req = Request(url, headers={"User-Agent": UA_FETCH})
-        with urlopen(req, timeout=8) as r:
-            text = r.read(600000).decode("utf-8", "replace")
-        m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", text)
-        if not m:
-            return None
-        tag = m.group(1)
-        ver = tag[1:] if tag.lower().startswith("v") else tag
-        return {"ok": True, "version": ver, "tag": "v" + ver, "assets": _up_guess_assets(ver),
-                "source": "直接 Atom", "source_id": "direct",
-                "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
-                "published_at": None, "notes": ""}
+        return _up_atom_from("", "direct", "GitHub 直连", 8)
     except Exception:
         return None
 
 
-def _up_try_latest(entry, timeout=8):
+def _up_try_latest(entry, timeout=10):
+    """版本来源：API（直连或经镜像，带真实资产/摘要）→ releases.atom → 发布页。"""
     mid, name, prefix = entry
+    # 1) Release API 可经镜像访问，能拿到真实资产名、大小与 SHA-256。
     try:
-        if mid == "direct":
-            req = Request(UPDATE_API_URL, headers={"User-Agent": UA_FETCH, "Accept": "application/vnd.github+json"})
-            with urlopen(req, timeout=timeout) as r:
-                j = json.loads(r.read(2000000).decode("utf-8", "replace"))
-            tag = str(j.get("tag_name") or "").strip()
-            ver = tag[1:] if tag.lower().startswith("v") else tag
-            if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", ver) or j.get("prerelease") or j.get("draft"):
-                return None
+        req = Request(prefix + UPDATE_API_URL, headers={"User-Agent": UA_FETCH, "Accept": "application/vnd.github+json"})
+        with urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read(2000000).decode("utf-8", "replace"))
+        tag = str(j.get("tag_name") or "").strip()
+        ver = tag[1:] if tag.lower().startswith("v") else tag
+        if re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", ver) and not j.get("prerelease") and not j.get("draft"):
             meta = {}
             for row in j.get("assets") or []:
-                name = row.get("name")
-                if name not in _up_guess_assets(ver):
+                asset = str(row.get("name") or "")
+                if not asset.startswith("TVBox-LAN-") or ".." in asset or "/" in asset:
                     continue
                 sha = str(row.get("digest") or "").lower()
-                meta[name] = {"size": max(0, int(row.get("size") or 0)),
-                              "sha256": sha[7:] if re.fullmatch("sha256:[a-f0-9]{64}", sha) else ""}
-            return {"ok": True, "version": ver, "tag": tag, "assets": list(meta), "meta": meta,
-                    "source": "直接 API", "source_id": mid, "html_url": j.get("html_url") or "",
+                meta[asset] = {"size": max(0, int(row.get("size") or 0)),
+                               "sha256": sha[7:] if re.fullmatch("sha256:[a-f0-9]{64}", sha) else ""}
+            return {"ok": True, "version": ver, "tag": tag if tag.startswith("v") else "v" + ver,
+                    "assets": list(meta), "meta": meta,
+                    "source": "直接 API" if mid == "direct" else "镜像 API " + name,
+                    "source_id": mid, "html_url": j.get("html_url") or "",
                     "published_at": j.get("published_at"), "notes": (j.get("body") or "")[:1500]}
+    except Exception:
+        pass
+    # 2) releases.atom：GitHub 直连与 gh-proxy.org / gh-proxy.com 可用。
+    try:
+        got = _up_atom_from(prefix, mid, name, timeout)
+        if got:
+            return got
+    except Exception:
+        pass
+    # 3) 发布页重定向/HTML：ghproxy.net 等可用。
+    try:
         url = prefix + "https://github.com/" + UPDATE_REPO + "/releases/latest"
         req = Request(url, headers={"User-Agent": UA_FETCH})
         with urlopen(req, timeout=timeout) as r:
             final = r.geturl() or url
             html = r.read(600000).decode("utf-8", "replace")
-        text = final + " " + html
-        m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", text)
+        m = re.search(r"/releases/tag/(v?[0-9][0-9A-Za-z._-]*)", final + " " + html)
         if not m:
             return None
         tag = m.group(1)
         ver = tag[1:] if tag.lower().startswith("v") else tag
+        if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", ver):
+            return None
         return {"ok": True, "version": ver, "tag": "v" + ver, "assets": _up_guess_assets(ver),
-                "source": "镜像 " + name, "source_id": mid, "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
+                "source": "镜像页面 " + name, "source_id": mid,
+                "html_url": "https://github.com/" + UPDATE_REPO + "/releases/tag/" + tag,
                 "published_at": None, "notes": ""}
     except Exception:
-        if mid == "direct":
-            return _up_atom_latest()
         return None
 
 
@@ -11144,7 +11208,7 @@ def _up_is_file(asset, data):
     return True
 
 
-def _up_measure(url, timeout=6):
+def _up_measure(url, timeout=10):
     t0 = time.time()
     try:
         req = Request(url, headers={"User-Agent": UA_FETCH, "Range": "bytes=0-2047"})

@@ -29,7 +29,8 @@ internal class ApkDownload {
     }
 
     fun fetch(asset: String, source: String, file: File, progress: (Long, Long) -> Unit) {
-        require(Regex("TVBox-LAN-[0-9][A-Za-z0-9.+_-]{0,79}-android[.]apk").matches(asset) &&
+        // 仅接受本项目的 Android 安装包：兼容旧的 -android.apk 与新的 -android-{mobile|tv}-{abi}.apk。
+        require(Regex("TVBox-LAN-[0-9][A-Za-z0-9.+_-]{0,79}-android(?:-(?:mobile|tv)-(?:arm64-v8a|armeabi-v7a|x86_64|universal))?[.]apk").matches(asset) &&
             Regex("[A-Za-z0-9_-]{1,40}").matches(source)) { "无效的安装包名称或线路" }
         val url = Uri.parse("$ADMIN_ORIGIN/api/update/download").buildUpon()
             .appendQueryParameter("asset", asset).appendQueryParameter("source", source).build()
@@ -107,5 +108,8 @@ internal fun verifyUpdate(context: Context, apk: File, asset: String) {
     check(!trusted.isNullOrEmpty() && trusted == candidate.signers()) { "安装包签名与当前应用不符" }
     fun PackageInfo.code() = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
     check(candidate.code() > installed.code()) { "安装包版本不高于当前应用" }
-    check(asset == "TVBox-LAN-${candidate.versionName}-android.apk") { "安装包版本与所选更新不符" }
+    val vn = candidate.versionName ?: ""
+    check(vn.isNotEmpty() && Regex("TVBox-LAN-" + Regex.escape(vn) + "-android(?:-(?:mobile|tv)-(?:arm64-v8a|armeabi-v7a|x86_64|universal))?[.]apk").matches(asset)) {
+        "安装包版本与所选更新不符"
+    }
 }

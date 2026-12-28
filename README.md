@@ -30,6 +30,7 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 | 7 | **直连/需代理标注** | 路由器侧实测后推送，看板出统计、源列表逐行标注（直连 / 代理），可按分流筛选 |
 | 8 | **服务端代理设置** | 后台可配 http/socks5 代理，试播、导入、测活、播放代理立即生效 |
 | 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 使用随包内置并校验 SHA-256 的脚本快照离线导入，保存到本地。第三方源，实际播放取决于外部站点、JAR/脚本运行环境与网络 |
+| 10 | **在线更新** | 「版本更新」页按运行端/ABI 自动匹配安装包；GitHub 直连 + 实测可用镜像线路（gh-proxy.org / ghproxy.net / gh-proxy.com），Range 实测后自动选最优，也可手动选线路并记住；Android 可直接下载并拉起系统安装器 |
 
 ## 架构
 
@@ -112,6 +113,16 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
 
+## 在线更新与线路
+
+后台左侧「版本更新」用于检查并获取新版本：
+
+- **自动匹配安装包**：Android 手机版 / TV 版按当前 ABI 自动选择（附 universal 兼容包）；Windows / macOS / Linux 桌面版与独立服务端各自匹配；Docker 容器会显示宿主机更新命令。
+- **自动选线 + 手动选线**：检测时并行探测 GitHub 直连与预设镜像线路（`gh-proxy.org`、`ghproxy.net`、`gh-proxy.com`），用 Range 请求实测可用性与延迟，默认自动选质量最好的可用线路；也可以在「下载线路」下拉框手动指定，选择会记住，改回「自动」即恢复自动选优。
+- **版本信息回退**：优先使用 GitHub Release API；直连不稳时自动尝试镜像 API、`releases.atom` 与发布页，尽量拿到真实资产名、大小与 SHA-256。
+- **安装方式**：Android 版可直接下载并拉起系统安装器（校验签名、包名与 versionCode）；桌面版 / 独立服务端下载安装包后由你手动安装；Docker 容器不能自替换，按页面命令在宿主机执行 `docker compose pull` / `up -d`。
+- **是否需要 GitHub 代理**：国内网络直连 `api.github.com` 或下载可能失败/很慢，预设镜像线路就是为此准备的；直连可用时会与镜像一起测速并自动选更快的线路。
+
 ## 检测中心的真机实测
 
 - 「深度复核」需要试播服务，「JS 预检」需要 Node 执行器。**推荐的全合一单容器（[docker-compose.allinone.yml](docker-compose.allinone.yml) / `ghcr.io/liwei9745/tvbox-lan:latest`）、独立服务端 zip、桌面一体版和 Android 版都已内置这两个环境并自动启动**，无需单独部署 `tvbox-player` 或 `tvbox-jsdev`。源码直接运行 `python server/standalone.py --no-browser` 也会一并启动管理后台、试播服务和 Node 执行器；JS 预检优先用 `tools/jsdev/node(.exe)`，源码模式找不到时回退系统 `node`。
@@ -127,6 +138,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - v0.3.47：`/health` 与 `capabilities.jsEngine` 增加 `uptimeSec`、`startedAt`、`rssMb`、`heapUsedMb`、`jobs{total,succeeded,failed,lastMs,lastAt,lastError}`；设置页显示内存并新增「复制 JS 诊断」按钮。用户手机端 arm64-v8a JS 预检已实测通过。
 - v0.3.48：远程 JS 执行器的 `/health` 失败时自动回退内置/本机 Node，`jsEngine` 显示 `fallback:true` / `fallbackFrom:"remote"`，设置页提示「远程未连通，已自动回退内置/本机 Node」。`docs/js-runtime-plan.md` 已更新为 v0.3.47 基线 + P2 计划（含本轮 fallback 设计）。
 - v0.3.49：Android 内嵌 Node 生命周期完善：JS 任务有界队列、单源取消与最近 20 条脱敏诊断；周期任务随服务退出。应用内「停止服务」会结束承载 Node 的 `:server` 进程（18097 随服务关闭）；「重启 App 重载内置 Node」只重建 `:server` 与当前界面，不再依赖后台拉起 Activity；小米 10（Android 13）按需/预启动双包与 HK1（Android 11，`c529ec7` 默认包）均通过 ADB 应用内验收。签名 APK 上传前核对提交、启动模式、包名、ABI、资产与签名并输出 `SHA256SUMS`。预设目录新增 4K-AV JZ定制 XBPQ / PY：XBPQ 完整保留客户端 `jar/ext` 配置，PY 使用随包脚本快照离线导入。预设目录同步刷新：ghfast.top 镜像改用 gh-proxy.org，恢复猫爪/豆儿公开共享鉴权入口，并以实测活跃的潇洒、神秘、泥潭、路也迢迢、catbox 猫源替换已下线的 Vox、嗷呜、雪乃与豆儿旧条目。电视端导入页支持遥控器方向键选中预设源并滚动页面，预设导入进度条与实时日志带运行态动效；未勾选时明确提示「请先勾选」。Android 默认仍预启动，按需包继续通过实验分支 `android.yml` 手动构建。
+- v0.3.50：**在线更新修复与全合一部署固化**。修复 v0.3.49 改为多 APK 命名（手机/TV × ABI）后更新页只认旧 `-android.apk` 的问题：Android 现按当前版本/ABI 自动选择安装包（附 universal 兼容包），下载与安装继续校验签名、包名与 versionCode；版本检测支持经镜像 API / `releases.atom` / 发布页回退，更新线路刷新为实测可用的 `gh-proxy.org`、`ghproxy.net`、`gh-proxy.com` 与直连，Range 实测后自动选最优，也支持手动选线并记住。全合一单容器成为推荐部署：镜像补齐 `tools/catpaw` 与 JS 执行器监听，入口脚本改用 POSIX 兼容监控（修复 dash 不支持 `wait -n` 导致容器启动即退出的问题），源码 standalone 找不到随包 Node 时回退系统 `node`；检测中心一键检测选项补充多选说明、可用条件与禁用原因。**v0.3.49 及更早的 Android 端因旧匹配规则无法在线发现 v0.3.50，升级到 v0.3.50 请手动安装一次；从 v0.3.50 起后续更新可在线完成。**
 - 从 v0.3.36 起，JS 预检支持 **CatPaw 猫爪源 CommonJS 引导壳**（`module.exports/export start` + Node 内置 `require`）：worker 在隔离子进程里 require 并调用 `start(config)`，提供 `catServerFactory`，启动临时端口后校验 `/check` 与 `/config` 站点数，返回 `catpaw_ok`（显示「猫爪服务可用」），计入通过并可自动转正，不会把已转正猫爪源降级。单个 JS 源大小上限已提高到 16MB（10MB 级 CatPaw bundle 可测）。
 
 ## 移动端（Android 手机 / 平板 / 电视）

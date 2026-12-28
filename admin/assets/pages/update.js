@@ -3,6 +3,9 @@ import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 
 const LS_LINE = "tvbox.updLine";
+function isAndroidApk(a){
+  return /^TVBox-LAN-.+-android(?:[.]apk|-(?:mobile|tv)-(?:arm64-v8a|armeabi-v7a|x86_64|universal)[.]apk)$/.test(String(a || ""));
+}
 function ft(ts){
   try{ return ts ? new Date(ts * 1000).toLocaleString() : "-"; }catch(e){ return "-"; }
 }
@@ -69,7 +72,16 @@ export default async function updatePage(root){
 
     const sel = $("#updAsset");
     const native = typeof window.TVBoxAndroid?.startUpdate === "function";
-    const assets = (S.assets || []).filter(a => !native || a.endsWith("-android.apk"));
+    let assets = (S.assets || []);
+    if(native){
+      const android = assets.filter(isAndroidApk);
+      if(android.length){
+        const uni = rt.assetUniversal || "";
+        // 原生安装只提供：自动匹配的当前 ABI 包、同版本 universal、旧命名兼容包。
+        const pick = android.filter(a => a === S.asset || (uni && a.endsWith(uni)) || a.endsWith("-android.apk"));
+        assets = pick.length ? pick : android;
+      }
+    }
     sel.innerHTML = assets.map(a => '<option value="' + esc(a) + '"' + (a === S.asset ? ' selected' : '') + '>' + esc(a) + '</option>').join("");
 
     const lines = S.sources || [];
@@ -83,7 +95,7 @@ export default async function updatePage(root){
     $("#updLineHint").textContent = lineVal === "auto" ? "自动使用实测质量最好的可用线路" : "手动指定线路（选择会记住）";
 
     const chosen = chosenSource();
-    const apk = rt.kind === "android" && S.asset.endsWith("-android.apk");
+    const apk = rt.kind === "android" && isAndroidApk(S.asset);
     let sum = "";
     if(S.hasUpdate){
       sum += '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
@@ -249,7 +261,7 @@ export default async function updatePage(root){
     paint("downloading", "正在连接下载线路…");
     const bridge = window.TVBoxAndroid;
     if(bridge && typeof bridge.startUpdate === "function"){
-      if(!asset.endsWith("-android.apk") || S.runtime?.kind !== "android" || !S.hasUpdate){
+      if(!isAndroidApk(asset) || S.runtime?.kind !== "android" || !S.hasUpdate){
         paint("error", "本机只能安装更高版本的 Android APK，请检查版本和安装包。");
         return;
       }

@@ -10,11 +10,11 @@ _LAST_ERROR = ""
 _STOPPED_BY_USER = False
 
 
-def boot(res_dir, data_dir, admin_port, player_port, is_tv=False, node_starter=None):
+def boot(res_dir, data_dir, admin_port, player_port, is_tv=False, node_starter=None, abi=""):
     global _SERVERS, _THREADS
     if _SERVERS: return True
     os.environ.update(ROOT=data_dir, TVBOX_RES_DIR=res_dir, TVBOX_INPROC="1",
-                      TVBOX_ANDROID_TV="1" if is_tv else "0", TVBOX_DATA=data_dir,
+                      TVBOX_ANDROID_TV="1" if is_tv else "0", TVBOX_ANDROID_ABI=abi or "", TVBOX_DATA=data_dir,
                       ADMIN_PORT=str(admin_port), PORT=str(admin_port), PLAYER_PORT=str(player_port),
                       PLAYER_INTERNAL="http://127.0.0.1:%d" % player_port,
                       PLAYER_BASE="", LAN_PORT=str(admin_port), HOME=data_dir)

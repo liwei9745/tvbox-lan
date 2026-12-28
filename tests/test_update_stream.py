@@ -77,7 +77,7 @@ class UpdateTest(unittest.TestCase):
             op.assert_called_once()
             self.assertEqual(result["assetSha256"], SHA)
             self.assertEqual(result["assetSize"], len(PAYLOAD))
-            self.assertIn("https://ghfast.top/https://github.com/", result["sources"][1]["url"])
+            self.assertIn("https://ghproxy.net/https://github.com/", result["sources"][1]["url"])
 
 
 if __name__ == "__main__":
