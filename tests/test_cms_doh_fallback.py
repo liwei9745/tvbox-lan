@@ -121,7 +121,39 @@ class CmsDohFallbackTests(unittest.TestCase):
         self.assertTrue(r["search_checked"])
         self.assertEqual(r["doh"]["reason"], "list-network-failure")
 
-    def test_headers_keep_network_failure_classification(self):
+    def test_http_408_504_429_500_do_not_use_doh(self):
+        for code in (408, 429, 500, 504):
+            with self.subTest(code=code):
+                err = HTTPError(API + "?ac=list", code, "Request Timeout / Gateway Timeout", {}, None)
+                def refuse_doh(url, timeout=None, **kwargs):
+                    raise AssertionError("DoH must not be called for HTTP %s" % code)
+                r, fj = self._run(err, refuse_doh)
+                self.assertFalse(r["via_doh"])
+                self.assertFalse(r["net"])
+                self.assertIn("ac=list 失败", r["error"])
+                self.assertEqual(fj.call_count, 1)
+
+    def test_transient_classification_uses_exception_types(self):
+        self.assertTrue(self.mod._cms_transient_exception(self.mod._TruncatedBody("truncated response: x")))
+        self.assertTrue(self.mod._cms_transient_exception(self.mod.http.client.IncompleteRead(b"abc", 5)))
+        self.assertTrue(self.mod._cms_transient_exception(HTTPError(API, 504, "Gateway Timeout", {}, None)))
+        self.assertTrue(self.mod._cms_transient_exception(HTTPError(API, 408, "Request Timeout", {}, None)))
+        self.assertFalse(self.mod._cms_transient_exception(HTTPError(API, 500, "Internal", {}, None)))
+        self.assertFalse(self.mod._network_error_for_doh(HTTPError(API, 504, "Gateway Timeout", {}, None)))
+        self.assertTrue(self.mod._network_error_for_doh(self.mod._TruncatedBody("truncated response: x")))
+        self.assertTrue(self.mod._network_error_for_doh(TimeoutError("timed out")))
+
+    def test_truncated_error_forwards_to_doh(self):
+        def bad_fetch(url, timeout=20):
+            raise self.mod._TruncatedBody("truncated response: Content-Length 100 but read 14")
+        r, fj = self._run(bad_fetch, self._fake_fetch())
+        self.assertTrue(r["via_doh"])
+        self.assertEqual(r["doh"]["reason"], "list-network-failure")
+        self.assertTrue(r["search_checked"])
+        self.assertEqual(r["search_state"], "ok")
+        self.assertFalse(r["transient"])
+
+    def test_successful_fallback_clears_transient_and_net(self):
         r, _ = self._run(lambda url, timeout=20: (_ for _ in ()).throw(TimeoutError("timed out")),
                          self._fake_fetch())
         self.assertFalse(r["transient"])

@@ -68,6 +68,22 @@ class FetchMock:
                     if n == 1:
                         return self._send(None, code=429, headers={"Retry-After": "1.5"}, raw=b"{}")
                     return self._send({"list": ["after"]})
+                if path == "/retryafter10":
+                    n = self._count("retryafter10")
+                    if n == 1:
+                        return self._send(None, code=429, headers={"Retry-After": "10"}, raw=b"{}")
+                    return self._send({"list": ["capped"]})
+                if path == "/gzipbomb":
+                    self._count("gzipbomb")
+                    raw = gzip.compress(b"x" * 1000)
+                    return self._send(None, headers={"Content-Encoding": "gzip"}, raw=raw)
+                if path == "/badgzip":
+                    n = self._count("badgzip")
+                    if n == 1:
+                        raw = gzip.compress(json.dumps({"list": ["fixed"]}).encode("utf-8"))[:8]
+                        return self._send(None, headers={"Content-Encoding": "gzip"}, raw=raw)
+                    raw = gzip.compress(json.dumps({"list": ["fixed"]}).encode("utf-8"))
+                    return self._send(None, headers={"Content-Encoding": "gzip"}, raw=raw)
                 if path == "/trunc":
                     n = self._count("trunc")
                     if n == 1:
@@ -83,7 +99,10 @@ class FetchMock:
                 if path == "/slow":
                     self._count("slow")
                     time.sleep(0.3)
-                    return self._send({"list": ["slow"]})
+                    try:
+                        return self._send({"list": ["slow"]})
+                    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
+                        return
                 return self._send(None, code=404, raw=b"{}")
         self.s = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.port = self.s.server_address[1]
@@ -141,6 +160,21 @@ class FetchResilienceTests(unittest.TestCase):
         doc = self.mod._fetch_json(self.mock.url("/trunc"), timeout=2, retries=1, backoff=0)
         self.assertEqual(doc, {"list": ["fixed"]})
         self.assertEqual(self.mock.counts.get("trunc"), 2)
+
+    def test_retry_after_is_capped_at_two_seconds(self):
+        with patch.object(self.mod.time, "sleep") as slp:
+            doc = self.mod._fetch_json(self.mock.url("/retryafter10"), timeout=2, retries=1, backoff=0)
+        self.assertEqual(doc, {"list": ["capped"]})
+        self.assertEqual(slp.call_args_list[0].args[0], 2.0)
+
+    def test_gzip_output_is_bounded(self):
+        with self.assertRaises(self.mod._TruncatedBody):
+            self.mod._http_get_bytes(self.mock.url("/gzipbomb"), timeout=2, retries=0, limit=100)
+
+    def test_truncated_gzip_is_retried(self):
+        doc = self.mod._fetch_json(self.mock.url("/badgzip"), timeout=2, retries=1, backoff=0)
+        self.assertEqual(doc, {"list": ["fixed"]})
+        self.assertEqual(self.mock.counts.get("badgzip"), 2)
 
     def test_timeout_is_retried_then_fails(self):
         with self.assertRaises((TimeoutError, OSError)):

@@ -69,6 +69,14 @@ class DeepProbeRuleTests(unittest.TestCase):
         self.assertIn("403", r["fail"])
         self.assertEqual(r["score"], 60)
 
+    def test_probe_error_urls_are_redacted(self):
+        r = self._deep({"ok": False, "error_code": "HTTP_FORBIDDEN",
+                        "error": "https://cdn.example.com/v.m3u8?token=secret: Server returned 403 Forbidden"})
+        self.assertNotIn("token", r["fail"])
+        self.assertNotIn("token", r["probe"]["error"])
+        self.assertIn("[url]", r["fail"])
+        self.assertIn("[url]", r["probe"]["error"])
+
     def test_deep_check_keeps_tier_on_probe_timeout(self):
         r = self._deep({"ok": False, "error_code": "FFMPEG_TIMEOUT", "error": "ffprobe timeout"})
         self.assertEqual(r["probe_error_code"], "FFMPEG_TIMEOUT")

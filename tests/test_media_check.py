@@ -78,6 +78,21 @@ class MediaCheckTests(unittest.TestCase):
         self.assertTrue(ok); self.assertEqual(ct, "video/mp4")
         pm.assert_not_called()
 
+    def test_probe_success_ignores_non_media_head_content_type(self):
+        probe = ProbeMock({"ok": True, "video": "h264", "audio": "aac", "width": 1280,
+                           "height": 720, "fps": 25.0, "bit_rate": 2000000, "format": "hls",
+                           "duration": "", "error": "", "error_code": "OK"})
+        self.addCleanup(probe.close)
+        self.mod.MEDIA_PROBE = probe.base
+        head = {"ok": True, "ct": "text/html; charset=utf-8", "final": "https://cdn.example.com/v.m3u8",
+                "body": b"<html>challenge</html>", "error": ""}
+        with patch.object(self.mod, "_fetch_head", return_value=head), \
+             patch.object(self.mod, "net_proxy_url", return_value=""):
+            res = self.mod._media_check_detail("https://cdn.example.com/v.m3u8")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["via"], "ffprobe")
+        self.assertEqual(res["ct"], "hls")
+
     def test_media_check_probe_failure_carries_error_code(self):
         probe = ProbeMock({"ok": False, "video": "", "audio": "", "width": 0, "height": 0,
                            "fps": 0.0, "bit_rate": 0, "format": "", "duration": "", "streams": 0,

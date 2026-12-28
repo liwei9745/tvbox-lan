@@ -3,12 +3,19 @@
 """媒体探测：用宿主 ffprobe 判断链接能不能真正解码（TVBox-LAN 辅助服务）。"""
 import base64
 import json
+import re
 import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PORT = 18098
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+
+def redact_urls(text):
+    """Keep error diagnostics but remove playback URLs/tokens before persisting."""
+    return _URL_RE.sub("[url]", str(text or ""))
 
 
 def _int(value, default=0):
@@ -135,7 +142,7 @@ def probe(url, headers=None, timeout=20):
         metrics["error_code"] = "OK"
         return metrics
     code = classify_error(err) if err.strip() else "NO_STREAMS"
-    metrics["error"] = (err[-300:] if err.strip() else "no media streams")
+    metrics["error"] = (redact_urls(err)[-300:] if err.strip() else "no media streams")
     metrics["error_code"] = code
     return metrics
 

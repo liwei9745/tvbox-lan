@@ -3,6 +3,7 @@ import gzip
 import json
 import sys
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -52,6 +53,9 @@ class PinnedServer:
                     return self._send(json.dumps({"ok": True}).encode())
                 if path == "/gzip":
                     raw = gzip.compress(json.dumps({"ok": "gzip"}).encode())
+                    return self._send(raw, headers={"Content-Encoding": "gzip"})
+                if path == "/gzipbomb":
+                    raw = gzip.compress(b"x" * 1000)
                     return self._send(raw, headers={"Content-Encoding": "gzip"})
                 if path == "/start":
                     return self._send(b"", code=302,
@@ -125,6 +129,16 @@ class DohPinTests(unittest.TestCase):
         url = "http://a.test:%d/gzip" % self.srv.port
         res = doh_pin.fetch(url, resolve=self._resolve, timeout=2)
         self.assertEqual(json.loads(res["body"]), {"ok": "gzip"})
+
+    def test_gzip_output_is_bounded(self):
+        url = "http://a.test:%d/gzipbomb" % self.srv.port
+        with self.assertRaises(doh_pin.DohFetchError):
+            doh_pin.fetch(url, resolve=self._resolve, timeout=2, max_bytes=100)
+
+    def test_deadline_exceeded(self):
+        url = "http://a.test:%d/json" % self.srv.port
+        with self.assertRaises(doh_pin.DohFetchError):
+            doh_pin.fetch(url, resolve=self._resolve, timeout=2, deadline=time.monotonic() - 1)
 
     def test_redirect_limit(self):
         url = "http://a.test:%d/loop" % self.srv.port

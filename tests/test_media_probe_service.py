@@ -98,6 +98,17 @@ class MediaProbeServiceTests(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertEqual(out["error_code"], "NO_STREAMS")
 
+    def test_probe_redacts_urls_from_error(self):
+        done = subprocess.CompletedProcess(["ffprobe"], 1, b"",
+            b"https://cdn.example.com/v.m3u8?token=secret: Invalid data found when processing input\n")
+        with patch.object(self.mod.subprocess, "run", return_value=done):
+            out = self.mod.probe("https://cdn.example.com/v.m3u8?token=secret")
+        self.assertEqual(out["error_code"], "FFMPEG_INVALID_DATA")
+        self.assertNotIn("token", out["error"])
+        self.assertNotIn("cdn.example.com", out["error"])
+        self.assertIn("[url]", out["error"])
+        self.assertIn("Invalid data", out["error"])
+
     def test_probe_timeout_and_missing_binary(self):
         with patch.object(self.mod.subprocess, "run", side_effect=subprocess.TimeoutExpired(["ffprobe"], 1)):
             out = self.mod.probe("https://example.com/v.mp4", timeout=1)

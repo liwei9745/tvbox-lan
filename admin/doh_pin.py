@@ -12,11 +12,14 @@ redirects re-resolved).
 """
 import gzip
 import http.client
+import io
 import ipaddress
 import json
 import os
 import socket
 import ssl
+import time
+import zlib
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
@@ -69,7 +72,7 @@ def _idna(host):
         return host
 
 
-def doh_resolve(host, timeout=4, endpoints=None):
+def doh_resolve(host, timeout=4, endpoints=None, deadline=None):
     """Resolve A records through DoH JSON API; try endpoints in order."""
     host = str(host or "").strip().rstrip(".")
     if not host:
@@ -84,9 +87,16 @@ def doh_resolve(host, timeout=4, endpoints=None):
     for base in (endpoints or DOH_ENDPOINTS):
         sep = "&" if "?" in base else "?"
         url = base + sep + urlencode({"name": host, "type": "A"})
+        t = timeout
+        if deadline is not None:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                errors.append("%s: deadline exceeded" % base)
+                break
+            t = max(0.2, min(timeout, rem))
         try:
             req = Request(url, headers={"Accept": "application/dns-json", "User-Agent": USER_AGENT})
-            with urlopen(req, timeout=timeout) as r:
+            with urlopen(req, timeout=t) as r:
                 payload = r.read(64 * 1024)
             ips = _parse_doh_answer(payload)
             if ips:
@@ -114,6 +124,17 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
         sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+def _gunzip_limited(raw, limit):
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            out = gz.read(limit + 1)
+    except (OSError, EOFError, zlib.error):
+        raise
+    if len(out) > limit:
+        raise DohFetchError("truncated response: gzip output exceeds limit")
+    return out
 
 
 def _fetch_once(url, timeout, headers, resolve_fn, max_bytes, context):
@@ -158,9 +179,11 @@ def _fetch_once(url, timeout, headers, resolve_fn, max_bytes, context):
             enc = (rh.get("content-encoding") or "").lower()
             if "gzip" in enc:
                 try:
-                    raw = gzip.decompress(raw)
-                except OSError as e:
-                    raise DohFetchError("bad gzip response: %s" % str(e)[:80]) from e
+                    raw = _gunzip_limited(raw, max_bytes)
+                except DohFetchError:
+                    raise
+                except (OSError, EOFError, zlib.error) as e:
+                    raise DohFetchError("bad/truncated gzip response: %s" % str(e)[:80]) from e
             return {"status": resp.status, "headers": rh, "body": raw, "ip": ip}
         except DohFetchError:
             raise
@@ -177,16 +200,35 @@ def _fetch_once(url, timeout, headers, resolve_fn, max_bytes, context):
 
 
 def fetch(url, timeout=DEFAULT_TIMEOUT, headers=None, max_bytes=MAX_BYTES,
-          max_hops=MAX_HOPS, resolve=None):
-    """GET via a DoH-pinned connection, following redirects with re-resolution."""
+          max_hops=MAX_HOPS, resolve=None, deadline=None):
+    """GET via a DoH-pinned connection, following redirects with re-resolution.
+
+    deadline is an optional time.monotonic() value shared across DNS + all hops so
+    a fallback probe has a bounded worst-case duration.
+    """
     if not ENABLED:
         raise DohFetchError("DoH fallback disabled (TVBOX_DOH=0)")
-    resolve_fn = resolve or doh_resolve
+    def _resolve_with_budget(host):
+        if resolve is not None:
+            return resolve(host)
+        if deadline is None:
+            return doh_resolve(host)
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise DohResolveError("deadline exceeded")
+        return doh_resolve(host, timeout=max(0.2, min(4.0, rem)), deadline=deadline)
+    resolve_fn = _resolve_with_budget
     context = ssl.create_default_context()
     current = str(url)
     hops = 0
     while True:
-        step = _fetch_once(current, timeout, headers, resolve_fn, max_bytes, context)
+        hop_timeout = timeout
+        if deadline is not None:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise DohFetchError("deadline exceeded")
+            hop_timeout = max(0.2, min(timeout, rem))
+        step = _fetch_once(current, hop_timeout, headers, resolve_fn, max_bytes, context)
         status = int(step["status"])
         loc = step["headers"].get("location")
         if status in REDIRECT_CODES and loc:

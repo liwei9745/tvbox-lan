@@ -83,6 +83,11 @@ class HealthMetricsTests(unittest.TestCase):
         self.assertEqual(it["dims"]["search"]["ok"], 1)
         self.assertEqual(it["dims"]["search"]["fail"], 1)
         self.assertEqual(it["dims"]["detail"]["fail"], 1)
+        self.mod._record_cms_health("k", {
+            "detail_checked": True, "detail_ok": True, "detail_ms": 50, "detail_transient": True,
+        })
+        it = self._health()["k"]
+        self.assertEqual(it["dims"]["detail"]["ok"], 2)
 
     def test_cms_probe_emits_timing_and_detail_fields(self):
         m = CmsMock("good"); self.addCleanup(m.close)
@@ -133,6 +138,28 @@ class HealthMetricsTests(unittest.TestCase):
         self.assertEqual(it["dims"]["detail"]["ok"], 1)
         self.assertEqual(it["dims"]["play"]["ok"], 1)
         self.assertEqual(it["ok"], 1)
+
+    def test_load_engine_preserves_evidence_fields_for_summary(self):
+        self._cfg(["cms_a"])
+        os.makedirs(os.path.dirname(self.mod.ENGINE_FILE), exist_ok=True)
+        rec = {"key": "cms_a", "engine_ok": True, "media_ok": False, "media_error": "HTTP_FORBIDDEN",
+               "via_doh": True, "doh": {"ok": True, "reason": "list-network-failure", "ip": "203.0.113.10"},
+               "search_ms": 12, "detail_ok": True, "detail_checked": True, "detail_ms": 34,
+               "detail_transient": False, "via_proxy": False, "net": False}
+        with open(self.mod.ENGINE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"ts": 1, "results": [rec]}, f)
+        e = self.mod.load_engine()["items"]["cms_a"]
+        self.assertEqual(e["media_error"], "HTTP_FORBIDDEN")
+        self.assertTrue(e["via_doh"])
+        self.assertEqual(e["doh"]["ip"], "203.0.113.10")
+        self.assertEqual(e["search_ms"], 12)
+        self.assertTrue(e["detail_ok"])
+        self.assertEqual(e["detail_ms"], 34)
+        self.assertFalse(e["net"])
+        hs = self.mod.health_summary()
+        item = next(x for x in hs["items"] if x["key"] == "cms_a")
+        self.assertEqual(item["mediaError"], "HTTP_FORBIDDEN")
+        self.assertTrue(item["viaDoh"])
 
     def test_health_summary_and_health_api_expose_score(self):
         self._cfg(["k1"])
