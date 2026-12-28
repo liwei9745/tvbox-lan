@@ -1,11 +1,11 @@
 #!/bin/sh
 set -e
 # TVBox-LAN 全合一服务端入口
-# 端口：nginx=80（静态）、admin=8000、player=8001
+# 端口：nginx=80（静态）、admin=8000、player=8001（试播）、jsdev=18097（Node，容器内）
 mkdir -p /srv/www /srv/data/inbox /srv/data/backups /srv/data/disabled /srv/data/deleted /srv/data/cache /srv/data/tmp
 
 export ROOT=/srv
-export TZ=Asia/Shanghai
+export TZ="${TZ:-Asia/Shanghai}"
 export PLAYER_PORT=8001
 export PLAYER_INTERNAL=http://127.0.0.1:8001
 export ADMIN_PORT=8000
@@ -14,6 +14,9 @@ export PUBLIC_HOST="${PUBLIC_HOST:-}"
 export PUBLIC_BASE="${PUBLIC_BASE:-}"
 export ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
 export JS_DEV=http://127.0.0.1:18097
+# 容器内默认监听 0.0.0.0 才能经 Docker 端口映射供局域网 Android/TV 复用；
+# 不映射 18097 时只在容器内可达。远程使用必须携带 JSDEV_TOKEN。
+export JSDEV_HOST="${JSDEV_HOST:-0.0.0.0}"
 # 每次启动生成只供本容器 admin↔jsdev 使用的随机 token
 if [ -z "${JSDEV_TOKEN:-}" ]; then
   JSDEV_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
@@ -24,8 +27,8 @@ fi
 nginx -g "daemon off;" &
 NGINX_PID=$!
 
-# 启动 Node JS 执行器（仅容器内回环访问，供 JS 预检/Conflux）
-PORT=18097 ALLOW_PRIVATE=1 node /srv/tools/jsdev/worker.mjs &
+# 启动 Node JS 执行器（供 JS 预检/Conflux；默认仅容器内 + 显式端口映射可达）
+PORT=18097 ALLOW_PRIVATE=1 JSDEV_HOST="$JSDEV_HOST" JSDEV_TOKEN="$JSDEV_TOKEN" node /srv/tools/jsdev/worker.mjs &
 JSDEV_PID=$!
 
 # 启动管理后台（8000）

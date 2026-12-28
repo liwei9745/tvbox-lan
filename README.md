@@ -33,18 +33,22 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 
 ## 架构
 
+推荐部署是单容器 `tvbox-lan`（[docker-compose.allinone.yml](docker-compose.allinone.yml)），一个容器内同时运行 nginx、管理后台、试播服务和 Node JS 执行器：
+
 ```
 浏览器 / 电视端
       │
-      ├── :18080  tvbox-lan   nginx：静态配置 + py 文件（只发文件，不执行）
-      ├── :18090  tvbox-admin 管理后台（纯标准库，零第三方依赖）
-      └── :18091  tvbox-player 试播 / 苹果CMS 桥 / 媒体代理（requests + hls 重写）
-                                 │
-                                 └─ 每个源一个子进程执行 base.spider 兼容层
+      ├── :18080  nginx       静态配置 + py 文件（只发文件，不执行）
+      ├── :18090  管理后台    admin（纯标准库，零第三方依赖）
+      ├── :18091  试播服务    player（深度复核 / 苹果CMS 桥 / 媒体代理）
+      │                         └─ 每个源一个子进程执行 base.spider 兼容层
+      └── :18097  JS 执行器   Node worker（JS 预检 / Conflux / 猫爪源，默认只绑宿主机回环）
 ```
 
-- `admin` 和 `player` 都挂载同一个目录（默认 `/vol1/1000/docker/tvbox-lan`），改代码不用重建镜像。
-- 数据都在 `data/`：`inbox` 收件箱、`backups` 备份、`deleted` 归档、`disabled.json`、`liveness.json`、`usability.json`、`audit.log`。
+- **深度复核**依赖的试播服务与 **JS 预检**依赖的 Node 执行器都已内置在上述单容器镜像中，由 entrypoint 自动启动，**不需要再单独部署 `tvbox-player` 或 `tvbox-jsdev`**。
+- 旧的多容器布局 `docker-compose.yml`（`tvbox-lan` + `tvbox-admin` + `tvbox-player` + `tvbox-jsdev`）仍保留兼容，适合想单独重启/替换某个服务的场景。
+- 数据都在 `data/`：`inbox` 收件箱、`backups` 备份、`deleted` 归档、`disabled.json`、`liveness.json`、`usability.json`、`audit.log`；`www/` 是订阅与静态文件目录。
+- Android 版、桌面一体版和独立服务端 zip 也各自自带试播服务与 Node 执行器，装好即用，不需要 Docker。
 
 ## 快速开始
 
@@ -52,8 +56,10 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 
 ```bash
 git clone https://github.com/<you>/tvbox-lan.git && cd tvbox-lan
-docker compose up -d
+docker compose -f docker-compose.allinone.yml up -d
 ```
+
+> 这一条命令只会启动 **一个** `tvbox-lan` 容器：nginx、管理后台、试播服务（深度复核）和 Node 执行器（JS 预检）全部在内，无需再单独部署 `tvbox-player` 或 `tvbox-jsdev`。旧版多容器布局仍可用 `docker compose up -d`（[docker-compose.yml](docker-compose.yml)）。
 
 然后：
 
@@ -108,12 +114,13 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 
 ## 检测中心的真机实测
 
+- 「深度复核」需要试播服务，「JS 预检」需要 Node 执行器。**推荐的全合一单容器（[docker-compose.allinone.yml](docker-compose.allinone.yml) / `ghcr.io/liwei9745/tvbox-lan:latest`）、独立服务端 zip、桌面一体版和 Android 版都已内置这两个环境并自动启动**，无需单独部署 `tvbox-player` 或 `tvbox-jsdev`。源码直接运行 `python server/standalone.py --no-browser` 也会一并启动管理后台、试播服务和 Node 执行器；JS 预检优先用 `tools/jsdev/node(.exe)`，源码模式找不到时回退系统 `node`。
 - 「真机实测」在 **ADB 在线设备**（`adb devices`）、**本机检测到 FongMi API**，或**已绑定保存过本机客户端**（即使客户端当前没开）时可选；后一种情况会先自动唤醒客户端。
 - 一键检测勾选「真机实测」：有本机 FongMi API 时逐源走客户端 API（`/device`→`/action push`→`/media` 等），自动切换到下一个候选、结束调用停止并返回管理台，实播证据写入 `validation_evidence` 并刷新「本机实播通过」；数量上限由设置里 `tv.max_tv`（默认 6）控制。
 - 只有 ADB 连接、没有本机 API 时走原有 ADB 真机实测路径（需要可用的 ADB 真机控制服务）。
 - 设备连接页「本机播放器客户端自动连接」：自动扫描回环 9978–9998；Android 客户端内还能枚举已安装的 FongMi / OK系包并经 `TVBoxHost` 冷启动，等 `/device` 本地 API 上线后自动绑定，持久化到 `data/player_client.json`（uuid / port / packageName / autoWake）。下次打开设备页或开始真机实测会自动唤醒已绑定客户端；可手动解除绑定；测试结束不会自动关闭客户端。
 - 设备页已移除「最终播放 URL」手动输入。所有逐源播放验证都在检测中心：「真机实测」勾选后按源通过 `/api/player-clients/source-context` 自动取该源的最终播放 URL，再经 `/action push` + `/media` 判定；不同源各自传入自己的 URL。
-- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**Docker Compose 与 `server/Dockerfile` 全合一镜像已内置 Node 执行器**（自动启动，`JS_DEV` 指向它）。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。Windows 源码开发：`PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs`，并把 admin 的 `JS_DEV` 设为 `http://127.0.0.1:18097`（或自定义端口）。从 v0.3.41 起，Android/TV 可在「设置 → 网络与分流 → 远程 JS 执行器」填写局域网上 tvbox-jsdev 的地址（如 `http://192.168.100.5:18097`）与令牌，复用该执行器做 JS 预检；宿主机需设 `JSDEV_BIND_IP=0.0.0.0` 公开 18097，并务必配置 `JSDEV_TOKEN`。
+- 「JS 预检」需要 Node 执行器 `tools/jsdev/worker.mjs`。**推荐的全合一单容器（[docker-compose.allinone.yml](docker-compose.allinone.yml) / `server/Dockerfile` 镜像）已内置 Node 执行器**（自动启动，容器内 `JS_DEV` 指向 `http://127.0.0.1:18097`），不再需要单独的 `tvbox-jsdev` 容器。从 v0.3.35 起，release-all 的独立服务端 zip（Windows/macOS/Linux）与桌面一体版（Windows/macOS/Linux）也随包携带 Node runtime（构建时由 setup-node 拷贝到 `tools/jsdev/node(.exe)`），`server/standalone.py` 自动启动 worker，无需手动安装 Node。源码运行也可以直接 `python server/standalone.py --no-browser`：它会同时启动管理后台、试播服务与 Node 执行器（系统装有 Node 时源码模式自动回退，无需单独运行 worker）；手动方式仍是 `PORT=18097 ALLOW_PRIVATE=1 node tools/jsdev/worker.mjs` 并设置 admin 的 `JS_DEV`。从 v0.3.41 起，Android/TV 可在「设置 → 网络与分流 → 远程 JS 执行器」填写局域网 JS 执行器的地址（如全合一容器映射出的 `http://192.168.100.5:18097`）与令牌，复用该执行器做 JS 预检；宿主机需设 `JSDEV_BIND_IP=0.0.0.0` 公开 18097，并务必配置 `JSDEV_TOKEN`。
 - 从 v0.3.42 起，Android 版（手机/TV）内置 nodejs-mobile Node 24，运行时自动启动本地 jsdev worker，普通 JS 预检与 Conflux 扩展检测均可本机独立完成，不需要 Docker 或远程 JS 执行器。仍可在设置里填远程地址来覆盖本机执行器。内嵌模式用 `worker_threads` 隔离执行，并用 SharedArrayBuffer/Atomics.wait 做同步 HTTP；libnode 含 arm64-v8a/armeabi-v7a/x86_64，HK1（Android 11）实为 armeabi-v7a 设备：v0.3.46 的 armeabi-v7a split 已在其真机验证；arm64-v8a 手机端已由用户实测 JS 预检通过；x86_64 尚未真机确认。
 - v0.3.43：`/api/runtime` 的 `capabilities.jsEngine` 会显示 JS 引擎状态（mode、online、version、state、error）；设置页和检测中心显示内置 Node 是否就绪/失败原因，并移除过时的「Android TV 未内置 Node」文案。Android 内嵌模式的同步 HTTP 现在也遵循设置里的代理（HTTP/HTTPS CONNECT）。
 - v0.3.44：内嵌 JS 任务并发限 2（可调 JSDEV_MAX_CONCURRENT）、每个 worker 内存上限 256MB（JSDEV_WORKER_MAX_OLD_MB）、/health 报告 active/queued/limit；设置页增加「重启 App 重载内置 Node」按钮（TVBoxHost.restartApp）。v0.3.45 修正：重启时同时结束 :server 服务进程（Node 所在）与主进程，避免只重启 Activity、Node 未重载。 可选实验：GitHub Actions 手动运行 Build Android App 时可设 `node_runtime=lite`，使用 nodejs-mobile-lite（约省 5–6MiB，但无 Intl）；正式 Release 仍默认 full。内嵌代理覆盖 JS 源码下载、ESM 拉取与 Conflux ctx.http，并支持重定向。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
@@ -187,18 +194,19 @@ tvbox-lan-server --no-browser                     # 不自动打开浏览器
 
 ## 服务端（开箱即用 Docker）
 
-一条命令起全部服务（nginx 静态 + 管理后台 + 试播）：
+一条命令起全部服务（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器 + 猫爪模板）：
 
 ```bash
-docker run -d --name tvbox-lan \\
-  -p 18080:80 -p 18090:8000 -p 18091:8001 \\
-  -v tvbox-data:/srv/data -v tvbox-www:/srv/www \\
-  --restart unless-stopped \\
+docker run -d --name tvbox-lan \
+  -p 18080:80 -p 18090:8000 -p 18091:8001 -p 127.0.0.1:18097:18097 \
+  -v tvbox-data:/srv/data -v tvbox-www:/srv/www \
+  --restart unless-stopped \
   ghcr.io/liwei9745/tvbox-lan:latest
 ```
 
 - 打开 `http://NAS_IP:18080` 即为工作台（80 端口也直接托管工作台/API）
-- 也可以继续用 `docker compose up -d`（原始三容器方式）
+- **深度复核（试播）和 JS 预检（Node）都在这同一个镜像里**，无需单独运行 `tvbox-player` 或 `tvbox-jsdev`。只在容器内使用时不必映射 `18097`；要让 Android/TV 远程复用 JS 执行器，再映射 `0.0.0.0:18097:18097` 并设置 `JSDEV_TOKEN`。
+- 推荐用 Compose 管理：`docker compose -f docker-compose.allinone.yml up -d`（单容器）；旧的 `docker compose up -d` 仍兼容多容器布局。
 - 镜像由 GitHub Actions 自动构建：推 tag `server-v*` 或 push main 即更新 `ghcr.io/liwei9745/tvbox-lan:latest`（amd64 + arm64）
 
 ## 桌面客户端（开箱即用）
@@ -221,10 +229,11 @@ https://github.com/liwei9745/tvbox-lan/releases
 ## 目录结构
 
 ```
-├── docker-compose.yml      nginx + admin + player
-├── nginx.conf              静态托管 + 相对路径改写
-├── deploy.sh               飞牛/Dein 上一键部署与自检
-├── server/                 全合一服务端 Docker 镜像（nginx+admin+player）
+├── docker-compose.allinone.yml  全合一单容器（推荐：nginx + admin + player + Node + 猫爪模板）
+├── docker-compose.yml     多容器兼容布局（nginx + admin + player + jsdev）
+├── nginx.conf              旧多容器布局的静态托管 + 相对路径改写
+├── deploy.sh               飞牛/Dein 上一键部署与自检（旧多容器布局）
+├── server/                 全合一服务端 Docker 镜像（nginx+admin+player+Node+猫爪模板）
 ├── admin/
 │   ├── admin.py            后台服务（纯标准库）
 │   ├── shells.py           多空壳配置生成 / 导出
@@ -253,10 +262,10 @@ https://github.com/liwei9745/tvbox-lan/releases
 
 ## 安全
 
-- **JS 执行器默认只监听 `127.0.0.1`**（`JSDEV_HOST` 可改；Docker Compose 的独立 `tvbox-jsdev` 容器需设 `JSDEV_HOST=0.0.0.0` 才能被 admin 容器访问；宿主机映射默认只绑 127.0.0.1，Android/TV 远程复用时在 `.env` 设 `JSDEV_BIND_IP=0.0.0.0`，并务必同时设置 `JSDEV_TOKEN`）。可用 `JSDEV_TOKEN` 设共享 token：admin 的 `js_dev_call` 会带 `X-JSDev-Token` 头，worker 用 `timingSafeEqual` 校验；未设时保持旧行为。standalone / 全合一 Docker 每次启动自动生成随机 token。**JS 预检会执行导入的 JS 源码和 CatPaw 的 Node require，仍不是强沙箱；只导入可信源，不要把 JS 执行器或后台暴露公网。**
+- **JS 执行器默认只监听 `127.0.0.1`**（`JSDEV_HOST` 可改）。全合一容器内为 `0.0.0.0` 才能经端口映射供局域网复用；**不映射 `18097` 时它只在容器内可达**，`docker-compose.allinone.yml` 默认只绑宿主机 `127.0.0.1`。standalone 源码模式强制回环。Android/TV 远程复用时在 `.env` 设 `JSDEV_BIND_IP=0.0.0.0`，并务必同时设置 `JSDEV_TOKEN`。可用 `JSDEV_TOKEN` 设共享 token：admin 的 `js_dev_call` 会带 `X-JSDev-Token` 头，worker 用 `timingSafeEqual` 校验；未设时保持旧行为（旧多容器 Compose 的独立 `tvbox-jsdev` 容器同样需设 `JSDEV_HOST=0.0.0.0`）。standalone / 全合一 Docker 每次启动自动生成随机 token。**JS 预检会执行导入的 JS 源码和 CatPaw 的 Node require，仍不是强沙箱；只导入可信源，不要把 JS 执行器或后台暴露公网。**
 
 - 默认监听 `0.0.0.0` 且后台无鉴权，**不要直接暴露到公网**；要暴露请走反代 + `ADMIN_PASSWORD` + HTTPS。
-- 服务端会执行你导入的 `.py`，请只导入可信来源的源；容器以 `1000:1001` 运行，尽量别改成 root。
+- 服务端会执行你导入的 `.py`，请只导入可信来源的源。旧多容器布局里管理后台以 `1000:1001` 运行；全合一镜像因内置 nginx 以 root 启动，请只挂载必要目录、不要暴露公网。
 
 ## 免责声明
 

@@ -7,6 +7,11 @@
   tvbox-lan-server.exe --port 18090   指定后台端口（默认 18090）
   tvbox-lan-server.exe --no-browser   不自动打开浏览器
   tvbox-lan-server.exe --tvbox-runner 内部：作为单源执行器子进程（供 player.py 调用）
+
+源码直接运行（同一进程启动管理后台 + 试播服务 + Node 执行器，无需单独部署）：
+  python server/standalone.py --no-browser --port 18090 --player-port 18091
+  # JS 预检优先用 tools/jsdev/node(.exe)；源码模式找不到时回退到 PATH 里的 node
+
 """
 import os
 import sys
@@ -17,6 +22,7 @@ import argparse
 import secrets
 import atexit
 import json
+import shutil
 import subprocess
 import urllib.request
 
@@ -94,12 +100,29 @@ def stop_jsdev_worker():
             pass
 
 
-def start_jsdev_worker(res_dir):
-    """Start the bundled Node jsdev worker (tools/jsdev) when present.
+def _jsdev_node(jsdir):
+    """Return the Node binary for tools/jsdev (bundled first, then system).
 
-    Packaged standalone/desktop servers carry their own Node binary and
-    JS_DEV points to loopback. If JS_DEV is remote or no bundled runtime
-    exists, this is a no-op (external executors keep working as before).
+    Packaged builds must stay self-contained, so they only accept the Node
+    shipped beside the worker. When running from a source checkout (not
+    frozen), fall back to `node` on PATH so a single `python server/standalone.py`
+    also brings up JS precheck without installing a separate jsdev service.
+    """
+    bundled = os.path.join(jsdir, "node.exe" if os.name == "nt" else "node")
+    if os.path.isfile(bundled):
+        return bundled
+    if not getattr(sys, "frozen", False):
+        return shutil.which("node") or ""
+    return ""
+
+
+def start_jsdev_worker(res_dir):
+    """Start the bundled Node jsdev worker (tools/jsdev) when available.
+
+    Packaged standalone/desktop servers carry their own Node binary; source
+    runs fall back to Node on PATH. JS_DEV must point to loopback. If JS_DEV
+    is remote, no local Node is found, or a healthy worker is already on the
+    port, this is a no-op (external executors keep working as before).
     """
     global _JSDEV_PROC
     try:
@@ -107,15 +130,21 @@ def start_jsdev_worker(res_dir):
         if not port:
             return None
         jsdir = os.path.join(res_dir, "tools", "jsdev")
-        node = os.path.join(jsdir, "node.exe" if os.name == "nt" else "node")
         worker = os.path.join(jsdir, "worker.mjs")
-        if not os.path.isfile(node) or not os.path.isfile(worker):
+        if not os.path.isfile(worker):
+            return None
+        node = _jsdev_node(jsdir)
+        if not node:
+            print("[jsdev] Node runtime not found; JS precheck disabled (install Node.js 22+ or use a packaged build).", flush=True)
             return None
         if _jsdev_healthy(port):
             return None
         env = os.environ.copy()
         env["PORT"] = str(port)
         env["ALLOW_PRIVATE"] = "1"
+        # Local worker is always loopback in standalone/source mode; do not let
+        # an inherited JSDEV_HOST=0.0.0.0 expose it on the host LAN unexpectedly.
+        env["JSDEV_HOST"] = "127.0.0.1"
         kwargs = {"cwd": jsdir, "env": env, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)

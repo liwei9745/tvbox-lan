@@ -1,0 +1,57 @@
+# TVBox-LAN 全合一部署（推荐）
+#
+# 一个容器 = nginx + 管理后台 + 试播服务（深度复核）+ Node JS 执行器（JS 预检）+ 猫爪模板。
+# 不再需要单独部署 tvbox-player / tvbox-jsdev，也不需要单独的 Node 容器。
+#
+# 用法：
+#   docker compose -f docker-compose.allinone.yml up -d
+#   # 想复用 Android/TV 的远程 JS 执行器时，在 .env 写：
+#   #   JSDEV_BIND_IP=0.0.0.0
+#   #   JSDEV_TOKEN=请换成足够长的随机字符串
+#   # 然后 docker compose -f docker-compose.allinone.yml up -d
+#
+# 旧的 docker-compose.yml 是多容器兼容布局（tvbox-lan / tvbox-admin / tvbox-player / tvbox-jsdev），
+# 仍可继续使用；新部署直接用本文件即可。
+services:
+  tvbox-lan:
+    image: ghcr.io/liwei9745/tvbox-lan:latest
+    # 想自己从源码构建，把上面的 image 换成本地构建（或同时保留 image 并执行 compose build）：
+    # build:
+    #   context: .
+    #   dockerfile: server/Dockerfile
+    container_name: tvbox-lan
+    restart: unless-stopped
+    ports:
+      # 左侧是飞牛/宿主机端口，被占用时改左边数字
+      - "18080:80"      # nginx：工作台、订阅、静态文件
+      - "18090:8000"    # 管理后台
+      - "18091:8001"    # 试播服务（深度复核会用到）
+      # Node JS 执行器：默认只绑宿主机回环；Android/TV 远程复用时把 JSDEV_BIND_IP 设为 0.0.0.0 并配置 JSDEV_TOKEN
+      - "${JSDEV_BIND_IP:-127.0.0.1}:18097:18097"
+    volumes:
+      - ./data:/srv/data
+      - ./www:/srv/www
+      # 可选：你在这台机器上放了自定义工具（adb-agent.py / engine-agent.py / media-probe.py 等）时取消注释；
+      # 注意这会用 ./tools 覆盖镜像内置的 tools/jsdev 与 tools/catpaw，升级时记得同步这两个目录。
+      # - ./tools:/srv/tools
+    environment:
+      TZ: Asia/Shanghai
+      # 留空 = 局域网免密；要保护后台请设置（不要直接暴露公网）
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      # 后台「复制地址」与外部访问端口（与上面的端口映射保持一致）
+      LAN_PORT: "18080"
+      PLAYER_PORT: "18091"
+      ADMIN_PORT: "18090"
+      # 走域名/反代时按需填写；留空则按访问 Host 自动推断
+      PUBLIC_HOST: "${PUBLIC_HOST:-}"
+      PUBLIC_BASE: "${PUBLIC_BASE:-}"
+      PUBLIC_PLAYER: "${PUBLIC_PLAYER:-}"
+      # 试播服务与 Node 执行器在容器内由 entrypoint 自动启动并互相连回环，无需手动配置
+      # 可选：与 Android/TV 共享的 JS 执行器令牌；留空则每次启动随机生成（仅容器内 admin↔jsdev 可用）
+      JSDEV_TOKEN: "${JSDEV_TOKEN:-}"
+      JSDEV_HOST: "0.0.0.0"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

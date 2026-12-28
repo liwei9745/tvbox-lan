@@ -1,4 +1,5 @@
-# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器）
+# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器 + 猫爪模板）
+# 一个容器即包含深度复核（试播服务）与 JS 预检（Node 执行器）所需的全部运行环境。
 # 构建：docker build -f server/Dockerfile -t tvbox-lan .
 # Node 执行器运行时（给最终 Python 镜像提供 node 可执行文件）
 FROM node:22-bookworm-slim AS jsdevrt
@@ -10,7 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_DEFAULT_TIMEOUT=60 \
     TZ=Asia/Shanghai \
-    JS_DEV=http://127.0.0.1:18097
+    JS_DEV=http://127.0.0.1:18097 \
+    JSDEV_HOST=0.0.0.0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nginx curl ca-certificates tzdata libstdc++6 libatomic1 \
@@ -27,6 +29,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
 COPY admin /srv/admin
 COPY player /srv/player
 COPY tools/jsdev /srv/tools/jsdev
+COPY tools/catpaw /srv/tools/catpaw
 COPY --from=jsdevrt /usr/local/bin/node /usr/local/bin/node
 COPY server/nginx.conf /etc/nginx/conf.d/default.conf
 COPY server/entrypoint.sh /usr/local/bin/entrypoint.sh
