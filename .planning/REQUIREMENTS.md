@@ -7,24 +7,24 @@
 
 ### Health Score (P0-1)
 
-- [ ] **HLT-01**: 健康评分函数按搜索/详情/播放加权、平滑、延迟与结果数、最近播放方向计算分数与状态；无数据时为 unknown，支持旧数据回退。
-- [ ] **HLT-02**: 健康数据记录覆盖 CMS 搜索/详情/播放维度与 L5 真机实播；瞬时/未知错误不计失败；旧 ok/fail 数据映射为播放维度。
-- [ ] **HLT-03**: `/api/health/summary` 与 `/api/library` 暴露健康分/状态；资源库支持 `sort=health` 与「按健康分」选项并展示分数；不改变发布与 unified status（影子模式）。
-- [ ] **HLT-04**: 健康分公式、记录、旧数据兼容、排序 API/UI 均有测试；新增文档说明。
+- [x] **HLT-01**: 健康评分函数按搜索/详情/播放加权、平滑、延迟与结果数、最近播放方向计算分数与状态；无数据时为 unknown，支持旧数据回退。
+- [x] **HLT-02**: 健康数据记录覆盖 CMS 搜索/详情/播放维度与 L5 真机实播；瞬时/未知错误不计失败；旧 ok/fail 数据映射为播放维度。
+- [x] **HLT-03**: `/api/health/summary` 与 `/api/library` 暴露健康分/状态；资源库支持 `sort=health` 与「按健康分」选项并展示分数；不改变发布与 unified status（影子模式）。
+- [x] **HLT-04**: 健康分公式、记录、旧数据兼容、排序 API/UI 均有测试；新增文档说明。
 
 ### Media Decode (P0-2)
 
-- [ ] **MED-01**: `_media_check` 使用 `MEDIA_PROBE` 而非硬编码地址；支持请求头与失败原因，不破坏 CMS 探测原有流程。
-- [ ] **MED-02**: `tools/media-probe.py` 输出更完整的流指标（video/audio/width/height/fps/bitrate/format/duration/elapsed）并对 ffprobe/HTTP/超时/无效数据做错误分类。
-- [ ] **MED-03**: `_deep_check_one` 将 ffprobe 结果与错误码纳入判定：HLS/直链在明确无效数据/无流/HTTP 4xx 时降级，超时/连接类不误降；保留 probe 证据。
-- [ ] **MED-04**: 媒体探针解析/分类、`_media_check` 入口、深检降级规则均有测试；新增文档说明。
+- [x] **MED-01**: `_media_check` 使用 `MEDIA_PROBE` 而非硬编码地址；支持请求头与失败原因，不破坏 CMS 探测原有流程。
+- [x] **MED-02**: `tools/media-probe.py` 输出更完整的流指标（video/audio/width/height/fps/bitrate/format/duration/elapsed）并对 ffprobe/HTTP/超时/无效数据做错误分类。
+- [x] **MED-03**: `_deep_check_one` 将 ffprobe 结果与错误码纳入判定：HLS/直链在明确无效数据/无流/HTTP 4xx 时降级，超时/连接类不误降；保留 probe 证据。
+- [x] **MED-04**: 媒体探针解析/分类、`_media_check` 入口、深检降级规则均有测试；新增文档说明。
 
 ### Network Resilience (P0-3)
 
-- [ ] **NET-01**: `_fetch_json` 支持 gzip 透明解压；检测 Content-Length 截断并重读；对 429/5xx/超时/连接重置做有限次退避重试，遵守 Retry-After（封顶），4xx 不重试。
-- [ ] **NET-02**: 新增 DoH 钉 IP 的 HTTP(S) 获取能力：解析 A 记录、保留 SNI/Host、跟随重定向、手动跨域重新解析；只在网络类失败或空列表时启用。
-- [ ] **NET-03**: `cms_probe` 在直接/代理失败或空列表时走 DoH 复验；成功后同一探测的搜索/详情沿用 DoH 通道，并在结果中留下 `via_doh` 证据；失败保持原有 `net`/`transient` 语义。
-- [ ] **NET-04**: gzip/截断/429/5xx/404、DoH 解析/钉 IP/重定向与 CMS 集成均有本地 mock 测试；新增文档说明。
+- [x] **NET-01**: `_fetch_json` 支持 gzip 透明解压；检测 Content-Length 截断并重读；对 429/5xx/超时/连接重置做有限次退避重试，遵守 Retry-After（封顶），4xx 不重试。
+- [x] **NET-02**: 新增 DoH 钉 IP 的 HTTP(S) 获取能力：解析 A 记录、保留 SNI/Host、跟随重定向、手动跨域重新解析；只在网络类失败或空列表时启用。
+- [x] **NET-03**: `cms_probe` 在直接/代理失败或空列表时走 DoH 复验；成功后同一探测的搜索/详情沿用 DoH 通道，并在结果中留下 `via_doh` 证据；失败保持原有 `net`/`transient` 语义。
+- [x] **NET-04**: gzip/截断/429/5xx/404、DoH 解析/钉 IP/重定向与 CMS 集成均有本地 mock 测试；新增文档说明。
 
 ## v2 Requirements
 
@@ -47,9 +47,9 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HLT-01..04 | Phase 1 | Pending |
-| MED-01..04 | Phase 2 | Pending |
-| NET-01..04 | Phase 3 | Pending |
+| HLT-01..04 | Phase 1 | Complete |
+| MED-01..04 | Phase 2 | Complete |
+| NET-01..04 | Phase 3 | Complete |
 
 **Coverage:**
 - v1 requirements: 12 total
@@ -58,4 +58,4 @@
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-29 after P0 planning.*
+*Last updated: 2026-12-29 after P0-1..P0-3 verification (312 tests).*

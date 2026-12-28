@@ -6,9 +6,9 @@
 
 ## Phases
 
-- [ ] **Phase 1: P0-1 健康分 2.0** — 加权健康评分、维度记录、API/UI 展示与按健康分排序（影子模式）
-- [ ] **Phase 2: P0-2 真解码与媒体证据** — MEDIA_PROBE 入口修正、ffprobe 指标与错误分类、深检使用分类结果
-- [ ] **Phase 3: P0-3 抗误判网络层** — gzip/截断/退避重试、DoH 钉 IP 复验、CMS 探测内聚
+- [x] **Phase 1: P0-1 健康分 2.0** — 加权健康评分、维度记录、API/UI 展示与按健康分排序（影子模式）
+- [x] **Phase 2: P0-2 真解码与媒体证据** — MEDIA_PROBE 入口修正、ffprobe 指标与错误分类、深检使用分类结果
+- [x] **Phase 3: P0-3 抗误判网络层** — gzip/截断/退避重试、DoH 钉 IP 复验、CMS 探测内聚
 
 ## Phase Details
 
@@ -24,7 +24,7 @@
 **Plans**: 1 plan
 
 Plans:
-- [ ] 01-01: 健康分模块、存储/记录接入、API/UI 排序与测试
+- [x] 01-01: 健康分模块、存储/记录接入、API/UI 排序与测试
 
 ### Phase 2: P0-2 真解码与媒体证据
 **Goal**: 所有媒体验证统一走 `MEDIA_PROBE`，ffprobe 输出可解释指标与错误码，深检只对明确失败降级。
@@ -38,7 +38,7 @@ Plans:
 **Plans**: 1 plan
 
 Plans:
-- [ ] 02-01: 媒体探测服务增强、_media_check 修正、深检集成与测试
+- [x] 02-01: 媒体探测服务增强、_media_check 修正、深检集成与测试
 
 ### Phase 3: P0-3 抗误判网络层
 **Goal**: 对瞬时网络错误更稳健、对本地 DNS/代理问题可复验，并让 CMS 探测在 DoH 通道上保持一致。
@@ -52,7 +52,7 @@ Plans:
 **Plans**: 1 plan
 
 Plans:
-- [ ] 03-01: fetch 重试/gzip/截断、DoH 模块、CMS 集成与测试
+- [x] 03-01: fetch 重试/gzip/截断、DoH 模块、CMS 集成与测试
 
 ## Progress
 
@@ -61,6 +61,6 @@ Phases execute in numeric order: 1 → 2 → 3
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. P0-1 健康分 2.0 | 0/1 | Not started | - |
-| 2. P0-2 真解码与媒体证据 | 0/1 | Not started | - |
-| 3. P0-3 抗误判网络层 | 0/1 | Not started | - |
+| 1. P0-1 健康分 2.0 | 1/1 | Complete | 2026-12-29 |
+| 2. P0-2 真解码与媒体证据 | 1/1 | Complete | 2026-12-29 |
+| 3. P0-3 抗误判网络层 | 1/1 | Complete | 2026-12-29 |
