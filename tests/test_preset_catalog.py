@@ -18,6 +18,7 @@ class PresetCatalogTests(unittest.TestCase):
         self.assertEqual(len(rows), 15)
         self.assertIn('catpaw', ids)
         self.assertTrue({'4k-av-xbpq', '4k-av-py'} <= ids)
+        self.assertTrue({'xiaosag', 'smdl', 'nitan', 'luyett', 'catbox'} <= ids)
 
     def test_preset_ids_unique_and_formats_known(self):
         rows = source_catalog.PRESETS
@@ -28,6 +29,16 @@ class PresetCatalogTests(unittest.TestCase):
         self.assertTrue(all(x.get('url', '').startswith(('http://', 'https://')) for x in remote))
         bundled = [x for x in rows if x['format'] == 'bundled-tvbox']
         self.assertTrue(all(x.get('file') and x.get('siteKeys') for x in bundled))
+
+    def test_catalog_has_no_known_dead_endpoints_and_restores_douer_auth(self):
+        rows = source_catalog.PRESETS
+        blob = "\n".join(x.get("url", "") for x in rows)
+        for dead in ("ghfast.top", "rihou.cc", "aooooowuuuuu/FreeSpider", "/xuenai/", "/douer/"):
+            self.assertNotIn(dead, blob)
+        by_id = {x["id"]: x for x in rows}
+        self.assertTrue(by_id["catpaw"]["url"].startswith("https://"))
+        self.assertTrue(by_id["catpaw"]["url"].endswith("@catpaw.douer.me/index.js.md5"))
+        self.assertIn("gh-proxy.org/", by_id["lmentor-mirror"]["url"])
 
     def test_bundled_4kav_rows_keep_both_site_configurations(self):
         row_x, xbpq = source_catalog.load_bundled_preset('4k-av-xbpq', ROOT / 'admin')

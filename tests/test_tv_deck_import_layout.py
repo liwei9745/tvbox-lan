@@ -39,6 +39,8 @@ class TvDeckImportLayoutTests(unittest.TestCase):
         s = (ROOT / 'admin/assets/tv-nav.js').read_text(encoding='utf-8')
         self.assertIn('input[type=\"checkbox\"], input[type=\"radio\"]', s)
         self.assertIn('e.preventDefault(); e.stopPropagation(); ae.click();', s)
+        self.assertIn('const transparentChoice = el.matches && el.matches(\'input[type="checkbox"],input[type="radio"]\')', s)
+        self.assertIn('return Number(st.opacity) !== 0 || transparentChoice;', s)
 
 if __name__ == '__main__':
     unittest.main()

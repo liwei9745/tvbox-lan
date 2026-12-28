@@ -246,7 +246,15 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .preset-actions .btn{min-height:44px;max-width:100%;white-space:normal}
 .preset-run{display:grid;gap:8px;min-width:0;padding:10px 12px;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow-wrap:anywhere}
 .preset-run-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
-.preset-run progress{width:100%;height:12px;accent-color:var(--accent)}
+.preset-run progress{appearance:none;-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:999px;background:var(--surface-3);overflow:hidden}
+.preset-run progress::-webkit-progress-bar{background:var(--surface-3);border-radius:999px}
+.preset-run progress::-webkit-progress-value{background:linear-gradient(90deg,var(--accent),#8bd5ff,var(--accent));background-size:200% 100%;border-radius:999px;transition:width .3s ease}
+.preset-run progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
+.preset-run.is-running progress::-webkit-progress-value{animation:presetProgressGlow 1.4s linear infinite}
+@keyframes presetProgressGlow{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.preset-run [role="log"] li{animation:presetLogIn .22s ease-out both}
+@keyframes presetLogIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.preset-run progress::-webkit-progress-value{animation:none;transition:none}.preset-run [role="log"] li{animation:none}}
 .preset-run [role="status"]:empty,.preset-run [role="log"]:not([tabindex]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .preset-run [role="log"]{max-height:11rem;overflow:auto}
 .preset-run [role="log"] ul{margin:0;padding-inline-start:1.25em}

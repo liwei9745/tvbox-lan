@@ -125,7 +125,7 @@ export default async function importPage(root){
         '<button class="btn primary sm" id="presetImport" type="button">导入选中接口</button>' +
         '<button class="btn ghost sm" id="presetExport" type="button">导出当前全部源包</button>' +
       '</div>' +
-      '<section class="preset-run" aria-labelledby="presetProgressLabel">' +
+      '<section class="preset-run" id="presetRun" aria-labelledby="presetProgressLabel">' +
         '<div class="preset-run-head"><b id="presetProgressLabel">预设导入进度</b><span id="presetProgressText">等待开始</span></div>' +
         '<progress id="presetProgress" value="0" max="1" aria-labelledby="presetProgressLabel" hidden></progress>' +
         '<div id="presetMsg" role="status"></div>' +
@@ -359,6 +359,7 @@ export default async function importPage(root){
   });
   $("#sourcePackApply").addEventListener("click",async()=>{if(!sourcePackData)return; if(!confirm("合并导入源包？新增源进入候选区，重复项跳过。"))return; try{const r=await sourcePackRequest({action:"apply",data:sourcePackData,confirm:true});$("#sourcePackMsg").textContent="已新增 "+r.added+" 个源"; }catch(e){toast(e.message,true)}});
   const progress = $("#presetProgress"), progressText = $("#presetProgressText"), presetMsg = $("#presetMsg");
+  const presetRun = $("#presetRun");
   const presetLog = $("#presetLog"), presetLogList = presetLog.querySelector("ul"), presetLogLimit = $("#presetLogLimit");
   const importResult = $("#impResult");
   function logPreset(text){
@@ -371,6 +372,10 @@ export default async function importPage(root){
       presetLogLimit.hidden = false;
     }
     if(following) presetLog.scrollTop = presetLog.scrollHeight;
+    // 电视端用遥控器导入时让新增日志保持可见，而不是只在屏幕外滚动。
+    if(document.documentElement.classList.contains("tv-mode")){
+      try{ item.scrollIntoView({block:"nearest"}); }catch(_){}
+    }
   }
   function setPresetProgress(done, total){
     const text = "已处理 " + done + " / " + total + " 个接口";
@@ -398,7 +403,12 @@ export default async function importPage(root){
     const boxes = presetBoxes();
     const ids = new Set(boxes.filter(x => x.checked).map(x => x.dataset.preset));
     const rows = presetRows.map((row, index) => ({row, name:presetLabel(row, index)})).filter(x => ids.has(x.row.id));
-    if(!rows.length){ presetMsg.textContent = "请先勾选要导入的接口。"; return; }
+    if(!rows.length){
+      presetMsg.textContent = "请先勾选要导入的接口。";
+      progressText.textContent = "请先勾选要导入的接口";
+      try{ presetRun.scrollIntoView({block:"nearest"}); }catch(_){}
+      return;
+    }
     presetImport.disabled = presetAll.disabled = true;
     boxes.forEach(box => { box.disabled = true; });
     presetImport.textContent = "正在导入…";
@@ -408,6 +418,8 @@ export default async function importPage(root){
     presetLogLimit.hidden = true;
     setPresetProgress(0, rows.length);
     progress.hidden = false;
+    presetRun.classList.add("is-running");
+    try{ presetRun.scrollIntoView({block:"nearest", behavior:"smooth"}); }catch(_){}
     const results = [];
     try{
       for(let i=0; i<rows.length; i++){
@@ -430,6 +442,7 @@ export default async function importPage(root){
       show(results, importResult);
       autoCheck(results, {resultBox:importResult, safeErrors:true});
     } finally {
+      presetRun.classList.remove("is-running");
       presetImport.disabled = presetAll.disabled = false;
       presetImport.textContent = "导入选中接口";
       boxes.forEach(box => { box.disabled = false; });

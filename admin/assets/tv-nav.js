@@ -22,10 +22,16 @@ export async function initTvNav(){
     return list.filter(el => {
       if(el.disabled) return false;
       if(el.tabIndex < 0 && !el.matches('label.btn,label.link')) return false;
+      if(el.closest('[hidden],[inert]')) return false;
+      const det = el.closest('details');
+      if(det && !det.open && el.closest('summary')?.parentElement !== det) return false;
       const st = getComputedStyle(el);
-      if(st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+      if(st.display === 'none' || st.visibility === 'hidden') return false;
       const r = el.getBoundingClientRect();
-      return r.width > 1 && r.height > 1;
+      if(r.width <= 1 || r.height <= 1) return false;
+      // 预设源把透明 checkbox 铺满整张卡片作为点击热区；不要因 opacity:0 把它排除出电视方向键焦点。
+      const transparentChoice = el.matches && el.matches('input[type="checkbox"],input[type="radio"]');
+      return Number(st.opacity) !== 0 || transparentChoice;
     });
   }
 
@@ -112,7 +118,12 @@ export async function initTvNav(){
     }
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
     const next = pick(e.key);
-    if(next){ e.preventDefault(); e.stopPropagation(); focusEl(next); }
+    if(next){ e.preventDefault(); e.stopPropagation(); focusEl(next); return; }
+    // 到达可见焦点列表末端时继续按上下键滚动整页，避免长导入页停在“检查源包”后无法向下看。
+    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault(); e.stopPropagation();
+      window.scrollBy(0, (e.key === 'ArrowDown' ? 1 : -1) * Math.max(160, Math.round(innerHeight * 0.65)));
+    }
   }, true);
 
   document.addEventListener('focusout', e => {

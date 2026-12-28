@@ -2,6 +2,7 @@
 """Headless preset import tests with synthetic, manually settled API responses."""
 import json
 import os
+import re
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -67,7 +68,7 @@ class PresetImportUiTests(unittest.TestCase):
             raise unittest.SkipTest("No local Chromium browser is available")
         cls.addClassCleanup(cls.browser.close)
 
-    def page(self, presets, width=375):
+    def page(self, presets, width=375, tv=False):
         page = self.browser.new_page(viewport={"width": width, "height": 740}, reduced_motion="reduce")
         self.addCleanup(page.close)
         errors = []
@@ -79,7 +80,13 @@ class PresetImportUiTests(unittest.TestCase):
             if url.netloc != "preset-import.test":
                 return handler.abort()
             if url.path == "/":
-                return handler.fulfill(content_type="text/html", body=PAGE.replace("PRESET_FIXTURE", json.dumps(presets)))
+                html = PAGE.replace("PRESET_FIXTURE", json.dumps(presets))
+                if tv:
+                    html = html.replace('Response.json({kind:"test", capabilities:{nodeRunner:true}})',
+                                        'Response.json({kind:"test", tvMode:true, capabilities:{nodeRunner:true}})')
+                    html = html.replace('  import importPage from "/assets/pages/import.js";\n  importPage(document.querySelector("#page"));',
+                                        '  import { initTvNav } from "/assets/tv-nav.js";\n  import importPage from "/assets/pages/import.js";\n  await initTvNav();\n  importPage(document.querySelector("#page"));')
+                return handler.fulfill(content_type="text/html", body=html)
             if url.path.startswith("/assets/"):
                 asset = ASSETS / url.path.removeprefix("/assets/")
                 if asset.is_file():
@@ -152,17 +159,53 @@ class PresetImportUiTests(unittest.TestCase):
         self.assertEqual(js_import, {"urls": [SECRET_URL], "origin": "预设接口目录", "sourceName": "测试脚本"})
         self.assertTrue(page.locator("#presetCard").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
 
+    def test_tv_remote_can_focus_and_toggle_preset_checkbox(self):
+        presets = [{"id": "tv-1", "name": "电视预设", "format": "tvbox-json", "url": "https://fixture.invalid/tv"}]
+        page = self.page(presets, width=1280, tv=True)
+        expect(page.locator("html")).to_have_class(re.compile(r"\btv-mode\b"))
+        # ArrowDown from 全选 must skip controls inside the closed advanced <details> and land on the preset item.
+        page.locator("#presetAll").focus()
+        page.keyboard.press("ArrowDown")
+        checkbox = page.locator("#presetList input[data-preset]")
+        expect(checkbox).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(checkbox).to_be_checked()
+        expect(page.locator(".preset-item")).to_have_class(re.compile(r"(?:^|\s)on(?:\s|$)"))
+        expect(page.locator("#presetCount")).to_have_text("已选 1 / 1")
+        page.keyboard.press("Enter")
+        expect(checkbox).not_to_be_checked()
+        expect(page.locator("#presetCount")).to_have_text("已选 0 / 1")
+        # With no focusable element left below, ArrowDown must scroll the page instead of getting stuck.
+        page.evaluate("""() => {
+            const b = document.createElement("button"); b.id = "tvLastControl"; b.textContent = "末项"; b.tabIndex = 0;
+            document.querySelector("#page").appendChild(b);
+            b.focus({preventScroll: true}); window.scrollTo(0, 0);
+        }""")
+        page.keyboard.press("ArrowDown")
+        page.wait_for_function("window.scrollY > 0")
+
+
     def test_bundled_preset_uses_local_endpoint_and_label(self):
         presets = [{"id": "bundled-test", "name": "内置测试源", "format": "bundled-tvbox",
                     "file": "assets/presets/4k-av-jz.json", "siteKeys": ["4KAV"]}]
         page = self.page(presets)
         checkbox = page.get_by_role("checkbox", name="内置测试源 内置预设", exact=True)
         expect(checkbox).to_be_visible()
+        # Clicking import with no selection must explain what is missing instead of staying at 等待开始.
+        page.get_by_role("button", name="导入选中接口", exact=True).click()
+        expect(page.locator("#presetMsg")).to_have_text("请先勾选要导入的接口。")
+        expect(page.locator("#presetProgressText")).to_have_text("请先勾选要导入的接口")
         page.get_by_role("button", name="全选", exact=True).click()
         page.get_by_role("button", name="导入选中接口", exact=True).click()
+        expect(page.locator("#presetRun")).to_have_class(re.compile(r"(?:^|\s)is-running(?:\s|$)"))
+        expect(page.locator("#presetProgress")).to_be_visible()
+        expect(page.locator("#presetProgressText")).to_have_text("已处理 0 / 1 个接口")
+        expect(page.locator("#presetLog")).to_contain_text("内置测试源：开始导入")
         self.release(page, {"results": [{"status": "imported", "key": "4KAV", "name": "测试站点"}]})
         expect(page.locator("#presetMsg")).to_contain_text("新增/更新 1 条")
         expect(page.locator("#presetLog")).to_contain_text("内置测试源：成功（新增/更新 1 条）")
+        expect(page.locator("#presetProgressText")).to_have_text("已处理 1 / 1 个接口")
+        expect(page.locator("#presetRun")).not_to_have_class(re.compile(r"(?:^|\s)is-running(?:\s|$)"))
         request = page.evaluate("requests.find(x => x.path === '/api/import-preset').body")
         self.assertEqual(request, {"id": "bundled-test", "origin": "预设接口目录", "sourceName": "内置测试源"})
         self.assertFalse(page.evaluate("requests.some(x => x.path === '/api/import-url')"))

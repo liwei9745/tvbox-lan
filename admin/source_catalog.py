@@ -14,17 +14,19 @@ PRESETS = [
     # 不按单次探测删除入口，保留原目录并让导入结果卡片显示每次的真实原因。
     {"id":"sikroo-4k","name":"SikROo 4K","format":"tvbox-json","url":"https://cdn.jsdelivr.net/gh/SikROo/tv18-4k-sources@v2/all.json","client":["TVBox","FongMi","CatVod"],"enabled":True},
     {"id":"fish","name":"摸鱼","format":"tvbox-json","url":"https://6800.kstore.vip/fish.json","client":["TVBox","FongMi"],"enabled":True},
-    {"id":"rihou","name":"Vox","format":"tvbox-json","url":"https://rihou.cc:88/demo.php","client":["TVBox"],"enabled":True},
-    {"id":"aooooowuuuuu","name":"嗷呜","format":"tvbox-json","url":"https://cnb.cool/aooooowuuuuu/FreeSpider/-/git/raw/main/config","client":["TVBox","CatVod"],"enabled":True},
+    # 2026-12-28 实测：原 Vox 端口 88 无响应；替换为公开聚合清单中可用的活跃猫源。
+    {"id":"xiaosag","name":"潇洒猫源","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/xiaosag/hmtv/main/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    {"id":"smdl","name":"神秘猫源","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/smdl/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     {"id":"niuer-1","name":"牛二猫源","format":"index-js-md5","url":"http://wexfnw:wexfnw@cat.xn--4kq62z5rby2qupq9ub.top/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     {"id":"niuer-2","name":"牛二猫源 2","format":"index-js-md5","url":"https://9280.kstore.vip/cat/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
-    {"id":"xuenai","name":"雪乃猫源","format":"index-js-md5","url":"https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/xuenai/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    {"id":"nitan","name":"泥潭猫源","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/nitan-tv/nitan/refs/heads/main/js/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     {"id":"muchen","name":"沐辰猫源","format":"index-js-md5","url":"https://raw.githubusercontent.com/4TVBox/Cat/refs/heads/main/index.js.md5","client":["MiraPlay","CatVodOpen"],"enabled":True},
     {"id":"git8477","name":"GitHub 兜底猫源","format":"index-js-md5","url":"https://raw.githubusercontent.com/git8477/wexfnw/refs/heads/main/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
-    {"id":"catpaw","name":"catpaw 猫影视Node","format":"index-js-md5","url":"https://catpaw.douer.me/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
-    {"id":"xuenai-mirror","name":"雪乃猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/xuenai/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
-    {"id":"lmentor-mirror","name":"Lmentor猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/lmentor/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
-    {"id":"douer-mirror","name":"豆儿猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/douer/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    # 豆儿/猫爪现要求 Basic Auth，使用其公开共享的获取账号；Lmentor/豆儿旧镜像已换用实测可用的 gh-proxy.org。
+    {"id":"catpaw","name":"catpaw 猫影视Node","format":"index-js-md5","url":"https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    {"id":"luyett","name":"路也迢迢猫源","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    {"id":"lmentor-mirror","name":"Lmentor猫源（国内代理）","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/lmentor/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    {"id":"catbox","name":"catbox 猫源","format":"index-js-md5","url":"https://gh-proxy.org/https://raw.githubusercontent.com/xymn2023/catbox/refs/heads/main/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     # 用户提供的 4K-AV 使用说明内置为随包分发的只读预设；两条配置由用户选择导入。
     {"id":"4k-av-xbpq","name":"4K-AV JZ定制 XBPQ","format":"bundled-tvbox","file":"assets/presets/4k-av-jz.json","siteKeys":["4KAV"],"client":["TVBox","FongMi"],"enabled":True},
     {"id":"4k-av-py","name":"4K-AV JZ定制 PY","format":"bundled-tvbox","file":"assets/presets/4k-av-jz.json","siteKeys":["4KAV-PY"],"client":["TVBox","FongMi"],"enabled":True},
