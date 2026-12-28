@@ -16,14 +16,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-29)
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** P0-1..P0-3 complete, review fixes merged into branch; PR #1 (https://github.com/liwei9745/tvbox-lan/pull/1) open with green CI; awaiting merge/release decision.
+**Current focus:** PR #1 merged to main (a087e02); v0.4.0 version bump + release in progress.
 
 ## Current Position
 
 Phase: 3 of 3 (P0-3 抗误判网络层) — complete
 Plan: 1 of 1 in current phase
 Status: Complete — 324 unit tests passing; review fixes applied
-Last activity: 2026-12-29 — GSD code review found B1 + W1–W7; all fixed; full suite 324 passed; browser UI verified; PR #1 CI (python-tests/browser-smoke/js-syntax) green.
+Last activity: 2026-12-29 — PR #1 merged (a087e02); version bumped to 0.4.0; v0.4.0 release pending verification.
 
 Progress: [██████████] 100%
 
@@ -58,7 +58,8 @@ Progress: [██████████] 100%
 
 ### Pending Todos
 
-- Decide with user: merge PR #1 to main / next release (not done automatically; no version bump or Release created).
+- Publish v0.4.0 tag/Release and verify 15 assets + CI.
+- Upgrade/verify 飞牛 OS and HK1 on v0.4.0 (Android online upgrade).
 
 ### Blockers/Concerns
 
