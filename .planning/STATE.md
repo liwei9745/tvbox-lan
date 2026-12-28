@@ -16,14 +16,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-29)
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** PR #1 merged to main (a087e02); v0.4.0 version bump + release in progress.
+**Current focus:** v0.4.0 released as Latest (15 assets); 飞牛 OS and HK1 upgraded and verified; local preview on v0.4.0.
 
 ## Current Position
 
 Phase: 3 of 3 (P0-3 抗误判网络层) — complete
 Plan: 1 of 1 in current phase
 Status: Complete — 324 unit tests passing; review fixes applied
-Last activity: 2026-12-29 — PR #1 merged (a087e02); version bumped to 0.4.0; v0.4.0 release pending verification.
+Last activity: 2026-12-29 — v0.4.0 released (15 assets, notes updated); 飞牛 OS healthy at 0.4.0 with 345 sources; HK1 in-app upgraded 0.3.53→0.4.0 (versionCode 58, 189 sources, pre-update backup created); local preview 18190 on 0.4.0.
 
 Progress: [██████████] 100%
 
@@ -58,8 +58,8 @@ Progress: [██████████] 100%
 
 ### Pending Todos
 
-- Publish v0.4.0 tag/Release and verify 15 assets + CI.
-- Upgrade/verify 飞牛 OS and HK1 on v0.4.0 (Android online upgrade).
+- 小米 10 本轮未连接 ADB，尚未升级到 v0.4.0；连接后可补装或应用内升级。
+- 观察健康分影子模式 1–2 周后再决定是否用于发布排序/自动降级。
 
 ### Blockers/Concerns
 
@@ -80,5 +80,5 @@ Progress: [██████████] 100%
 ## Session Continuity
 
 Last session: 2026-12-29
-Stopped at: review fixes committed/pushed; awaiting PR CI and merge decision.
+Stopped at: v0.4.0 released and verified on 飞牛 OS + HK1; local preview updated.
 Resume file: None
