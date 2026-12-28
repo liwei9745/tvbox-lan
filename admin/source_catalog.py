@@ -32,25 +32,30 @@ PRESETS = [
 
 BUNDLED_PRESET_FORMAT = "bundled-tvbox"
 
+def _bundled_asset(admin_dir, rel, suffix):
+    rel = str(rel or "").replace("\\", "/")
+    if not rel.startswith("assets/presets/") or ".." in rel.split("/") or not rel.endswith(suffix):
+        raise ValueError("内置预设路径无效")
+    base = os.path.normpath(os.path.join(admin_dir, "assets", "presets"))
+    path = os.path.normpath(os.path.join(admin_dir, rel))
+    if not path.startswith(base + os.sep):
+        raise ValueError("内置预设路径越界")
+    return path
+
+def _load_bundled_doc(admin_dir, row):
+    try:
+        with open(_bundled_asset(admin_dir, row.get("file"), ".json"), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError("内置预设文件不可读: %s" % e)
+
 def load_bundled_preset(preset_id, admin_dir):
     """Load one packaged preset row and its selected raw TVBox site configs."""
     row = next((x for x in PRESETS if x.get("id") == str(preset_id or "")
                 and x.get("format") == BUNDLED_PRESET_FORMAT), None)
     if row is None:
         raise ValueError("未知的内置预设")
-    rel = str(row.get("file") or "").replace("\\", "/")
-    parts = rel.split("/")
-    if not rel.startswith("assets/presets/") or ".." in parts or not rel.endswith(".json"):
-        raise ValueError("内置预设路径无效")
-    base = os.path.normpath(os.path.join(admin_dir, "assets", "presets"))
-    path = os.path.normpath(os.path.join(admin_dir, rel))
-    if not path.startswith(base + os.sep):
-        raise ValueError("内置预设路径越界")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as e:
-        raise ValueError("内置预设文件不可读: %s" % e)
+    data = _load_bundled_doc(admin_dir, row)
     sites = [s for s in (data.get("sites") or []) if isinstance(s, dict)]
     wanted = row.get("siteKeys")
     if isinstance(wanted, list) and wanted:
@@ -59,6 +64,35 @@ def load_bundled_preset(preset_id, admin_dir):
     if not sites:
         raise ValueError("内置预设没有可用站点")
     return row, sites
+
+def load_bundled_snapshot(site_key, admin_dir):
+    """Return (filename, bytes) for a packaged Python snapshot of a bundled site, if any."""
+    key = str(site_key or "")
+    if not key:
+        return None
+    for row in PRESETS:
+        if row.get("format") != BUNDLED_PRESET_FORMAT or key not in (row.get("siteKeys") or []):
+            continue
+        snap = (_load_bundled_doc(admin_dir, row).get("snapshots") or {}).get(key)
+        if snap is None:
+            return None
+        if not isinstance(snap, dict):
+            raise ValueError("内置脚本快照配置无效")
+        fname = str(snap.get("file") or "")
+        if not fname or "/" in fname or "\\" in fname or ".." in fname or not fname.lower().endswith(".py"):
+            raise ValueError("内置脚本快照名无效")
+        rel_dir = os.path.dirname(str(row.get("file") or "").replace("\\", "/"))
+        path = _bundled_asset(admin_dir, rel_dir + "/" + fname, ".py")
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            raise ValueError("内置脚本快照不可读: %s" % e)
+        want = str(snap.get("sha256") or "").lower()
+        if want and hashlib.sha256(raw).hexdigest() != want:
+            raise ValueError("内置脚本快照校验失败")
+        return fname, raw
+    return None
 
 def public_url(url):
     try:

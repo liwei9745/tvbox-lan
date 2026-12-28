@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
+import hashlib
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -45,6 +47,17 @@ class PresetCatalogTests(unittest.TestCase):
         self.assertEqual(p['key'], '4KAV-PY')
         self.assertEqual(p['api'], 'https://gh-proxy.org/https://raw.githubusercontent.com/jinzhe333/huashijie-share/main/4kav-jz.py')
         self.assertEqual((p['type'], p['searchable'], p['quickSearch'], p['filterable']), (3, 1, 1, 0))
+
+    def test_4kav_py_snapshot_is_bundled_and_hash_matches(self):
+        preset = json.loads((ROOT / 'admin' / 'assets' / 'presets' / '4k-av-jz.json').read_text(encoding='utf-8'))
+        meta = preset['snapshots']['4KAV-PY']
+        self.assertEqual(meta['file'], '4kav-jz.py')
+        snapshot = source_catalog.load_bundled_snapshot('4KAV-PY', ROOT / 'admin')
+        self.assertEqual(snapshot[0], '4kav-jz.py')
+        self.assertEqual(hashlib.sha256(snapshot[1]).hexdigest(), meta['sha256'])
+        self.assertEqual(snapshot[1], (ROOT / 'admin' / 'assets' / 'presets' / '4kav-jz.py').read_bytes())
+        self.assertIn(b'class Spider', snapshot[1])
+        self.assertIsNone(source_catalog.load_bundled_snapshot('4KAV', ROOT / 'admin'))
 
     def test_unknown_bundled_preset_is_rejected(self):
         with self.assertRaisesRegex(ValueError, '未知的内置预设'):

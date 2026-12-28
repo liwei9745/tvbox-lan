@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Bundled 4K-AV preset import tests; isolated temporary source library, no real network."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -59,19 +60,18 @@ class BundledPresetImportTests(unittest.TestCase):
         self.assertEqual([(r["status"], r["key"]) for r in body["results"]], [("duplicate", "4KAV")])
         self.assertEqual(len(self.mod.load_cfg()["sites"]), 1)
 
-    def test_py_is_downloaded_localized_and_keeps_original_flags(self):
-        py_code = b"class Spider:\n    def homeContent(self, filter):\n        return {}\n"
-        seen = []
-        def fake_fetch(url, *args, **kwargs):
-            seen.append(url)
-            return py_code
-        self.mod.fetch_url = fake_fetch
+    def test_py_uses_bundled_snapshot_offline_and_keeps_original_flags(self):
+        py_code = (ROOT / "admin/assets/presets/4kav-jz.py").read_bytes()
+        self.assertEqual(hashlib.sha256(py_code).hexdigest(), "8357c42484ed83c0a1c6f18e36c9bf237feb66d9eed997700f78280572f24078")
+        def no_network(*args, **kwargs):
+            raise AssertionError("bundled Python snapshot must be imported without network access")
+        self.mod.fetch_url = no_network
         code, body = self.h.api_import_preset({"id": "4k-av-py", "origin": "预设接口目录"})
         self.assertEqual(code, 200)
         self.assertEqual(len(body["results"]), 1)
         result = body["results"][0]
         self.assertEqual(result["status"], "imported")
-        self.assertEqual(seen, ["https://gh-proxy.org/https://raw.githubusercontent.com/jinzhe333/huashijie-share/main/4kav-jz.py"])
+        self.assertEqual(result["key"], "py_8357c42484")
         cfg = self.mod.load_cfg()
         self.assertEqual(len(cfg["sites"]), 1)
         site = cfg["sites"][0]
@@ -96,10 +96,24 @@ class BundledPresetImportTests(unittest.TestCase):
         def fail(*args, **kwargs):
             raise OSError("fixture network down")
         self.mod.fetch_url = fail
-        code, body = self.h.api_import_preset({"id": "4k-av-py"})
+        with patch.object(self.mod.source_catalog, "load_bundled_snapshot", return_value=None):
+            code, body = self.h.api_import_preset({"id": "4k-av-py"})
         self.assertEqual(code, 200)
         self.assertEqual(body["results"][0]["status"], "invalid")
         self.assertIn("下载 py 失败", body["results"][0]["reason"])
+        self.assertEqual(self.mod.load_cfg()["sites"], [])
+
+    def test_invalid_snapshot_is_reported_without_network_fallback(self):
+        def no_network(*args, **kwargs):
+            raise AssertionError("a corrupt snapshot must not trigger a network download")
+        self.mod.fetch_url = no_network
+        with patch.object(self.mod.source_catalog, "load_bundled_snapshot",
+                          side_effect=ValueError("内置脚本快照校验失败")):
+            code, body = self.h.api_import_preset({"id": "4k-av-py"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["results"][0]["status"], "invalid")
+        self.assertIn("内置 PY 快照不可用", body["results"][0]["reason"])
+        self.assertIn("校验失败", body["results"][0]["reason"])
         self.assertEqual(self.mod.load_cfg()["sites"], [])
 
     def test_unknown_bundled_preset_is_rejected(self):
@@ -110,8 +124,10 @@ class BundledPresetImportTests(unittest.TestCase):
     def test_bundled_preset_file_is_ensured_in_android_artifacts(self):
         from tools import verify_android_apks as verifier
         self.assertIn("assets/tvbox/admin/assets/presets/4k-av-jz.json", verifier.ASSETS)
+        self.assertIn("assets/tvbox/admin/assets/presets/4kav-jz.py", verifier.ASSETS)
         workflow = (ROOT / ".github/workflows/release-all.yml").read_text(encoding="utf-8")
         self.assertIn("assets/tvbox/admin/assets/presets/4k-av-jz.json", workflow)
+        self.assertIn("assets/tvbox/admin/assets/presets/4kav-jz.py", workflow)
         spec = (ROOT / "server/pyinstaller.spec").read_text(encoding="utf-8")
         self.assertIn('(os.path.join(ADMIN, "assets"), "admin/assets")', spec)
 

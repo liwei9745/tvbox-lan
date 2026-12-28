@@ -29,7 +29,7 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 | 6 | **管理后台** | 看板、源管理（多维筛选 / 多选批量）、**源开关**（逐源启用/停用，含已停用源）、去重、直播、备份恢复、测活、审计 |
 | 7 | **直连/需代理标注** | 路由器侧实测后推送，看板出统计、源列表逐行标注（直连 / 代理），可按分流筛选 |
 | 8 | **服务端代理设置** | 后台可配 http/socks5 代理，试播、导入、测活、播放代理立即生效 |
-| 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 导入时下载远端脚本并校验后保存到本地。第三方源，可用性取决于其外部站点与配置中的远端链接 |
+| 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 使用随包内置并校验 SHA-256 的脚本快照离线导入，保存到本地。第三方源，实际播放取决于外部站点、JAR/脚本运行环境与网络 |
 
 ## 架构
 
@@ -119,6 +119,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - v0.3.44：内嵌 JS 任务并发限 2（可调 JSDEV_MAX_CONCURRENT）、每个 worker 内存上限 256MB（JSDEV_WORKER_MAX_OLD_MB）、/health 报告 active/queued/limit；设置页增加「重启 App 重载内置 Node」按钮（TVBoxHost.restartApp）。v0.3.45 修正：重启时同时结束 :server 服务进程（Node 所在）与主进程，避免只重启 Activity、Node 未重载。 可选实验：GitHub Actions 手动运行 Build Android App 时可设 `node_runtime=lite`，使用 nodejs-mobile-lite（约省 5–6MiB，但无 Intl）；正式 Release 仍默认 full。内嵌代理覆盖 JS 源码下载、ESM 拉取与 Conflux ctx.http，并支持重定向。`/api/runtime` 的 `nodeRunner=false` 时该项灰色不可勾选，这是设计而非故障。
 - v0.3.47：`/health` 与 `capabilities.jsEngine` 增加 `uptimeSec`、`startedAt`、`rssMb`、`heapUsedMb`、`jobs{total,succeeded,failed,lastMs,lastAt,lastError}`；设置页显示内存并新增「复制 JS 诊断」按钮。用户手机端 arm64-v8a JS 预检已实测通过。
 - v0.3.48：远程 JS 执行器的 `/health` 失败时自动回退内置/本机 Node，`jsEngine` 显示 `fallback:true` / `fallbackFrom:"remote"`，设置页提示「远程未连通，已自动回退内置/本机 Node」。`docs/js-runtime-plan.md` 已更新为 v0.3.47 基线 + P2 计划（含本轮 fallback 设计）。
+- v0.3.49：Android 内嵌 Node 生命周期完善：JS 任务有界队列、单源取消与最近 20 条脱敏诊断；周期任务随服务退出。应用内「停止服务」会结束承载 Node 的 `:server` 进程（18097 随服务关闭）；「重启 App 重载内置 Node」只重建 `:server` 与当前界面，不再依赖后台拉起 Activity；小米 10（Android 13）按需/预启动双包与 HK1（Android 11，`c529ec7` 默认包）均通过 ADB 应用内验收。签名 APK 上传前核对提交、启动模式、包名、ABI、资产与签名并输出 `SHA256SUMS`。预设目录新增 4K-AV JZ定制 XBPQ / PY：XBPQ 完整保留客户端 `jar/ext` 配置，PY 使用随包脚本快照离线导入。Android 默认仍预启动，按需包继续通过实验分支 `android.yml` 手动构建。
 - 从 v0.3.36 起，JS 预检支持 **CatPaw 猫爪源 CommonJS 引导壳**（`module.exports/export start` + Node 内置 `require`）：worker 在隔离子进程里 require 并调用 `start(config)`，提供 `catServerFactory`，启动临时端口后校验 `/check` 与 `/config` 站点数，返回 `catpaw_ok`（显示「猫爪服务可用」），计入通过并可自动转正，不会把已转正猫爪源降级。单个 JS 源大小上限已提高到 16MB（10MB 级 CatPaw bundle 可测）。
 
 ## 移动端（Android 手机 / 平板 / 电视）

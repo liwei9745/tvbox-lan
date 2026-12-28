@@ -1,5 +1,12 @@
 {
   "name": "4K-AV | JZ定制",
+  "snapshots": {
+    "4KAV-PY": {
+      "file": "4kav-jz.py",
+      "sha256": "8357c42484ed83c0a1c6f18e36c9bf237feb66d9eed997700f78280572f24078",
+      "source": "https://gh-proxy.org/https://raw.githubusercontent.com/jinzhe333/huashijie-share/main/4kav-jz.py"
+    }
+  },
   "sites": [
     {
       "key": "4KAV",

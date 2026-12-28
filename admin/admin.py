@@ -1974,11 +1974,18 @@ def _import_bundled_preset_site(cfg, site, replace_same=False, base=""):
         return [{"file": name, "status": "imported", "key": key, "name": new_site["name"],
                  "reason": "已按客户端配置保留（JAR/csp 源需在 TVBox 客户端运行）"}]
     if low.startswith(("http://", "https://")) and low.endswith(".py"):
-        # 与导入远端 TVBox 配置一致：下载并校验 Python 蜘蛛，保存到本地 py/ 供订阅使用。
+        # 优先使用随包脚本快照（离线导入）；未携带快照的内置预设才按常规流程下载。
         try:
-            raw = fetch_url(api)
-        except Exception as e:
-            return [{"file": name, "status": "invalid", "reason": "下载 py 失败: %s" % e}]
+            snapshot = source_catalog.load_bundled_snapshot(site.get("key"), ADMIN_DIR)
+        except ValueError as e:
+            return [{"file": name, "status": "invalid", "reason": "内置 PY 快照不可用: %s" % e}]
+        if snapshot is not None:
+            _snapshot_name, raw = snapshot
+        else:
+            try:
+                raw = fetch_url(api)
+            except Exception as e:
+                return [{"file": name, "status": "invalid", "reason": "下载 py 失败: %s" % e}]
         filename = name if name.lower().endswith(".py") else name + ".py"
         res = import_source(cfg, filename, raw, replace_same)
         if res.get("status") in ("imported", "replaced"):
@@ -10871,7 +10878,7 @@ def api_parsecheck(self, body):
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.3.48"
+RELEASE_VERSION = "0.3.49"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}

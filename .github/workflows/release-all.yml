@@ -318,7 +318,7 @@ jobs:
           if len(apks) != 8:
               sys.exit("expected 8 flavored ABI APKs (2 editions x 3 ABIs + universal), got %d" % len(apks))
           abis_all = ('armeabi-v7a', 'arm64-v8a', 'x86_64')
-          need = ['assets/tvbox/admin/admin.py', 'assets/tvbox/admin/app.html', 'assets/tvbox/admin/assets/presets/4k-av-jz.json', 'assets/tvbox/player/player.py', 'assets/chaquopy/app.imy', 'assets/tvbox/tools/jsdev/worker.mjs']
+          need = ['assets/tvbox/admin/admin.py', 'assets/tvbox/admin/app.html', 'assets/tvbox/admin/assets/presets/4k-av-jz.json', 'assets/tvbox/admin/assets/presets/4kav-jz.py', 'assets/tvbox/player/player.py', 'assets/chaquopy/app.imy', 'assets/tvbox/tools/jsdev/worker.mjs']
           for apk in apks:
               z = zipfile.ZipFile(apk)
               names = z.namelist()

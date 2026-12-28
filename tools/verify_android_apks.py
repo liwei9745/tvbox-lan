@@ -16,6 +16,7 @@ ASSETS = {
     "assets/tvbox/admin/admin.py",
     "assets/tvbox/admin/app.html",
     "assets/tvbox/admin/assets/presets/4k-av-jz.json",
+    "assets/tvbox/admin/assets/presets/4kav-jz.py",
     "assets/tvbox/player/player.py",
     "assets/chaquopy/app.imy",
     "assets/tvbox/tools/jsdev/worker.mjs",
