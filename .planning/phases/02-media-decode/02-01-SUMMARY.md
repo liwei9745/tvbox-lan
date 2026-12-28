@@ -16,10 +16,10 @@
 
 ## Verification
 
-- `tests/test_media_probe_service.py`（7 项）
-- `tests/test_media_check.py`（5 项）
-- `tests/test_deep_probe_rules.py`（5 项，含 HLS 深检集成）
-- 阶段全量：287 项通过；最终三阶段合计 312 项通过。
+- `tests/test_media_probe_service.py`（8 项，含 URL 脱敏）
+- `tests/test_media_check.py`（6 项，含 text/html HEAD 不掩盖 probe 格式）
+- `tests/test_deep_probe_rules.py`（6 项，含 HLS 深检集成与脱敏）
+- 最终三阶段全量：**324 项通过**（P0-2 新增 20 项）；经 GSD 独立审查修复后复测通过。
 
 ## Decisions / Deviations
 

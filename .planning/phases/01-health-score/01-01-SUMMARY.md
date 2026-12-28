@@ -19,8 +19,8 @@
 ## Verification
 
 - `tests/test_health_score.py`（9 项）：公式、阈值、旧数据回退、边界值。
-- `tests/test_health_metrics.py`（10 项）：记录、异步/同步 CMS 扫描接线、L5 接线、API 排序、UI 静态断言。
-- 阶段全量：270 项通过（基线 252 + 18）；最终三阶段合计 312 项通过。
+- `tests/test_health_metrics.py`（11 项）：记录、异步/同步 CMS 扫描接线、L5 接线、`load_engine` 证据持久化、API 排序、UI 静态断言。
+- 最终三阶段全量：**324 项通过**（基线 252；新增 72，其中 P0-1 20 项）；经 GSD 独立审查修复后复测通过。
 - 浏览器实测（Playwright + 预览 18192，真实 190 源数据）：`/app#/library?sort=health` 下拉值 health、24 张卡片均显示健康分、详情抽屉显示公式分解、控制台 0 错误；`/api/library?sort=health` 返回健康分并降序，`/api/health/summary` 返回 good/warn/bad/unknown 聚合。
 
 ## Decisions / Deviations

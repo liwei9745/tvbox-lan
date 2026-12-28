@@ -15,10 +15,10 @@
 
 ## Verification
 
-- `tests/test_fetch_resilience.py`（8 项）
-- `tests/test_doh_pin.py`（10 项，本地 HTTP mock + 注入 resolver）
-- `tests/test_cms_doh_fallback.py`（6 项）
-- 阶段全量：311 项通过；最终（补同步扫描接线后）312 项通过。
+- `tests/test_fetch_resilience.py`（11 项，含 gzip 上限/deadline/Retry-After 封顶）
+- `tests/test_doh_pin.py`（12 项，本地 HTTP mock + 注入 resolver + deadline/gzip 上限）
+- `tests/test_cms_doh_fallback.py`（9 项，含 408/429/500/504 不走 DoH、截断走 DoH、类型分类）
+- 最终三阶段全量：**324 项通过**（P0-3 新增 32 项）；经 GSD 独立审查修复后复测通过。
 
 ## Decisions / Deviations
 
