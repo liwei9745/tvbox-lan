@@ -46,7 +46,8 @@ internal class UpdateBridge(
             else publish("ready", "安装包已缓存，可重新安装")
         } else publish("idle", "")
         web.addJavascriptInterface(this, "_TVBoxUpdate")
-        web.webViewClient = this
+        // 不要在这里覆盖 webViewClient：MainActivity 负责设置客户端并把
+        // onPageStarted/onPageFinished 转发给本类，否则更新桥不会注入。
     }
 
     private fun local(url: String?): Boolean {

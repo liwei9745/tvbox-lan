@@ -117,7 +117,16 @@ class UpdatePlatformTests(unittest.TestCase):
         gradle = (ANDROID / "app/build.gradle").read_text(encoding="utf-8")
         self.assertEqual(a.RELEASE_VERSION, desktop["version"])
         self.assertIn('versionName "%s"' % a.RELEASE_VERSION, gradle)
-        self.assertRegex(gradle, r"versionCode\s+55\b")
+        self.assertRegex(gradle, r"versionCode\s+56\b")
+
+    def test_android_update_bridge_is_forwarded_by_main_webview_client(self):
+        activity = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
+        bridge = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/UpdateBridge.kt").read_text(encoding="utf-8")
+        local_client = activity.split("web.webViewClient = object : WebViewClient()", 1)[1].split("if (getSharedPreferences", 1)[0]
+        self.assertIn("updates?.onPageStarted(view, url, favicon)", local_client)
+        self.assertIn("updates?.onPageFinished(view, url)", local_client)
+        # UpdateBridge 不能再次覆盖 MainActivity 设置的 WebViewClient，否则注入会失效。
+        self.assertNotIn("web.webViewClient = this", bridge)
 
     def test_android_native_sources_accept_new_asset_names(self):
         apk = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/ApkDownload.kt").read_text(encoding="utf-8")
