@@ -37,7 +37,8 @@ NOTICE = {"ok": True, "current": "1.2.2", "latest": "1.2.3", "hasUpdate": True,
           "checkedAt": 1, "source": "fixture"}
 
 
-def mock_requests(context, downloads, backups, errors):
+def mock_requests(context, downloads, backups, errors, runtime_kind="android"):
+    check_body = {**UPDATE, "runtime": {**UPDATE["runtime"], "kind": runtime_kind}}
     def handle(route):
         req = route.request
         path = urlsplit(req.url).path
@@ -56,13 +57,13 @@ def mock_requests(context, downloads, backups, errors):
                     mime = {".js": "text/javascript", ".css": "text/css"}.get(file.suffix)
                     return route.fulfill(path=file, content_type=mime)
             if path == "/api/runtime":
-                return route.fulfill(json={"kind": "android", "label": "Android", "capabilities": {}})
+                return route.fulfill(json={"kind": runtime_kind, "label": runtime_kind, "capabilities": {}})
             if path == "/api/state":
                 return route.fulfill(json={"sites": []})
             if path == "/api/update/notice":
                 return route.fulfill(json=NOTICE)
             if path == "/api/update/check":
-                return route.fulfill(json=UPDATE)
+                return route.fulfill(json=check_body)
             if path == "/api/update/backups":
                 items = [{k: v for k, v in b.items() if k != "request"} for b in backups]
                 return route.fulfill(json={"ok": True, "backups": items})
@@ -205,6 +206,7 @@ def check_native(page, downloads, backups):
 
     # The native WebView injects its bridge in onPageFinished, not at script load.
     page.evaluate(NATIVE)
+    expect(page.locator("#updGo")).to_be_visible()
     assets = page.locator("#updAsset option").evaluate_all("els => els.map(e => e.value)")
     assert assets == [ASSET, UNIVERSAL, LEGACY_ASSET], assets
     expect(page.locator("#updGo")).to_contain_text("下载并安装")
@@ -261,12 +263,20 @@ def check_legacy(page, downloads, backups):
     check_url(urls[0])
 
 
-def smoke(browser, check, *, bridge=None, expected_saves=0):
+def check_android_no_bridge(page, downloads, backups):
+    expect(page.locator("#updGo")).to_have_count(0)
+    expect(page.locator("#updSummary")).to_contain_text("未检测到本机安装器桥接")
+    expect(page.locator("#updSummary")).to_contain_text("GitHub 发布页")
+    assert not downloads and not backups, (downloads, backups)
+    check_width(page)
+
+
+def smoke(browser, check, *, bridge=None, expected_saves=0, runtime_kind="android", expect_go=True):
     print(f"update: {check.__name__} 360px", flush=True)
     with browser.new_context(viewport={"width": 360, "height": 800}, is_mobile=True, has_touch=True,
                              reduced_motion="reduce", service_workers="block") as context:
         downloads, backups, saves, errors = [], [], [], []
-        mock_requests(context, downloads, backups, errors)
+        mock_requests(context, downloads, backups, errors, runtime_kind)
         if bridge:
             context.add_init_script(bridge)
         page = context.new_page()
@@ -274,7 +284,8 @@ def smoke(browser, check, *, bridge=None, expected_saves=0):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("download", lambda d: saves.append(d.url))
         page.goto(ORIGIN + "/app?nosse=1#/update")
-        expect(page.locator("#updGo")).to_be_visible()
+        if expect_go:
+            expect(page.locator("#updGo")).to_be_visible()
         expect(page.locator("#navUpdateBadge")).to_be_visible()
         assert not errors, errors
         check_width(page)
@@ -286,7 +297,8 @@ def smoke(browser, check, *, bridge=None, expected_saves=0):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel="chrome") as browser:
-            smoke(browser, check_browser, expected_saves=2)
-            smoke(browser, check_legacy, bridge=LEGACY)
-            smoke(browser, check_native)
+            smoke(browser, check_browser, expected_saves=2, runtime_kind="desktop-windows")
+            smoke(browser, check_legacy, bridge=LEGACY, runtime_kind="desktop-windows")
+            smoke(browser, check_native, expect_go=False)
+            smoke(browser, check_android_no_bridge, runtime_kind="android", expect_go=False)
     print("Update smoke checks passed.")

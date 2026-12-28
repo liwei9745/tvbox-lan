@@ -162,12 +162,15 @@ export default async function updatePage(root){
 
     const chosen = chosenSource();
     const apk = rt.kind === "android" && isAndroidApk(S.asset);
+    const nativeMissing = rt.kind === "android" && !native;
     let sum = "";
     if(S.hasUpdate){
       sum += '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
         tag("发现新版本 v" + S.latest, "warn") +
         '<span class="hint">当前 v' + esc(S.current) + ' → 最新 v' + esc(S.latest) + '</span></div>';
-      if(chosen){
+      if(nativeMissing){
+        sum += '<div class="hint" style="margin-top:10px;color:var(--warn)">未检测到本机安装器桥接，无法在应用内下载安装。请前往 <a href="' + releases + '" target="_blank" rel="noopener">GitHub 发布页</a> 手动下载 APK 安装。</div>';
+      } else if(chosen){
         if(chosen.ok){
           sum += '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">' +
             '<button class="btn primary" id="updGo" type="button">' + (apk && window.TVBoxAndroid?.startUpdate ? "下载并安装" : "下载安装包") + " v" + esc(S.latest) + '</button>' +
@@ -185,7 +188,7 @@ export default async function updatePage(root){
     if(S.hasUpdate && !chosen?.ok) sum += '<a href="' + releases + '" target="_blank" rel="noopener">前往官方发布页</a>';
     $("#updSummary").innerHTML = sum;
 
-    const rows = native && !S.hasUpdate ? [] : (S.sources || []);
+    const rows = nativeMissing ? [] : (native && !S.hasUpdate ? [] : (S.sources || []));
     $("#updSources").innerHTML = rows.length
       ? '<div class="hint" style="margin-bottom:6px">线路质量（Range 前 2KB 实测，按可用/延迟排序；点下载显示实时进度）</div>' +
         '<table class="tbl"><thead><tr><th>更新线路</th><th>探测</th><th>耗时</th><th>下载</th></tr></thead><tbody>' +
@@ -196,7 +199,7 @@ export default async function updatePage(root){
           '<td>' + (s.ok ? '<button class="btn ghost sm" type="button" data-src="' + esc(s.id) + '">下载</button>' : '<span class="hint">' + esc(s.error || "") + '</span>') + '</td>' +
           '</tr>').join("") +
         '</tbody></table>'
-      : native && !S.hasUpdate ? "" : empty("没有线路探测结果", "稍后重试");
+      : nativeMissing || (native && !S.hasUpdate) ? "" : empty("没有线路探测结果", "稍后重试");
 
     renderBackup();
     syncButtons();
@@ -338,6 +341,9 @@ export default async function updatePage(root){
     if(!queue.length) return toast("当前没有可用下载线路", true);
     const bridge = window.TVBoxAndroid;
     const nativeMode = bridge && typeof bridge.startUpdate === "function";
+    if(S.runtime?.kind === "android" && !nativeMode && typeof bridge?.openDownload !== "function"){
+      return toast("当前应用无法调用本机安装器，请到 GitHub 发布页手动下载 APK", true);
+    }
     if(nativeMode && (!isAndroidApk(asset) || S.runtime?.kind !== "android" || !S.hasUpdate)){
       return toast("本机只能安装更高版本的 Android APK，请检查版本和安装包。", true);
     }
