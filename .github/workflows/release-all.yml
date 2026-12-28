@@ -305,6 +305,9 @@ jobs:
           test -s apps/tvbox-lan-android/app/release-key.jks
       - name: Build signed RELEASE APK (stable keystore required)
         working-directory: apps/tvbox-lan-android
+        env:
+          TVBOX_SOURCE_COMMIT: ${{ github.sha }}
+          TVBOX_JSDEV_ON_DEMAND: "0"
         run: |
           echo "Building signed RELEASE APK with persistent keystore..."
           gradle --no-daemon assembleRelease
