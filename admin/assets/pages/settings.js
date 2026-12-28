@@ -181,9 +181,9 @@ export default async function settingsPage(root){
     });
     $("#btnRestartNode")?.addEventListener("click", () => {
       if(typeof window.TVBoxHost?.restartApp !== "function") { nodeMsg.textContent = "请在 Android App 中重启。"; return; }
-      nodeMsg.textContent = "正在重启 App…";
-      try { if(!window.TVBoxHost.restartApp()) nodeMsg.textContent = "无法自动重启，请退出后重新打开 App。"; }
-      catch (_) { nodeMsg.textContent = "无法自动重启，请退出后重新打开 App。"; }
+      nodeMsg.textContent = "正在重载内置 Node…";
+      try { if(!window.TVBoxHost.restartApp()) nodeMsg.textContent = "无法自动重载，请重新打开 App。"; }
+      catch (_) { nodeMsg.textContent = "无法自动重载，请重新打开 App。"; }
     });
     $("#btnCopyJsDiag")?.addEventListener("click", async () => {
       let text;

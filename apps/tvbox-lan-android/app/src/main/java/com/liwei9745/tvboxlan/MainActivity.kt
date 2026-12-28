@@ -53,24 +53,40 @@ class MainActivity : AppCompatActivity() {
             @android.webkit.JavascriptInterface
             fun restartApp(): Boolean {
                 if (!adminPageActive) return false
+                val activity = this@MainActivity
                 runOnUiThread {
-                    try {
-                        val it = android.content.Intent(applicationContext, MainActivity::class.java)
-                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        val pi = android.app.PendingIntent.getActivity(applicationContext, 18097, it,
-                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                        val am = getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
-                        am.set(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 800, pi)
-                    } catch (e: Exception) {
-                        android.util.Log.e("TVBoxLan", "restart schedule failed", e)
-                        return@runOnUiThread
-                    }
-                    try {
-                        val amgr = applicationContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                        val spid = amgr.runningAppProcesses?.firstOrNull { it.processName == applicationContext.packageName + ":server" }?.pid
-                        if (spid != null && spid > 0) android.os.Process.killProcess(spid)
-                    } catch (e: Exception) { android.util.Log.e("TVBoxLan", "kill server process failed", e) }
-                    android.os.Process.killProcess(android.os.Process.myPid())
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    Toast.makeText(activity, "正在重载内置 Node…", Toast.LENGTH_SHORT).show()
+                    activity.getSharedPreferences("tvbox-service", 0).edit().putBoolean("stopped", false).apply()
+                    val amgr = activity.applicationContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as ActivityManager
+                    val oldPid = amgr.runningAppProcesses?.firstOrNull {
+                        it.processName == activity.applicationContext.packageName + ":server"
+                    }?.pid ?: -1
+                    activity.stopService(Intent(activity, ServerService::class.java))
+                    Thread({
+                        // Only :server hosts the embedded Node runtime. Wait for its normal stop to end it,
+                        // then start a fresh process and redraw this Activity. No background activity launch needed.
+                        var alive = oldPid > 0
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 4000
+                        if (alive) {
+                            while (alive && android.os.SystemClock.elapsedRealtime() < deadline) {
+                                alive = amgr.runningAppProcesses?.any { it.pid == oldPid } == true
+                                if (alive) { try { Thread.sleep(50) } catch (_: InterruptedException) { break } }
+                            }
+                        } else {
+                            try { Thread.sleep(300) } catch (_: InterruptedException) {}
+                        }
+                        if (alive) {
+                            android.os.Process.killProcess(oldPid)
+                            try { Thread.sleep(200) } catch (_: InterruptedException) {}
+                        }
+                        activity.runOnUiThread {
+                            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                            val start = Intent(activity, ServerService::class.java).setAction(ServerService.ACTION_START)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(start) else activity.startService(start)
+                            activity.recreate()
+                        }
+                    }, "tvbox-reload-node").start()
                 }
                 return true
             }
