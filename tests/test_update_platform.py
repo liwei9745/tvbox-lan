@@ -123,8 +123,8 @@ class UpdatePlatformTests(unittest.TestCase):
         activity = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")
         bridge = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/UpdateBridge.kt").read_text(encoding="utf-8")
         local_client = activity.split("web.webViewClient = object : WebViewClient()", 1)[1].split("if (getSharedPreferences", 1)[0]
-        self.assertIn("updates?.onPageStarted(view, url, favicon)", local_client)
-        self.assertIn("updates?.onPageFinished(view, url)", local_client)
+        self.assertIn("view?.let { updates?.onPageStarted(it, url, favicon) }", local_client)
+        self.assertIn("view?.let { updates?.onPageFinished(it, url) }", local_client)
         # UpdateBridge 不能再次覆盖 MainActivity 设置的 WebViewClient，否则注入会失效。
         self.assertNotIn("web.webViewClient = this", bridge)
 

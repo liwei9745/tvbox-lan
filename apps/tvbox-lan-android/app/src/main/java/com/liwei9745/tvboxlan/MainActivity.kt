@@ -348,12 +348,12 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 // UpdateBridge 也需要页面开始/结束回调来重置令牌并注入 window.TVBoxAndroid。
-                updates?.onPageStarted(view, url, favicon)
+                view?.let { updates?.onPageStarted(it, url, favicon) }
                 adminPageActive = false
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                updates?.onPageFinished(view, url)
+                view?.let { updates?.onPageFinished(it, url) }
                 adminPageActive = url != null && url.startsWith(ADMIN_ORIGIN + "/app")
                 if (!startupHistoryCleared && adminPageActive) {
                     startupHistoryCleared = true
