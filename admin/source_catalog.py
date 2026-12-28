@@ -25,7 +25,40 @@ PRESETS = [
     {"id":"xuenai-mirror","name":"雪乃猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/xuenai/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     {"id":"lmentor-mirror","name":"Lmentor猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/lmentor/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
     {"id":"douer-mirror","name":"豆儿猫源（国内代理）","format":"index-js-md5","url":"https://ghfast.top/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/douer/index.js.md5","client":["CatVodOpen","猫影视"],"enabled":True},
+    # 用户提供的 4K-AV 使用说明内置为随包分发的只读预设；两条配置由用户选择导入。
+    {"id":"4k-av-xbpq","name":"4K-AV JZ定制 XBPQ","format":"bundled-tvbox","file":"assets/presets/4k-av-jz.json","siteKeys":["4KAV"],"client":["TVBox","FongMi"],"enabled":True},
+    {"id":"4k-av-py","name":"4K-AV JZ定制 PY","format":"bundled-tvbox","file":"assets/presets/4k-av-jz.json","siteKeys":["4KAV-PY"],"client":["TVBox","FongMi"],"enabled":True},
 ]
+
+BUNDLED_PRESET_FORMAT = "bundled-tvbox"
+
+def load_bundled_preset(preset_id, admin_dir):
+    """Load one packaged preset row and its selected raw TVBox site configs."""
+    row = next((x for x in PRESETS if x.get("id") == str(preset_id or "")
+                and x.get("format") == BUNDLED_PRESET_FORMAT), None)
+    if row is None:
+        raise ValueError("未知的内置预设")
+    rel = str(row.get("file") or "").replace("\\", "/")
+    parts = rel.split("/")
+    if not rel.startswith("assets/presets/") or ".." in parts or not rel.endswith(".json"):
+        raise ValueError("内置预设路径无效")
+    base = os.path.normpath(os.path.join(admin_dir, "assets", "presets"))
+    path = os.path.normpath(os.path.join(admin_dir, rel))
+    if not path.startswith(base + os.sep):
+        raise ValueError("内置预设路径越界")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError("内置预设文件不可读: %s" % e)
+    sites = [s for s in (data.get("sites") or []) if isinstance(s, dict)]
+    wanted = row.get("siteKeys")
+    if isinstance(wanted, list) and wanted:
+        allowed = {str(k) for k in wanted}
+        sites = [s for s in sites if str(s.get("key") or "") in allowed]
+    if not sites:
+        raise ValueError("内置预设没有可用站点")
+    return row, sites
 
 def public_url(url):
     try:

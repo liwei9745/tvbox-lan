@@ -9,19 +9,46 @@ source_catalog = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(source_catalog)
 
 class PresetCatalogTests(unittest.TestCase):
-    def test_only_verified_presets_remain(self):
+    def test_historical_presets_remain_and_bundled_4kav_is_added(self):
         rows = source_catalog.PRESETS
-        self.assertGreater(len(rows), 0)
+        ids = {x['id'] for x in rows}
         # Keep the historical 13-preset catalog available for retry; do not prune from one network probe.
-        self.assertEqual(len(rows), 13)
-        self.assertIn('catpaw', {x['id'] for x in rows})
+        self.assertEqual(len(rows), 15)
+        self.assertIn('catpaw', ids)
+        self.assertTrue({'4k-av-xbpq', '4k-av-py'} <= ids)
 
-    def test_preset_ids_and_urls_unique_and_formats_known(self):
+    def test_preset_ids_unique_and_formats_known(self):
         rows = source_catalog.PRESETS
         self.assertEqual(len({x['id'] for x in rows}), len(rows))
-        self.assertEqual(len({x['url'] for x in rows}), len(rows))
-        self.assertTrue(all(x['format'] in ('tvbox-json', 'index-js-md5') for x in rows))
-        self.assertTrue(all(x.get('url', '').startswith(('http://', 'https://')) for x in rows))
+        self.assertTrue(all(x['format'] in ('tvbox-json', 'index-js-md5', 'bundled-tvbox') for x in rows))
+        remote = [x for x in rows if x['format'] != 'bundled-tvbox']
+        self.assertEqual(len({x['url'] for x in remote}), len(remote))
+        self.assertTrue(all(x.get('url', '').startswith(('http://', 'https://')) for x in remote))
+        bundled = [x for x in rows if x['format'] == 'bundled-tvbox']
+        self.assertTrue(all(x.get('file') and x.get('siteKeys') for x in bundled))
+
+    def test_bundled_4kav_rows_keep_both_site_configurations(self):
+        row_x, xbpq = source_catalog.load_bundled_preset('4k-av-xbpq', ROOT / 'admin')
+        row_p, py = source_catalog.load_bundled_preset('4k-av-py', ROOT / 'admin')
+        self.assertEqual([x['id'] for x in (row_x, row_p)], ['4k-av-xbpq', '4k-av-py'])
+        self.assertEqual((len(xbpq), len(py)), (1, 1))
+        x = xbpq[0]
+        self.assertEqual((x['key'], x['api'], x['type']), ('4KAV', 'csp_XBPQ', 3))
+        self.assertEqual(x['jar'], 'https://gh-proxy.org/https://raw.githubusercontent.com/jinzhe333/huashijie-share/main/XYQ.jar')
+        self.assertEqual(x['ext']['作者'], '金哲')
+        self.assertEqual(x['ext']['站名'], '4KAV')
+        self.assertEqual(x['ext']['主页url'], 'https://4k-av.com/')
+        self.assertEqual(x['ext']['搜索url'], 'https://4k-av.com/s?u={wd}')
+        self.assertIn('2026', x['ext']['分类值'])
+        self.assertGreaterEqual(len(x['ext']), 30)
+        p = py[0]
+        self.assertEqual(p['key'], '4KAV-PY')
+        self.assertEqual(p['api'], 'https://gh-proxy.org/https://raw.githubusercontent.com/jinzhe333/huashijie-share/main/4kav-jz.py')
+        self.assertEqual((p['type'], p['searchable'], p['quickSearch'], p['filterable']), (3, 1, 1, 0))
+
+    def test_unknown_bundled_preset_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, '未知的内置预设'):
+            source_catalog.load_bundled_preset('does-not-exist', ROOT / 'admin')
 
 if __name__ == '__main__':
     unittest.main()

@@ -1945,6 +1945,55 @@ def import_source(cfg, filename, raw, replace_same_name=False):
     return {"file": filename, "status": "imported", "key": site["key"], "name": site["name"]}
 
 
+def _import_bundled_preset_site(cfg, site, replace_same=False, base=""):
+    """Import one packaged TVBox site; keep client-only JAR/csp configs intact."""
+    site = dict(site or {})
+    api = str(site.get("api") or "").strip()
+    name = str(site.get("name") or "").strip() or api or "未命名"
+    if not api:
+        return [{"file": name, "status": "invalid", "reason": "站点缺少 api"}]
+    low = api.lower().split("?")[0]
+    jar = str(site.get("jar") or "").strip()
+    if api.startswith("csp_") and jar.startswith(("http://", "https://")):
+        # JAR/csp 由客户端运行；完整保留 jar/ext 等字段，让导出给客户端的订阅仍可使用。
+        sig = _catvod_ext_sig(site.get("ext"))
+        for old in cfg.get("sites") or []:
+            if (str(old.get("api") or "").strip() == api and
+                    str(old.get("jar") or "").strip() == jar and
+                    _catvod_ext_sig(old.get("ext")) == sig):
+                return [{"file": name, "status": "duplicate", "key": old.get("key"),
+                         "reason": "接口与已有源相同（%s），已跳过" % old.get("key")}]
+        used = {str(x.get("key") or "") for x in cfg.get("sites") or []}
+        raw_key = str(site.get("key") or "").strip()
+        key = raw_key if raw_key and raw_key not in used else unique_key(cfg, raw_key or api)
+        new_site = dict(site)
+        new_site["key"] = key
+        new_site["name"] = unique_name(cfg, name)
+        new_site.setdefault("stage", "candidate")
+        cfg.setdefault("sites", []).append(new_site)
+        return [{"file": name, "status": "imported", "key": key, "name": new_site["name"],
+                 "reason": "已按客户端配置保留（JAR/csp 源需在 TVBox 客户端运行）"}]
+    if low.startswith(("http://", "https://")) and low.endswith(".py"):
+        # 与导入远端 TVBox 配置一致：下载并校验 Python 蜘蛛，保存到本地 py/ 供订阅使用。
+        try:
+            raw = fetch_url(api)
+        except Exception as e:
+            return [{"file": name, "status": "invalid", "reason": "下载 py 失败: %s" % e}]
+        filename = name if name.lower().endswith(".py") else name + ".py"
+        res = import_source(cfg, filename, raw, replace_same)
+        if res.get("status") in ("imported", "replaced"):
+            target = next((x for x in cfg.get("sites") or [] if x.get("key") == res.get("key")), None)
+            if target is not None:
+                for field in ("searchable", "quickSearch", "filterable", "logo", "playerType", "changeable"):
+                    if field in site:
+                        target[field] = site[field]
+                if site.get("ext") is not None:
+                    target["ext"] = site["ext"]
+        res["file"] = name
+        return [res]
+    raw = json.dumps({"sites": [site]}, ensure_ascii=False).encode("utf-8")
+    return import_any(cfg, name + ".json", raw, replace_same, base)
+
 def http_check_all(cfg):
     deadline = time.time() + 30
 
@@ -5032,6 +5081,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.api_source_monitor_rollback(body)
             if path == "/api/source-pack":
                 return self.api_source_pack(body)
+            if path == "/api/import-preset":
+                return self.api_import_preset(body)
             if path == "/api/import-url":
                 return self.api_import_url(body)
             if path == "/api/import-inbox":
@@ -6878,6 +6929,32 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             save_cfg(cfg,"source-pack")
             audit("source-pack", "导入 %d 个源，重复 %d，冲突 %d" % (added,len(preview["duplicate"]),len(preview["conflict"])))
             return self.send_json({"ok":True,"added":added,"preview":preview})
+    def api_import_preset(self, body):
+        preset_id = str(body.get("id") or "").strip()
+        origin = _import_origin(body, "内置预设")
+        try:
+            _row, sites = source_catalog.load_bundled_preset(preset_id, ADMIN_DIR)
+        except ValueError as e:
+            return self.send_json({"error": "内置预设读取失败: %s" % e}, 400)
+        replace_same = bool(body.get("replaceSameName"))
+        base = self.client_base()
+        results = []
+        changed = False
+        with LOCK:
+            cfg = load_cfg()
+            for site in sites:
+                try:
+                    res = _import_bundled_preset_site(cfg, site, replace_same, base)
+                except Exception as e:
+                    res = [{"file": str(site.get("name") or site.get("key") or "preset"),
+                            "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
+                results.extend(res)
+                changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
+            if changed:
+                _stamp_imported(cfg, results, origin)
+                save_cfg(cfg, "import-preset")
+            return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
+
     def api_import_url(self, body):
         urls = body.get("urls")
         if isinstance(urls, str):

@@ -9,6 +9,9 @@ function presetLabel(row, index){
   const name = String(row.name || "").trim();
   return /^[\p{L}\p{N} _·()（）-]{1,80}$/u.test(name) ? name : "预设接口 " + (index + 1);
 }
+function presetFormat(row){
+  return row.format === "index-js-md5" ? "index-js-md5" : row.format === "bundled-tvbox" ? "内置预设" : "TVBox JSON";
+}
 function presetFailure(reason){
   // Translate known failures; never echo server messages, paths or credentials.
   const text = String(reason || "");
@@ -339,7 +342,7 @@ export default async function importPage(root){
       + '<input type="checkbox" data-preset="' + esc(x.id) + '">'
       + '<span class="preset-check" aria-hidden="true"></span>'
       + '<span class="preset-text"><span class="preset-name">' + esc(presetLabel(x, i)) + '</span>'
-      + '<span class="preset-fmt">' + (x.format === "index-js-md5" ? "index-js-md5" : "TVBox JSON") + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
+      + '<span class="preset-fmt">' + presetFormat(x) + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
     syncPresetAll();
   }).catch(() => { presetList.textContent = "接口目录读取失败，请刷新页面后重试。"; });
   async function sourcePackRequest(body){
@@ -378,9 +381,10 @@ export default async function importPage(root){
   }
   async function importPreset(row, name){
     const isJs = row.format === "index-js-md5";
-    const response = await api(isJs ? "/api/import-js" : "/api/import-url", {
-      urls:[row.url], origin:"预设接口目录", sourceName:row.name
-    });
+    const isBundled = row.format === "bundled-tvbox";
+    const response = await api(isBundled ? "/api/import-preset" : isJs ? "/api/import-js" : "/api/import-url",
+      isBundled ? {id:row.id, origin:"预设接口目录", sourceName:row.name}
+        : {urls:[row.url], origin:"预设接口目录", sourceName:row.name});
     if(!response || response.error || response.ok === false ||
       (isJs ? !Array.isArray(response.added) || !Array.isArray(response.items) : !Array.isArray(response.results))){
       return [{file:name, status:"invalid", reason:"未收到有效的导入结果，请稍后重试"}];

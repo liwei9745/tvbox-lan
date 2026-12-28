@@ -35,7 +35,7 @@ window.fetch = async (path, opt) => {
   if (path === "/api/runtime") return Response.json({kind:"test", capabilities:{nodeRunner:true}});
   if (path === "/api/health/summary") return Response.json({items:[{key:"saved-js", sourceType:"js"}]});
   if (path === "/api/js/scan") return Response.json({ok:true});
-  if (path === "/api/import-js" || path === "/api/import-url") {
+  if (path === "/api/import-js" || path === "/api/import-url" || path === "/api/import-preset") {
     return new Promise(resolve => pending.push((data, status) => resolve(Response.json(data, {status}))));
   }
   throw Error("Unexpected mock path: " + path);
@@ -151,6 +151,21 @@ class PresetImportUiTests(unittest.TestCase):
         js_import = page.evaluate("requests.find(x => x.path === '/api/import-js').body")
         self.assertEqual(js_import, {"urls": [SECRET_URL], "origin": "预设接口目录", "sourceName": "测试脚本"})
         self.assertTrue(page.locator("#presetCard").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+
+    def test_bundled_preset_uses_local_endpoint_and_label(self):
+        presets = [{"id": "bundled-test", "name": "内置测试源", "format": "bundled-tvbox",
+                    "file": "assets/presets/4k-av-jz.json", "siteKeys": ["4KAV"]}]
+        page = self.page(presets)
+        checkbox = page.get_by_role("checkbox", name="内置测试源 内置预设", exact=True)
+        expect(checkbox).to_be_visible()
+        page.get_by_role("button", name="全选", exact=True).click()
+        page.get_by_role("button", name="导入选中接口", exact=True).click()
+        self.release(page, {"results": [{"status": "imported", "key": "4KAV", "name": "测试站点"}]})
+        expect(page.locator("#presetMsg")).to_contain_text("新增/更新 1 条")
+        expect(page.locator("#presetLog")).to_contain_text("内置测试源：成功（新增/更新 1 条）")
+        request = page.evaluate("requests.find(x => x.path === '/api/import-preset').body")
+        self.assertEqual(request, {"id": "bundled-test", "origin": "预设接口目录", "sourceName": "内置测试源"})
+        self.assertFalse(page.evaluate("requests.some(x => x.path === '/api/import-url')"))
 
     def test_log_is_bounded_and_resets_for_next_run(self):
         presets = [{"id": f"test-{i}", "name": f"测试预设 {i}", "format": "tvbox-json",
