@@ -22,7 +22,7 @@
 - 同步 HTTP 用 SharedArrayBuffer + Atomics.wait（Android 没有 curl.exe）；`syncFetch` 支持 HTTP 代理 + HTTPS CONNECT 隧道 + 重定向。
 - 代理覆盖 `req/http`、JS 源码下载、ESM 拉取和 Conflux `ctx.http`；沿用设置里的 `net.proxy_url`。
 - NodeBridge 把状态写到 `tvbox-data/node_executor.json`：`starting / running / exited / failed` + exit code/错误信息。
-- 设置页「重启 App 重载内置 Node」通过 `TVBoxHost.restartApp()`：先杀掉 `:server` 进程（Node 所在），再杀主进程；AlarmManager 重新打开 MainActivity → 新 `:server` → 新 Node（v0.3.45 修复）。
+- 设置页「重启 App 重载内置 Node」通过 `TVBoxHost.restartApp()`：只重建承载 Node 的 `:server` 与当前 Activity（`stopService` → 等待旧 `:server` 退出 → `startForegroundService` → `recreate()`），不结束主进程，也不依赖 AlarmManager 后台拉起 Activity（实验分支 `1e73d25`）。
 
 ### 2.2 资源保护
 
@@ -51,10 +51,10 @@
 
 | 项目 | 结果 |
 |---|---|
-| HK1 / Android 11 / **armeabi-v7a** | v0.3.47 已实测：Node v24.24.0 ready、JS 预检通过、设置页/诊断复制正常、restartApp 真机成功 |
-| 用户手机 / arm64-v8a | 已实测 JS 预检通过 |
+| HK1 / Android 11 / **armeabi-v7a** | v0.3.47 特性已实测；`50f68da` 的应用内停服/启动/重载通过（旧生命周期实现，`1e73d25` 未在电视上复测） |
+| 小米 10 / Android 13 / arm64-v8a | `1e73d25` 按需与预启动包的应用内停服/启动/重载、首次 JS 预检通过，见 P2-4；同签名覆盖安装保留数据 |
 | x86_64 split | 未真机 / 模拟器确认 |
-| Android 7–15 / HyperOS | 仅 Android 11 真机覆盖，其他未验证 |
+| Android 7–10 / 12 / 14–15 / HyperOS | 未验证；已真机覆盖 Android 11（HK1）与 Android 13（小米 10） |
 | 长时间 / 大源 / 多源并发 | 未系统压测 |
 | ABI 拆分包 install | armeabi-v7a split 真机成功；arm64-v8a 手机用户验证通过 |
 
@@ -134,7 +134,15 @@
 - 两个并发首请求均通过（较慢者 2,544 ms），启动单飞由单元测试另行覆盖。配置不可达回环远程节点后，首次 JS 实际回退并通过（2,332 ms），测试后验明恢复原设置。最终已恢复常规预启动 APK，首个 JS 冒烟通过。
 - 同源码 `6f36d47` 签名构建：默认预启动 `52055918893`，按需 `52055923835`。HK1 各两轮 `--verify-relaunch`：系统强停后 `:server` 和两个监听端口均消失，重开得到新 PID，首次 JS 成功且 PID 不再变化。按需组状态/诊断不启动 Node；默认组在首个任务前 Node 已就绪。
 - 本次短样本中位数（预启动 → 按需）：管理接口 15.47 → 14.66 秒，空闲 PSS 90.7 → 42.2 MiB，首次 JS 0.88 → 2.36 秒。两次各两轮不是长期性能结论；HK1 已恢复同源码默认包并复测成功。
-- 实际验证方式是 ADB 强停/重开，不代替应用内「停止服务」或「重载内置 Node」入口，更不代替实体遥控器。arm64-v8a 手机版已构建，真机结果仍待记录，不以单台 HK1 数据调整默认策略。
+- 上述性能轮次使用 ADB 强停/重开。另在 HK1（Android 11 / `armeabi-v7a`）用签名验收构建 `52097423412`（`50f68da`）完成应用内操作验收，未用系统强停代替。
+- 实体遥控器操作「停止服务」后，管理、播放接口均无 HTTP 响应，Android 无前台服务登记；该构建下 `:server` 进程仍保留。操作「启动服务」后两个接口在原进程恢复，Node 保持待启动；合成 `REOPEN_OK` 预检通过后变为就绪。
+- 该构建的 AlarmManager 重载实现下，操作「重启 App 重载内置 Node」后主进程及 `:server` 均更换，首次状态为按需／待启动。合成 `RELOAD_OK` 预检通过，并在同一个新服务进程进入就绪（Node v24.24.0）。该轮未验证 Node 已运行时仅点「停止服务」是否关闭 Node 监听。
+- 该构建（`50f68da`）的上述观察不代表当前生命周期实现；随后在小米 10（Android 13 / arm64-v8a，`com.liwei9745.tvboxlan.mobile`）上复现并修复了两个 Android 平台问题（实验提交 `65ac5ad`、`1e73d25`）。以下真机操作由 ADB 驱动应用 UI（返回键、触摸、设置页按钮），未用系统强停代替应用内停止、启动和重载；仅在准备冷启动基线时用 `am force-stop` 清理进程。
+- **Node 运行中停服遗留监听（`65ac5ad`）**：在 `50f68da` 上点击应用内「停止服务」后，18090/18091 已无 HTTP 响应，但 18097 仍返回 200。修复为 `ServerService.onDestroy()` 清理 Python 监听后结束专用 `:server` 进程（Node 与该进程同生命周期，结束时避免同进程重复初始化原生 Node 运行时），下次启动服务得到新的 `:server` 和新 Node。
+- **小米 10 复测（构建 `52285325035`，`65ac5ad`，按需包）**：应用内启动服务后新 `:server` 为 `12651`，Node `on-demand/dormant`、18097 无响应；合成 `FIX65_STOP_OK` 预检通过后 `ready`（v24.24.0）。Node 运行中点击「停止服务」后，`:server` `12651` 退出，仅主进程 `12101` 保留，18090/18091/18097 均无 HTTP 响应，Android 不再登记 ServerService；点击「启动服务」后 `:server` `13345`、Node 回到 `dormant`，合成 `REOPEN_65_OK` 预检通过并在同一新 `:server` 内进入 `ready`。
+- **小米 10 重载被系统拦截（`1e73d25`）**：在 `65ac5ad` 上点击「重启 App 重载内置 Node」，原实现结束主进程后用 AlarmManager 拉起 MainActivity；小米 10 系统日志记录 `Background activity start ... allowBackgroundActivityStart: false`，应用进程退出后未自动回到前台。现在 `restartApp()` 只停止承载 Node 的 `:server`，等待旧进程退出后重新启动前台服务并 `recreate()` 当前 Activity；主进程保留，不依赖后台启动 Activity。
+- **小米 10 双模式复测（`1e73d25`；按需构建 `52287490284`、预启动构建 `52287497783`）**：两个 APK 的签名、包名、提交、模式与 `SHA256SUMS` 均核对通过，同签名覆盖安装保留应用数据。按需包冷开为 `on-demand/dormant/online=false`、18097 无响应；合成 `RELOAD1E_OK` 预检通过后变为 `ready`（v24.24.0）。设置页显示「当前启动方式：按需启动」「内置 Node v24.24.0 · 运行中」；点击重载后主进程 `16299` 保留、`:server` 从 `16443` 变为 `17044`、界面自动回到 MainActivity、Node 回到 `dormant` 且 18097 无响应；合成 `POST_RELOAD_OK` 预检通过后在 `:server` `17044` 内进入 `ready`（该包未重复跑停服/重开；停服修复同上，`ServerService` 未再改动）。
+- **小米 10 预启动包（`1e73d25`）**：冷开即 `eager/ready/online=true`（v24.24.0），18097 健康，无需先跑 JS 任务。应用内「停止服务」后仅主进程 `17835` 保留，18090/18091/18097 均无 HTTP 响应；应用内「启动服务」后新 `:server` `18301` 自动进入 `eager/ready`、18097 健康。设置页显示「当前启动方式：随服务启动」「内置 Node v24.24.0 · 运行中」；点击重载后主进程 `17835` 保留、`:server` 从 `18301` 变为 `18787`、界面自动回到 MainActivity、Node 直接 `eager/ready`；合成 `EAGER_RELOAD_OK` 预检通过。测试结束时小米 10 安装的是预启动实验包（`1e73d25`），HK1 仍为旧验收包 `50f68da`；`1e73d25` 尚未在 Android 11 电视上复测。本地完整测试 214 项通过。
 
 ### arm64-v8a 手机版人工验收
 
