@@ -37,5 +37,17 @@ class AndroidEmbeddedNodeContractTests(unittest.TestCase):
         self.assertTrue((ROOT / "tools/jsdev/lib/sync-http.mjs").exists())
         self.assertTrue((ROOT / "tools/jsdev/lib/sync-http-worker.mjs").exists())
 
+    def test_stopping_service_ends_embedded_node_process(self):
+        svc = (ROOT / "apps/tvbox-lan-android/app/src/main/java/com/liwei9745/tvboxlan/ServerService.kt").read_text(encoding="utf-8")
+        manifest = (ROOT / "apps/tvbox-lan-android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('android:process=":server"', manifest)
+        destroy = svc.split("override fun onDestroy()", 1)[1].split("// Method is resolved by Android 15", 1)[0]
+        python_stop = destroy.index('bootModule?.callAttr("stop")')
+        super_destroy = destroy.index("super.onDestroy()")
+        node_process_stop = destroy.index("Process.killProcess(Process.myPid())")
+        self.assertLess(python_stop, super_destroy)
+        self.assertLess(super_destroy, node_process_stop)
+
+
 if __name__ == "__main__":
     unittest.main()

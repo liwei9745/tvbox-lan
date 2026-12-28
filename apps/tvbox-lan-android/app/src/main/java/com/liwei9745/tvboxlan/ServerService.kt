@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.chaquo.python.Python
@@ -166,7 +167,12 @@ class ServerService : Service() {
         fun copyDir(ap:String,out:File){for(n in am.list(ap)?:return){val full=if(ap.isEmpty())n else "$ap/$n";val dest=File(out,n);if((am.list(full)?:emptyArray()).isNotEmpty()){dest.mkdirs();copyDir(full,dest)}else{dest.parentFile?.mkdirs();am.open(full).use{input->dest.outputStream().use{output->input.copyTo(output)}}}}}
         copyDir("tvbox",target);ready.writeText(stamp.ifEmpty{"ok"})
     }
-    override fun onDestroy(){ running=false; worker?.interrupt(); try{bootModule?.callAttr("stop")}catch(_:Throwable){}; bootModule=null; startedAt=0L; publishHealth(false); super.onDestroy() }
+    override fun onDestroy(){ running=false; worker?.interrupt(); try{bootModule?.callAttr("stop")}catch(_:Throwable){}; bootModule=null; startedAt=0L; publishHealth(false); super.onDestroy()
+        // The embedded Node runtime shares this dedicated :server process and keeps 18097 bound
+        // after stopSelf(). Python listeners are already closed above; end the process so the OS
+        // tears down Node too and the next service start gets a fresh runtime.
+        Process.killProcess(Process.myPid())
+    }
 
     // Method is resolved by Android 15 framework when target SDK enables the timeout callback.
     override fun onTimeout(startId:Int, fgsType:Int){
