@@ -119,7 +119,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - **健康趋势**（内置，无需额外服务）：「源治理 → 健康趋势」按 7/30/90 天展示每日平均健康分、状态构成、进步/退步 Top5；资源库详情抽屉显示单源 30 天 sparkline。每日快照存 `data/health_history.json`，只存分数/状态/维度计数（不存 URL/名称/错误文本）；健康分仍为影子模式，不参与转正/发布。
 - **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。概览页「系统状态」与检测中心「高级工具」也提供状态与快捷入口。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
 
-**Docker 全合一从 v0.5.0 起开箱即用**：镜像已内置 Playwright + Chromium headless shell（约 +130MB），容器启动即自动就绪，无需任何配置；设 `BROWSER_PROBE_AUTOSTART=0` 可关闭。以下为 NAS 宿主机 / 独立环境的安装方式（二选一：安装 Playwright Chromium，或直接用系统 Chrome/Edge）：
+**开箱即用（v0.5.0 起）**：Docker 全合一镜像与独立服务端 zip / 桌面一体版安装包均已内置 Playwright + Chromium headless shell（安装包约 +100~130MB）——下载解压/安装后直接启动即可用，无需任何配置（启动脚本自动设置浏览器路径并拉起探针；不想要可删除包内 `ms-playwright/` 目录）。仅在用「NAS 宿主机 Python 直跑」等裸环境时才需要手动安装（二选一：Playwright Chromium，或系统 Chrome/Edge）：
 
 ```bash
 pip install -r tools/requirements-browser.txt && playwright install chromium

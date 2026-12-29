@@ -3917,6 +3917,10 @@ def _browser_probe_ensure_running():
         importlib.import_module("playwright")
     except Exception:
         return
+    if getattr(sys, "frozen", False):
+        # 打包后的 sys.executable 是服务端 exe 而不是 python，无法这样拉起探针；
+        # 由启动脚本 start-*.bat/.sh/.command 预置环境并直接运行包内探针。
+        return
     with _BROWSER_PROBE_PROC_LOCK:
         proc = _BROWSER_PROBE_PROC.get("proc")
         if proc is not None and proc.poll() is not None:

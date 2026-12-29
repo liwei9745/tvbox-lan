@@ -23,12 +23,25 @@ datas = [
     (os.path.join(PLAYER, "base"), "player/base"),
     (os.path.join(TOOLS, "catpaw", "template.js"), "tools/catpaw"),
 ]
+# 可选浏览器嗅探：探针脚本随包分发；浏览器运行时（headless shell）由 CI 装到
+# ms-playwright/ 后整目录带入（见 release-all.yml），缺失时探针自动降级。
+_probe_py = os.path.join(TOOLS, "browser-probe.py")
+if os.path.exists(_probe_py):
+    datas.append((_probe_py, "tools"))
+_probe_req = os.path.join(TOOLS, "requirements-browser.txt")
+if os.path.exists(_probe_req):
+    datas.append((_probe_req, "tools"))
 
 hidden = [
     "admin", "shells", "player", "runner", "base", "base.spider",
     "source_network", "runtime_checks", "source_catalog", "portable_backup",
 ]
 hidden += collect_submodules("requests")
+# 浏览器嗅探（可选）：仅当环境装有 playwright 时收集其子模块
+try:
+    hidden += collect_submodules("playwright")
+except Exception:
+    pass
 hidden += collect_submodules("bs4")
 hidden += collect_submodules("lxml")
 hidden += collect_submodules("Crypto")
