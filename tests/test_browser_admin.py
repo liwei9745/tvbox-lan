@@ -404,7 +404,13 @@ class BrowserAdminTests(unittest.TestCase):
             raise OSError("refused")
 
         spawned = []
+        real_import = self.mod.importlib.import_module
+        def fake_import(name, *a, **k):
+            if name == "playwright":
+                return object()  # presence is enough for the guard
+            return real_import(name, *a, **k)
         with patch.object(self.mod, "urlopen", side_effect=fake_urlopen), \
+                patch.object(self.mod.importlib, "import_module", side_effect=fake_import), \
                 patch.object(self.mod.subprocess, "Popen", side_effect=lambda *a, **k: spawned.append(a) or _FakeProc()):
             self.mod._browser_probe_ensure_running()
             self.assertTrue(spawned, "Popen should be called for loopback probe")
