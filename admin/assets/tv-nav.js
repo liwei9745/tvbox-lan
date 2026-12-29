@@ -150,6 +150,8 @@ export async function initTvNav(){
       return list[next] || null;
     }
     if(zone === 'page'){
+      // 内容区只在页面内容内做几何导航：不会误跳进侧栏/顶栏；
+      // 边界处向下进底栏、向上进顶栏、向左回侧栏。
       const geom = pickIn(listZone('page'), dir);
       if(geom) return geom;
       if(dir === 'ArrowDown') return targetZone('bottomnav');

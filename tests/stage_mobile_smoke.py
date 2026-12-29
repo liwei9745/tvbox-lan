@@ -290,8 +290,9 @@ def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
     expect(page.locator('#page [data-mode=engine]')).to_be_focused()
     # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
-    # The new multi-select quick-option cards sit above the status chips and filters.
-    for key in ((['ArrowDown'] * 6) + (['ArrowRight'] * 7)):
+    # Zone-aware D-pad: content Down enters status chips → filters (3rd stop = 导入方式),
+    # then Right walks filter selects to #fltKind. (Sidebar no longer steals content focus.)
+    for key in ((['ArrowDown'] * 3) + (['ArrowRight'] * 2)):
         page.keyboard.press(key)
     expect(page.locator('#fltKind')).to_be_focused()
     page.keyboard.press('ArrowDown')
