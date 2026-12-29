@@ -38,6 +38,9 @@ def mock_requests(context, kind, errors, busy=False):
         "/api/check/quick": {"running": False},
         "/api/update/check": {"ok": True, "hasUpdate": False},
         "/api/update/notice": {"ok": True, "hasUpdate": False, "current": "0.0.0", "latest": "0.0.0", "checkedAt": 1},
+        "/api/browser/status": {"ok": True, "configured": True, "available": False, "service": "tvbox-browser-probe",
+                                "playwright": False, "browser": "chromium", "version": "", "active": 0,
+                                "max_concurrent": 2, "base": "", "error": "浏览器嗅探服务不可用"},
     }
     if busy:
         statuses = (["pan"] * 10 + ["dead"] * 3 + ["untested"] * 185
