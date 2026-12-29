@@ -58,6 +58,7 @@
         <nav class="nav">
 <a href="#/import" data-route="import"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-download"/></svg><span>导入源</span></a>
           <a href="#/stage" data-route="stage"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-layers"/></svg><span>检测中心</span></a>
+          <a href="#/browser" data-route="browser"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clipboard"/></svg><span>浏览器嗅探</span></a>
           
         </nav>
       </div>
@@ -66,6 +67,7 @@
         <div class="lbl" id="g-govern">源治理</div>
         <nav class="nav">
           <a href="#/library" data-route="library"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-database"/></svg><span>资源库</span></a>
+          <a href="#/trends" data-route="trends"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>健康趋势</span></a>
           <a href="#/toggles" data-route="toggles"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>源开关</span></a>
           <a href="#/dedupe" data-route="dedupe"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg><span>重复清理</span></a>
         </nav>
@@ -150,6 +152,8 @@ import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js";
 import stagePage from "/assets/pages/stage.js?v=0.3.27";
 import libraryPage from "/assets/pages/library.js";
+import trendsPage from "/assets/pages/trends.js";
+import browserPage from "/assets/pages/browser.js";
 import clientsPage from "/assets/pages/clients.js";
 import recordsPage from "/assets/pages/records.js";
 import tasksPage from "/assets/pages/tasks.js";
@@ -209,6 +213,8 @@ route("import", (root) => hostImport(root));
 route("subscribe", (root) => hostImport(root, "subscribe"));
 route("web", (root) => hostImport(root, "web"));
 route("library", (root) => hostLibrary(root));
+route("trends", trendsPage);
+route("browser", browserPage);
 route("sites", (root) => hostLibrary(root, "table"));
 route("ops", (root) => hostOps(root));
 route("records", (root) => hostOps(root, "records"));
@@ -221,8 +227,10 @@ const TITLES = {
   github:    ["GitHub 推送", "仓库状态、提交与推送", "系统"],
   import:    ["导入源", "文件 / 地址 / 收件箱 / 订阅 / 在线源", "采集与检测"],
   stage:     ["检测中心", "引擎检测与真机实测", "采集与检测"],
+  browser:   ["浏览器嗅探", "可选 Playwright 分享页媒体嗅探与解析回退", "采集与检测"],
   records:   ["检测记录", "历史任务与失败重试队列", "采集与检测"],
   library:   ["资源库", "浏览、筛选、编辑与批量转正", "源治理"],
+  trends:    ["健康趋势", "每日健康快照、涨跌榜与逐源趋势", "源治理"],
   dedupe:    ["重复清理", "内容 / 名称重复检查与清理", "源治理"],
   clients:   ["客户端订阅", "订阅地址、客户端兼容与首页包", "交付"],
   live:      ["直播源", "直播列表增删改与测速", "交付"],

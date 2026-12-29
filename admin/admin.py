@@ -52,6 +52,7 @@ import player_clients
 import validation_evidence
 import source_agent
 import health_score
+import health_history
 import doh_pin
 import subscription_policy
 
@@ -100,6 +101,12 @@ TVVERIFY_FILE = os.path.join(ROOT, "data", "l5_tv.json")
 NETPROBE_FILE = os.path.join(ROOT, "data", "netprobe.json")
 HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
 HEALTH_LOCK = threading.Lock()
+HEALTH_HISTORY_FILE = os.path.join(ROOT, "data", "health_history.json")
+HEALTH_HISTORY_LOCK = threading.Lock()
+try:
+    HEALTH_HISTORY_DAYS = max(7, min(90, int(os.environ.get("HEALTH_HISTORY_DAYS", "90") or 90)))
+except Exception:
+    HEALTH_HISTORY_DAYS = 90
 VIEWS_FILE = os.path.join(ROOT, "data", "views.json")
 BUNDLES_FILE = os.path.join(ROOT, "data", "bundles.json")
 ENGINE_BASE = os.environ.get("ENGINE_BASE", "http://172.17.0.1:18101").rstrip("/")
@@ -115,6 +122,10 @@ UIFILE = os.path.join(ADMIN_DIR, "ui.html")
 APP_VERSION = os.environ.get("APP_VERSION", "2026.12.07")
 REPO_URL = "https://github.com/liwei9745/tvbox-lan"
 PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
+BROWSER_PROBE = os.environ.get("BROWSER_PROBE", "http://172.17.0.1:18093").rstrip("/")
+BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
+BROWSER_PROBE_CODES = ("OK", "NO_MEDIA", "NAVIGATION_TIMEOUT", "INVALID_URL", "URL_BLOCKED",
+                       "BROWSER_ERROR", "BROWSER_UNAVAILABLE", "PROBE_UNAVAILABLE", "BUSY")
 UPSTREAM = os.environ.get("UPSTREAM", "http://tvbox-lan").rstrip("/")
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 PORT = int(os.environ.get("PORT", "8000"))
@@ -2679,9 +2690,6 @@ def start_cms_scan(keys=None):
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
         finally:
-            with ENGSCAN_LOCK:
-                ENGSCAN["running"] = False
-                ENGSCAN["current"] = ""
             try:
                 with LOCK:
                     d = load_engine_raw()
@@ -2691,6 +2699,13 @@ def start_cms_scan(keys=None):
                 record_add("cms", "CMS 检测", len(rs), okn, len(rs) - okn)
             except Exception:
                 pass
+            try:
+                health_history_snapshot()
+            except Exception:
+                pass
+            with ENGSCAN_LOCK:
+                ENGSCAN["running"] = False
+                ENGSCAN["current"] = ""
     threading.Thread(target=worker, daemon=True).start()
     return True
 
@@ -3811,6 +3826,227 @@ def _pj(url, payload, timeout=90):
         return json.loads(r.read())
 
 
+def _browser_probe_headers():
+    h = {"User-Agent": "tvbox-admin"}
+    if BROWSER_PROBE_TOKEN:
+        h["X-Browser-Probe-Token"] = BROWSER_PROBE_TOKEN
+    return h
+
+
+def _valid_browser_url(url):
+    """http/https only, no credentials, no whitespace/control chars/backslash
+    (mirrors the sidecar so admin never forwards URLs the probe would reject)."""
+    raw = str(url or "").strip()
+    if not raw or "\\" in raw:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        return False
+    try:
+        u = urlparse(raw)
+    except Exception:
+        return False
+    return u.scheme.lower() in ("http", "https") and bool(u.hostname) \
+        and not u.username and not u.password
+
+
+def _redact_probe_url(url):
+    """scheme://host[:port]/<basename>… — path segments and query/fragment are
+    never exposed (m3u8 tokens often live in the path).  Empty/invalid -> [url]."""
+    try:
+        u = urlparse(str(url or "").strip())
+        host = u.hostname or ""
+        if not host:
+            return "[url]"
+        if ":" in host and not host.startswith("["):
+            host = "[" + host + "]"
+        if u.port:
+            host += ":%d" % u.port
+        path = (u.path or "").replace("\\", "/")
+        base = path.rsplit("/", 1)[-1]
+        tail = ("/" + base + "…") if base else "/…"
+        return ("%s://%s%s" % (u.scheme or "http", host, tail))[:200]
+    except Exception:
+        return "[url]"
+
+
+def browser_probe_status():
+    """Check the optional browser-probe sidecar (short timeout, never raises)."""
+    info = {"configured": bool(BROWSER_PROBE), "available": False, "service": "tvbox-browser-probe",
+            "playwright": False, "browser": "chromium", "version": "", "active": 0,
+            "max_concurrent": 0, "base": _redact_probe_url(BROWSER_PROBE) if BROWSER_PROBE else "", "error": ""}
+    if not BROWSER_PROBE:
+        info["error"] = "未配置 BROWSER_PROBE（可选浏览器嗅探服务）"
+        return info
+    try:
+        req = Request(BROWSER_PROBE + "/health", headers=_browser_probe_headers())
+        with urlopen(req, timeout=5.0) as r:
+            d = json.loads(r.read())
+    except Exception as e:
+        info["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:80]))[:160]
+        return info
+    if not isinstance(d, dict):
+        info["error"] = "浏览器嗅探服务返回格式异常"
+        return info
+    info["available"] = bool(d.get("ok"))
+    info["playwright"] = bool(d.get("playwright"))
+    info["browser"] = str(d.get("browser") or "chromium")[:20]
+    info["version"] = str(d.get("version") or "")[:24]
+    for field in ("active", "max_concurrent"):
+        try:
+            info[field] = max(0, int(d.get(field) or 0))
+        except (TypeError, ValueError):
+            info[field] = 0
+    if not info["available"]:
+        info["error"] = _redact_urls(str(d.get("error") or "浏览器嗅探服务不可用"))[:160]
+    return info
+
+
+def _browser_sniff(url, timeout=20, wait=8):
+    """Call optional browser-probe /sniff.  Returns sanitized evidence only
+    (never a full media URL, page query string or cookie)."""
+    out = {"ok": False, "error_code": "PROBE_UNAVAILABLE", "error": "", "title": "",
+           "media": [], "best": None, "video": {}, "requests": 0, "elapsed_ms": 0,
+           "page": _redact_probe_url(url)}
+    if not _valid_browser_url(url):
+        out.update(error_code="INVALID_URL", error="只允许 http/https 播放页地址")
+        return out
+    if not BROWSER_PROBE:
+        out["error"] = "未配置浏览器嗅探服务"
+        return out
+    try:
+        to = max(5, min(60, int(timeout or 20)))
+    except (TypeError, ValueError):
+        to = 20
+    try:
+        wt = max(0, min(40, int(wait if wait is not None else 8)))
+    except (TypeError, ValueError):
+        wt = 8
+    try:
+        headers = _browser_probe_headers()
+        headers["Content-Type"] = "application/json"
+        req = Request(BROWSER_PROBE + "/sniff",
+                      data=json.dumps({"url": str(url), "timeout": to, "wait": wt}).encode("utf-8"),
+                      headers=headers)
+        with urlopen(req, timeout=to + 10) as r:
+            d = json.loads(r.read())
+    except Exception as e:
+        out["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:80]))[:160]
+        return out
+    if not isinstance(d, dict):
+        out.update(error_code="BROWSER_ERROR", error="浏览器嗅探服务返回格式异常")
+        return out
+    code = str(d.get("error_code") or "").upper()
+    if code not in BROWSER_PROBE_CODES:
+        code = "OK" if d.get("ok") else "BROWSER_ERROR"
+    media = []
+    for m in (d.get("media") or [])[:10]:
+        if not isinstance(m, dict):
+            continue
+        raw = str(m.get("url") or "")
+        fallback = str(m.get("redacted") or "")
+        if raw:
+            red = _redact_probe_url(raw)
+        elif fallback.lower().startswith(("http://", "https://")):
+            red = _redact_probe_url(fallback)
+        else:
+            red = "[url]"  # never trust non-http fallback values from the sidecar
+        if not red:
+            continue
+        try:
+            status = int(m.get("status") or 0)
+        except (TypeError, ValueError):
+            status = 0
+        media.append({"redacted": red, "kind": str(m.get("kind") or "")[:12],
+                      "status": status, "content_type": str(m.get("content_type") or "")[:80],
+                      "source": str(m.get("source") or "")[:12]})
+    best = None
+    best_raw = d.get("best") if isinstance(d.get("best"), dict) else None
+    if best_raw:
+        braw = str(best_raw.get("url") or "")
+        bfallback = str(best_raw.get("redacted") or "")
+        if braw:
+            bred = _redact_probe_url(braw)
+        elif bfallback.lower().startswith(("http://", "https://")):
+            bred = _redact_probe_url(bfallback)
+        else:
+            bred = "[url]"
+        if bred:
+            best = {"redacted": bred, "kind": str(best_raw.get("kind") or "")[:12]}
+    if best is None and media:
+        best = {"redacted": media[0]["redacted"], "kind": media[0]["kind"]}
+    vin = d.get("video") if isinstance(d.get("video"), dict) else {}
+    video = {"found": bool(vin.get("found")), "current_time": 0.0, "ready_state": 0,
+             "paused": bool(vin.get("paused", True)), "duration": 0.0,
+             "error": _redact_urls(str(vin.get("error") or ""))[:120]}
+    for field in ("current_time", "duration"):
+        try:
+            f = float(vin.get(field) or 0)
+        except (TypeError, ValueError):
+            continue
+        # Live HLS can report Infinity; keep the JSON valid for browser JSON.parse().
+        video[field] = round(f, 2) if (f == f and f not in (float("inf"), float("-inf"))) else 0.0
+    try:
+        video["ready_state"] = max(0, min(4, int(vin.get("ready_state") or 0)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        elapsed = max(0, int(d.get("elapsed_ms") or 0))
+    except (TypeError, ValueError):
+        elapsed = 0
+    try:
+        reqs = max(0, int(d.get("requests") or 0))
+    except (TypeError, ValueError):
+        reqs = 0
+    ok = bool(d.get("ok")) and bool(media)
+    if not media:
+        code = "NO_MEDIA" if code == "OK" else code
+    elif ok and code != "OK":
+        code = "OK"
+    text = json.dumps({"ok": ok, "code": code, "error": d.get("error") or "",
+                       "title": d.get("title") or "", "media": media, "best": best,
+                       "video": video}, allow_nan=False)
+    if "Infinity" in text or "NaN" in text:
+        video = {"found": bool(video.get("found")), "current_time": 0.0,
+                 "ready_state": int(video.get("ready_state") or 0),
+                 "paused": bool(video.get("paused", True)), "duration": 0.0,
+                 "error": video.get("error") or ""}
+    out.update(ok=ok, error_code=code, error=_redact_urls(str(d.get("error") or ""))[:160],
+               title=_redact_urls(str(d.get("title") or ""))[:120], media=media, best=best,
+               video=video, requests=reqs, elapsed_ms=elapsed)
+    return out
+
+
+def _parsecheck_browser_fallback(out, page_url):
+    """After the parse bridge yields no media, try the optional browser sidecar.
+
+    Only upgrades weak -> browser when media is actually found.  On failure the
+    original weak status/error stays, with compact redacted browser evidence.
+    """
+    if not isinstance(out, dict) or out.get("status") != "weak":
+        return out
+    if not _valid_browser_url(page_url):
+        return out
+    try:
+        st = browser_probe_status()
+    except Exception:
+        st = {}
+    if not st.get("available"):
+        return out
+    res = _browser_sniff(page_url, timeout=20, wait=8)
+    media = [m.get("redacted") for m in (res.get("media") or []) if m.get("redacted")]
+    evidence = {"ok": bool(res.get("ok") and media),
+                "error_code": str(res.get("error_code") or "NO_MEDIA"),
+                "elapsed_ms": int(res.get("elapsed_ms") or 0),
+                "media": media[:5],
+                "best_redacted": str(((res.get("best") or {}) or {}).get("redacted") or ""),
+                "video": res.get("video") or {}}
+    out["browser"] = evidence
+    if evidence["ok"]:
+        best = evidence["best_redacted"] or evidence["media"][0]
+        out.update(status="browser", media=best, error="", step="browser")
+    return out
+
+
 def _parsecheck_one(key):
     """home -> detail -> play -> 交给解析桥，看能不能出媒体"""
     out = {"status": "fail", "step": "", "error": "", "play_url": "", "parse": {}}
@@ -3866,6 +4102,10 @@ def _parsecheck_one(key):
         except Exception as e:
             out["status"] = "weak"
             out["error"] = "解析桥: %s" % str(e)[:80]
+        try:
+            _parsecheck_browser_fallback(out, url)
+        except Exception:
+            pass
     except Exception as e:
         out["error"] = "%s: %s" % (type(e).__name__, str(e)[:90])
     return out
@@ -4751,6 +4991,9 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                                        "sources": js_sources()})
             if path == "/api/health/summary":
                 return self.send_json(health_summary())
+            if path == "/api/health/trend":
+                qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                return self.send_json(api_health_trend(qs))
             if path == "/api/source-catalog":
                 return self.send_json({"presets": source_catalog.PRESETS})
             if path == "/api/service/status":
@@ -5192,6 +5435,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json(load_l5())
             if path == "/api/parsecheck":
                 return self.send_json(load_parsecheck())
+            if path == "/api/browser/status":
+                return self.send_json(dict(browser_probe_status(), ok=True))
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
             if path == "/api/qrlogin/qr":
@@ -5342,8 +5587,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return api_stage(self, body)
             if path == "/api/l5":
                 return api_l5(self, body)
+            if path == "/api/health/trend/snapshot":
+                return self.send_json(api_health_trend_snapshot())
             if path == "/api/parsecheck":
                 return api_parsecheck(self, body)
+            if path == "/api/browser/sniff":
+                return api_browser_sniff(self, body)
             if path == "/api/source-monitor":
                 return self.api_source_monitor(body)
             if path == "/api/source-monitor/rollback":
@@ -9044,6 +9293,93 @@ def health_rate(key):
     return (round(ok * 100.0 / total) if total else None), it
 
 
+def load_health_history():
+    try:
+        d = _read_json(HEALTH_HISTORY_FILE, {}) or {}
+    except Exception:
+        d = {}
+    if not isinstance(d, dict) or not isinstance(d.get("days"), dict):
+        return {"version": 1, "updated": 0, "days": {}}
+    return d
+
+
+def save_health_history(d):
+    atomic_write(HEALTH_HISTORY_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+
+
+def _health_history_names():
+    with LOCK:
+        cfg = load_cfg()
+    return {s.get("key"): str(s.get("name") or s.get("key")) for s in cfg.get("sites") or [] if s.get("key")}
+
+
+def health_history_snapshot():
+    """Build + upsert today's compact health snapshot (best-effort by callers).
+
+    health.json is read under HEALTH_LOCK: on Windows os.replace fails while a
+    reader holds the file, and a swallowed read error would otherwise persist
+    an all-unknown day over the real snapshot.  Unreadable data -> skip.
+    """
+    with LOCK:
+        cfg = load_cfg()
+    keys = [s.get("key") for s in cfg.get("sites") or [] if s.get("key")]
+    with HEALTH_LOCK:
+        try:
+            items = dict(load_health().get("items") or {})
+        except Exception:
+            return None
+    if not isinstance(items, dict):
+        return None
+    snap = health_history.snapshot_from_health(items, keys)
+    with HEALTH_HISTORY_LOCK:
+        hist = load_health_history()
+        new = health_history.upsert_day(hist, snap, HEALTH_HISTORY_DAYS)
+        save_health_history(new)
+    return snap
+
+
+def ensure_health_history():
+    """Ensure today's snapshot exists; returns the snapshot (without rewriting if present)."""
+    today = health_history.today_str()
+    with HEALTH_HISTORY_LOCK:
+        hist = load_health_history()
+        day = (hist.get("days") or {}).get(today)
+    if isinstance(day, dict):
+        return day
+    return health_history_snapshot()
+
+
+def api_health_trend(qs):
+    qs = qs if isinstance(qs, dict) else {}
+    try:
+        days = int(qs.get("days") or 30)
+    except (TypeError, ValueError):
+        days = 30
+    days = max(7, min(90, days))
+    key = str(qs.get("key") or "").strip()
+    try:
+        ensure_health_history()
+    except Exception:
+        pass
+    with HEALTH_HISTORY_LOCK:
+        hist = load_health_history()
+    names = _health_history_names()
+    if key:
+        res = health_history.for_key(hist, key, days, names.get(key) or key)
+        res["ok"] = True
+        return res
+    res = health_history.overall(hist, days, names)
+    res["ok"] = True
+    return res
+
+
+def api_health_trend_snapshot():
+    snap = health_history_snapshot()
+    return {"ok": True, "date": snap.get("date") or health_history.today_str(),
+            "total": snap.get("total") or 0, "summary": snap.get("summary") or {},
+            "updated": snap.get("ts") or int(time.time())}
+
+
 def is_pan_source(name):
     n = str(name or "")
     return any(h in n for h in PAN_HINTS)
@@ -9171,9 +9507,6 @@ def start_engine_scan(keys=None):
                 with ENGSCAN_LOCK:
                     ENGSCAN["done"] += 1
         finally:
-            with ENGSCAN_LOCK:
-                ENGSCAN["running"] = False
-                ENGSCAN["current"] = ""
             try:
                 with LOCK:
                     d = load_engine_raw()
@@ -9184,6 +9517,13 @@ def start_engine_scan(keys=None):
                            note="共 %d 个源" % len(rs))
             except Exception:
                 pass
+            try:
+                health_history_snapshot()
+            except Exception:
+                pass
+            with ENGSCAN_LOCK:
+                ENGSCAN["running"] = False
+                ENGSCAN["current"] = ""
     threading.Thread(target=worker, daemon=True).start()
     return True
 
@@ -10671,6 +11011,10 @@ def cms_scan(keys=None, progress=False):
         record_add("cms", "CMS 直连检测", len(new), ok, 0, note="cms_probe")
     except Exception:
         pass
+    try:
+        health_history_snapshot()
+    except Exception:
+        pass
     return {"ok": True, "total": len(new), "okCount": ok, "mediaCount": media,
             "searchBad": sum(1 for r in new if str(r.get("search_state") or "") in ("polluting", "unsearchable", "list_only")),
             "items": new}
@@ -11346,6 +11690,27 @@ def api_l5(self, body):
     audit("l5", "%s %s" % (key, body.get("status") or "clear"))
     ok = sum(1 for v in items.values() if (v or {}).get("status") == "ok")
     return self.send_json({"ok": True, "items": items, "okCount": ok})
+
+def api_browser_sniff(self, body):
+    if not isinstance(body, dict):
+        body = {}
+    url = str(body.get("url") or "").strip()[:2048]
+    if not _valid_browser_url(url):
+        return self.send_json({"ok": False, "error_code": "INVALID_URL",
+                               "error": "只允许 http/https 播放页地址"}, 400)
+    try:
+        timeout = int(body.get("timeout") or 20)
+    except (TypeError, ValueError):
+        timeout = 20
+    timeout = max(5, min(60, timeout))
+    try:
+        wait = int(body.get("wait") if body.get("wait") is not None else 8)
+    except (TypeError, ValueError):
+        wait = 8
+    wait = max(0, min(40, wait))
+    res = _browser_sniff(url, timeout=timeout, wait=wait)
+    return self.send_json(res)
+
 
 def api_parsecheck(self, body):
     keys = body.get("keys")

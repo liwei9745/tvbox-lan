@@ -1,0 +1,32 @@
+# Example systemd unit for the OPTIONAL browser-probe sidecar.
+# Adjust WorkingDirectory / ExecStart / User for your NAS, then:
+#   sudo cp tools/browser-probe.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now tvbox-browser-probe
+# It is NOT part of the main Docker image. Install first:
+#   pip install -r tools/requirements-browser.txt && playwright install chromium
+# For a container-side admin, expose this on the host gateway (default BROWSER_PROBE
+# http://172.17.0.1:18093) or set BROWSER_PROBE to a reachable address.
+[Unit]
+Description=TVBox-LAN optional browser probe (Playwright Chromium)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tvbox
+WorkingDirectory=/opt/tvbox-lan
+ExecStart=/usr/bin/python3 /opt/tvbox-lan/tools/browser-probe.py --host 127.0.0.1 --port 18093
+# Keep the token in an EnvironmentFile with 0600 permissions in production
+# (create /etc/tvbox-browser-probe.env yourself; do NOT ship real tokens here):
+#   /etc/tvbox-browser-probe.env:
+#     BROWSER_PROBE_TOKEN=<random hex>
+#     BROWSER_PROBE_ALLOW_PRIVATE=0
+#     BROWSER_PROBE_MAX_CONCURRENT=2
+EnvironmentFile=-/etc/tvbox-browser-probe.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

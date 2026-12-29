@@ -1,6 +1,7 @@
 /* ============ pages/library.js：资源库 ============ */
 import { api, esc, fmtTime, toast, state, $ , lanOrigin } from "../core.js";
 import { card, tag, chips, skeletonRows, empty, drawer } from "../ui.js";
+import { sparkline } from "../sparkline.js";
 
 const FILTERS = [
   { id:"all", label:"全部" }, { id:"ok", label:"可用" }, { id:"client", label:"可解析" },
@@ -334,10 +335,23 @@ export default async function libraryPage(root){
   }
 }
 
+function trendHtml(tr){
+  if(!tr || !Array.isArray(tr.points) || !tr.points.length){
+    return '<div class="hint">暂无历史快照（v0.5.0 起每日积累）</div>';
+  }
+  const delta = Number(tr.delta || 0);
+  const color = delta > 0 ? "#35c98a" : delta < 0 ? "#ff6b6b" : "#5b8cff";
+  const pts = tr.points;
+  return '<div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">' + sparkline(pts, { width: 160, height: 34, color }) +
+    '<span class="hint">' + (delta > 0 ? "↑ +" : delta < 0 ? "↓ " : "") + delta.toFixed(1) + "（" + pts.length + " 天）</span></div>" +
+    '<div class="hint" style="margin-top:4px">' + esc(pts[0].date) + " → " + esc(pts[pts.length - 1].date) + "</div>";
+}
+
 async function openDetail(it){
   const d = drawer({ title: it.name || it.key, body: '<div class="hint">读取中…</div>' });
   try{
-    const [eng, st] = await Promise.all([api("/api/engine"), api("/api/state")]);
+    const [eng, st, tr] = await Promise.all([api("/api/engine"), api("/api/state"),
+      api("/api/health/trend?key=" + encodeURIComponent(it.key) + "&days=30").catch(() => null)]);
     const e = (eng.items || {})[it.key] || {};
     const site = (st.sites || []).find(x => x.key === it.key) || {};
     d.body.innerHTML =
@@ -347,13 +361,14 @@ async function openDetail(it){
         '<span class="tag">可用率 ' + (it.rate || 0) + "%</span>" +
         healthTag(it) + "</div>" +
       '<div class="field"><span>健康分（影子模式）</span><div>' + esc(healthDetail(it)) + "</div></div>" +
+      '<div class="field"><span>健康趋势（30 天）</span><div>' + trendHtml(tr) + "</div></div>" +
       '<div class="field"><span>key</span><div class="mono">' + esc(it.key) + "</div></div>" +
       '<div class="field"><span>分组</span><div>' + esc(site.group || "-") + "</div></div>" +
       '<div class="field"><span>接口</span><div class="mono" style="word-break:break-all">' + esc(site.api || "-") + "</div></div>" +
       (e.direct ? '<div class="field"><span>播放地址</span><div class="mono" style="word-break:break-all">' + esc(e.direct) + "</div></div>" : "") +
       (e.error ? '<div class="field"><span>最近失败原因</span><div style="color:var(--warn)">' + esc(e.error) + "</div></div>" : "") +
       '<div class="field"><span>可用率</span><div>' + (e.rate || 0) + "% · 引擎 " + (e.engine_ok ? "通过" : "未通过") + "</div></div>" +
-      '<div class="row"><button class="btn ghost" data-copy2>复制单源接口</button></div>';
+      '<div class="row" style="gap:8px"><button class="btn ghost" data-copy2>复制单源接口</button><a class="btn ghost sm" href="#/trends">查看健康趋势</a></div>';
     d.body.querySelector("[data-copy2]").addEventListener("click", () => {
       copyText(lanOrigin() + (it.url || "")); toast("已复制");
     });
