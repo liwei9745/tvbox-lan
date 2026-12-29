@@ -454,6 +454,20 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path dist/tvbox-lan-server -DestinationPath dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+      - name: Build Windows setup installer (Inno Setup, optional)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $version = ("${{ github.ref_name }}" -replace "^v", "")
+          if ($version -notmatch "^\d") { $version = "0.0.0" }
+          & $iscc /DAppVersion=$version server/tvbox-server.iss
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::Inno Setup build failed; shipping zip only" } else {
+            Copy-Item "dist/tvbox-lan-server/setup-out/*.exe" "dist/" -Force
+            Get-ChildItem dist/*.exe | ForEach-Object { $_.Name }
+          }
       - name: Zip (macOS/Linux)
         if: matrix.platform != 'windows'
         run: |
@@ -462,7 +476,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          path: |
+            dist/tvbox-lan-server-*.zip
+            dist/TVBox-LAN-*-setup.exe
           if-no-files-found: error
 
   publish:
