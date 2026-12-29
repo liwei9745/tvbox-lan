@@ -50,19 +50,28 @@ export default async function dashboard(root){
   const meta = document.getElementById("metaSites");
   if(meta) meta.textContent = sites.length + " 源 · 可用 " + (hc.ok || 0);
 
-  /* 最近扫描 */
+  /* 最近扫描：状态 + 进度 + 三项摘要 + 底部操作，等高卡片内均衡分布 */
   const jb = $("#jobBox");
+  let scanBody = "";
   if(job && job.job){
     const j2 = job.job, sum = job.summary || {};
-    jb.innerHTML =
-      '<div class="row" style="margin-bottom:8px">' + led(j2.running ? "busy" : "") +
+    scanBody =
+      '<div class="row" style="margin-bottom:10px">' + led(j2.running ? "busy" : "") +
         '<b>' + (j2.running ? "扫描中" : "空闲") + "</b>" +
         '<span class="hint">' + (j2.done || 0) + "/" + (j2.total || 0) + (j2.current ? " · " + esc(j2.current) : "") + "</span></div>" +
       '<div class="pbar"><i style="width:' + (j2.total ? Math.min(100, Math.round((j2.done || 0) * 100 / j2.total)) : 0) + '%"></i></div>' +
-      '<div class="row" style="margin-top:10px;gap:8px">' +
-        tag("引擎通过 " + (sum.engine_ok || 0), "ok") + tag("可播 " + (sum.media_ok || 0), "ok") +
-        tag("总数 " + (sum.total || 0)) + "</div>";
-  } else jb.innerHTML = empty("还没有扫描记录", "到「候选区」点击开始扫描");
+      '<div class="scan-metrics">' +
+        '<div class="scan-metric"><span>引擎通过</span><b class="ok">' + (sum.engine_ok || 0) + "</b></div>" +
+        '<div class="scan-metric"><span>可播</span><b class="ok">' + (sum.media_ok || 0) + "</b></div>" +
+        '<div class="scan-metric"><span>总数</span><b>' + (sum.total || 0) + "</b></div>" +
+      "</div>";
+  } else {
+    scanBody = '<div class="scan-empty"><b>还没有扫描记录</b><span>先到检测中心运行一次扫描，结果会显示在这里。</span></div>';
+  }
+  const scanUpdated = job && job.updated ? fmtTime(job.updated) : "";
+  jb.innerHTML = scanBody +
+    '<div class="scan-foot"><span class="hint">' + (scanUpdated ? "最近更新 " + scanUpdated : "尚未扫描") + "</span>" +
+    '<a class="btn ghost sm" href="#/stage">去检测中心</a></div>';
 
   /* 系统状态 */
   const hb = $("#healthBox");

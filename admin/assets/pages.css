@@ -1,18 +1,63 @@
 /* 页面级布局 */
 /* 概览：宽屏三栏；中等宽度两栏（最近扫描/系统状态 + 通栏待处理）；卡片自然高度顶部对齐，避免内部大块留白 */
-.dash-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);grid-template-areas:"recent system" "todo todo";gap:20px;align-items:start}
+/* 同一行卡片等高、底边对齐；待处理在宽列内自动多列，减少高差与留白 */
+.dash-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);grid-template-areas:"recent system" "todo todo";gap:20px;align-items:stretch}
 .dash-recent{grid-area:recent}.dash-system{grid-area:system}.dash-todo{grid-area:todo}
-.dash-grid .card{min-width:0}
+.dash-col{display:flex;flex-direction:column;min-width:0}
+.dash-grid .card{display:flex;flex-direction:column;flex:1;min-width:0}
+.dash-grid .card>:last-child{flex:1;min-height:0}
+#healthBox>div:last-child{border-bottom:0!important}
+#devList>.card{display:flex;flex-direction:column}
+#devList .empty{flex:1;justify-content:center}
 .quick-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:stretch}
 .quick-link{display:flex;flex-direction:column;min-width:0;padding:18px 20px;text-decoration:none;color:inherit}
 .quick-link-title{font-weight:600;font-size:var(--fs-md);margin-top:4px}
 .quick-link-desc{margin-top:6px}
-#todoBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));column-gap:24px}
+#jobBox{display:flex;flex-direction:column;flex:1;min-height:0}
+.scan-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.scan-metric{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);min-width:0}
+.scan-metric span{font-size:12.5px;color:var(--muted);line-height:1.4}
+.scan-metric b{font:600 21px/1.2 var(--mono);letter-spacing:-.3px;color:var(--text)}
+.scan-metric b.ok{color:var(--ok)}
+.scan-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
+.scan-foot .hint{min-width:0}
+.scan-empty{display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:72px;color:var(--muted);font-size:14px}
+#todoBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));column-gap:24px}
 #todoBox>.empty{grid-column:1/-1}
+#todoBox>.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px 0!important}
+#todoBox>.row>div{min-width:0}
+#todoBox>.row>.btn{white-space:nowrap}
 @media (max-width:900px){.dash-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"recent" "system" "todo"}}
 @media (max-width:520px){#todoBox{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:1600px){.dash-grid{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr) minmax(0,1.15fr);grid-template-areas:"recent system todo"}}
+@media (min-width:1950px){.dash-grid{grid-template-columns:minmax(0,.85fr) minmax(0,.95fr) minmax(0,1.6fr);grid-template-areas:"recent system todo"}}
 body{overflow-x:hidden}
+
+/* 使用指南：与工作台一致的全宽双栏信息架构 */
+.help-layout{display:flex;flex-direction:column;gap:20px;min-width:0}
+.help-hero{display:flex;align-items:flex-start;gap:16px}
+.help-hero-icon{display:grid;place-items:center;width:48px;height:48px;flex:0 0 auto;border-radius:14px;background:rgba(90,162,255,.14);border:1px solid rgba(90,162,255,.32);color:var(--accent)}
+.help-hero-icon .ico{width:26px;height:26px}
+.help-hero-text{min-width:0}
+.help-hero .eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:4px}
+.help-hero h2{margin:0 0 6px;font-size:22px;line-height:1.35}
+.help-hero p{margin:0;color:var(--text-2);max-width:820px;line-height:1.65}
+.help-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:20px;align-items:start}
+.help-col{display:flex;flex-direction:column;gap:20px;min-width:0}
+.help-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px;counter-reset:help-step}
+.help-steps li{counter-increment:help-step;position:relative;padding-left:38px;line-height:1.65;color:var(--text-2)}
+.help-steps li::before{content:counter(help-step);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:600 12px/1 var(--mono);color:var(--accent-ink);background:var(--accent)}
+.help-steps b{color:var(--text);margin-right:6px}
+.help-steps code,.help-table code{font-family:var(--mono);font-size:.92em;padding:1px 6px;border-radius:5px;background:var(--surface-2);border:1px solid var(--line)}
+.help-downloads{display:flex;flex-direction:column;gap:12px}
+.help-download{display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.help-download-head{display:flex;align-items:center;gap:8px;font-size:15px}
+.help-download-ico{display:grid;place-items:center;width:30px;height:30px;flex:0 0 auto;border-radius:8px;background:var(--surface-3);color:var(--accent)}
+.help-download-ico .ico{width:17px;height:17px}
+.help-download p{margin:0;color:var(--muted);font-size:14px;line-height:1.6}
+.help-table{min-width:640px}
+.help-table th{position:static}
+@media (max-width:1100px){.help-grid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.help-hero{flex-direction:column;gap:12px}.help-hero-icon{width:40px;height:40px}}
 
 /* 资源库卡片网格 */
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
@@ -30,7 +75,7 @@ body{overflow-x:hidden}
 @media (max-width:520px){ .lib-grid{grid-template-columns:1fr} }
 
 /* 定时任务卡片 */
-.task-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:var(--sp-3)}
+.task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:stretch}
 .task-card{display:flex;flex-direction:column}
 .switch{position:relative;display:inline-flex;width:40px;height:22px;cursor:pointer}
 .switch input{position:absolute;opacity:0;width:0;height:0}
@@ -56,7 +101,10 @@ body{overflow-x:hidden}
 .log-detail{flex:1;min-width:0;word-break:break-word;color:var(--text-2)}
 
 /* 设置卡片 */
-.settings-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:var(--sp-3);align-items:start}
+/* 设置/设备页：auto-fit 折叠空轨道，避免少卡片时右侧留出整块空白；同行卡片等高对齐 */
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:stretch}
+.settings-grid>*{min-width:0}
+.settings-grid>div>.card{height:100%}
 @media (max-width:520px){ .settings-grid{grid-template-columns:1fr} }
 
 /* 小屏：卡片内文字与按钮不再溢出 */
@@ -91,7 +139,7 @@ body{overflow-x:hidden}
   border-radius:2px;background:var(--accent)}
 
 /* 设置页分组（Tab） */
-.set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:var(--sp-3);align-items:start}
+.set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:start}
 .set-group.on{display:grid}
 @media (max-width:520px){ .set-group.on{grid-template-columns:1fr} }
 

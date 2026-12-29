@@ -50,16 +50,47 @@ class UiDesignSystemTests(unittest.TestCase):
         css = (ASSETS / "pages.css").read_text(encoding="utf-8")
         for needle in (".dash-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)",
                        "grid-template-areas:\"recent system\" \"todo todo\"",
-                       "align-items:start",
-                       "@media (min-width:1600px){.dash-grid{grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr) minmax(0,1.15fr)",
+                       "align-items:stretch",
+                       "@media (min-width:1950px){.dash-grid{grid-template-columns:minmax(0,.85fr) minmax(0,.95fr) minmax(0,1.6fr)",
                        ".lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))",
-                       "#todoBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))"):
+                       "#todoBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr))",
+                       ".dash-grid .card{display:flex;flex-direction:column;flex:1;min-width:0}",
+                       "#healthBox>div:last-child{border-bottom:0!important}",
+                       ".scan-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))",
+                       ".scan-foot{display:flex;align-items:center;justify-content:space-between",
+                       "#todoBox>.row{display:grid;grid-template-columns:minmax(0,1fr) auto"):
             self.assertIn(needle, css)
+        for needle in ("scan-metrics", "scan-foot", "去检测中心"):
+            self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261229d", "base.css?v=20261229d",
-                       "components.css?v=20261229d", "layout.css?v=20261229d",
-                       "pages.css?v=20261229d", "dashboard.js?v=20261229d"):
+        for needle in ("tokens.css?v=20261229e", "base.css?v=20261229e",
+                       "components.css?v=20261229e", "layout.css?v=20261229e",
+                       "pages.css?v=20261229e", "dashboard.js?v=20261229e"):
             self.assertIn(needle, app)
+
+    def test_settings_devices_help_share_full_width_system(self):
+        css = (ASSETS / "pages.css").read_text(encoding="utf-8")
+        for needle in (".settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:stretch}",
+                       ".settings-grid>*{min-width:0}",
+                       ".settings-grid>div>.card{height:100%}",
+                       ".set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:start}",
+                       ".task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))",
+                       ".help-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:20px;align-items:start}",
+                       ".help-hero{display:flex;align-items:flex-start;gap:16px}",
+                       "#devList>.card{display:flex;flex-direction:column}",
+                       "#devList .empty{flex:1;justify-content:center}"):
+            self.assertIn(needle, css)
+        self.assertNotIn(".settings-grid{display:grid;grid-template-columns:repeat(auto-fill", css)
+        self.assertNotIn(".set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fill", css)
+        help = (ASSETS / "pages" / "help.js").read_text(encoding="utf-8")
+        for needle in ("help-layout", "help-hero", "help-grid", "help-steps", "help-download",
+                       "help-table", "一分钟快速上手", "全平台下载"):
+            self.assertIn(needle, help)
+        self.assertNotIn("max-width:960px", help)
+        self.assertNotIn("linear-gradient(135deg", help)
+        self.assertNotIn("🚀", help)
+        dev = (ASSETS / "pages" / "devices.js").read_text(encoding="utf-8")
+        self.assertIn('<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div>', dev)
 
 
 if __name__ == "__main__":
