@@ -1,6 +1,6 @@
 /* ============ pages/settings.js：设置（卡片化） ============ */
 import { api, esc, fmtTime, toast, $ } from "../core.js";
-import { card, tag, empty } from "../ui.js";
+import { card, tag, empty, drawer } from "../ui.js";
 
 const MODES = [
   { id:"playable", label:"可播（最严，实测媒体通过）" },
@@ -55,6 +55,97 @@ function dataDirFmtSize(n){
   if(n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
   return Math.max(0, Math.round(n / 1024)) + " KB";
 }
+function openDataDirPicker(initialPath, currentRoot, onPick){
+  let cur = "";
+  let lastParent = "";
+  let loading = false;
+  const d = drawer({
+    title: "选择宿主机文件夹",
+    body:
+      '<div class="dir-picker" id="dirPicker">' +
+        '<div class="dir-picker-bar">' +
+          '<button class="btn ghost sm" id="dirPickerUp" type="button" aria-label="上一级文件夹">↑ 上一级</button>' +
+          '<input id="dirPickerPath" class="dir-picker-path" type="text" autocomplete="off" spellcheck="false" aria-label="当前文件夹路径" placeholder="输入宿主机绝对路径">' +
+          '<button class="btn ghost sm" id="dirPickerGo" type="button">前往</button>' +
+        '</div>' +
+        '<div class="dir-picker-quick" id="dirPickerQuick" aria-label="快捷位置"></div>' +
+        '<div class="dir-picker-list" id="dirPickerList" aria-label="子文件夹"><div class="dir-picker-msg">读取中…</div></div>' +
+        '<div class="hint dir-picker-note" id="dirPickerNote" role="status" aria-live="polite"></div>' +
+      '</div>',
+    foot: '<button class="btn primary sm" id="dirPickerPick" type="button">选择此文件夹</button>'
+  });
+  d.el.classList.add("dir-drawer");
+  const q = d.el.querySelector("#dirPickerQuick");
+  const listEl = d.el.querySelector("#dirPickerList");
+  const pathEl = d.el.querySelector("#dirPickerPath");
+  const upEl = d.el.querySelector("#dirPickerUp");
+  const noteEl = d.el.querySelector("#dirPickerNote");
+  const goEl = d.el.querySelector("#dirPickerGo");
+  const pickEl = d.el.querySelector("#dirPickerPick");
+  function note(text, isErr){ noteEl.textContent = text || ""; noteEl.classList.toggle("err", !!isErr); }
+  function renderQuick(items){
+    q.innerHTML = (items || []).slice(0, 14).map(it =>
+      '<button class="dir-quick-chip" type="button" data-dir-quick="' + esc(it.path) + '" title="' + esc(it.path) + '">' + esc(it.label) + "</button>"
+    ).join("");
+    q.querySelectorAll("[data-dir-quick]").forEach(b => b.addEventListener("click", () => load(b.getAttribute("data-dir-quick"))));
+  }
+  function renderDirs(r){
+    const dirs = r.dirs || [];
+    if(!dirs.length){
+      listEl.innerHTML = '<div class="dir-picker-empty"><b>此文件夹下没有子文件夹</b><span>可以直接点击「选择此文件夹」选择当前位置。</span></div>';
+      return;
+    }
+    listEl.innerHTML = dirs.map(it =>
+      '<button class="dir-picker-item' + (it.hidden ? " is-hidden" : "") + '" type="button" data-dir-path="' + esc(it.path) + '" title="' + esc(it.path) + '">' +
+        '<svg class="ico" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg>' +
+        '<span class="dir-picker-name">' + esc(it.name) + "</span>" +
+        '<span class="dir-picker-chev" aria-hidden="true">›</span>' +
+      "</button>").join("");
+    listEl.querySelectorAll("[data-dir-path]").forEach(b => b.addEventListener("click", () => load(b.getAttribute("data-dir-path"))));
+  }
+  async function load(path, opts){
+    opts = opts || {};
+    if(loading) return;
+    loading = true;
+    note("正在读取文件夹…");
+    try{
+      const r = await api("/api/data-location/browse", { path: path || "" });
+      cur = r.path || "";
+      lastParent = r.parent || "";
+      pathEl.value = cur;
+      upEl.disabled = !lastParent;
+      renderQuick(r.quick || []);
+      renderDirs(r);
+      listEl.scrollTop = 0;
+      let msg = "当前位置：" + cur;
+      if(r.truncated) msg += " · 子文件夹较多，仅显示前 " + (r.dirs || []).length + " 个，可直接输入路径进入";
+      if(opts.fallbackNote) msg = "输入路径不可用，已定位到当前数据目录：" + cur;
+      note(msg, !!opts.fallbackNote);
+    }catch(e){
+      if(opts.fallbackTo && path !== opts.fallbackTo){
+        loading = false;
+        await load(opts.fallbackTo, { fallbackNote: true });
+        return;
+      }
+      note(e.message || "读取文件夹失败", true);
+      pathEl.value = cur;
+      if(!cur) listEl.innerHTML = '<div class="dir-picker-empty"><b>无法打开此文件夹</b><span>' + esc(e.message || "") + "</span></div>";
+    }finally{
+      loading = false;
+    }
+  }
+  upEl.addEventListener("click", () => { if(lastParent) load(lastParent); });
+  goEl.addEventListener("click", () => load(pathEl.value.trim()));
+  pathEl.addEventListener("keydown", (ev) => { if(ev.key === "Enter"){ ev.preventDefault(); load(pathEl.value.trim()); } });
+  pickEl.addEventListener("click", () => {
+    if(!cur){ note("请先打开一个文件夹", true); return; }
+    if(typeof onPick === "function") onPick(cur);
+    d.close();
+  });
+  requestAnimationFrame(() => { try{ pathEl.focus({preventScroll:true}); pathEl.select(); }catch(_){} });
+  const start = String(initialPath || "").trim() || currentRoot || "";
+  load(start, { fallbackTo: currentRoot || "", fallbackNote: false });
+}
 function dataDirCardHtml(dl){
   const cur = esc(dl.current || "");
   if(dl.editable === false){
@@ -67,10 +158,15 @@ function dataDirCardHtml(dl){
   if(dl.saved && !dl.savedInUse) h += '<div class="hint" style="margin-top:6px;color:var(--warn, #f59e0b)">已保存目录不可用，已回退到当前目录：' + esc(dl.saved) + '</div>';
   if(dl.previous) h += '<div class="hint" style="margin-top:6px">上次迁移前的旧目录（保留）：<span class="mono">' + esc(dl.previous) + '</span></div>';
   h += '<div class="field" style="margin-top:10px"><span>新的数据保存目录（绝对路径）</span>' +
-    '<input id="dataDirInput" list="dataDirList" placeholder="例如 D:\\TVBox-LAN-Data 或 /vol1/1000/tvbox-lan-data" autocomplete="off"></div>';
+    '<div class="dir-input-row">' +
+      '<input id="dataDirInput" list="dataDirList" placeholder="例如 D:\\TVBox-LAN-Data 或 /vol1/1000/tvbox-lan-data" autocomplete="off">' +
+      '<button class="btn ghost" id="btnPickDataDir" type="button" aria-haspopup="dialog" title="浏览宿主机文件夹">' +
+        '<svg class="ico" aria-hidden="true" focusable="false"><use href="#i-folder"/></svg>浏览文件夹</button>' +
+    '</div>' +
+    '<div class="hint">可直接输入绝对路径；也可以打开宿主机文件夹，逐级浏览后选择位置。</div></div>';
   if(sug.length){
     h += '<datalist id="dataDirList">' + sug.map(s => '<option value="' + esc(s) + '"></option>').join("") + '</datalist>';
-    h += '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">' + sug.slice(0, 4).map(s => '<button class="btn ghost sm" type="button" data-datadir-fill="' + esc(s) + '">' + esc(s) + '</button>').join("") + '</div>';
+    h += '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><span class="hint">快速填入</span>' + sug.slice(0, 4).map(s => '<button class="btn ghost sm" type="button" data-datadir-fill="' + esc(s) + '">' + esc(s) + '</button>').join("") + '</div>';
   }
   h += '<label class="row hint" style="margin-top:10px;gap:6px"><input id="dataDirMigrate" type="checkbox" checked>迁移现有数据到新目录（整目录复制并校验，旧目录保留）</label>';
   h += '<div class="hint" style="margin-top:6px">勾选：目标目录必须为空或不存在，迁移完成后自动重启并改用新目录；不勾选：仅切换目录，新目录中已有的数据会被直接使用（适合切回旧目录）。</div>';
@@ -421,6 +517,15 @@ export default async function settingsPage(root){
         const inp = $("#dataDirInput");
         if(inp){ inp.value = b.getAttribute("data-datadir-fill") || ""; inp.focus(); }
       }));
+      const pickBtn = $("#btnPickDataDir");
+      if(pickBtn) pickBtn.addEventListener("click", () => {
+        const inp = $("#dataDirInput");
+        openDataDirPicker(((inp && inp.value) || "").trim(), dl.current || "", (path) => {
+          if(inp) inp.value = path;
+          dataDirShow("已选择目录：" + path + "，确认后点击「应用并重启」。");
+          setTimeout(() => { const curInp = $("#dataDirInput"); if(curInp){ try{ curInp.focus(); }catch(_){} } }, 320);
+        });
+      });
       const btn = $("#btnApplyDataDir");
       if(btn) btn.addEventListener("click", async (ev) => {
         const button = ev.currentTarget;

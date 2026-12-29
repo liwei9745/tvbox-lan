@@ -420,5 +420,108 @@ class DataLocationAdminApiTests(unittest.TestCase):
             self.assertIn("相同", body["error"])
 
 
+    def test_browse_dirs_lists_only_folders_with_parent_and_quick_places(self):
+        root = self.base / "browse"
+        (root / "zeta").mkdir(parents=True)
+        (root / "Alpha").mkdir()
+        (root / ".hidden").mkdir()
+        (root / "note.txt").write_text("x", encoding="utf-8")
+        cur = self.base / "current"
+        out = data_location.browse_dirs(str(root), current_root=str(cur))
+        self.assertTrue(out["ok"])
+        self.assertEqual(_norm(out["path"]), _norm(root))
+        self.assertEqual([d["name"] for d in out["dirs"]], ["Alpha", "zeta", ".hidden"])
+        self.assertTrue(next(d for d in out["dirs"] if d["name"] == ".hidden")["hidden"])
+        self.assertEqual(_norm(out["parent"]), _norm(self.base))
+        self.assertEqual(_norm(out["quick"][0]["path"]), _norm(cur))
+        self.assertTrue(any(q["label"] == "用户目录" for q in out["quick"]))
+        with self.assertRaises(data_location.DataLocationError):
+            data_location.browse_dirs(str(root / "note.txt"), current_root=str(root))
+        with self.assertRaises(data_location.DataLocationError):
+            data_location.browse_dirs(str(self.base / "missing"), current_root=str(root))
+        with self.assertRaises(data_location.DataLocationError):
+            data_location.browse_dirs("relative-dir", current_root=str(root))
+
+    def test_browse_dirs_truncates_large_folders(self):
+        root = self.base / "many"
+        root.mkdir()
+        for name in ("a", "b", "c", "d"):
+            (root / name).mkdir()
+        with patch.object(data_location, "BROWSE_LIMIT", 2):
+            out = data_location.browse_dirs(str(root), current_root=str(root))
+        self.assertTrue(out["truncated"])
+        self.assertEqual([d["name"] for d in out["dirs"]], ["a", "b"])
+
+
+class DataDirPickerIntegrationTests(unittest.TestCase):
+    """Directory browse API + settings UI hooks for input-or-folder selection."""
+
+    def test_http_browse_endpoint_and_permission_guard(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        root = base / "root"
+        root.mkdir()
+        (base / "pick-me").mkdir()
+        loc = base / "loc" / "data-location.json"
+        env_old = {}
+        for k in ("TVBOX_DESKTOP", "TVBOX_INPROC", "TVBOX_DATA", "TVBOX_STANDALONE", "TVBOX_ANDROID_TV"):
+            env_old[k] = os.environ.pop(k, None)
+        def restore():
+            for k, v in env_old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+        self.addCleanup(restore)
+        env = patch.dict(os.environ, {"TVBOX_LOCATION_FILE": str(loc), "TVBOX_NO_RELAUNCH": "1",
+                                      "TVBOX_CONFIG_DIR": str(base / "cfg"), "TVBOX_STANDALONE": "1"}, clear=False)
+        env.start(); self.addCleanup(env.stop)
+        mod = load_admin(str(root)); mod.ensure_dirs()
+        server = mod.ThreadingHTTPServer(("127.0.0.1", 0), mod.Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+        thread.start(); self.addCleanup(thread.join, 2); self.addCleanup(server.shutdown)
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+        self.addCleanup(conn.close)
+        with patch.object(mod.Handler, "authed", return_value=True), \
+                patch.object(mod.Handler, "log_message", lambda *a: None):
+            conn.request("POST", "/api/data-location/browse", body=json.dumps({"path": str(base)}),
+                         headers={"Content-Type": "application/json"})
+            res = conn.getresponse(); body = json.loads(res.read())
+            self.assertEqual(res.status, 200, body)
+            self.assertTrue(body["ok"])
+            self.assertEqual(_norm(body["path"]), _norm(base))
+            self.assertIn("pick-me", [d["name"] for d in body["dirs"]])
+            self.assertTrue(any(q["label"] == "当前数据目录" for q in body["quick"]))
+            conn.request("POST", "/api/data-location/browse", body=json.dumps({"path": str(base / "nope")}),
+                         headers={"Content-Type": "application/json"})
+            res = conn.getresponse(); body = json.loads(res.read())
+            self.assertEqual(res.status, 400, body)
+            self.assertIn("不存在", body["error"])
+        with patch.object(mod.Handler, "authed", return_value=True), \
+                patch.object(mod.Handler, "log_message", lambda *a: None), \
+                patch.object(mod, "update_runtime", return_value={"kind": "docker", "label": "Docker"}):
+            conn.request("POST", "/api/data-location/browse", body=json.dumps({"path": str(base)}),
+                         headers={"Content-Type": "application/json"})
+            res = conn.getresponse(); body = json.loads(res.read())
+            self.assertEqual(res.status, 400, body)
+            self.assertTrue(body["error"])
+
+    def test_settings_exposes_input_and_folder_picker(self):
+        js = (ROOT / "admin" / "assets" / "pages" / "settings.js").read_text(encoding="utf-8")
+        for needle in ("btnPickDataDir", "openDataDirPicker", "/api/data-location/browse",
+                       "dir-picker", "选择宿主机文件夹", "选择此文件夹", "浏览文件夹"):
+            self.assertIn(needle, js)
+        css = (ROOT / "admin" / "assets" / "pages.css").read_text(encoding="utf-8")
+        for needle in (".dir-input-row{", ".dir-picker-item{", ".dir-picker-list{", ".dir-drawer{",
+                       ".dir-quick-chip{", "#todoBox>.row{"):
+            self.assertIn(needle, css)
+        app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
+        self.assertIn('id="i-folder"', app)
+        self.assertIn("20261229f", app)
+        admin = (ROOT / "admin" / "admin.py").read_text(encoding="utf-8")
+        self.assertIn("/api/data-location/browse", admin)
+        self.assertIn("api_data_location_browse", admin)
+
+
 if __name__ == "__main__":
     unittest.main()

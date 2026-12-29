@@ -63,9 +63,9 @@ class UiDesignSystemTests(unittest.TestCase):
         for needle in ("scan-metrics", "scan-foot", "去检测中心"):
             self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261229e", "base.css?v=20261229e",
-                       "components.css?v=20261229e", "layout.css?v=20261229e",
-                       "pages.css?v=20261229e", "dashboard.js?v=20261229e"):
+        for needle in ("tokens.css?v=20261229f", "base.css?v=20261229f",
+                       "components.css?v=20261229f", "layout.css?v=20261229f",
+                       "pages.css?v=20261229f", "dashboard.js?v=20261229f"):
             self.assertIn(needle, app)
 
     def test_settings_devices_help_share_full_width_system(self):

@@ -483,6 +483,39 @@ html[data-theme="light"] .parse-log-tag.bad{color:#B91C1C}
   .parse-bar>i{transition:none}
 }
 
+/* ============ 数据目录：输入 + 宿主机文件夹选择 ============ */
+.dir-input-row{display:flex;align-items:stretch;gap:8px;min-width:0}
+.dir-input-row input{flex:1;min-width:0}
+.dir-input-row .btn{flex:0 0 auto;white-space:nowrap;gap:6px}
+.dir-input-row .btn .ico{width:16px;height:16px}
+.dir-drawer{width:min(640px,94vw)!important}
+.dir-picker{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dir-picker-bar{display:flex;align-items:center;gap:8px;min-width:0}
+.dir-picker-bar .btn{flex:0 0 auto;white-space:nowrap}
+.dir-picker-path{flex:1;min-width:0;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);color:var(--text);font-size:14px;font-family:var(--mono)}
+.dir-picker-path:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 2px rgba(90,162,255,.24)}
+.dir-picker-quick{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.dir-quick-chip{border:1px solid var(--line);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12.5px;line-height:1.45;padding:5px 10px;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.dir-quick-chip:hover{border-color:var(--line-2);color:var(--text);background:var(--surface-3)}
+.dir-picker-list{display:flex;flex-direction:column;gap:2px;max-height:min(46vh,360px);overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:4px;min-height:88px}
+.dir-picker-item{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:14px;text-align:left;min-width:0}
+.dir-picker-item:hover,.dir-picker-item:focus-visible{background:var(--surface-2)}
+.dir-picker-item.is-hidden{color:var(--muted)}
+.dir-picker-item .ico{width:18px;height:18px;color:var(--accent);flex:0 0 auto}
+.dir-picker-item.is-hidden .ico{color:var(--muted)}
+.dir-picker-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dir-picker-chev{margin-left:auto;color:var(--muted);font-size:18px;line-height:1;flex:0 0 auto}
+.dir-picker-empty,.dir-picker-msg{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;text-align:center;padding:26px 14px;color:var(--muted);font-size:13px}
+.dir-picker-empty b{color:var(--text-2);font-size:14px}
+.dir-picker-note{margin:0;line-height:1.5;overflow-wrap:anywhere}
+.dir-picker-note.err{color:var(--warn)}
+@media (max-width:600px){
+  .dir-input-row{flex-wrap:wrap}
+  .dir-input-row .btn{width:100%}
+  .dir-picker-bar{flex-wrap:wrap}
+  .dir-picker-path{flex-basis:100%;order:-1}
+}
+
 /* ===== TV 遥控可操作性：侧栏可滚动 + 更大焦点目标 ===== */
 html.tv-mode .sidebar{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:112px}
 html.tv-mode .sidebar::-webkit-scrollbar{display:none}

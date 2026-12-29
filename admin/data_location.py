@@ -303,6 +303,114 @@ def default_data_root():
     return os.path.join(home, ".tvbox-lan")
 
 
+BROWSE_LIMIT = 300
+
+
+def _hidden_dir(ent):
+    if ent.name.startswith("."):
+        return True
+    if os.name == "nt":
+        try:
+            attrs = ent.stat(follow_symlinks=False).st_file_attributes
+            return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0x2))
+        except OSError:
+            return False
+    return False
+
+
+def browse_roots():
+    """返回宿主机的文件系统起点（Windows 为可用盘符，其他平台为根目录）。"""
+    roots = []
+    if os.name == "nt":
+        import string
+        for ch in string.ascii_uppercase:
+            root = ch + ":\\"
+            if os.path.isdir(root):
+                roots.append({"path": root, "label": ch + " 盘"})
+    else:
+        roots.append({"path": "/", "label": "根目录"})
+    return roots
+
+
+def browse_quick(current_root):
+    """文件夹选择器的快捷位置：当前数据目录、默认目录、用户目录、建议目录与磁盘根。"""
+    out = []
+    seen = set()
+    def add(label, path):
+        if not path:
+            return
+        try:
+            p = os.path.abspath(os.path.expanduser(str(path)))
+        except Exception:
+            return
+        key = _norm(p)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"label": label, "path": p})
+    add("当前数据目录", current_root)
+    add("默认目录", default_data_root())
+    add("用户目录", os.path.expanduser("~"))
+    for p in suggestions(current_root):
+        label = "建议目录"
+        try:
+            drive = os.path.splitdrive(p)[0]
+            if drive:
+                label = "建议 · " + drive.rstrip(":\\") + " 盘"
+            else:
+                label = "建议 · " + (os.path.basename(p.rstrip("/")) or p)
+        except Exception:
+            pass
+        add(label, p)
+    for r in browse_roots():
+        add(r["label"], r["path"])
+    return out
+
+
+def browse_dirs(raw_path="", current_root=""):
+    """列出宿主机某个目录的直接子文件夹，供目录选择弹窗使用。只返回目录名，不读取文件内容。"""
+    raw = str(raw_path or "").strip().strip('"').strip("'")
+    if not raw:
+        raw = current_root or default_data_root()
+    if "\x00" in raw:
+        raise DataLocationError("路径包含非法字符")
+    expanded = os.path.expandvars(os.path.expanduser(raw))
+    if not os.path.isabs(expanded):
+        raise DataLocationError("请输入绝对路径（例如 D:\\TVBox-LAN-Data）")
+    target = os.path.abspath(expanded)
+    if not os.path.isdir(target):
+        if os.path.exists(target):
+            raise DataLocationError("该路径不是文件夹：%s" % target)
+        raise DataLocationError("目录不存在：%s" % target)
+    entries = []
+    try:
+        with os.scandir(target) as it:
+            for ent in it:
+                try:
+                    if ent.is_dir(follow_symlinks=True):
+                        entries.append(ent)
+                except OSError:
+                    continue
+    except PermissionError:
+        raise DataLocationError("没有权限读取该目录：%s" % target)
+    except OSError as e:
+        raise DataLocationError("无法读取目录：%s" % (str(e)[:160] or "未知错误"))
+    dirs = []
+    for ent in entries:
+        dirs.append({"name": ent.name, "path": os.path.join(target, ent.name), "hidden": _hidden_dir(ent)})
+    dirs.sort(key=lambda x: (x["hidden"], x["name"].casefold()))
+    truncated = len(dirs) > BROWSE_LIMIT
+    if truncated:
+        dirs = dirs[:BROWSE_LIMIT]
+    parent = os.path.dirname(target)
+    if not parent or os.path.normcase(parent.rstrip("\\/")) == os.path.normcase(target.rstrip("\\/")):
+        parent = ""
+    name = os.path.basename(target.rstrip("\\/")) or target
+    return {"ok": True, "path": target, "name": name, "parent": parent, "dirs": dirs,
+            "roots": browse_roots(), "quick": browse_quick(current_root),
+            "truncated": truncated, "separator": os.sep}
+
+
 def suggestions(current_root):
     """给出常见可写建议路径（Windows 列出非系统盘，其他平台列出家目录）。"""
     out = []

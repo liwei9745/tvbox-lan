@@ -696,6 +696,27 @@ def api_data_location_start(body):
     _schedule_restart_after_switch()
     return 200, {"ok": True, "started": False, "switched": True, "target": target}
 
+def api_data_location_browse(body):
+    """POST /api/data-location/browse：列出宿主机文件夹（仅独立版且数据目录可编辑时开放）。"""
+    view = data_location_view()
+    if not view["editable"]:
+        return 400, {"ok": False, "error": view["reason"] or "当前环境不支持浏览宿主机目录"}
+    if DATA_MIGRATION.get("state") == "running" or DATA_SWITCHED:
+        return 409, {"ok": False, "error": "数据迁移/重启进行中，请稍后再浏览目录"}
+    raw = ""
+    if isinstance(body, dict):
+        raw = str(body.get("path") or "")
+    if not raw.strip():
+        raw = view["current"]
+    try:
+        payload = data_location.browse_dirs(raw, current_root=view["current"])
+    except data_location.DataLocationError as e:
+        return 400, {"ok": False, "error": str(e)}
+    except Exception as e:
+        return 400, {"ok": False, "error": "读取目录失败：%s" % str(e)[:160]}
+    return 200, payload
+
+
 def settings_view():
     st = load_settings()
     scan = st.get("scan") or {}
@@ -6004,6 +6025,9 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
         try:
             if path == "/api/data-location":
                 code, payload = api_data_location_start(body)
+                return self.send_json(payload, code)
+            if path == "/api/data-location/browse":
+                code, payload = api_data_location_browse(body)
                 return self.send_json(payload, code)
             if path == "/api/subscription-policy":
                 return api_subscription_policy(self, body)
