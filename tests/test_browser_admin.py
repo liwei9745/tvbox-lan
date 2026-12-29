@@ -387,6 +387,12 @@ class BrowserAdminTests(unittest.TestCase):
         js = page.read_text(encoding="utf-8")
         for needle in ("/api/browser/status", "/api/browser/sniff", "/api/parsecheck"):
             self.assertIn(needle, js)
+        dash = (ROOT / "admin" / "assets" / "pages" / "dashboard.js").read_text(encoding="utf-8")
+        self.assertIn("浏览器嗅探（可选）", dash)
+        self.assertIn('href="#/browser"', dash)
+        stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
+        for needle in ("btnBrowser", "brCard", "brSniff", "/api/browser/status", "/api/browser/sniff"):
+            self.assertIn(needle, stage)
         dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8").lower()
         self.assertNotIn("playwright", dockerfile)
         self.assertNotIn("chromium", dockerfile)

@@ -117,7 +117,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 ## 健康趋势与浏览器嗅探（P1）
 
 - **健康趋势**（内置，无需额外服务）：「源治理 → 健康趋势」按 7/30/90 天展示每日平均健康分、状态构成、进步/退步 Top5；资源库详情抽屉显示单源 30 天 sparkline。每日快照存 `data/health_history.json`，只存分数/状态/维度计数（不存 URL/名称/错误文本）；健康分仍为影子模式，不参与转正/发布。
-- **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
+- **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。概览页「系统状态」与检测中心「高级工具」也提供状态与快捷入口。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
 
 安装 sidecar（NAS 宿主机或独立环境，二选一：安装 Playwright Chromium，或直接用系统 Chrome/Edge）：
 
