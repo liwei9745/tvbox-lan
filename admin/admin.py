@@ -30,7 +30,7 @@ import threading
 import time
 import zipfile
 import zlib
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from datetime import datetime
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -4004,8 +4004,13 @@ def start_liveness():
 # ---------------------------------------------------------------- HTTP
 # ---------------------------------------------------------------- 解析候选批量验证（P4）
 PARSECHECK = {"running": False, "done": 0, "total": 0, "started": None,
-              "finished": None, "results": {}}
+              "finished": None, "results": {}, "scope": "", "selected_by": "",
+              "keys": [], "cancelled": False, "error": ""}
 PARSECHECK_LOCK = threading.Lock()
+try:
+    PARSE_WORKERS = max(1, min(6, int(os.environ.get("PARSE_CHECK_WORKERS", "3") or 3)))
+except Exception:
+    PARSE_WORKERS = 3
 
 
 def load_parsecheck():
@@ -4013,6 +4018,8 @@ def load_parsecheck():
         with open(PARSECHECK_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
         if isinstance(d, dict) and d.get("results"):
+            for k, dv in (("scope", ""), ("selected_by", ""), ("keys", []), ("cancelled", False), ("error", "")):
+                d.setdefault(k, dv)
             return d
     except Exception:
         pass
@@ -4025,6 +4032,11 @@ def save_parsecheck():
         payload = {"running": PARSECHECK["running"], "done": PARSECHECK["done"],
                    "total": PARSECHECK["total"], "started": PARSECHECK["started"],
                    "finished": PARSECHECK["finished"],
+                   "scope": PARSECHECK.get("scope") or "",
+                   "selected_by": PARSECHECK.get("selected_by") or "",
+                   "keys": list(PARSECHECK.get("keys") or []),
+                   "cancelled": bool(PARSECHECK.get("cancelled")),
+                   "error": PARSECHECK.get("error") or "",
                    "results": dict(PARSECHECK["results"]), "updated": int(time.time())}
     try:
         atomic_write(PARSECHECK_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
@@ -4405,37 +4417,121 @@ def _parsecheck_one(key):
     return out
 
 
-def start_parsecheck(keys):
+PARSE_AUTO_MARKS = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
+
+
+def select_parsecheck_keys(scope="auto"):
+    """自动挑选批量检测源，返回 (keys, selected_by)。
+
+    - scope="all"：全部已配置源；
+    - scope="auto"：优先「可解析(client)」状态的源 + 名称命中常见 JS 分享页的候选；
+      一个都没有时回退到全部非网盘源（避免用户点「自动检测」却 0 个候选）。
+    """
+    want_all = str(scope or "").strip().lower() == "all"
     with LOCK:
         cfg = load_cfg()
-    names = {s.get("key"): s.get("name") for s in cfg["sites"]}
-    if not keys:
-        marks = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
-        keys = [k for k, n in names.items() if n and any(m in n for m in marks)]
-    keys = [k for k in keys if k in names][:12]
+    sites = cfg.get("sites") or []
+    names = {str(s.get("key")): str(s.get("name") or "") for s in sites if s.get("key")}
+    all_keys = [str(s.get("key")) for s in sites if s.get("key")]
+    if want_all:
+        return all_keys, "all"
+    client_keys, pan_keys = [], set()
+    try:
+        for x in (health_summary().get("items") or []):
+            k = str(x.get("key") or "")
+            if not k or k not in names:
+                continue
+            st = x.get("status")
+            if st == "client":
+                client_keys.append(k)
+            elif st == "pan":
+                pan_keys.add(k)
+    except Exception:
+        pass
+    mark_keys = [k for k, n in names.items() if n and any(m in n for m in PARSE_AUTO_MARKS)]
+    keys = []
+    for k in client_keys + mark_keys:
+        if k in names and k not in pan_keys and k not in keys:
+            keys.append(k)
+    if keys:
+        return keys, "auto"
+    return [k for k in all_keys if k not in pan_keys], "auto-all"
+
+
+def start_parsecheck(keys, scope="auto"):
+    """启动批量解析检测（并发、可取消）。keys 非空时仅检测指定 key（最多 12 个）。"""
+    with LOCK:
+        cfg = load_cfg()
+    names = {s.get("key"): s.get("name") for s in cfg["sites"] if s.get("key")}
+    if keys:
+        selected = [str(k) for k in keys if str(k) in names][:12]
+        selected_by = "explicit"
+        scope = "custom"
+    else:
+        selected, selected_by = select_parsecheck_keys(scope)
+        scope = "all" if str(scope or "").strip().lower() == "all" else "auto"
     with PARSECHECK_LOCK:
         if PARSECHECK["running"]:
             return False
-        PARSECHECK.update(running=True, done=0, total=len(keys), started=now(),
-                          finished=None, results={})
+        PARSECHECK.update(running=True, done=0, total=len(selected), started=now(),
+                          finished=None, results={}, scope=scope, selected_by=selected_by,
+                          keys=list(selected), cancelled=False,
+                          error="" if selected else "没有可检测的源")
     save_parsecheck()
+    if not selected:
+        with PARSECHECK_LOCK:
+            PARSECHECK.update(running=False, finished=now())
+        save_parsecheck()
+        return False
 
     def worker():
+        pool = ThreadPoolExecutor(max_workers=PARSE_WORKERS)
+        it = iter(selected)
+        futs = {}
         try:
-            for k in keys:
-                res = _parsecheck_one(k)
-                with PARSECHECK_LOCK:
-                    PARSECHECK["results"][k] = res
-                    PARSECHECK["done"] += 1
-                save_parsecheck()
+            def submit_next():
+                try:
+                    k = next(it)
+                except StopIteration:
+                    return False
+                futs[pool.submit(_parsecheck_one, k)] = k
+                return True
+            for _ in range(PARSE_WORKERS):
+                if not submit_next():
+                    break
+            while futs:
+                done, _ = wait(list(futs.keys()), timeout=0.5, return_when=FIRST_COMPLETED)
+                for f in done:
+                    k = futs.pop(f)
+                    if PARSECHECK.get("cancelled"):
+                        continue
+                    try:
+                        res = f.result()
+                    except Exception as e:
+                        res = {"status": "fail", "step": "", "play_url": "", "parse": {},
+                               "error": "%s: %s" % (type(e).__name__, str(e)[:90])}
+                    with PARSECHECK_LOCK:
+                        if PARSECHECK.get("cancelled"):
+                            continue
+                        PARSECHECK["results"][k] = res
+                        PARSECHECK["done"] = int(PARSECHECK.get("done") or 0) + 1
+                    save_parsecheck()
+                if PARSECHECK.get("cancelled"):
+                    break
+                while len(futs) < PARSE_WORKERS and submit_next():
+                    pass
         finally:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except TypeError:
+                pool.shutdown(wait=False)
             with PARSECHECK_LOCK:
                 PARSECHECK["running"] = False
                 PARSECHECK["finished"] = now()
             save_parsecheck()
 
     threading.Thread(target=worker, daemon=True).start()
-    audit("parsecheck", "%d 个候选" % len(keys))
+    audit("parsecheck", "%d 个源（%s）" % (len(selected), selected_by))
     return True
 
 
@@ -12017,14 +12113,30 @@ def api_browser_sniff(self, body):
 
 
 def api_parsecheck(self, body):
-    keys = body.get("keys")
+    if isinstance(body, dict) and str(body.get("action") or "") == "cancel":
+        with PARSECHECK_LOCK:
+            running = bool(PARSECHECK.get("running"))
+            if running:
+                PARSECHECK["cancelled"] = True
+        if running:
+            save_parsecheck()
+        return self.send_json({"ok": True, "cancelled": running})
+    keys = body.get("keys") if isinstance(body, dict) else None
     if not isinstance(keys, list):
         keys = []
     keys = [str(k) for k in keys][:12]
-    started = start_parsecheck(keys)
+    scope = str((body or {}).get("scope") or "auto") if isinstance(body, dict) else "auto"
+    started = start_parsecheck(keys, scope=scope)
     with PARSECHECK_LOCK:
-        total = PARSECHECK["total"]
-    return self.send_json({"ok": True, "started": started, "total": total})
+        total = int(PARSECHECK.get("total") or 0)
+        info = {"total": total, "scope": PARSECHECK.get("scope") or "",
+                "selectedBy": PARSECHECK.get("selected_by") or "",
+                "running": bool(PARSECHECK.get("running")),
+                "error": PARSECHECK.get("error") or ""}
+    err = "" if started else ("已有解析检查在运行，请稍候" if info["running"] else (info["error"] or "没有可检测的源"))
+    return self.send_json({"ok": True, "started": started, "total": total,
+                           "scope": info["scope"], "selectedBy": info["selectedBy"],
+                           "running": info["running"], "error": err})
 
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====

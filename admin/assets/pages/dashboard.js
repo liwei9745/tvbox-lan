@@ -84,7 +84,7 @@ export default async function dashboard(root){
   probeRow.innerHTML =
     '<span class="row" style="gap:8px"><span class="led idle"></span>浏览器嗅探（可选）</span>' +
     '<span class="row" style="gap:8px"><span class="hint">检测中…</span>' +
-    '<a class="btn ghost sm" href="#/browser" title="手动嗅探分享页 / 解析候选扫描">打开</a></span>';
+    '<a class="btn ghost sm" href="#/browser" title="自动检测源 / 浏览器回退">打开</a></span>';
   hb.appendChild(probeRow);
   api("/api/browser/status").then(s => {
     if(!probeRow.isConnected) return;
