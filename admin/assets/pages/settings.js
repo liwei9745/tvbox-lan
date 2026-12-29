@@ -246,8 +246,8 @@ export default async function settingsPage(root){
       SET_TABS.map(t => '<button class="subtab' + (t.id === curTab ? " on" : "") + '" role="tab" aria-selected="' + (t.id === curTab) + '" data-set="' + t.id + '">' + t.label + "</button>").join("") +
     "</div>" +
     '<div class="settings-grid" id="setGrid">' +
-      '<div class="set-group" data-g="net"><div id="cNode" hidden></div><div id="cNet"></div><div id="cSplit"></div></div>' +
-      '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div><div id="cTv"></div></div>' +
+      '<div class="set-group" data-g="net"><div id="cNode" hidden></div><div id="cNet"></div><div id="cJsDev"></div><div id="cSplit"></div></div>' +
+      '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cTv"></div><div id="cL5"></div></div>' +
       '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
       '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
       '<div class="set-group" data-g="maint"><div id="cService"></div><div id="cDataDir"></div><div id="cMaint"></div></div>' +
@@ -316,17 +316,19 @@ export default async function settingsPage(root){
       '<div class="row" style="margin-top:8px">' + tag(net.mode === "override" ? "当前：自定义覆盖" : "当前：默认配置") +
         '<span class="hint" id="netEgress"></span></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnTestNet">测试出网</button>' +
-        '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>' +
-      (hasRemoteConfig ? '<div class="jsdev-setup" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">' +
-        '<div class="field"><span>远程 JS 执行器地址（可选，覆盖内置/本机）</span>' +
-          '<input id="setJsDevUrl" value="' + esc((st.js || {}).dev_url || "") + '" placeholder="例如 http://192.168.100.5:18097"></div>' +
-        '<div class="field"><span>JS 执行器令牌（可选，对应 JSDEV_TOKEN）</span>' +
-          '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
-        '<div class="hint">默认使用 JS_DEV 配置的本机执行器。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复本机执行器。</div>' +
-        '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
-        '<div class="row" style="margin-top:6px">' + copyDiagButton + '</div>' +
-        '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg" role="status"></span></div>' +
-      '</div>' : ""));
+        '<button class="btn primary sm" id="btnSaveNet" style="margin-left:auto">保存</button></div>');
+    const jsDevBox = $("#cJsDev");
+    jsDevBox.hidden = !hasRemoteConfig;
+    jsDevBox.innerHTML = hasRemoteConfig ? card("JS 执行器",
+      '<div class="field"><span>远程 JS 执行器地址（可选，覆盖内置/本机）</span>' +
+        '<input id="setJsDevUrl" value="' + esc((st.js || {}).dev_url || "") + '" placeholder="例如 http://192.168.100.5:18097"></div>' +
+      '<div class="field" style="margin-top:10px"><span>JS 执行器令牌（可选，对应 JSDEV_TOKEN）</span>' +
+        '<input id="setJsDevToken" type="password" value="' + esc((st.js || {}).token || "") + '" placeholder="未设置令牌可留空"></div>' +
+      '<div class="hint" style="margin-top:8px">默认使用 JS_DEV 配置的本机执行器。需要覆盖时再填局域网 tvbox-jsdev 地址；宿主机需映射 18097 并建议设置 JSDEV_TOKEN。留空并保存即恢复本机执行器。</div>' +
+      '<div id="jsDevState" class="hint" style="margin-top:6px"></div>' +
+      '<div class="row" style="margin-top:6px">' + copyDiagButton + '</div>' +
+      '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="btnSaveJsDev" type="button">保存并测试 JS 执行器</button><span class="hint" id="jsDevMsg" role="status"></span></div>'
+    ) : "";
 
     const jsStateEl = $("#jsDevState");
     const nodeModeEl = $("#nodeCurrentMode");
@@ -436,12 +438,16 @@ export default async function settingsPage(root){
         '<label class="row hint" style="gap:6px"><input type="checkbox" id="rollAuto"' + (ro.auto ? " checked" : "") + ">自动转正</label>" +
         '<span class="hint">连续 ' + (ro.days || 7) + ' 天 × ' + (ro.per_day || 3) + ' 次稳定后自动转正</span></div>');
 
-    $("#cSplit").innerHTML = card("分流",
-      '<div class="row" style="gap:6px">' + tag("直连 " + (split.direct || 0)) +
-        tag("代理 " + (split.proxy || 0)) + tag("未知 " + (split.unknown || 0)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">最近刷新：' + (state.stats && state.stats.splitTs ? fmtTime(state.stats.splitTs) : "未同步") + "</div>" +
-      '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnSplit">立即刷新</button>' +
-        '<a class="btn ghost sm" href="#/tasks" style="margin-left:auto">定时任务</a></div>');
+    $("#cSplit").innerHTML =
+      '<section class="card set-strip">' +
+        '<div class="set-strip-main">' +
+          '<span class="set-strip-title">分流</span>' +
+          '<div class="row" style="gap:6px">' + tag("直连 " + (split.direct || 0)) + tag("代理 " + (split.proxy || 0)) + tag("未知 " + (split.unknown || 0)) + "</div>" +
+          '<span class="hint">最近刷新：' + (state.stats && state.stats.splitTs ? fmtTime(state.stats.splitTs) : "未同步") + "</span>" +
+        "</div>" +
+        '<div class="row set-strip-actions"><button class="btn ghost sm" id="btnSplit">立即刷新</button>' +
+          '<a class="btn ghost sm" href="#/tasks">定时任务</a></div>' +
+      "</section>";
 
     $("#cCreds").innerHTML = card("凭据",
       '<div class="field"><span>源</span><select id="credKey">' +
@@ -456,9 +462,8 @@ export default async function settingsPage(root){
 
     $("#cQr").innerHTML = card("二维码登录",
       '<div class="hint">B站 / 网盘类源需要在手机上扫码登录。</div>' +
-      '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnQr">生成 B站二维码</button>' +
-        '</div>' +
-      '<div id="qrOut" class="hint" style="margin-top:8px"></div>');
+      '<div id="qrOut" class="qr-stage"><span>先在「凭据」卡选择源，再点击下方按钮生成 B站登录二维码。</span></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn ghost sm" id="btnQr">生成 B站二维码</button></div>');
 
     const tv = st.tv || {};
     $("#cTv").innerHTML = card("真机实测",
@@ -489,11 +494,15 @@ export default async function settingsPage(root){
         '<span class="hint" id="tvMsg"></span>' +
         '<button class="btn primary sm" id="tvSave" style="margin-left:auto">保存</button></div>' +
       '<div class="hint" id="emuMsg" style="margin-top:8px"></div>');
-    $("#cL5").innerHTML = card("L5 实机",
-      '<div class="row" style="gap:6px">' + tag("可播 " + (l5.ok || 0), "ok") +
-        tag("已记录 " + (l5.total || 0)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">真机实测记录，会进入「实机版」接口。</div>' +
-      '<div class="row" style="margin-top:12px"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>');
+    $("#cL5").innerHTML =
+      '<section class="card set-strip">' +
+        '<div class="set-strip-main">' +
+          '<span class="set-strip-title">L5 实机</span>' +
+          '<div class="row" style="gap:6px">' + tag("可播 " + (l5.ok || 0), "ok") + tag("已记录 " + (l5.total || 0)) + "</div>" +
+          '<span class="hint">真机实测记录，会进入「实机版」接口。</span>' +
+        "</div>" +
+        '<div class="row set-strip-actions"><a class="btn ghost sm" href="#/stage?mode=adb">去真机记录</a></div>' +
+      "</section>";
 
     $("#cNotify").innerHTML = card("通知（Telegram）",
       '<div class="row" style="gap:10px"><label class="row hint" style="gap:6px"><input type="checkbox" id="tgOn"' + (tg.enabled ? " checked" : "") + ">启用扫描结果通知</label></div>" +
@@ -503,12 +512,16 @@ export default async function settingsPage(root){
         '<button class="btn primary sm" id="tgSave" style="margin-left:auto">保存</button></div>' +
       '<div class="hint" id="tgMsg" style="margin-top:8px">扫描（引擎/CMS/深度）完成后会推送一条汇总。</div>');
 
-    $("#cMaint").innerHTML = card("维护",
-      '<div class="row" style="gap:6px">' + tag("停用源 " + (maint.disabled || 0)) + tag("记录 " + (maint.records || 0)) + "</div>" +
-      '<div class="hint" style="margin-top:8px">最近备份：<br>' +
-        ((maint.backups || []).length ? (maint.backups || []).slice(0, 3).map(esc).join("<br>") : "暂无") + "</div>" +
-      '<div class="row" style="margin-top:12px"><button class="btn danger sm" id="btnPrune">清理失效源</button>' +
-        '<a class="btn ghost sm" href="#/backup" style="margin-left:auto">备份中心</a></div>');
+    $("#cMaint").innerHTML =
+      '<section class="card set-strip">' +
+        '<div class="set-strip-main">' +
+          '<span class="set-strip-title">维护</span>' +
+          '<div class="row" style="gap:6px">' + tag("停用源 " + (maint.disabled || 0)) + tag("记录 " + (maint.records || 0)) + "</div>" +
+          '<span class="hint">最近备份：' + ((maint.backups || []).length ? (maint.backups || []).slice(0, 3).map(esc).join("、") : "暂无") + "</span>" +
+        "</div>" +
+        '<div class="row set-strip-actions"><button class="btn danger sm" id="btnPrune">清理失效源</button>' +
+          '<a class="btn ghost sm" href="#/backup">备份中心</a></div>' +
+      "</section>";
 
     $("#cDataDir").innerHTML = dl ? dataDirCardHtml(dl) : "";
     if(dl){

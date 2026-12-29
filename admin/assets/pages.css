@@ -139,9 +139,28 @@ body{overflow-x:hidden}
   border-radius:2px;background:var(--accent)}
 
 /* 设置页分组（Tab） */
-.set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:start}
+/* 设置页：统一 12 栏栅格 —— 所有常规卡片占 6 栏（两列等宽），通栏信息条占 12 栏；同排等高 */
+#setGrid{display:block}
+.set-group{display:none;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:stretch}
 .set-group.on{display:grid}
-@media (max-width:520px){ .set-group.on{grid-template-columns:1fr} }
+.set-group>*{min-width:0;grid-column:span 12}
+.set-group>[hidden]{display:none!important}
+#cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}
+#cNode:not([hidden]) + #cNet{grid-column:span 12}
+.set-group>div>.card,.set-group>.card{height:100%;min-width:0;display:flex;flex-direction:column}
+.set-group .card:not(.set-strip)>.row:last-child,.set-group .card:not(.set-strip)>.hint:last-child{margin-top:auto!important}
+.set-strip{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap;padding:18px 20px}
+.set-group>div>.card.set-strip{flex-direction:row;height:auto}
+.set-strip-main{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;min-width:0;flex:1 1 420px}
+.set-strip-title{font-size:var(--fs-base);font-weight:600;color:var(--text);white-space:nowrap}
+.set-strip-main .hint{min-width:0;overflow-wrap:anywhere}
+.set-strip-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.qr-stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;min-height:150px;margin-top:12px;padding:14px;border:1px dashed var(--line-2);border-radius:12px;background:var(--surface-2);font-size:13.5px;line-height:1.55;color:var(--muted);flex:1;overflow-wrap:anywhere}
+.qr-stage a{font-weight:600}
+@media (max-width:1100px){
+  .set-group{grid-template-columns:minmax(0,1fr)}
+  .set-group>*{grid-column:1/-1!important}
+}
 
 /* 全局搜索 */
 .gs-mask{position:fixed;inset:0;background:rgba(4,8,16,.55);z-index:120}

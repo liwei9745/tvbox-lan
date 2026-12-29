@@ -63,9 +63,9 @@ class UiDesignSystemTests(unittest.TestCase):
         for needle in ("scan-metrics", "scan-foot", "去检测中心"):
             self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261229f", "base.css?v=20261229f",
-                       "components.css?v=20261229f", "layout.css?v=20261229f",
-                       "pages.css?v=20261229f", "dashboard.js?v=20261229f"):
+        for needle in ("tokens.css?v=20261229g", "base.css?v=20261229g",
+                       "components.css?v=20261229g", "layout.css?v=20261229g",
+                       "pages.css?v=20261229g", "dashboard.js?v=20261229g"):
             self.assertIn(needle, app)
 
     def test_settings_devices_help_share_full_width_system(self):
@@ -73,7 +73,12 @@ class UiDesignSystemTests(unittest.TestCase):
         for needle in (".settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:stretch}",
                        ".settings-grid>*{min-width:0}",
                        ".settings-grid>div>.card{height:100%}",
-                       ".set-group{display:none;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:start}",
+                       "#setGrid{display:block}",
+                       ".set-group{display:none;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:stretch}",
+                       "#cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}",
+                       ".set-group>div>.card,.set-group>.card{height:100%;min-width:0;display:flex;flex-direction:column}",
+                       ".set-strip{display:flex;flex-direction:row;align-items:center;justify-content:space-between",
+                       ".qr-stage{display:flex;flex-direction:column;align-items:center;justify-content:center",
                        ".task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))",
                        ".help-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:20px;align-items:start}",
                        ".help-hero{display:flex;align-items:flex-start;gap:16px}",
@@ -91,6 +96,11 @@ class UiDesignSystemTests(unittest.TestCase):
         self.assertNotIn("🚀", help)
         dev = (ASSETS / "pages" / "devices.js").read_text(encoding="utf-8")
         self.assertIn('<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div>', dev)
+        settings = (ASSETS / "pages" / "settings.js").read_text(encoding="utf-8")
+        for needle in ('<div id="cJsDev"></div>', 'data-g="scan"><div id="cScan"></div><div id="cTv"></div><div id="cL5"></div>',
+                       'id="cJsDev"', 'set-strip', 'qr-stage', 'JS 执行器'):
+            self.assertIn(needle, settings)
+        self.assertNotIn('jsdev-setup', settings)
 
 
 if __name__ == "__main__":

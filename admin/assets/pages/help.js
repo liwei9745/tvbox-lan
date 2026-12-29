@@ -10,7 +10,7 @@ export default async function help(root){
           '<div class="eyebrow">使用指南</div>' +
           '<h2>TVBox-LAN 全平台使用指南</h2>' +
           '<p>把 Python 蜘蛛源与 CMS 接口统一收归到局域网服务端，电视和手机只需填入一个接口地址即可开箱即用。</p>' +
-          '<div class="row" style="gap:8px;margin-top:12px"><a class="btn primary sm" href="#/import">导入源</a><a class="btn ghost sm" href="#/stage">检测中心</a><a class="btn ghost sm" href="#/clients">客户端订阅</a></div>' +
+          '<div class="row" style="gap:8px;margin-top:12px"><a class="btn primary sm" href="#/import">导入源</a><a class="btn ghost sm" href="#/stage">检测中心</a><a class="btn ghost sm" href="#/clients">客户端订阅</a><a class="btn ghost sm" href="/assets/apple-preview/index.html" target="_blank" rel="noopener">Apple 风格备用方案</a></div>' +
         '</div>' +
       '</section>' +
       '<div class="help-grid">' +
