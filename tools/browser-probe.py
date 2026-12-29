@@ -427,6 +427,13 @@ def _headless_shell_installed():
     return False
 
 
+def _playwright_executable_path():
+    """Return Playwright's expected full-Chromium path (may not exist on disk)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        return str(p.chromium.executable_path or "")
+
+
 def _browser_state(cfg):
     """Return (playwright_installed, browser_ready, error). Cached for 60s.
     Uses existence checks (no browser launch) so /health stays fast; a browser
@@ -443,9 +450,7 @@ def _browser_state(cfg):
         return value
     value = (True, False, "Chromium 不可用")
     try:
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            exe = p.chromium.executable_path
+        exe = _playwright_executable_path()
         if (exe and os.path.isfile(exe)) or _headless_shell_installed():
             value = (True, True, "")
         elif _system_browser_available(str(cfg.get("channel") or "")):

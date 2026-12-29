@@ -507,7 +507,12 @@ class HeadlessShellDetectionTests(unittest.TestCase):
             shell = Path(tmp) / "chromium_headless_shell-1260" / "chrome-linux" / "headless_shell"
             shell.parent.mkdir(parents=True)
             shell.write_text("#!/bin/sh\n", encoding="utf-8")
+            # CI does not install the playwright Python package; simulate it so
+            # this test exercises only the headless-shell fallback logic.
             with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": tmp}), \
+                    patch.object(BP.importlib.util, "find_spec", return_value=object()), \
+                    patch.object(BP, "_playwright_executable_path", return_value=""), \
+                    patch.object(BP, "_system_browser_available", return_value=False), \
                     patch.object(BP, "_HEALTH_CACHE", {"ts": 0, "value": None}):
                 value = BP._browser_state({"channel": ""})
         self.assertTrue(value[0])
