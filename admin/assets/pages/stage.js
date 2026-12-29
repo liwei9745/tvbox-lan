@@ -248,7 +248,7 @@ export default async function stagePage(root){
         '<div class="quick-heading"><b>一键检测</b><span class="hint" id="healthMsg">读取中…</span></div>' +
         '<div class="quick-head-actions">' +
           '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
-          '<button class="btn ghost" id="btnAdv">高级工具</button>' +
+          '<button class="btn ghost" id="btnAdv" aria-expanded="false" aria-controls="advCard"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级工具</button>' +
         '</div>' +
       '</div>' +
       '<div class="quick-opts" role="group" aria-labelledby="quickOptsTitle" aria-describedby="quickOptsHelp">' +
@@ -277,17 +277,44 @@ export default async function stagePage(root){
       '<div class="hint" style="margin-top:8px">基础检查始终从 CMS 直连开始；上面四项是彼此独立的可选附加检测或发布策略，可任意组合。</div>' +
     "</div>" +
     '<div class="card" id="advCard" style="display:none">' +
-      '<div class="row"><b>高级工具</b><span class="hint">只在需要时用</span><span style="margin-left:auto"></span>' +
-        '<button class="btn ghost sm" id="btnScanAll" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
-        '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
-        '<button class="btn ghost sm" id="btnMulti" title="用 Globalping 从中国/香港/日本/美国节点探测故障源">外部拨测（故障源）</button>' +
-        '<button class="btn ghost sm" id="btnBrowser" title="自动检测源：解析桥未出媒体时用无头浏览器发现媒体（无需填写地址）">浏览器嗅探</button>' +
-        '<button class="btn ghost sm" id="btnLive">测活</button>' +
-        '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
-        '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
-        '<button class="btn ghost sm" id="btnJsScan">JS 源本地测试</button>' +
+      '<div class="adv-head">' +
+        '<span class="adv-head-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-sliders"/></svg></span>' +
+        '<div class="adv-heading"><b>高级工具</b><span>批量检测与专项操作，按需使用</span></div>' +
+        '<span class="adv-head-tip">不影响日常「一键检测」</span>' +
       "</div>" +
-      '<div class="hint" style="margin-top:8px">单源检测、转正等操作在结果行右侧；真机测试检测见上方第二个标签页。</div>' +
+      '<div class="adv-body">' +
+        '<div class="adv-grid">' +
+          '<button type="button" class="adv-tile" id="btnScanAll" title="对全部 CMS 源直连 API 检测（不依赖引擎）">' +
+            '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-database"/></svg></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">CMS 直连检测</span><span class="adv-tile-desc">全部 CMS 源直连 API 探测，不依赖引擎</span></span>' +
+          "</button>" +
+          '<button type="button" class="adv-tile" id="btnDeepAll" title="对全部源运行深度扫描（分类/详情/播放复核）">' +
+            '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-layers"/></svg></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">深度扫描全部</span><span class="adv-tile-desc">分类 / 详情 / 播放逐层复核，耗时较长</span></span>' +
+          "</button>" +
+          '<button type="button" class="adv-tile" id="btnMulti" title="用 Globalping 从中国/香港/日本/美国节点探测故障源">' +
+            '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-broadcast"/></svg></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">外部拨测（故障源）</span><span class="adv-tile-desc">多地区节点探测，判断网络/地区限制</span></span>' +
+          "</button>" +
+          '<button type="button" class="adv-tile adv-tile-accent" id="btnBrowser" title="自动检测源：解析桥未出媒体时用无头浏览器发现媒体（无需填写地址）">' +
+            '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-panel"/></svg></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">浏览器嗅探 <span class="adv-badge">自动检测</span></span><span class="adv-tile-desc">无需填地址；解析桥无媒体时用浏览器发现</span></span>' +
+          "</button>" +
+          '<button type="button" class="adv-tile" id="btnLive" title="重新测活全部站点（更新存活结果）">' +
+            '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-clock"/></svg></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">测活</span><span class="adv-tile-desc">重新探测全部站点存活，更新测活结果</span></span>' +
+          "</button>" +
+        "</div>" +
+        '<div class="adv-js">' +
+          '<div class="adv-js-head"><b>JS 源本地测试</b><span>执行 Node / Conflux 源的首页测试</span></div>' +
+          '<div class="adv-js-opts">' +
+            '<label class="adv-check" title="JS 测试通过即自动转正"><input type="checkbox" id="optJsPromote" checked><span>通过即转正</span></label>' +
+            '<label class="adv-check" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep"><span>深度校验（分类/详情/播放）</span></label>' +
+            '<button type="button" class="btn primary" id="btnJsScan"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-terminal"/></svg>运行 JS 源本地测试</button>' +
+          "</div>" +
+        "</div>" +
+        '<p class="adv-foot">单源检测、转正等操作在结果行右侧；真机测试请切换到上方「真机测试」标签页。以上工具均为可选，不影响日常一键检测。</p>' +
+      "</div>" +
     "</div>" +
     '<div class="card" id="jsCard" style="display:none">' +
       '<div class="row"><b>JS 源本地测试</b><span class="hint" id="jsMsg"></span><span style="margin-left:auto"></span>' +
@@ -366,9 +393,11 @@ export default async function stagePage(root){
 
   $("#quickBar").style.setProperty("--bar-top", ($(".topbar")?.offsetHeight || 64) + "px");
   wireAdb();
+  $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false");
   if(ADV_OPEN){ $("#advCard").style.display = ""; }
   $("#btnAdv").addEventListener("click", () => {
-    ADV_OPEN = !ADV_OPEN; $("#advCard").style.display = ADV_OPEN ? "" : "none"; writeState();
+    ADV_OPEN = !ADV_OPEN; $("#advCard").style.display = ADV_OPEN ? "" : "none";
+    $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false"); writeState();
   });
   $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
     MODE = b.dataset.mode; writeState(); paintMode();
@@ -378,13 +407,17 @@ export default async function stagePage(root){
   syncQuickOpts();
   $("#btnScanAll").addEventListener("click", async () => {
     const b = $("#btnScanAll");
-    b.disabled = true; b.textContent = "CMS 检测中…";
+    const label = b.querySelector(".adv-tile-title");
+    b.disabled = true; b.setAttribute("aria-busy", "true");
+    if(label) label.textContent = "CMS 检测中…";
     try{
       const r = await api("/api/cms/scan", {});
       toast("CMS 直连检测完成：接口可用 " + (r.okCount || 0) + " / " + (r.total || 0) + "，可播 " + (r.mediaCount || 0));
       await loadSummary();
     }catch(e){ toast(e.message, true); }
-    b.disabled = false; b.textContent = "CMS 直连检测";
+    if(label) label.textContent = "CMS 直连检测";
+    b.removeAttribute("aria-busy");
+    b.disabled = !((runtime.capabilities || {}).cmsDirect);
   });
   $("#btnDeepAll").addEventListener("click", async () => {
     try{ const r = await api("/api/deepscan", { force:true }); toast(r.started ? "深度扫描已开始" : (r.error || "未启动"), !r.started); pollAdvanced(); }

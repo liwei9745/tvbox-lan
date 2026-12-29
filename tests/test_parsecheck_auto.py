@@ -225,6 +225,21 @@ class ParsecheckAutoTests(unittest.TestCase):
         dash = (ROOT / "admin" / "assets" / "pages" / "dashboard.js").read_text(encoding="utf-8")
         self.assertNotIn("手动嗅探分享页", dash)
 
+    def test_advanced_tools_use_grouped_tiles_and_keep_button_ids(self):
+        stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
+        for needle in ('class="adv-tile"', "adv-tile-accent", 'id="btnScanAll"', 'id="btnDeepAll"',
+                       'id="btnMulti"', 'id="btnBrowser"', 'id="btnLive"', 'id="btnJsScan"',
+                       'id="optJsPromote"', 'id="optJsDeep"', 'class="adv-js"', 'class="adv-check"',
+                       'aria-controls="advCard"', "aria-expanded"):
+            self.assertIn(needle, stage)
+        css = (ROOT / "admin" / "assets" / "pages.css").read_text(encoding="utf-8")
+        for needle in (".adv-tile{", ".adv-tile:hover", ".adv-tile[disabled]", ".adv-tile.adv-tile-accent",
+                       ".adv-grid{", ".adv-check{", "@media (max-width:640px)"):
+            self.assertIn(needle, css)
+        app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
+        self.assertIn("pages.css?v=20261229", app)
+        self.assertIn("stage.js?v=20261229", app)
+
 
 if __name__ == "__main__":
     unittest.main()
