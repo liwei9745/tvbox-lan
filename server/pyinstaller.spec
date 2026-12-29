@@ -11,6 +11,7 @@ TOOLS = os.path.join(ROOT, "tools")
 
 datas = [
     (os.path.join(ADMIN, "admin.py"), "admin"),
+    (os.path.join(ADMIN, "data_location.py"), "admin"),
     (os.path.join(ADMIN, "shells.py"), "admin"),
     (os.path.join(ADMIN, "app.html"), "admin"),
     (os.path.join(ADMIN, "qrcode.js"), "admin"),
@@ -33,7 +34,7 @@ if os.path.exists(_probe_req):
     datas.append((_probe_req, "tools"))
 
 hidden = [
-    "admin", "shells", "player", "runner", "base", "base.spider",
+    "admin", "data_location", "shells", "player", "runner", "base", "base.spider",
     "source_network", "runtime_checks", "source_catalog", "portable_backup",
 ]
 hidden += collect_submodules("requests")

@@ -199,7 +199,8 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 
 - 启动时自动拉起内置服务端（PyInstaller 打包：Python 运行时 + requests/bs4/lxml/Pillow 等全部依赖 + 管理后台 + 试播服务）；
 - 就绪后直接在内置窗口加载工作台（`http://127.0.0.1:18090/app`），不依赖系统浏览器；
-- 数据目录：`<userData>/server-data`（Windows 在 `%APPDATA%\TVBox-LAN\server-data`）；
+- 数据目录：默认 `<userData>/server-data`（Windows 在 `%APPDATA%\TVBox-LAN\server-data`）；可在后台「设置 → 维护 → 数据保存目录」改到其他磁盘并一键迁移现有数据（整目录复制校验、自动重启生效、旧目录保留）；
+- Windows 安装器支持自选安装目录（向导中可修改）；安装目录与数据目录相互独立，覆盖安装/升级不丢数据；
 - 仍然保留「连接远程 NAS」的启动页：自动发现局域网服务 + 二维码，也能当纯客户端用；
 - 菜单「文件 → 启动页」可切回发现/二维码页；窗口关闭即停掉内置服务进程。
 
@@ -220,6 +221,10 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
 
 首次启动会在 `~/.tvbox-lan` 创建数据目录（Windows 为 `C:\Users\<你>\.tvbox-lan`）；默认端口：工作台 `18090`、试播 `18091`。
+Windows 还提供 Inno Setup 安装版 `TVBox-LAN-<版本>-server-windows-x64-setup.exe`（可自选安装目录、桌面快捷方式、可选开机自启），与 zip 并存。
+
+- 数据目录可在后台「设置 → 维护 → 数据保存目录」改到其他磁盘并一键迁移（整目录复制校验、自动重启、旧目录保留）；显式 `--data` 启动时仍优先于页面设置。Docker / Android 不支持此项（Docker 请改挂载卷）。
+
 常用参数：
 
 ```bash

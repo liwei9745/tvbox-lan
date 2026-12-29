@@ -36,6 +36,112 @@ function jsEngineStatus(je){
 function nodeStartupLabel(mode){
   return mode === "eager" ? "随服务启动" : mode === "on-demand" ? "按需启动" : "暂不可读";
 }
+
+let dataDirPollTimer = null;
+function stopDataDirPoll(){ if(dataDirPollTimer){ clearTimeout(dataDirPollTimer); dataDirPollTimer = null; } }
+async function fetchDataLocation(){
+  const r = await fetch("/api/data-location", { cache: "no-store" });
+  const j = await r.json().catch(() => ({ error: "响应不是 JSON" }));
+  if(!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+function dataDirShow(text, isErr){
+  const el = document.getElementById("dataDirStatus") || document.getElementById("dataDirMsg");
+  if(el){ el.textContent = text || ""; el.style.color = isErr ? "var(--bad, #f87171)" : ""; }
+}
+function dataDirFmtSize(n){
+  n = Number(n) || 0;
+  if(n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if(n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  return Math.max(0, Math.round(n / 1024)) + " KB";
+}
+function dataDirCardHtml(dl){
+  const cur = esc(dl.current || "");
+  if(dl.editable === false){
+    return '<div class="card"><div class="card-h"><b>数据保存目录</b></div>' +
+      '<div class="hint">当前目录：<span class="mono">' + cur + '</span></div>' +
+      '<div class="hint" style="margin-top:6px">' + esc(dl.reason || "当前环境不支持修改数据目录") + '</div></div>';
+  }
+  const sug = dl.suggestions || [];
+  let h = '<div class="hint">当前目录：<span class="mono">' + cur + '</span>' + (dl.label ? " · " + esc(dl.label) : "") + '</div>';
+  if(dl.saved && !dl.savedInUse) h += '<div class="hint" style="margin-top:6px;color:var(--warn, #f59e0b)">已保存目录不可用，已回退到当前目录：' + esc(dl.saved) + '</div>';
+  if(dl.previous) h += '<div class="hint" style="margin-top:6px">上次迁移前的旧目录（保留）：<span class="mono">' + esc(dl.previous) + '</span></div>';
+  h += '<div class="field" style="margin-top:10px"><span>新的数据保存目录（绝对路径）</span>' +
+    '<input id="dataDirInput" list="dataDirList" placeholder="例如 D:\\TVBox-LAN-Data 或 /vol1/1000/tvbox-lan-data" autocomplete="off"></div>';
+  if(sug.length){
+    h += '<datalist id="dataDirList">' + sug.map(s => '<option value="' + esc(s) + '"></option>').join("") + '</datalist>';
+    h += '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">' + sug.slice(0, 4).map(s => '<button class="btn ghost sm" type="button" data-datadir-fill="' + esc(s) + '">' + esc(s) + '</button>').join("") + '</div>';
+  }
+  h += '<label class="row hint" style="margin-top:10px;gap:6px"><input id="dataDirMigrate" type="checkbox" checked>迁移现有数据到新目录（整目录复制并校验，旧目录保留）</label>';
+  h += '<div class="hint" style="margin-top:6px">勾选：目标目录必须为空或不存在，迁移完成后自动重启并改用新目录；不勾选：仅切换目录，新目录中已有的数据会被直接使用（适合切回旧目录）。</div>';
+  h += '<div class="row" style="margin-top:12px"><button class="btn primary sm" id="btnApplyDataDir" type="button">应用并重启</button></div>';
+  h += '<div id="dataDirStatus" class="hint" role="status" style="margin-top:8px"></div>';
+  return card("数据保存目录", h);
+}
+function startDataDirPoll(){
+  stopDataDirPoll();
+  const tick = async () => {
+    try{
+      const dl = await fetchDataLocation();
+      const m = dl.migration || {};
+      if(m.state === "running"){
+        dataDirShow("正在迁移：" + (m.phase || "复制中") + " · " + (m.files || 0) + "/" + (m.totalFiles || 0) + " 个文件 · " + (m.percent || 0) + "%（" + dataDirFmtSize(m.bytes) + " / " + dataDirFmtSize(m.totalBytes) + "）");
+        dataDirPollTimer = setTimeout(tick, 800);
+        return;
+      }
+      if(m.state === "error"){
+        dataDirShow("迁移失败：" + (m.error || "未知错误"), true);
+        const b = document.getElementById("btnApplyDataDir");
+        if(b) b.removeAttribute("aria-disabled");
+        return;
+      }
+      if(m.state === "done" || dl.switched){
+        const rs = String(m.restart || "");
+        if(rs === "manual" || rs.indexOf("手动") === 0){
+          dataDirShow(rs === "manual" ? "数据目录已切换，请手动重启服务后生效。" : rs, true);
+          return;
+        }
+        dataDirShow("迁移完成：" + (m.files || 0) + " 个文件（" + dataDirFmtSize(m.bytes) + "），正在重启服务…");
+        waitDataDirRestart();
+        return;
+      }
+      dataDirPollTimer = setTimeout(tick, 1000);
+    }catch(e){
+      dataDirPollTimer = setTimeout(tick, 1200);
+    }
+  };
+  tick();
+}
+function waitDataDirRestart(){
+  stopDataDirPoll();
+  const started = Date.now();
+  let sawDown = false;
+  let n = 0;
+  const tick = async () => {
+    n++;
+    try{
+      const dl = await fetchDataLocation();
+      const m = dl.migration || {};
+      const rs = String(m.restart || "");
+      if(rs === "manual" || rs.indexOf("手动") === 0){
+        dataDirShow(rs === "manual" ? "数据目录已切换，请手动重启服务后生效。" : rs, true);
+        return;
+      }
+      if(dl && dl.ok && (sawDown || Date.now() - started > 4500)){
+        dataDirShow("服务已就绪，正在刷新页面…");
+        setTimeout(() => location.reload(), 600);
+        return;
+      }
+    }catch(e){ sawDown = true; }
+    if(n > 90){
+      dataDirShow("服务未在预期时间内恢复，请手动重启（桌面版：关闭后重新打开；独立版：关闭窗口后重新运行）。", true);
+      return;
+    }
+    dataDirPollTimer = setTimeout(tick, 1200);
+  };
+  dataDirPollTimer = setTimeout(tick, 1200);
+}
+
 export default async function settingsPage(root){
   const curTab = setTab();
   let svTimer = null;
@@ -48,7 +154,7 @@ export default async function settingsPage(root){
       '<div class="set-group" data-g="scan"><div id="cScan"></div><div id="cL5"></div><div id="cTv"></div></div>' +
       '<div class="set-group" data-g="publish"><div id="cPublish"></div><div id="cNotify"></div></div>' +
       '<div class="set-group" data-g="source"><div id="cCreds"></div><div id="cQr"></div></div>' +
-      '<div class="set-group" data-g="maint"><div id="cService"></div><div id="cMaint"></div></div>' +
+      '<div class="set-group" data-g="maint"><div id="cService"></div><div id="cDataDir"></div><div id="cMaint"></div></div>' +
     "</div>";
   function applySetTab(id){
     const q = new URLSearchParams((location.hash.split("?")[1] || ""));
@@ -79,13 +185,15 @@ export default async function settingsPage(root){
   }
   async function load(){
     if(svTimer){ clearInterval(svTimer); svTimer=null; }
-    let st = {}, state = {}, pub = {}, creds = [], ro = {}, rt = {capabilities:{}};
+    stopDataDirPoll();
+    let st = {}, state = {}, pub = {}, creds = [], ro = {}, rt = {capabilities:{}}, dl = null;
     try{ st = await api("/api/settings"); }catch(e){}
     try{ state = await api("/api/state"); }catch(e){}
     try{ pub = await api("/api/publish"); }catch(e){}
     try{ creds = (await api("/api/creds")).items || []; }catch(e){}
     try{ ro = (await api("/api/rollout")).config || {}; }catch(e){}
     try{ rt = await api("/api/runtime"); }catch(e){}
+    try{ dl = await fetchDataLocation(); }catch(e){}
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
     const sites = state.sites || [];
@@ -305,6 +413,45 @@ export default async function settingsPage(root){
         ((maint.backups || []).length ? (maint.backups || []).slice(0, 3).map(esc).join("<br>") : "暂无") + "</div>" +
       '<div class="row" style="margin-top:12px"><button class="btn danger sm" id="btnPrune">清理失效源</button>' +
         '<a class="btn ghost sm" href="#/backup" style="margin-left:auto">备份中心</a></div>');
+
+    $("#cDataDir").innerHTML = dl ? dataDirCardHtml(dl) : "";
+    if(dl){
+      const box = $("#cDataDir");
+      box.querySelectorAll("[data-datadir-fill]").forEach(b => b.addEventListener("click", () => {
+        const inp = $("#dataDirInput");
+        if(inp){ inp.value = b.getAttribute("data-datadir-fill") || ""; inp.focus(); }
+      }));
+      const btn = $("#btnApplyDataDir");
+      if(btn) btn.addEventListener("click", async (ev) => {
+        const button = ev.currentTarget;
+        if(button.getAttribute("aria-disabled") === "true") return;
+        const inp = $("#dataDirInput");
+        const path = ((inp && inp.value) || "").trim();
+        const migEl = $("#dataDirMigrate");
+        const migrate = !!(migEl && migEl.checked);
+        if(!path){ dataDirShow("请填写新的数据保存目录", true); return; }
+        const tip = migrate ? "并迁移现有数据（复制到新目录，旧目录保留）" : "不迁移，直接使用该目录中已有的数据（若为空则从头开始）";
+        if(!confirm("将数据保存目录切换为：\n" + path + "\n\n" + tip + "。\n\n服务会自动重启以生效，继续？")) return;
+        button.setAttribute("aria-disabled", "true");
+        dataDirShow("正在校验目标目录…");
+        try{
+          const r = await api("/api/data-location", { path, migrate });
+          if(r.started) startDataDirPoll(); else waitDataDirRestart();
+        }catch(e){
+          dataDirShow("失败：" + e.message, true);
+          toast(e.message, true);
+          button.removeAttribute("aria-disabled");
+        }
+      });
+      const m = dl.migration || {};
+      if(m.state === "running"){ startDataDirPoll(); }
+      else if(dl.switched){
+        const rs = String(m.restart || "");
+        if(rs === "manual" || rs.indexOf("手动") === 0){
+          dataDirShow(rs === "manual" ? "数据目录已切换，请手动重启服务后生效。" : rs, true);
+        } else { waitDataDirRestart(); }
+      }
+    }
 
     const svResult = await api("/api/service/status").catch(() => ({ok:false}));
     const sv = svResult.ok === false ? {ok:false}: (svResult.ok ? svResult : {ok:false});
