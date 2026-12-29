@@ -1,0 +1,245 @@
+"""Browser sniff UX: automatic source selection / batch parsecheck tests."""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "admin"))
+sys.path.insert(0, str(ROOT / "tests"))
+from test_cms_search_gate import load_admin  # noqa: E402
+
+SITES = [
+    {"key": "c1", "name": "可解析源一", "api": "http://example.com/c1", "type": 1},
+    {"key": "c2", "name": "可解析源二", "api": "http://example.com/c2", "type": 1},
+    {"key": "m1", "name": "优酷分享页", "api": "http://example.com/m1", "type": 1},
+    {"key": "d1", "name": "失效源", "api": "http://example.com/d1", "type": 1},
+    {"key": "p1", "name": "夸克网盘源", "api": "http://example.com/p1", "type": 1},
+]
+
+
+def _summary(statuses):
+    return {"ok": True, "items": [{"key": k, "name": k, "status": st} for k, st in statuses.items()],
+            "counts": {st: list(statuses.values()).count(st) for st in set(statuses.values())},
+            "total": len(statuses)}
+
+
+class ParsecheckAutoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.root = self.base / "root"
+        self.root.mkdir()
+        env_old = {}
+        for k in ("TVBOX_DESKTOP", "TVBOX_INPROC", "TVBOX_DATA", "TVBOX_STANDALONE", "TVBOX_ANDROID_TV"):
+            env_old[k] = os.environ.pop(k, None)
+        self._env_old = env_old
+        self.addCleanup(self._restore_env)
+        self.env = patch.dict(os.environ, {"TVBOX_LOCATION_FILE": str(self.base / "loc.json"),
+                                           "TVBOX_CONFIG_DIR": str(self.base / "cfg"),
+                                           "TVBOX_NO_RELAUNCH": "1"}, clear=False)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.mod = load_admin(str(self.root))
+        self.mod.ensure_dirs()
+        cfg = self.mod.load_cfg()
+        cfg["sites"] = [dict(s) for s in SITES]
+        cfg["lives"] = []
+        self.mod.save_cfg(cfg, "test")
+        with self.mod.PARSECHECK_LOCK:
+            self.mod.PARSECHECK.update(running=False, done=0, total=0, started=None, finished=None,
+                                       results={}, scope="", selected_by="", keys=[], cancelled=False, error="")
+
+    def _restore_env(self):
+        for k, v in self._env_old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def _wait(self, timeout=8.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self.mod.PARSECHECK_LOCK:
+                if not self.mod.PARSECHECK.get("running"):
+                    return
+            time.sleep(0.02)
+
+    def _run(self, keys=None, scope="auto"):
+        started = self.mod.start_parsecheck(keys or [], scope=scope)
+        self._wait()
+        return started
+
+    def test_auto_selects_client_sources_and_named_candidates_excluding_pan(self):
+        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "p1": "pan"})
+        with patch.object(self.mod, "health_summary", return_value=summary):
+            keys, by = self.mod.select_parsecheck_keys("auto")
+        self.assertEqual(by, "auto")
+        self.assertEqual(set(keys), {"c1", "c2", "m1"})
+        # client sources come before name-matched candidates
+        self.assertEqual(keys[:2], ["c1", "c2"])
+
+    def test_auto_falls_back_to_all_non_pan_when_no_candidates(self):
+        summary = _summary({"c1": "ok", "c2": "dead", "m1": "ok", "d1": "untested", "p1": "pan"})
+        with patch.object(self.mod, "health_summary", return_value=summary), \
+                patch.object(self.mod, "PARSE_AUTO_MARKS", ()):
+            keys, by = self.mod.select_parsecheck_keys("auto")
+        self.assertEqual(by, "auto-all")
+        self.assertEqual(set(keys), {"c1", "c2", "m1", "d1"})
+        self.assertNotIn("p1", keys)
+
+    def test_all_scope_selects_every_configured_source(self):
+        keys, by = self.mod.select_parsecheck_keys("all")
+        self.assertEqual(by, "all")
+        self.assertEqual(keys, ["c1", "c2", "m1", "d1", "p1"])
+
+    def test_explicit_keys_honored_and_unknown_ignored(self):
+        with patch.object(self.mod, "_parsecheck_one", return_value={"status": "weak", "step": "play", "error": "x"}):
+            started = self.mod.start_parsecheck(["c1", "nope", "d1"], scope="all")
+            self.assertTrue(started)
+            self._wait()
+        with self.mod.PARSECHECK_LOCK:
+            self.assertEqual(set(self.mod.PARSECHECK["results"]), {"c1", "d1"})
+            self.assertEqual(self.mod.PARSECHECK["selected_by"], "explicit")
+            self.assertEqual(self.mod.PARSECHECK["scope"], "custom")
+
+    def test_start_parsecheck_runs_auto_pipeline_and_persists_metadata(self):
+        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "p1": "pan"})
+        results = {
+            "c1": {"status": "browser", "step": "browser", "media": "cdn.example.com/live.m3u8",
+                   "browser": {"ok": True, "error_code": "OK", "elapsed_ms": 12, "media": ["cdn.example.com/live.m3u8"],
+                               "best_redacted": "cdn.example.com/live.m3u8", "video": {"found": True, "ready_state": 4}}},
+            "c2": {"status": "bridged", "step": "play", "media": "cdn.example.com/v.m3u8"},
+            "m1": {"status": "weak", "step": "play", "error": "未发现媒体"},
+        }
+        with patch.object(self.mod, "health_summary", return_value=summary), \
+                patch.object(self.mod, "_parsecheck_one", side_effect=lambda k: dict(results[k])):
+            started = self.mod.start_parsecheck([], scope="auto")
+            self.assertTrue(started)
+            self._wait()
+        with self.mod.PARSECHECK_LOCK:
+            st = dict(self.mod.PARSECHECK)
+        self.assertFalse(st["running"])
+        self.assertEqual(st["done"], 3)
+        self.assertEqual(st["total"], 3)
+        self.assertEqual(st["scope"], "auto")
+        self.assertEqual(st["selected_by"], "auto")
+        self.assertEqual(set(st["results"]), {"c1", "c2", "m1"})
+        self.assertEqual(st["results"]["c1"]["status"], "browser")
+        self.assertFalse(st["cancelled"])
+        saved = json.loads(Path(self.mod.PARSECHECK_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(saved["selected_by"], "auto")
+        self.assertEqual(saved["scope"], "auto")
+        self.assertEqual(saved["keys"], ["c1", "c2", "m1"])
+        self.assertEqual(saved["done"], 3)
+        # never auto-promotes/publishes
+        for k in ("c1", "c2", "m1"):
+            site = self.mod.load_cfg()["sites"]
+            self.assertFalse(any(s.get("key") == k and s.get("stage") == "promoted" for s in site))
+
+    def test_no_candidates_reports_error_and_does_not_hang(self):
+        with patch.object(self.mod, "select_parsecheck_keys", return_value=([], "auto")):
+            started = self.mod.start_parsecheck([], scope="auto")
+        self.assertFalse(started)
+        with self.mod.PARSECHECK_LOCK:
+            self.assertFalse(self.mod.PARSECHECK["running"])
+            self.assertEqual(self.mod.PARSECHECK["total"], 0)
+            self.assertIn("没有可检测", self.mod.PARSECHECK["error"])
+
+    def test_cancel_stops_scheduling_pending_sources(self):
+        calls = []
+
+        def fake_one(key):
+            calls.append(key)
+            with self.mod.PARSECHECK_LOCK:
+                self.mod.PARSECHECK["cancelled"] = True
+            return {"status": "weak", "step": "play", "error": "x"}
+
+        with patch.object(self.mod, "PARSE_WORKERS", 1), \
+                patch.object(self.mod, "_parsecheck_one", side_effect=fake_one), \
+                patch.object(self.mod, "select_parsecheck_keys", return_value=(["c1", "c2", "m1", "d1"], "auto")):
+            self.assertTrue(self.mod.start_parsecheck([], scope="auto"))
+            self._wait()
+        with self.mod.PARSECHECK_LOCK:
+            st = dict(self.mod.PARSECHECK)
+        self.assertTrue(st["cancelled"])
+        self.assertFalse(st["running"])
+        self.assertLessEqual(st["done"], 2)
+        self.assertLessEqual(len(calls), 2)
+        self.assertEqual(len(st["results"]), st["done"])
+
+    def test_api_parsecheck_passes_scope_and_supports_cancel(self):
+        handler = object.__new__(self.mod.Handler)
+        handler.send_json = lambda body, code=200: (code, body)
+        with patch.object(self.mod, "start_parsecheck", return_value=True) as start:
+            with self.mod.PARSECHECK_LOCK:
+                self.mod.PARSECHECK.update(scope="all", selected_by="all", total=5, running=True, error="")
+            code, body = self.mod.api_parsecheck(handler, {"scope": "all"})
+        self.assertEqual(code, 200)
+        start.assert_called_once_with([], scope="all")
+        self.assertTrue(body["started"])
+        self.assertEqual(body["scope"], "all")
+        self.assertEqual(body["total"], 5)
+        self.assertEqual(body["selectedBy"], "all")
+        self.assertEqual(body["error"], "")
+        # cancel
+        with self.mod.PARSECHECK_LOCK:
+            self.mod.PARSECHECK.update(running=True, cancelled=False)
+        code, body = self.mod.api_parsecheck(handler, {"action": "cancel"})
+        self.assertEqual(code, 200)
+        self.assertTrue(body["cancelled"])
+        with self.mod.PARSECHECK_LOCK:
+            self.assertTrue(self.mod.PARSECHECK["cancelled"])
+            self.mod.PARSECHECK.update(running=False, cancelled=False)
+
+    def test_api_parsecheck_zero_candidates_error(self):
+        handler = object.__new__(self.mod.Handler)
+        handler.send_json = lambda body, code=200: (code, body)
+        with patch.object(self.mod, "start_parsecheck", return_value=False):
+            with self.mod.PARSECHECK_LOCK:
+                self.mod.PARSECHECK.update(scope="auto", selected_by="auto", total=0, running=False, error="没有可检测的源")
+            code, body = self.mod.api_parsecheck(handler, {"scope": "auto"})
+        self.assertEqual(code, 200)
+        self.assertFalse(body["started"])
+        self.assertIn("没有可检测", body["error"])
+
+    def test_ui_prioritizes_auto_detection_without_manual_url_in_main_flow(self):
+        page = (ROOT / "admin" / "assets" / "pages" / "browser.js").read_text(encoding="utf-8")
+        for needle in ("自动检测待解析源", "检测全部源", "data-parse-auto", "data-parse-all",
+                       "data-parse-stop", "高级：手动 URL 嗅探", "/api/parsecheck"):
+            self.assertIn(needle, page)
+        self.assertNotIn("parseKeys", page)
+        self.assertNotIn("开始解析检查", page)
+        # manual URL stays available only inside the collapsed advanced section
+        self.assertLess(page.index("自动检测待解析源"), page.index("高级：手动 URL 嗅探"))
+        stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
+        for needle in ('id="brAuto"', 'id="brAll"', 'id="brStop"', "/api/parsecheck", "不用填写地址"):
+            self.assertIn(needle, stage)
+        self.assertNotIn('id="brUrl"', stage)
+        self.assertNotIn('id="brSniff"', stage)
+        dash = (ROOT / "admin" / "assets" / "pages" / "dashboard.js").read_text(encoding="utf-8")
+        self.assertNotIn("手动嗅探分享页", dash)
+
+    def test_advanced_tools_use_grouped_tiles_and_keep_button_ids(self):
+        stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
+        for needle in ('class="adv-tile"', "adv-tile-accent", 'id="btnScanAll"', 'id="btnDeepAll"',
+                       'id="btnMulti"', 'id="btnBrowser"', 'id="btnLive"', 'id="btnJsScan"',
+                       'id="optJsPromote"', 'id="optJsDeep"', 'class="adv-js"', 'class="adv-check"',
+                       'aria-controls="advCard"', "aria-expanded"):
+            self.assertIn(needle, stage)
+        css = (ROOT / "admin" / "assets" / "pages.css").read_text(encoding="utf-8")
+        for needle in (".adv-tile{", ".adv-tile:hover", ".adv-tile[disabled]", ".adv-tile.adv-tile-accent",
+                       ".adv-grid{", ".adv-check{", "@media (max-width:640px)"):
+            self.assertIn(needle, css)
+        app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
+        self.assertIn("pages.css?v=20261229", app)
+        self.assertIn("stage.js?v=20261229", app)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,6 +41,18 @@ def mock_requests(context, kind, errors, busy=False):
         "/api/browser/status": {"ok": True, "configured": True, "available": False, "service": "tvbox-browser-probe",
                                 "playwright": False, "browser": "chromium", "version": "", "active": 0,
                                 "max_concurrent": 2, "base": "", "error": "浏览器嗅探服务不可用"},
+        "/api/data-location": {
+            "ok": True, "current": "/data", "data": "/data/data", "saved": "", "effective": "/data",
+            "savedInUse": False, "previous": "", "default": "/root/.tvbox-lan",
+            "kind": kind, "label": runtime["label"], "editable": False,
+            "reason": ("Docker 部署请通过 compose 挂载卷（/srv）更改数据目录；容器内切换不会持久化" if docker
+                       else "Android 的数据保存目录由应用管理，暂不支持在 Web 中修改"),
+            "switched": False,
+            "migration": {"state": "idle", "phase": "", "path": "", "source": "", "error": "",
+                          "files": 0, "totalFiles": 0, "bytes": 0, "totalBytes": 0,
+                          "startedAt": 0, "finishedAt": 0, "previous": "", "restart": "", "percent": 0},
+            "suggestions": [],
+        },
     }
     if busy:
         statuses = (["pan"] * 10 + ["dead"] * 3 + ["untested"] * 185

@@ -31,7 +31,7 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 | 8 | **服务端代理设置** | 后台可配 http/socks5 代理，试播、导入、测活、播放代理立即生效 |
 | 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 使用随包内置并校验 SHA-256 的脚本快照离线导入，保存到本地。第三方源，实际播放取决于外部站点、JAR/脚本运行环境与网络 |
 | 10 | **在线更新** | 后台定时检查新版本并在侧栏显示提醒；「版本更新」页按运行端/ABI 自动匹配安装包；GitHub 直连 + 实测可用镜像线路（gh-proxy.org / ghproxy.net / gh-proxy.com），Range 实测后自动选最优，也可手动选线路并记住；下载失败自动换线；下载前自动备份；Android 可直接下载并拉起系统安装器 |
-| 11 | **健康趋势 + 浏览器嗅探（v0.5 P1）** | 「健康趋势」7/30/90 天面板与资源库 sparkline（每日快照，影子模式）；Docker 全合一**内置**浏览器嗅探（Playwright headless shell，开箱即用）：无头 Chromium 从 JS 分享页嗅探媒体并回退解析检查，未安装环境自动禁用（见下文「健康趋势与浏览器嗅探」） |
+| 11 | **健康趋势 + 浏览器嗅探（v0.5 P1）** | 「健康趋势」7/30/90 天面板与资源库 sparkline（每日快照，影子模式）；Docker 全合一**内置**浏览器嗅探（Playwright headless shell，开箱即用）：**自动检测源（无需填写地址）**——解析桥没出媒体时用无头 Chromium 从 JS 分享页嗅探媒体并回退，可自动挑选/检测全部源、实时进度与停止（见下文「健康趋势与浏览器嗅探」） |
 
 ## 架构
 
@@ -117,7 +117,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 ## 健康趋势与浏览器嗅探（P1）
 
 - **健康趋势**（内置，无需额外服务）：「源治理 → 健康趋势」按 7/30/90 天展示每日平均健康分、状态构成、进步/退步 Top5；资源库详情抽屉显示单源 30 天 sparkline。每日快照存 `data/health_history.json`，只存分数/状态/维度计数（不存 URL/名称/错误文本）；健康分仍为影子模式，不参与转正/发布。
-- **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。概览页「系统状态」与检测中心「高级工具」也提供状态与快捷入口。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
+- **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」与检测中心「高级工具 → 浏览器嗅探」以**自动检测源**为主、**无需填写任何地址**：点「自动检测待解析源」自动挑选状态为「可解析」的源和常见 JS 分享页候选（没有匹配时回退全部非网盘源），也可选「检测全部源」；逐个跑 首页 → 详情 → 播放 → 解析桥，解析桥没出媒体时用无头浏览器加载播放页回退（结果标记「浏览器发现」）。并发检测、实时进度、可随时停止；只做检测证据，不改变转正/发布。手动 URL 嗅探收进「高级」折叠，仅调试用。概览页「系统状态」提供状态与快捷入口。**未安装/未配置 `BROWSER_PROBE` 时自动检测仍可运行（仅解析桥步骤），不影响旧 parsecheck 结果。**
 
 **开箱即用（v0.5.0 起）**：Docker 全合一镜像与独立服务端 zip / 桌面一体版安装包均已内置 Playwright + Chromium headless shell（安装包约 +100~130MB）——下载解压/安装后直接启动即可用，无需任何配置（启动脚本自动设置浏览器路径并拉起探针；不想要可删除包内 `ms-playwright/` 目录）。仅在用「NAS 宿主机 Python 直跑」等裸环境时才需要手动安装（二选一：Playwright Chromium，或系统 Chrome/Edge）：
 
@@ -163,6 +163,7 @@ BROWSER_PROBE_TOKEN=<随机串> python tools/browser-probe.py --host 127.0.0.1 -
 - v0.3.49：Android 内嵌 Node 生命周期完善：JS 任务有界队列、单源取消与最近 20 条脱敏诊断；周期任务随服务退出。应用内「停止服务」会结束承载 Node 的 `:server` 进程（18097 随服务关闭）；「重启 App 重载内置 Node」只重建 `:server` 与当前界面，不再依赖后台拉起 Activity；小米 10（Android 13）按需/预启动双包与 HK1（Android 11，`c529ec7` 默认包）均通过 ADB 应用内验收。签名 APK 上传前核对提交、启动模式、包名、ABI、资产与签名并输出 `SHA256SUMS`。预设目录新增 4K-AV JZ定制 XBPQ / PY：XBPQ 完整保留客户端 `jar/ext` 配置，PY 使用随包脚本快照离线导入。预设目录同步刷新：ghfast.top 镜像改用 gh-proxy.org，恢复猫爪/豆儿公开共享鉴权入口，并以实测活跃的潇洒、神秘、泥潭、路也迢迢、catbox 猫源替换已下线的 Vox、嗷呜、雪乃与豆儿旧条目。电视端导入页支持遥控器方向键选中预设源并滚动页面，预设导入进度条与实时日志带运行态动效；未勾选时明确提示「请先勾选」。Android 默认仍预启动，按需包继续通过实验分支 `android.yml` 手动构建。
 - v0.3.50：**在线更新修复与全合一部署固化**。修复 v0.3.49 改为多 APK 命名（手机/TV × ABI）后更新页只认旧 `-android.apk` 的问题：Android 现按当前版本/ABI 自动选择安装包（附 universal 兼容包），下载与安装继续校验签名、包名与 versionCode；版本检测支持经镜像 API / `releases.atom` / 发布页回退，更新线路刷新为实测可用的 `gh-proxy.org`、`ghproxy.net`、`gh-proxy.com` 与直连，Range 实测后自动选最优，也支持手动选线并记住。全合一单容器成为推荐部署：镜像补齐 `tools/catpaw` 与 JS 执行器监听，入口脚本改用 POSIX 兼容监控（修复 dash 不支持 `wait -n` 导致容器启动即退出的问题），源码 standalone 找不到随包 Node 时回退系统 `node`；检测中心一键检测选项补充多选说明、可用条件与禁用原因。**Android 升级说明：v0.3.49 及更早因旧匹配规则无法在线发现新版本；v0.3.50 / v0.3.51 因更新桥未注入也无法应用内安装；Android 请手动安装 v0.3.52 或更新版本，从 v0.3.52 起后续更新可在线完成。**
 - v0.4.0：**检测质量 P0：健康分 2.0 / 真解码证据 / 抗误判网络层**。新增可解释加权健康分（搜索/详情/播放维度，搜索命中数、延迟与最近播放方向；旧 `health.json` 自动映射；资源库可按健康分排序并查看公式分解；**影子模式，不改变发布/转正/可用状态判定**）；媒体探测统一 `MEDIA_PROBE`，media-probe 输出 fps/bitrate 与稳定错误码（invalid data、no streams、HTTP 4xx/5xx、超时、network、ffprobe 缺失），深检仅对明确媒体失败降级；`_fetch_json` 支持 gzip、Content-Length 截断重读、408/429/5xx 有限重试与 Retry-After 封顶；新增 DoH 钉 IP 复验（仅网络类失败或空列表时触发，成功后同一探测的搜索/详情沿用 DoH 并留下 `via_doh` 证据，`TVBOX_DOH=0` 可全局关闭）。**Android 升级：v0.3.52 及以上可直接应用内在线升级到 v0.4.0；v0.3.50 / v0.3.51 及更早仍需手动安装一次 v0.3.52 或更新版本。**
+- v0.5.1：**开箱体验与观测完善**。Windows 桌面版安装器支持自选安装目录；独立版/桌面版可在「设置 → 维护 → 数据保存目录」修改数据保存位置并一键迁移（整目录复制校验、自动重启、旧目录保留）；浏览器嗅探改为**自动检测源**（无需填地址：自动挑选可解析源与常见 JS 分享页候选，也可检测全部源，支持并发、实时进度与停止）；检测中心「高级工具」按钮重做为带图标/说明的分组操作卡片；修复独立 Windows Inno Setup 安装包编译（SourceDir 相对路径）。
 - v0.5.0：**观测与嗅探 P1：健康趋势面板 + 浏览器播放嗅探（开箱即用）**。新增每日健康快照（`data/health_history.json`，只存分数/状态/维度计数，不存 URL/名称，90 天保留）与「健康趋势」页（7/30/90 天平均分折线、状态堆叠条、涨跌榜、逐源抽屉，影子模式）；资源库详情抽屉新增 30 天 sparkline。新增可选 `browser-probe`：无头 Chromium 真实加载 JS 分享页，捕获 m3u8/mp4 等媒体请求与 video 状态，解析桥未出媒体时自动回退（结果标记「浏览器发现」，不改变转正/发布）；**Docker 全合一镜像、独立服务端 zip、桌面一体版安装包均已内置 Playwright + Chromium headless shell，下载即用无需安装**（独立 Windows 另提供 Inno Setup 安装器 `*-setup.exe`，含中文向导/桌面快捷方式/可选开机自启）；带 SSRF 防护（私网/组播/metadata 拦截、非规范 IPv4 归一化、本地校验代理防重定向与 DNS 重绑定）与全链路脱敏（只存 host/文件名）。独立 Windows 安装器可勾选开机自启与桌面图标。
 - v0.3.53：**Android 更新兜底与说明修正**。Android 平台若检测不到本机安装器桥（旧版或异常构建），更新页不再给出无效的“下载安装包”按钮，而是明确提示并引导到 GitHub 发布页手动下载；同步修正 v0.3.50 / v0.3.51 的 Android 升级条件说明。
 - v0.3.52：**Android 更新桥热修**。修复 `MainActivity` 设置自己的 WebViewClient 后没有把 `onPageStarted/onPageFinished` 转发给 `UpdateBridge`，导致 `window.TVBoxAndroid` 未注入、更新页按钮只显示“下载安装包”而无法走原生下载/安装的问题；同时移除 `UpdateBridge` 对 `webViewClient` 的覆盖。**v0.3.50 / v0.3.51 的 Android 端需手动安装 v0.3.52 一次；从 v0.3.52 起后续版本可应用内在线升级。**
@@ -199,7 +200,8 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 
 - 启动时自动拉起内置服务端（PyInstaller 打包：Python 运行时 + requests/bs4/lxml/Pillow 等全部依赖 + 管理后台 + 试播服务）；
 - 就绪后直接在内置窗口加载工作台（`http://127.0.0.1:18090/app`），不依赖系统浏览器；
-- 数据目录：`<userData>/server-data`（Windows 在 `%APPDATA%\TVBox-LAN\server-data`）；
+- 数据目录：默认 `<userData>/server-data`（Windows 在 `%APPDATA%\TVBox-LAN\server-data`）；可在后台「设置 → 维护 → 数据保存目录」改到其他磁盘并一键迁移现有数据（整目录复制校验、自动重启生效、旧目录保留）；
+- Windows 安装器支持自选安装目录（向导中可修改）；安装目录与数据目录相互独立，覆盖安装/升级不丢数据；
 - 仍然保留「连接远程 NAS」的启动页：自动发现局域网服务 + 二维码，也能当纯客户端用；
 - 菜单「文件 → 启动页」可切回发现/二维码页；窗口关闭即停掉内置服务进程。
 
@@ -220,6 +222,10 @@ iOS 说明：iOS 不允许普通 App 常驻后台运行本地服务，建议 iPh
 下载地址（GitHub Releases）：https://github.com/liwei9745/tvbox-lan/releases
 
 首次启动会在 `~/.tvbox-lan` 创建数据目录（Windows 为 `C:\Users\<你>\.tvbox-lan`）；默认端口：工作台 `18090`、试播 `18091`。
+Windows 还提供 Inno Setup 安装版 `TVBox-LAN-<版本>-server-windows-x64-setup.exe`（可自选安装目录、桌面快捷方式、可选开机自启），与 zip 并存。
+
+- 数据目录可在后台「设置 → 维护 → 数据保存目录」改到其他磁盘并一键迁移（整目录复制校验、自动重启、旧目录保留）；显式 `--data` 启动时仍优先于页面设置。Docker / Android 不支持此项（Docker 请改挂载卷）。
+
 常用参数：
 
 ```bash

@@ -39,31 +39,105 @@ if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
         pass
 
 
+def _res_dir():
+    """资源目录：PyInstaller = _MEIPASS；源码 = 仓库根（含 admin/）或脚本所在目录。"""
+    rd = getattr(sys, "_MEIPASS", None)
+    if rd:
+        return rd
+    here = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.dirname(here)
+    return cand if os.path.isdir(os.path.join(cand, "admin")) else here
+
+
+def _load_data_location():
+    """加载共享的 admin/data_location.py（admin 与 standalone 共用同一份指针逻辑）。"""
+    admin_dir = os.path.join(_res_dir(), "admin")
+    if admin_dir not in sys.path:
+        sys.path.insert(0, admin_dir)
+    import data_location
+    return data_location
+
+
+def _wait_port_released(port, timeout=20.0):
+    """重启助手：等待旧进程释放端口后再启动新实例。"""
+    import socket
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.3)
+        try:
+            if s.connect_ex(("127.0.0.1", int(port))) != 0:
+                return True
+        finally:
+            s.close()
+        time.sleep(0.25)
+    return False
+
+
 def _data_root():
-    """可写数据目录：优先 TVBOX_DATA；否则用户目录下 .tvbox-lan；再不行用程序同级的 tvbox-lan-data。"""
+    """可写数据目录解析。
+
+    优先级：
+    1. 显式 --data / 非桌面模式下的 TVBOX_DATA 环境变量（高级用户显式指定，最高）
+    2. Web 设置里保存的数据目录（重启后生效；桌面版 Electron 传入的默认 TVBOX_DATA 不覆盖它）
+    3. 默认：~/.tvbox-lan → 程序同级 tvbox-lan-data → 当前目录 tvbox-lan-data
+    """
     # Desktop and standalone installations do not use the Docker bridge.
     os.environ.setdefault("JS_DEV", "http://127.0.0.1:18097")
     os.environ.setdefault("ADB_AGENT", "http://127.0.0.1:18099")
+    loc = None
+    try:
+        loc = _load_data_location()
+    except Exception as e:
+        print("[data] location module unavailable:", e, flush=True)
     candidates = []
     env = os.environ.get("TVBOX_DATA", "").strip()
-    if env:
+    desktop = os.environ.get("TVBOX_DESKTOP") == "1"
+    explicit = bool(os.environ.get("TVBOX_DATA_CLI") == "1") or (bool(env) and not desktop)
+    if env and explicit:
         candidates.append(env)
+    saved = ""
+    if loc is not None:
+        try:
+            rec = loc.read_location()
+            saved = (rec or {}).get("path") or ""
+        except Exception:
+            saved = ""
+    if saved:
+        candidates.append(saved)
+    if env and not explicit:
+        candidates.append(env)  # Electron 默认数据目录（仅当未保存自选目录时使用）
     home = os.path.expanduser("~")
     candidates.append(os.path.join(home, ".tvbox-lan"))
     here = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
     candidates.append(os.path.join(here, "tvbox-lan-data"))
     candidates.append(os.path.join(os.getcwd(), "tvbox-lan-data"))
+    seen = set()
+    tried = []
+    saved_failed = False
     for base in candidates:
+        try:
+            key = os.path.normcase(os.path.abspath(base))
+        except Exception:
+            key = str(base)
+        if key in seen:
+            continue
+        seen.add(key)
+        tried.append(base)
         try:
             os.makedirs(base, exist_ok=True)
             probe = os.path.join(base, ".write-test")
             with open(probe, "w") as f:
                 f.write("ok")
             os.remove(probe)
+            if saved_failed:
+                print("[data] saved data dir unavailable: %s ; using fallback: %s" % (saved, base), flush=True)
             return base
         except Exception:
+            if saved and key == os.path.normcase(os.path.abspath(saved)):
+                saved_failed = True
             continue
-    raise RuntimeError("no writable data directory (tried: %s)" % ", ".join(candidates))
+    raise RuntimeError("no writable data directory (tried: %s)" % ", ".join(tried))
 
 
 _JSDEV_PROC = None
@@ -234,6 +308,14 @@ def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "--tvbox-runner":
         run_runner()
         return
+    # 数据目录切换后的自动重启：先等旧进程释放端口（由 admin 拉起本进程时设置）
+    _relaunch_port = os.environ.pop("TVBOX_RELAUNCH_WAIT_PORT", "").strip()
+    if _relaunch_port:
+        try:
+            _wait_port_released(int(_relaunch_port))
+        except Exception:
+            pass
+    os.environ["TVBOX_STANDALONE"] = "1"
     ap = argparse.ArgumentParser(description="TVBox-LAN server")
     ap.add_argument("--port", type=int, default=0, help="admin port (default 18090)")
     ap.add_argument("--player-port", type=int, default=0, help="player port (default 18091)")
@@ -242,6 +324,7 @@ def main():
     args = ap.parse_args()
     if args.data:
         os.environ["TVBOX_DATA"] = args.data
+        os.environ["TVBOX_DATA_CLI"] = "1"
     admin_port = args.port or int(os.environ.get("TVBOX_ADMIN_PORT", "18090"))
     player_port = args.player_port or int(os.environ.get("TVBOX_PLAYER_PORT", "18091"))
 
@@ -300,7 +383,7 @@ def main():
     print("  admin: %s" % url, flush=True)
     print("  config: http://127.0.0.1:%d/arcane.json" % admin_port, flush=True)
     print("  data: %s" % root_data, flush=True)
-    if not args.no_browser:
+    if not args.no_browser and not os.environ.get("TVBOX_RELAUNCHED"):
         open_browser_later(url)
     try:
         admin_mod.main()

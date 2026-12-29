@@ -228,7 +228,13 @@ async function startBundledServer() {
     serverProc = null;
     return false;
   }
-  serverProc.on("exit", () => { serverProc = null; });
+  serverProc.on("exit", (code) => {
+    serverProc = null;
+    // 数据保存目录切换后，内置服务以退出码 75 请求重启；这里自动重新拉起，保持进程可追踪
+    if (code === 75 && !isQuitting && !IS_SMOKE) {
+      setTimeout(() => { startBundledServer().catch(() => {}); }, 700);
+    }
+  });
   return await waitReady(LOCAL_BASE, 25000);
 }
 

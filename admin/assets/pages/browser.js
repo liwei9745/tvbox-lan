@@ -1,4 +1,4 @@
-/* ============ pages/browser.js：浏览器嗅探（P1-2） ============ */
+/* ============ pages/browser.js：浏览器嗅探（自动检测源为主，手动 URL 仅高级调试） ============ */
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 
@@ -19,6 +19,7 @@ const PARSE_STATUS = {
   weak: { label: "weak", cls: "warn" },
   fail: { label: "fail", cls: "bad" }
 };
+const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
 
 export default async function browserPage(root){
   const box = document.createElement("div");
@@ -40,16 +41,16 @@ export default async function browserPage(root){
         tag("Playwright " + (status.playwright ? "就绪" : "未就绪")) +
         tag((status.browser || "chromium") + (status.version ? " " + status.version : "")) +
         tag("并发 " + (Number(status.active) || 0) + "/" + (Number(status.max_concurrent) || 0)) +
-        '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。浏览器嗅探仅用于手动嗅探与解析检查回退，不参与全量扫描/发布。</div>';
+        '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。自动检测时，解析桥没出媒体的源会交给无头浏览器回退；只保存脱敏证据，不自动改变转正/发布。</div>';
     }
     const base = status.base || "未配置 BROWSER_PROBE";
     const err = status.error ? "：" + esc(status.error) : "";
     const probeUrl = esc("http://<NAS>:18093");
     return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("未连接", "warn") + '</div>' +
-      '<div class="hint" style="margin-top:8px">未检测到浏览器嗅探服务（<span class="mono">' + esc(base) + '</span>）' + err + '。未安装时主服务与解析桥完全不受影响。</div>' +
-      '<div class="hint" style="margin-top:10px">在 NAS 上可选安装（<b>不进入主镜像</b>）：</div>' +
+      '<div class="hint" style="margin-top:8px">未检测到浏览器嗅探服务（<span class="mono">' + esc(base) + '</span>）' + err + '。自动检测仍可运行（只做解析桥检查，没有浏览器回退）；主服务不受影响。</div>' +
+      '<div class="hint" style="margin-top:10px">可选安装/启动探针：</div>' +
       '<pre class="mono" style="background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;margin:6px 0;font-size:12px">pip install -r tools/requirements-browser.txt' + String.fromCharCode(10) + 'playwright install chromium' + String.fromCharCode(10) + 'BROWSER_PROBE_TOKEN=... python tools/browser-probe.py</pre>' +
-      '<div class="hint" style="margin-top:6px">然后在主服务环境设置 <span class="mono">BROWSER_PROBE=' + probeUrl + '</span> 与相同的 <span class="mono">BROWSER_PROBE_TOKEN</span>，重启主服务后点「刷新状态」。完整步骤见 部署说明。</div>';
+      '<div class="hint" style="margin-top:6px">然后在主服务环境设置 <span class="mono">BROWSER_PROBE=' + probeUrl + '</span> 与相同的 <span class="mono">BROWSER_PROBE_TOKEN</span>，重启主服务后点「刷新状态」。Docker / 独立 zip / 桌面一体版已内置，通常无需手动安装。</div>';
   }
 
   function sniffResultHtml(){
@@ -91,10 +92,24 @@ export default async function browserPage(root){
     return s || "-";
   }
 
+  function parseStats(d){
+    const counts = { bridged: 0, browser: 0, weak: 0, fail: 0 };
+    Object.values((d || {}).results || {}).forEach(r => {
+      const st = (r && r.status) || "fail";
+      if(st in counts) counts[st] += 1;
+    });
+    return counts;
+  }
+
   function parseProgress(){
     const d = parseData || {};
-    if(d.running) return "进行中：" + (Number(d.done) || 0) + " / " + (Number(d.total) || 0);
-    if(d.finished) return "上次完成：" + fmtStamp(d.finished) + "（" + Object.keys(d.results || {}).length + " 个结果）";
+    const c = parseStats(d);
+    const found = c.bridged + c.browser;
+    const scope = d.scope ? (SCOPE_LABEL[d.scope] || d.scope) + "，" : "";
+    if(d.running) return "进行中：" + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) +
+      " · 浏览器发现 " + c.browser + " · 解析桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
+    if(d.cancelled) return "已停止：" + scope + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) + "，发现媒体 " + found;
+    if(d.finished) return "上次完成：" + fmtStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
     return "尚未运行";
   }
 
@@ -102,7 +117,7 @@ export default async function browserPage(root){
     const d = parseData || {};
     const results = d.results || {};
     const keys = Object.keys(results);
-    if(!keys.length) return empty("暂无解析检查结果", "点击「开始解析检查」；默认会挑选名称含 FoFo/优酷/君念/初见/影巢/手机影院/第九短剧 的候选源（最多 12 个）。");
+    if(!keys.length) return empty("暂无检测结果", "点「自动检测待解析源」即可开始，无需填写地址。默认挑选状态为「可解析」的源和常见 JS 分享页候选；没有匹配时会检测全部非网盘源。");
     const rows = keys.map(k => {
       const r = results[k] || {};
       const st = r.status || "fail";
@@ -115,7 +130,7 @@ export default async function browserPage(root){
         const bOk = !!ev.ok;
         const v = ev.video || {};
         browserNote = '<div class="hint" style="margin-top:4px">浏览器：' + esc(bOk ? "发现媒体" : errLabel(ev.error_code)) +
-          ' · ' + (Number(ev.elapsed_ms) || 0) + ' ms' + (bOk && v.found ? ' · video readyState=' + (Number(v.ready_state) || 0) : '') + '</div>';
+          ' · ' + (Number(ev.elapsed_ms) || 0) + " ms" + (bOk && v.found ? ' · video readyState=' + (Number(v.ready_state) || 0) : '') + '</div>';
       }
       return '<tr><td><div>' + esc(sites[k] || k) + '</div><div class="hint mono">' + esc(k) + '</div></td>' +
         '<td>' + tag(meta.label, meta.cls) + '</td>' +
@@ -129,7 +144,20 @@ export default async function browserPage(root){
     const dis = !(status && status.available);
     return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div>',
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
-      card("手动 URL 嗅探",
+      card("自动检测源",
+        '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
+        '<div class="hint">自动挑选规则：状态为「可解析」的源 + 名称含常见 JS 分享页的候选；没有匹配时检测全部非网盘源。每个源最长约 1–2 分钟，全部源可能较久，可随时停止。</div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
+          '<button type="button" class="btn primary" id="btnParseScan" data-parse-auto>自动检测待解析源</button>' +
+          '<button type="button" class="btn ghost" id="btnParseAll" data-parse-all>检测全部源</button>' +
+          '<button type="button" class="btn ghost" id="btnParseStop" data-parse-stop>停止</button>' +
+          '<button type="button" class="btn ghost sm" data-refresh-parse>刷新结果</button>' +
+          '<span class="hint" id="parseProgress" style="align-self:center">' + parseProgress() + '</span>' +
+        '</div>' +
+        (dis ? '<div class="hint" style="margin-top:8px">浏览器嗅探服务未连接：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>' : '') +
+        '<div id="parsePanel" style="margin-top:10px">' + parseTableHtml() + '</div>') +
+      '<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">高级：手动 URL 嗅探（调试用，通常不需要）</summary>' +
+        '<div style="margin-top:10px">' +
         '<div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">' +
           '<label class="field" style="flex:1;min-width:260px"><span>播放页 / 分享页 URL（仅 http/https）</span><input id="sniffUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://example.com/share/xxxx"></label>' +
           '<label class="field" style="width:120px"><span>总超时（秒）</span><input id="sniffTimeout" type="number" min="5" max="60" value="20"></label>' +
@@ -137,19 +165,11 @@ export default async function browserPage(root){
           '<button type="button" class="btn" id="btnSniff" data-sniff' + (dis ? ' disabled' : '') + '>开始嗅探</button>' +
         '</div>' +
         '<div id="sniffDisabledHint" style="margin-top:8px">' +
-          (dis ? '<div class="hint">服务未连接，手动嗅探已禁用。安装并启动 browser-probe 后点「刷新状态」。</div>'
+          (dis ? '<div class="hint">服务未连接，手动嗅探已禁用。启动 browser-probe 后点「刷新状态」。</div>'
                : '<div class="hint">真实加载页面并自动尝试点击播放；只保存脱敏后的媒体地址（host/path），不保存 query token、Cookie 或请求头。</div>') +
         '</div>' +
-        '<div id="sniffResult" style="margin-top:12px">' + sniffResultHtml() + '</div>') +
-      card("解析候选源扫描",
-        '<div class="hint" style="margin-bottom:8px">先走「首页 → 详情 → 播放 → 解析桥」；解析桥未出媒体且 browser-probe 可用时，自动用无头浏览器加载播放页寻找媒体，结果标记为「浏览器发现」。只扫描候选源，不改变转正/发布。</div>' +
-        '<label class="field" style="max-width:680px"><span>候选源 key（可选，每行或逗号分隔；留空使用默认候选，最多 12 个）</span><textarea id="parseKeys" rows="2" placeholder="留空 = 默认候选（名称含 FoFo/优酷/君念/初见/影巢/手机影院/第九短剧）"></textarea></label>' +
-        '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
-          '<button type="button" class="btn" id="btnParseScan" data-parse-scan>开始解析检查</button>' +
-          '<button type="button" class="btn ghost sm" data-refresh-parse>刷新结果</button>' +
-          '<span class="hint" id="parseProgress" style="align-self:center">' + parseProgress() + '</span>' +
-        '</div>' +
-        '<div id="parsePanel" style="margin-top:10px">' + parseTableHtml() + '</div>');
+        '<div id="sniffResult" style="margin-top:12px">' + sniffResultHtml() + '</div>' +
+        '</div></details>';
   }
 
   async function refreshStatus(){
@@ -181,7 +201,19 @@ export default async function browserPage(root){
     const hint = box.querySelector("#sniffDisabledHint");
     if(hint) hint.innerHTML = avail
       ? '<div class="hint">真实加载页面并自动尝试点击播放；只保存脱敏后的媒体地址（host/path），不保存 query token、Cookie 或请求头。</div>'
-      : '<div class="hint">服务未连接，手动嗅探已禁用。安装并启动 browser-probe 后点「刷新状态」。</div>';
+      : '<div class="hint">服务未连接，手动嗅探已禁用。启动 browser-probe 后点「刷新状态」。</div>';
+  }
+
+  function syncParseControls(){
+    const running = !!(parseData && parseData.running);
+    ["#btnParseScan", "#btnParseAll"].forEach(sel => {
+      const b = box.querySelector(sel);
+      if(b) b.disabled = running;
+    });
+    const stop = box.querySelector("#btnParseStop");
+    if(stop) stop.disabled = !running;
+    const prog = box.querySelector("#parseProgress");
+    if(prog) prog.textContent = parseProgress();
   }
 
   async function refreshParse(){
@@ -191,6 +223,7 @@ export default async function browserPage(root){
     if(panel) panel.innerHTML = parseTableHtml();
     const prog = box.querySelector("#parseProgress");
     if(prog) prog.textContent = parseProgress();
+    syncParseControls();
   }
 
   function schedulePoll(){
@@ -202,7 +235,7 @@ export default async function browserPage(root){
         if(!box.isConnected) return;
         await refreshParse();
         schedulePoll();
-      }, 2000);
+      }, 1500);
     }
   }
 
@@ -239,22 +272,29 @@ export default async function browserPage(root){
     }
   }
 
-  async function startParseScan(){
-    const raw = ((box.querySelector("#parseKeys") || {}).value || "");
-    const keys = raw.split(/[^A-Za-z0-9_-]+/).filter(Boolean).slice(0, 12);
-    const btn = box.querySelector("#btnParseScan");
-    if(btn) btn.disabled = true;
+  async function startParseScan(scope){
+    if(scope === "all" && !confirm("将逐个检测全部源（首页/详情/播放/解析桥，必要时浏览器回退），可能耗时较长；运行中可随时点「停止」。继续？")) return;
     try{
-      const r = await api("/api/parsecheck", { keys: keys });
-      const total = Number(r.total) || 0;
-      if(r.started && total > 0) toast("解析检查已开始（" + total + " 个候选）");
-      else if(r.started) toast("没有匹配的候选源（请检查 key 是否存在于资源库）", true);
-      else toast("已有解析检查在运行，请稍候", true);
+      const r = await api("/api/parsecheck", { scope });
+      if(r.started){
+        toast(scope === "all" ? "已开始检测全部源（" + (Number(r.total) || 0) + " 个）" : "已开始自动检测（" + (Number(r.total) || 0) + " 个源）");
+      } else {
+        toast(r.error || "已有解析检查在运行，请稍候", true);
+      }
     }catch(e){
-      toast("启动解析检查失败：" + e.message, true);
+      toast("启动检测失败：" + e.message, true);
     }
     if(!box.isConnected) return;
-    if(btn) btn.disabled = false;
+    await refreshParse();
+    schedulePoll();
+  }
+
+  async function stopParseScan(){
+    try{
+      const r = await api("/api/parsecheck", { action: "cancel" });
+      toast(r.cancelled ? "正在停止检测…" : "当前没有运行中的检测");
+    }catch(e){ toast("停止失败：" + e.message, true); }
+    if(!box.isConnected) return;
     await refreshParse();
     schedulePoll();
   }
@@ -265,9 +305,11 @@ export default async function browserPage(root){
       syncStatusUi();
       return;
     }
-    if(ev.target.closest("[data-sniff]")){ await doSniff(); return; }
-    if(ev.target.closest("[data-parse-scan]")){ await startParseScan(); return; }
+    if(ev.target.closest("[data-parse-auto]")){ await startParseScan("auto"); return; }
+    if(ev.target.closest("[data-parse-all]")){ await startParseScan("all"); return; }
+    if(ev.target.closest("[data-parse-stop]")){ await stopParseScan(); return; }
     if(ev.target.closest("[data-refresh-parse]")){ await refreshParse(); schedulePoll(); return; }
+    if(ev.target.closest("[data-sniff]")){ await doSniff(); return; }
   });
   box.addEventListener("keydown", (ev) => {
     if(ev.key === "Enter" && ev.target && ev.target.id === "sniffUrl"){
@@ -280,5 +322,6 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
+  syncParseControls();
   schedulePoll();
 }

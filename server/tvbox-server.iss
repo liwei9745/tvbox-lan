@@ -8,7 +8,7 @@
 #endif
 
 [Setup]
-AppId={{7E1A2C64-9B3F-4E8D-A51C-5A0B7C9E0001}}
+AppId={{7E1A2C64-9B3F-4E8D-A51C-5A0B7C9E0001}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=TVBox-LAN
@@ -17,7 +17,9 @@ DefaultGroupName=TVBox-LAN Server
 UninstallDisplayName=TVBox-LAN Server
 OutputBaseFilename=TVBox-LAN-{#AppVersion}-server-windows-x64-setup
 OutputDir=setup-out
-SourceDir=dist\tvbox-lan-server
+; 相对 .iss 所在目录（server/）→ 仓库根 dist/tvbox-lan-server
+SourceDir=..\dist\tvbox-lan-server
+DisableDirPage=no
 Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible

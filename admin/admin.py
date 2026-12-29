@@ -30,7 +30,7 @@ import threading
 import time
 import zipfile
 import zlib
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from datetime import datetime
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +57,7 @@ import health_score
 import health_history
 import doh_pin
 import subscription_policy
+import data_location
 
 ROOT = os.environ.get("ROOT", "/srv")
 # 资源目录：优先 TVBOX_RES_DIR（独立版/打包时由入口指定）；PyInstaller = sys._MEIPASS；否则 = ROOT
@@ -105,6 +106,13 @@ HEALTH_FILE = os.path.join(ROOT, "data", "health.json")
 HEALTH_LOCK = threading.Lock()
 HEALTH_HISTORY_FILE = os.path.join(ROOT, "data", "health_history.json")
 HEALTH_HISTORY_LOCK = threading.Lock()
+# 数据保存目录切换 / 迁移状态（仅当前进程有效）
+DATA_MIGRATION_LOCK = threading.Lock()
+DATA_SWITCHED = False
+DATA_MIGRATION = {"state": "idle", "phase": "", "path": "", "source": "", "error": "",
+                  "files": 0, "totalFiles": 0, "bytes": 0, "totalBytes": 0,
+                  "startedAt": 0, "finishedAt": 0, "previous": "", "restart": ""}
+_ADMIN_SERVER = None
 try:
     HEALTH_HISTORY_DAYS = max(7, min(90, int(os.environ.get("HEALTH_HISTORY_DAYS", "90") or 90)))
 except Exception:
@@ -489,6 +497,204 @@ def load_settings():
 def save_settings(d):
     atomic_write(SETTINGS_FILE, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
 
+
+def data_migration_status():
+    with DATA_MIGRATION_LOCK:
+        d = dict(DATA_MIGRATION)
+    total = d.get("totalBytes") or 0
+    if d.get("state") == "running":
+        d["percent"] = min(99, int(round(100.0 * (d.get("bytes") or 0) / total))) if total else 0
+    else:
+        d["percent"] = 100 if d.get("state") == "done" else 0
+    return d
+
+
+def data_location_view():
+    rt = update_runtime()
+    kind = rt.get("kind") or ""
+    saved = {}
+    try:
+        saved = data_location.read_location() or {}
+    except Exception:
+        saved = {}
+    standalone = os.environ.get("TVBOX_STANDALONE") == "1"
+    editable = kind not in ("android", "docker") and standalone
+    reason = ""
+    if kind == "android":
+        reason = "Android 的数据保存目录由应用管理，暂不支持在 Web 中修改"
+    elif kind == "docker":
+        reason = "Docker 部署请通过 compose 挂载卷（/srv）更改数据目录；容器内切换不会持久化"
+    elif not standalone:
+        reason = "当前是直接启动的管理后台（非独立版/桌面一体版入口），数据目录由启动参数决定，无法在 Web 中切换"
+    saved_path = saved.get("path") or ""
+    in_use = False
+    if saved_path:
+        try:
+            in_use = os.path.normcase(os.path.abspath(saved_path)) == os.path.normcase(os.path.abspath(ROOT))
+        except Exception:
+            in_use = False
+    return {"ok": True, "current": ROOT, "data": DATA, "saved": saved_path, "effective": ROOT,
+            "savedInUse": in_use, "previous": saved.get("previous") or "",
+            "default": data_location.default_data_root(), "kind": kind, "label": rt.get("label") or "",
+            "editable": editable, "reason": reason, "switched": bool(DATA_SWITCHED),
+            "migration": data_migration_status(),
+            "suggestions": data_location.suggestions(ROOT) if editable else []}
+
+
+def _stop_admin_background():
+    srv = _ADMIN_SERVER
+    if srv is not None:
+        try:
+            srv._stop_background.set()
+        except Exception:
+            pass
+
+
+def _relaunch_argv():
+    """构造自动重启的命令行：保留原参数，但去掉显式 --data（否则重启后仍用旧目录）。"""
+    if getattr(sys, "frozen", False):
+        raw = [sys.executable] + list(sys.argv[1:])
+    else:
+        raw = [sys.executable] + list(sys.argv)
+    out = []
+    i = 0
+    while i < len(raw):
+        a = raw[i]
+        if a == "--data":
+            i += 2
+            continue
+        if isinstance(a, str) and a.startswith("--data="):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def _trigger_admin_restart():
+    """切换数据目录后重启服务。返回 "auto"（已安排自动重启）或 "manual"（需用户手动重启）。"""
+    if os.environ.get("TVBOX_NO_RELAUNCH") == "1":
+        return "manual"
+    kind = update_runtime().get("kind") or ""
+    if kind.startswith("desktop-"):
+        # Electron 主进程监听退出码 75，并重新拉起内置服务
+        def _exit_desktop():
+            time.sleep(0.4)
+            os._exit(75)
+        threading.Thread(target=_exit_desktop, daemon=True).start()
+        return "auto"
+    if os.environ.get("TVBOX_STANDALONE") == "1":
+        cmd = _relaunch_argv()
+        env = os.environ.copy()
+        # 显式数据目录环境变量不能压过刚保存的新目录指针
+        env.pop("TVBOX_DATA", None)
+        env.pop("TVBOX_DATA_CLI", None)
+        env["TVBOX_RELAUNCH_WAIT_PORT"] = str(PORT)
+        env["TVBOX_RELAUNCHED"] = "1"
+        kwargs = {"cwd": os.getcwd(), "env": env, "stdin": subprocess.DEVNULL,
+                  "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            kwargs["start_new_session"] = True
+        subprocess.Popen(cmd, **kwargs)
+        def _exit_standalone():
+            time.sleep(0.6)
+            os._exit(0)
+        threading.Thread(target=_exit_standalone, daemon=True).start()
+        return "auto"
+    return "manual"
+
+
+def _schedule_restart_after_switch():
+    def _go():
+        time.sleep(1.2)
+        try:
+            how = _trigger_admin_restart()
+        except Exception as e:
+            with DATA_MIGRATION_LOCK:
+                DATA_MIGRATION["restart"] = "手动重启：" + str(e)[:120]
+            return
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION["restart"] = "auto" if how == "auto" else "manual"
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def _run_data_migration(src, dst):
+    global DATA_SWITCHED
+    def _progress(files, bytes_, total_files, total_bytes):
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION.update({"files": int(files), "bytes": int(bytes_),
+                                   "totalFiles": int(total_files), "totalBytes": int(total_bytes),
+                                   "percent": min(99, int(round(100.0 * int(bytes_) / int(total_bytes)))) if int(total_bytes) else 0})
+    try:
+        res = data_location.migrate_tree(src, dst, progress=_progress)
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION["phase"] = "校验完成，切换目录"
+            DATA_SWITCHED = True  # 先挡住新的写请求，再写指针
+        try:
+            data_location.write_location(dst, previous=src)
+        except Exception:
+            DATA_SWITCHED = False
+            raise
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION.update({"state": "done", "phase": "已完成，正在重启服务",
+                                   "finishedAt": int(time.time()), "error": "",
+                                   "files": int(res.get("files") or 0), "bytes": int(res.get("bytes") or 0),
+                                   "totalFiles": int(res.get("files") or 0), "totalBytes": int(res.get("bytes") or 0),
+                                   "percent": 100, "restart": "scheduled"})
+        _schedule_restart_after_switch()
+    except Exception as e:
+        DATA_SWITCHED = False
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION.update({"state": "error", "phase": "迁移失败", "error": str(e)[:300],
+                                   "finishedAt": int(time.time()), "restart": ""})
+
+
+def api_data_location_start(body):
+    """POST /api/data-location：{path, migrate} 切换数据目录（可选迁移）。返回 (status, payload)。"""
+    global DATA_SWITCHED
+    view = data_location_view()
+    if not view["editable"]:
+        return 400, {"ok": False, "error": view["reason"] or "当前环境不支持修改数据目录"}
+    if DATA_MIGRATION.get("state") == "running":
+        return 409, {"ok": False, "error": "数据迁移正在进行，请等待完成"}
+    if DATA_SWITCHED:
+        return 409, {"ok": False, "error": "数据目录已切换，请等待服务重启完成"}
+    migrate = body.get("migrate", True)
+    if isinstance(migrate, str):
+        migrate = migrate.strip().lower() not in ("0", "false", "no", "off", "")
+    migrate = bool(migrate)
+    try:
+        target = data_location.validate_target(ROOT, body.get("path"), migrate=migrate)
+    except data_location.DataLocationError as e:
+        return 400, {"ok": False, "error": str(e)}
+    except Exception as e:
+        return 400, {"ok": False, "error": "目录校验失败：%s" % str(e)[:160]}
+    if migrate:
+        with DATA_MIGRATION_LOCK:
+            DATA_MIGRATION.update({"state": "running", "phase": "准备迁移", "path": target, "source": ROOT,
+                                   "error": "", "files": 0, "totalFiles": 0, "bytes": 0, "totalBytes": 0,
+                                   "startedAt": int(time.time()), "finishedAt": 0, "previous": ROOT,
+                                   "restart": "", "percent": 0})
+        _stop_admin_background()
+        threading.Thread(target=_run_data_migration, args=(ROOT, target), daemon=True).start()
+        return 200, {"ok": True, "started": True, "target": target}
+    # 不迁移：直接写入指针并重启（目标目录已有数据时相当于切换到该数据）
+    try:
+        data_location.write_location(target, previous=ROOT)
+    except Exception as e:
+        return 500, {"ok": False, "error": "保存数据目录设置失败：%s" % str(e)[:160]}
+    DATA_SWITCHED = True
+    _stop_admin_background()
+    with DATA_MIGRATION_LOCK:
+        DATA_MIGRATION.update({"state": "done", "phase": "已切换，正在重启服务", "path": target,
+                               "source": ROOT, "error": "", "files": 0, "totalFiles": 0,
+                               "bytes": 0, "totalBytes": 0, "startedAt": int(time.time()),
+                               "finishedAt": int(time.time()), "previous": ROOT, "restart": "scheduled",
+                               "percent": 100})
+    _schedule_restart_after_switch()
+    return 200, {"ok": True, "started": False, "switched": True, "target": target}
 
 def settings_view():
     st = load_settings()
@@ -3798,8 +4004,13 @@ def start_liveness():
 # ---------------------------------------------------------------- HTTP
 # ---------------------------------------------------------------- 解析候选批量验证（P4）
 PARSECHECK = {"running": False, "done": 0, "total": 0, "started": None,
-              "finished": None, "results": {}}
+              "finished": None, "results": {}, "scope": "", "selected_by": "",
+              "keys": [], "cancelled": False, "error": ""}
 PARSECHECK_LOCK = threading.Lock()
+try:
+    PARSE_WORKERS = max(1, min(6, int(os.environ.get("PARSE_CHECK_WORKERS", "3") or 3)))
+except Exception:
+    PARSE_WORKERS = 3
 
 
 def load_parsecheck():
@@ -3807,6 +4018,8 @@ def load_parsecheck():
         with open(PARSECHECK_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
         if isinstance(d, dict) and d.get("results"):
+            for k, dv in (("scope", ""), ("selected_by", ""), ("keys", []), ("cancelled", False), ("error", "")):
+                d.setdefault(k, dv)
             return d
     except Exception:
         pass
@@ -3819,6 +4032,11 @@ def save_parsecheck():
         payload = {"running": PARSECHECK["running"], "done": PARSECHECK["done"],
                    "total": PARSECHECK["total"], "started": PARSECHECK["started"],
                    "finished": PARSECHECK["finished"],
+                   "scope": PARSECHECK.get("scope") or "",
+                   "selected_by": PARSECHECK.get("selected_by") or "",
+                   "keys": list(PARSECHECK.get("keys") or []),
+                   "cancelled": bool(PARSECHECK.get("cancelled")),
+                   "error": PARSECHECK.get("error") or "",
                    "results": dict(PARSECHECK["results"]), "updated": int(time.time())}
     try:
         atomic_write(PARSECHECK_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
@@ -4199,37 +4417,121 @@ def _parsecheck_one(key):
     return out
 
 
-def start_parsecheck(keys):
+PARSE_AUTO_MARKS = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
+
+
+def select_parsecheck_keys(scope="auto"):
+    """自动挑选批量检测源，返回 (keys, selected_by)。
+
+    - scope="all"：全部已配置源；
+    - scope="auto"：优先「可解析(client)」状态的源 + 名称命中常见 JS 分享页的候选；
+      一个都没有时回退到全部非网盘源（避免用户点「自动检测」却 0 个候选）。
+    """
+    want_all = str(scope or "").strip().lower() == "all"
     with LOCK:
         cfg = load_cfg()
-    names = {s.get("key"): s.get("name") for s in cfg["sites"]}
-    if not keys:
-        marks = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
-        keys = [k for k, n in names.items() if n and any(m in n for m in marks)]
-    keys = [k for k in keys if k in names][:12]
+    sites = cfg.get("sites") or []
+    names = {str(s.get("key")): str(s.get("name") or "") for s in sites if s.get("key")}
+    all_keys = [str(s.get("key")) for s in sites if s.get("key")]
+    if want_all:
+        return all_keys, "all"
+    client_keys, pan_keys = [], set()
+    try:
+        for x in (health_summary().get("items") or []):
+            k = str(x.get("key") or "")
+            if not k or k not in names:
+                continue
+            st = x.get("status")
+            if st == "client":
+                client_keys.append(k)
+            elif st == "pan":
+                pan_keys.add(k)
+    except Exception:
+        pass
+    mark_keys = [k for k, n in names.items() if n and any(m in n for m in PARSE_AUTO_MARKS)]
+    keys = []
+    for k in client_keys + mark_keys:
+        if k in names and k not in pan_keys and k not in keys:
+            keys.append(k)
+    if keys:
+        return keys, "auto"
+    return [k for k in all_keys if k not in pan_keys], "auto-all"
+
+
+def start_parsecheck(keys, scope="auto"):
+    """启动批量解析检测（并发、可取消）。keys 非空时仅检测指定 key（最多 12 个）。"""
+    with LOCK:
+        cfg = load_cfg()
+    names = {s.get("key"): s.get("name") for s in cfg["sites"] if s.get("key")}
+    if keys:
+        selected = [str(k) for k in keys if str(k) in names][:12]
+        selected_by = "explicit"
+        scope = "custom"
+    else:
+        selected, selected_by = select_parsecheck_keys(scope)
+        scope = "all" if str(scope or "").strip().lower() == "all" else "auto"
     with PARSECHECK_LOCK:
         if PARSECHECK["running"]:
             return False
-        PARSECHECK.update(running=True, done=0, total=len(keys), started=now(),
-                          finished=None, results={})
+        PARSECHECK.update(running=True, done=0, total=len(selected), started=now(),
+                          finished=None, results={}, scope=scope, selected_by=selected_by,
+                          keys=list(selected), cancelled=False,
+                          error="" if selected else "没有可检测的源")
     save_parsecheck()
+    if not selected:
+        with PARSECHECK_LOCK:
+            PARSECHECK.update(running=False, finished=now())
+        save_parsecheck()
+        return False
 
     def worker():
+        pool = ThreadPoolExecutor(max_workers=PARSE_WORKERS)
+        it = iter(selected)
+        futs = {}
         try:
-            for k in keys:
-                res = _parsecheck_one(k)
-                with PARSECHECK_LOCK:
-                    PARSECHECK["results"][k] = res
-                    PARSECHECK["done"] += 1
-                save_parsecheck()
+            def submit_next():
+                try:
+                    k = next(it)
+                except StopIteration:
+                    return False
+                futs[pool.submit(_parsecheck_one, k)] = k
+                return True
+            for _ in range(PARSE_WORKERS):
+                if not submit_next():
+                    break
+            while futs:
+                done, _ = wait(list(futs.keys()), timeout=0.5, return_when=FIRST_COMPLETED)
+                for f in done:
+                    k = futs.pop(f)
+                    if PARSECHECK.get("cancelled"):
+                        continue
+                    try:
+                        res = f.result()
+                    except Exception as e:
+                        res = {"status": "fail", "step": "", "play_url": "", "parse": {},
+                               "error": "%s: %s" % (type(e).__name__, str(e)[:90])}
+                    with PARSECHECK_LOCK:
+                        if PARSECHECK.get("cancelled"):
+                            continue
+                        PARSECHECK["results"][k] = res
+                        PARSECHECK["done"] = int(PARSECHECK.get("done") or 0) + 1
+                    save_parsecheck()
+                if PARSECHECK.get("cancelled"):
+                    break
+                while len(futs) < PARSE_WORKERS and submit_next():
+                    pass
         finally:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except TypeError:
+                pool.shutdown(wait=False)
             with PARSECHECK_LOCK:
                 PARSECHECK["running"] = False
                 PARSECHECK["finished"] = now()
             save_parsecheck()
 
     threading.Thread(target=worker, daemon=True).start()
-    audit("parsecheck", "%d 个候选" % len(keys))
+    audit("parsecheck", "%d 个源（%s）" % (len(selected), selected_by))
     return True
 
 
@@ -5050,6 +5352,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 with open(target, "rb") as fh:
                     data = fh.read()
                 return self.send_text(data, ctype)
+            if path == "/api/data-location":
+                return self.send_json(data_location_view())
             if path == "/api/settings":
                 return self.send_json(settings_view())
             if path == "/api/tasks":
@@ -5606,8 +5910,16 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             body = self.body_json()
         except Exception as e:
             return self.send_json({"error": f"请求体解析失败: {e}"}, 400)
+        # 数据目录迁移/切换期间拒绝其它写请求（先读完请求体，避免 keep-alive 流错位）
+        if DATA_SWITCHED and path != "/api/data-location":
+            return self.send_json({"ok": False, "error": "数据目录已切换，服务正在重启，请稍候…", "restarting": True}, 503)
+        if DATA_MIGRATION.get("state") == "running" and path != "/api/data-location":
+            return self.send_json({"ok": False, "error": "数据正在迁移，请稍候完成后再操作…", "migrating": True}, 503)
 
         try:
+            if path == "/api/data-location":
+                code, payload = api_data_location_start(body)
+                return self.send_json(payload, code)
             if path == "/api/subscription-policy":
                 return api_subscription_policy(self, body)
             if path == "/api/import":
@@ -11801,19 +12113,35 @@ def api_browser_sniff(self, body):
 
 
 def api_parsecheck(self, body):
-    keys = body.get("keys")
+    if isinstance(body, dict) and str(body.get("action") or "") == "cancel":
+        with PARSECHECK_LOCK:
+            running = bool(PARSECHECK.get("running"))
+            if running:
+                PARSECHECK["cancelled"] = True
+        if running:
+            save_parsecheck()
+        return self.send_json({"ok": True, "cancelled": running})
+    keys = body.get("keys") if isinstance(body, dict) else None
     if not isinstance(keys, list):
         keys = []
     keys = [str(k) for k in keys][:12]
-    started = start_parsecheck(keys)
+    scope = str((body or {}).get("scope") or "auto") if isinstance(body, dict) else "auto"
+    started = start_parsecheck(keys, scope=scope)
     with PARSECHECK_LOCK:
-        total = PARSECHECK["total"]
-    return self.send_json({"ok": True, "started": started, "total": total})
+        total = int(PARSECHECK.get("total") or 0)
+        info = {"total": total, "scope": PARSECHECK.get("scope") or "",
+                "selectedBy": PARSECHECK.get("selected_by") or "",
+                "running": bool(PARSECHECK.get("running")),
+                "error": PARSECHECK.get("error") or ""}
+    err = "" if started else ("已有解析检查在运行，请稍候" if info["running"] else (info["error"] or "没有可检测的源"))
+    return self.send_json({"ok": True, "started": started, "total": total,
+                           "scope": info["scope"], "selectedBy": info["selectedBy"],
+                           "running": info["running"], "error": err})
 
 
 # ===== 更新检查：GitHub 直连 + 镜像质量测试 =====
 
-RELEASE_VERSION = "0.5.0"
+RELEASE_VERSION = "0.5.1"
 WEBDAV_FILE = os.path.join(DATA, "webdav.json")
 WEBDAV_PAIR_LOCK = threading.Lock()
 WEBDAV_PAIRS = {}
@@ -12449,6 +12777,7 @@ def make_http_server(host=None, port=None, handler=None):
 
 
 def start_server():
+    global _ADMIN_SERVER
     ensure_dirs()
     try:
         regen_configs(load_cfg())
@@ -12456,6 +12785,7 @@ def start_server():
         pass
     load_liveness()
     srv = make_http_server()
+    _ADMIN_SERVER = srv
     try:
         srv.start_background()
     except Exception:

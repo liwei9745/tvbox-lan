@@ -884,7 +884,7 @@ def test_route_wiring_and_no_chromium_in_server_image(self):
         self.assertIn("浏览器嗅探（可选）", dash)
         self.assertIn('href="#/browser"', dash)
         stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
-        for needle in ("btnBrowser", "brCard", "brSniff", "/api/browser/status", "/api/browser/sniff"):
+        for needle in ("btnBrowser", "brCard", "brAuto", "brAll", "brStop", "/api/browser/status", "/api/parsecheck"):
             self.assertIn(needle, stage)
         dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8").lower()
         self.assertNotIn("playwright", dockerfile)
