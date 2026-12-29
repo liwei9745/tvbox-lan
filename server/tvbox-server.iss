@@ -23,7 +23,7 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 WizardStyle=modern
-SetupIconFile=..\apps\tvbox-lan-desktop\assets\icon.ico
+SetupIconFile=setup-icon.ico
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"

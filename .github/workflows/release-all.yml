@@ -458,16 +458,19 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
+          Copy-Item "apps/tvbox-lan-desktop/assets/icon.ico" "dist/tvbox-lan-server/setup-icon.ico"
           choco install innosetup -y --no-progress
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           $version = ("${{ github.ref_name }}" -replace "^v", "")
           if ($version -notmatch "^\d") { $version = "0.0.0" }
-          & $iscc /DAppVersion=$version server/tvbox-server.iss
-          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::Inno Setup build failed; shipping zip only" } else {
-            Copy-Item "dist/tvbox-lan-server/setup-out/*.exe" "dist/" -Force
-            Get-ChildItem dist/*.exe | ForEach-Object { $_.Name }
+          & $iscc /DAppVersion=$version server/tvbox-server.iss 2>&1 | ForEach-Object { "$_" }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Inno Setup build failed; shipping zip only"
+            exit 0
           }
+          Copy-Item "dist/tvbox-lan-server/setup-out/*.exe" "dist/" -Force
+          Get-ChildItem dist/*.exe | ForEach-Object { $_.Name }
       - name: Zip (macOS/Linux)
         if: matrix.platform != 'windows'
         run: |
