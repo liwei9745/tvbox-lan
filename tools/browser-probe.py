@@ -396,6 +396,37 @@ def _system_browser_available(channel=""):
     return any(os.path.isfile(p) for p in candidates)
 
 
+def _headless_shell_installed():
+    """Return True when Playwright headless shell exists (--only-shell installs).
+
+    p.chromium.executable_path points at the full Chromium build; a --only-shell
+    image has chromium_headless_shell-* instead, so check the browser cache too.
+    """
+    import glob
+    bases = []
+    envp = str(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+    if envp:
+        bases.append(envp)
+    else:
+        bases.append(os.path.expanduser("~/.cache/ms-playwright"))
+        if os.name == "nt":
+            bases.append(os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright"))
+        elif sys.platform == "darwin":
+            bases.append(os.path.expanduser("~/Library/Caches/ms-playwright"))
+    for base in bases:
+        if not base or not os.path.isdir(base):
+            continue
+        for pat in ("chromium_headless_shell-*/**/headless_shell",
+                    "chromium_headless_shell-*/**/headless_shell.exe",
+                    "chromium_headless_shell-*/**/chrome-headless-shell*"):
+            try:
+                if any(os.path.isfile(hit) for hit in glob.glob(os.path.join(base, pat), recursive=True)):
+                    return True
+            except Exception:
+                pass
+    return False
+
+
 def _browser_state(cfg):
     """Return (playwright_installed, browser_ready, error). Cached for 60s.
     Uses existence checks (no browser launch) so /health stays fast; a browser
@@ -415,7 +446,7 @@ def _browser_state(cfg):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
             exe = p.chromium.executable_path
-        if exe and os.path.isfile(exe):
+        if (exe and os.path.isfile(exe)) or _headless_shell_installed():
             value = (True, True, "")
         elif _system_browser_available(str(cfg.get("channel") or "")):
             value = (True, True, "")

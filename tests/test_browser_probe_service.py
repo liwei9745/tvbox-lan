@@ -490,5 +490,28 @@ class BrowserSniffTests(unittest.TestCase):
                 pass
 
 
+class HeadlessShellDetectionTests(unittest.TestCase):
+    def test_detects_headless_shell_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / "chromium_headless_shell-1260" / "chrome-linux" / "headless_shell"
+            shell.parent.mkdir(parents=True)
+            shell.write_text("#!/bin/sh\n", encoding="utf-8")
+            with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": tmp}):
+                self.assertTrue(BP._headless_shell_installed())
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": tmp}):
+                self.assertFalse(BP._headless_shell_installed())
+
+    def test_health_accepts_headless_shell_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = Path(tmp) / "chromium_headless_shell-1260" / "chrome-linux" / "headless_shell"
+            shell.parent.mkdir(parents=True)
+            shell.write_text("#!/bin/sh\n", encoding="utf-8")
+            with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": tmp}), \
+                    patch.object(BP, "_HEALTH_CACHE", {"ts": 0, "value": None}):
+                value = BP._browser_state({"channel": ""})
+        self.assertTrue(value[0])
+        self.assertTrue(value[1], value[2])
+
 if __name__ == "__main__":
     unittest.main()
