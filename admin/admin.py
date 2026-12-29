@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import io
 import ipaddress
+import importlib
 import json
 import os
 import random
@@ -22,6 +23,7 @@ import re
 import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import tarfile
 import threading
@@ -124,6 +126,11 @@ REPO_URL = "https://github.com/liwei9745/tvbox-lan"
 PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
 BROWSER_PROBE = os.environ.get("BROWSER_PROBE", "http://172.17.0.1:18093").rstrip("/")
 BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
+# 开箱即用：BROWSER_PROBE_AUTOSTART=1（默认）时，若探针不可达且本机存在
+# tools/browser-probe.py + playwright，admin 会以子进程方式拉起它（仅回环）。
+BROWSER_PROBE_AUTOSTART = os.environ.get("BROWSER_PROBE_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off", "")
+_BROWSER_PROBE_PROC = {"proc": None, "ts": 0.0}
+_BROWSER_PROBE_PROC_LOCK = threading.Lock()
 BROWSER_PROBE_CODES = ("OK", "NO_MEDIA", "NAVIGATION_TIMEOUT", "INVALID_URL", "URL_BLOCKED",
                        "BROWSER_ERROR", "BROWSER_UNAVAILABLE", "PROBE_UNAVAILABLE", "BUSY")
 UPSTREAM = os.environ.get("UPSTREAM", "http://tvbox-lan").rstrip("/")
@@ -3869,6 +3876,82 @@ def _redact_probe_url(url):
         return "[url]"
 
 
+def _browser_probe_local_base():
+    """Loopback URL of a locally auto-started probe (never the Docker default
+    172.17.0.1, which only exists inside a container)."""
+    try:
+        u = urlparse(BROWSER_PROBE)
+        host = (u.hostname or "").lower()
+    except Exception:
+        return ""
+    if host in ("127.0.0.1", "localhost", "::1"):
+        try:
+            return "http://127.0.0.1:%d" % (u.port or 18093)
+        except (TypeError, ValueError):
+            return "http://127.0.0.1:18093"
+    return ""
+
+
+def _browser_probe_ensure_running():
+    """Best-effort local autostart of tools/browser-probe.py (open-the-box mode).
+
+    Only when: enabled, BROWSER_PROBE points at loopback, the script + playwright
+    exist, and no probe is already listening.  One attempt per 30s; the child
+    outlives API calls and is reused.  Never raises.
+    """
+    if not BROWSER_PROBE_AUTOSTART:
+        return
+    base = _browser_probe_local_base()
+    if not base:
+        return
+    # admin.py 与 tools/ 在源码树中同级；打包/容器布局由 entrypoint 负责启动，
+    # 这里对两种可能都做一次尝试。
+    candidates = [
+        os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "browser-probe.py")),
+        os.path.normpath(os.path.join(ADMIN_DIR, "tools", "browser-probe.py")),
+    ]
+    probe_py = next((p for p in candidates if os.path.isfile(p)), "")
+    if not probe_py:
+        return
+    try:
+        importlib.import_module("playwright")
+    except Exception:
+        return
+    with _BROWSER_PROBE_PROC_LOCK:
+        proc = _BROWSER_PROBE_PROC.get("proc")
+        if proc is not None and proc.poll() is not None:
+            _BROWSER_PROBE_PROC["proc"] = None
+            proc = None
+        if proc is not None:
+            return
+        if time.time() - float(_BROWSER_PROBE_PROC.get("ts") or 0) < 30:
+            return
+        try:
+            # Already running (e.g. started by the Docker entrypoint)?
+            req = Request(base + "/health", headers=_browser_probe_headers())
+            with urlopen(req, timeout=1.5) as r:
+                if isinstance(json.loads(r.read()), dict):
+                    _BROWSER_PROBE_PROC["ts"] = time.time()
+                    return
+        except Exception:
+            pass
+        try:
+            port = urlparse(base).port or 18093
+            if port < 1024:
+                return  # privileged/well-known port: never spawn on it
+            kw = {}
+            if os.name != "nt":
+                kw["start_new_session"] = True
+            proc = subprocess.Popen(
+                [sys.executable, "-B", probe_py, "--host", "127.0.0.1", "--port", str(port)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, cwd=os.path.dirname(probe_py), **kw)
+            _BROWSER_PROBE_PROC["proc"] = proc
+            _BROWSER_PROBE_PROC["ts"] = time.time()
+        except Exception:
+            _BROWSER_PROBE_PROC["ts"] = time.time()
+
+
 def browser_probe_status():
     """Check the optional browser-probe sidecar (short timeout, never raises)."""
     info = {"configured": bool(BROWSER_PROBE), "available": False, "service": "tvbox-browser-probe",
@@ -3883,6 +3966,7 @@ def browser_probe_status():
             d = json.loads(r.read())
     except Exception as e:
         info["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:80]))[:160]
+        _browser_probe_ensure_running()
         return info
     if not isinstance(d, dict):
         info["error"] = "浏览器嗅探服务返回格式异常"

@@ -20,6 +20,7 @@ requirements: [BRW-01, BRW-02, BRW-03, BRW-04]
 ## 关键决策与实现要点
 
 - **可选、可降级**：不配置/不启动 sidecar 时，手动嗅探返回 `PROBE_UNAVAILABLE`、parsecheck 跳过回退并保留旧 weak 语义；不进入全量扫描，不自动转正/发布。
+- **开箱即用（后续增强）**：Docker 全合一镜像内置 Playwright + headless shell（`--only-shell`），entrypoint 自动拉起并生成容器内 token；admin 另有 `BROWSER_PROBE_AUTOSTART=1` 兜底（仅回环、30s 限频、幂等、<1024 端口不启动、外部地址不拉起），本地/桌面部署在 tools/ 与 playwright 齐备时也能零配置可用。
 - **浏览器回退顺序/渠道**：优先 bundled Chromium；缺失时回退系统 `chrome`/`msedge`（`--channel`/`BROWSER_PROBE_CHANNEL` 可指定）；`/health` 的依赖/浏览器检查缓存 60s。
 - **URL 安全与 fake-IP**：严格拦截私网/回环/链路本地/metadata（metadata 在 `ALLOW_PRIVATE=1` 下仍拦截）；Clash/mihomo 会把公网域名解析到 `198.18.0.0/15`，默认放行该基准网段（`BROWSER_PROBE_BLOCK_BENCHMARK=1` 可关），否则 fake-IP 环境全部公网目标被误拦。
 - **脱敏分层**：sidecar 按契约返回 `url`（完整）与 `redacted`（scheme+host+path）；admin 只保存/返回脱敏值（media/best/page/error/title 均再处理），不存 Cookie/请求头/HTML/完整 media query token。parsecheck 既有 `play_url`/`parse` 字段保持旧行为。

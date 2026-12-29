@@ -31,7 +31,7 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 | 8 | **服务端代理设置** | 后台可配 http/socks5 代理，试播、导入、测活、播放代理立即生效 |
 | 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 使用随包内置并校验 SHA-256 的脚本快照离线导入，保存到本地。第三方源，实际播放取决于外部站点、JAR/脚本运行环境与网络 |
 | 10 | **在线更新** | 后台定时检查新版本并在侧栏显示提醒；「版本更新」页按运行端/ABI 自动匹配安装包；GitHub 直连 + 实测可用镜像线路（gh-proxy.org / ghproxy.net / gh-proxy.com），Range 实测后自动选最优，也可手动选线路并记住；下载失败自动换线；下载前自动备份；Android 可直接下载并拉起系统安装器 |
-| 11 | **健康趋势 + 浏览器嗅探（v0.5 P1）** | 「健康趋势」7/30/90 天面板与资源库 sparkline（每日快照，影子模式）；可选 `browser-probe` sidecar 用无头 Chromium 从 JS 分享页嗅探媒体并回退解析检查，未安装时自动禁用（见下文「健康趋势与浏览器嗅探」） |
+| 11 | **健康趋势 + 浏览器嗅探（v0.5 P1）** | 「健康趋势」7/30/90 天面板与资源库 sparkline（每日快照，影子模式）；Docker 全合一**内置**浏览器嗅探（Playwright headless shell，开箱即用）：无头 Chromium 从 JS 分享页嗅探媒体并回退解析检查，未安装环境自动禁用（见下文「健康趋势与浏览器嗅探」） |
 
 ## 架构
 
@@ -119,7 +119,7 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 - **健康趋势**（内置，无需额外服务）：「源治理 → 健康趋势」按 7/30/90 天展示每日平均健康分、状态构成、进步/退步 Top5；资源库详情抽屉显示单源 30 天 sparkline。每日快照存 `data/health_history.json`，只存分数/状态/维度计数（不存 URL/名称/错误文本）；健康分仍为影子模式，不参与转正/发布。
 - **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。概览页「系统状态」与检测中心「高级工具」也提供状态与快捷入口。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
 
-安装 sidecar（NAS 宿主机或独立环境，二选一：安装 Playwright Chromium，或直接用系统 Chrome/Edge）：
+**Docker 全合一从 v0.5.0 起开箱即用**：镜像已内置 Playwright + Chromium headless shell（约 +130MB），容器启动即自动就绪，无需任何配置；设 `BROWSER_PROBE_AUTOSTART=0` 可关闭。以下为 NAS 宿主机 / 独立环境的安装方式（二选一：安装 Playwright Chromium，或直接用系统 Chrome/Edge）：
 
 ```bash
 pip install -r tools/requirements-browser.txt && playwright install chromium

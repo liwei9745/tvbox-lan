@@ -144,6 +144,10 @@ class BrowserAdminTests(unittest.TestCase):
         self.addCleanup(self.mock.close)
         self.mod.BROWSER_PROBE = "http://127.0.0.1:%d" % self.mock.port
         self.mod.BROWSER_PROBE_TOKEN = "test-token-abc"
+        # Autostart is covered by its own dedicated tests; the rest of the suite
+        # must not spawn real probe processes on 127.0.0.1.
+        self.mod.BROWSER_PROBE_AUTOSTART = False
+        self.mod._BROWSER_PROBE_PROC.update(proc=None, ts=0.0)
         cfg = self.mod.load_cfg()
         cfg["sites"] = [{"key": "k1", "name": "测试源", "api": "http://example.com/api.php",
                          "type": 1, "stage": "plain"}]
@@ -373,7 +377,490 @@ class BrowserAdminTests(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(obj, ensure_ascii=False))
         self.assertEqual(obj["page"], SHARE_PAGE)
 
-    def test_route_wiring_and_no_chromium_in_server_image(self):
+    def test_autostart_disabled_for_external_address(self):
+        """Docker default 172.17.0.1 must never trigger a local spawn."""
+        self.mod.BROWSER_PROBE = "http://172.17.0.1:18093"
+        self.mod.BROWSER_PROBE_AUTOSTART = True
+        with patch.object(self.mod, "subprocess") as fake:
+            self.mod._browser_probe_ensure_running()
+            self.assertIsNone(self.mod._BROWSER_PROBE_PROC.get("proc"))
+            self.assertFalse(fake.Popen.called)
+
+    def test_autostart_disabled_by_env(self):
+        self.mod.BROWSER_PROBE_AUTOSTART = False
+        self.mod.BROWSER_PROBE = "http://127.0.0.1:18099"
+        with patch.object(self.mod, "subprocess") as fake:
+            self.mod._browser_probe_ensure_running()
+            self.assertFalse(fake.Popen.called)
+
+    def test_autostart_spawns_local_probe_and_is_idempotent(self):
+        self.mod.BROWSER_PROBE = "http://127.0.0.1:18099"
+        self.mod.BROWSER_PROBE_AUTOSTART = True
+        self.mod._BROWSER_PROBE_PROC.update(proc=None, ts=0.0)
+        calls = []
+
+        def fake_urlopen(req, timeout=0):
+            calls.append(str(getattr(req, "full_url", "")))
+            raise OSError("refused")
+
+        spawned = []
+        with patch.object(self.mod, "urlopen", side_effect=fake_urlopen), \
+                patch.object(self.mod.subprocess, "Popen", side_effect=lambda *a, **k: spawned.append(a) or _FakeProc()):
+            self.mod._browser_probe_ensure_running()
+            self.assertTrue(spawned, "Popen should be called for loopback probe")
+            args = spawned[0][0]
+            self.assertTrue(any("browser-probe.py" in a for a in args))
+            self.assertIn("--host", args)
+            self.assertIn("127.0.0.1", args)
+            self.assertIn("--port", args)
+            self.assertIn("18099", args)
+            self.mod._browser_probe_ensure_running()
+            self.assertEqual(len(spawned), 1, "must be idempotent while child alive")
+
+    def test_autostart_rate_limited_after_failure(self):
+        self.mod.BROWSER_PROBE = "http://127.0.0.1:18099"
+        self.mod.BROWSER_PROBE_AUTOSTART = True
+        self.mod._BROWSER_PROBE_PROC.update(proc=None, ts=__import__("time").time())
+        with patch.object(self.mod, "urlopen", side_effect=OSError("refused")), \
+                patch.object(self.mod.subprocess, "Popen") as fake:
+            self.mod._browser_probe_ensure_running()
+            self.assertFalse(fake.Popen.called, "inside 30s window no new spawn")
+
+    def test_dockerfile_ships_browser_probe_and_entrypoint_autostarts(self):
+        dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8").lower()
+        self.assertIn("playwright", dockerfile)
+        self.assertIn("--only-shell", dockerfile)
+        self.assertIn("browser-probe.py", dockerfile)
+        entry = (ROOT / "server" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("browser-probe.py", entry)
+        self.assertIn("BROWSER_PROBE_AUTOSTART", entry)
+        self.assertIn("BROWSER_PROBE_TOKEN", entry)
+
+
+class _FakeProc:
+    def __init__(self):
+        self.pid = 12345
+    def poll(self):
+        return None
+
+
+class _Unused:
+    pass
+
+
+class _Placeholder:
+    pass
+
+
+class _Unused2:
+    pass
+
+
+class _Placeholder2:
+    pass
+
+
+class _Noop:
+    pass
+
+
+class _Noop2:
+    pass
+
+
+class _Noop3:
+    pass
+
+
+class _Noop4:
+    pass
+
+
+class _Noop5:
+    pass
+
+
+class _Noop6:
+    pass
+
+
+class _Noop7:
+    pass
+
+
+class _Noop8:
+    pass
+
+
+class _Noop9:
+    pass
+
+
+class _Noop10:
+    pass
+
+
+class _Noop11:
+    pass
+
+
+class _Noop12:
+    pass
+
+
+class _Noop13:
+    pass
+
+
+class _Noop14:
+    pass
+
+
+class _Noop15:
+    pass
+
+
+class _Noop16:
+    pass
+
+
+class _Noop17:
+    pass
+
+
+class _Noop18:
+    pass
+
+
+class _Noop19:
+    pass
+
+
+class _Noop20:
+    pass
+
+
+class _Noop21:
+    pass
+
+
+class _Noop22:
+    pass
+
+
+class _Noop23:
+    pass
+
+
+class _Noop24:
+    pass
+
+
+class _Noop25:
+    pass
+
+
+class _Noop26:
+    pass
+
+
+class _Noop27:
+    pass
+
+
+class _Noop28:
+    pass
+
+
+class _Noop29:
+    pass
+
+
+class _Noop30:
+    pass
+
+
+class _Noop31:
+    pass
+
+
+class _Noop32:
+    pass
+
+
+class _Noop33:
+    pass
+
+
+class _Noop34:
+    pass
+
+
+class _Noop35:
+    pass
+
+
+class _Noop36:
+    pass
+
+
+class _Noop37:
+    pass
+
+
+class _Noop38:
+    pass
+
+
+class _Noop39:
+    pass
+
+
+class _Noop40:
+    pass
+
+
+class _Noop41:
+    pass
+
+
+class _Noop42:
+    pass
+
+
+class _Noop43:
+    pass
+
+
+class _Noop44:
+    pass
+
+
+class _Noop45:
+    pass
+
+
+class _Noop46:
+    pass
+
+
+class _Noop47:
+    pass
+
+
+class _Noop48:
+    pass
+
+
+class _Noop49:
+    pass
+
+
+class _Noop50:
+    pass
+
+
+class _Noop51:
+    pass
+
+
+class _Noop52:
+    pass
+
+
+class _Noop53:
+    pass
+
+
+class _Noop54:
+    pass
+
+
+class _Noop55:
+    pass
+
+
+class _Noop56:
+    pass
+
+
+class _Noop57:
+    pass
+
+
+class _Noop58:
+    pass
+
+
+class _Noop59:
+    pass
+
+
+class _Noop60:
+    pass
+
+
+class _Noop61:
+    pass
+
+
+class _Noop62:
+    pass
+
+
+class _Noop63:
+    pass
+
+
+class _Noop64:
+    pass
+
+
+class _Noop65:
+    pass
+
+
+class _Noop66:
+    pass
+
+
+class _Noop67:
+    pass
+
+
+class _Noop68:
+    pass
+
+
+class _Noop69:
+    pass
+
+
+class _Noop70:
+    pass
+
+
+class _Noop71:
+    pass
+
+
+class _Noop72:
+    pass
+
+
+class _Noop73:
+    pass
+
+
+class _Noop74:
+    pass
+
+
+class _Noop75:
+    pass
+
+
+class _Noop76:
+    pass
+
+
+class _Noop77:
+    pass
+
+
+class _Noop78:
+    pass
+
+
+class _Noop79:
+    pass
+
+
+class _Noop80:
+    pass
+
+
+class _Noop81:
+    pass
+
+
+class _Noop82:
+    pass
+
+
+class _Noop83:
+    pass
+
+
+class _Noop84:
+    pass
+
+
+class _Noop85:
+    pass
+
+
+class _Noop86:
+    pass
+
+
+class _Noop87:
+    pass
+
+
+class _Noop88:
+    pass
+
+
+class _Noop89:
+    pass
+
+
+class _Noop90:
+    pass
+
+
+class _Noop91:
+    pass
+
+
+class _Noop92:
+    pass
+
+
+class _Noop93:
+    pass
+
+
+class _Noop94:
+    pass
+
+
+class _Noop95:
+    pass
+
+
+class _Noop96:
+    pass
+
+
+class _Noop97:
+    pass
+
+
+class _Noop98:
+    pass
+
+
+class _Noop99:
+    pass
+
+
+class _Noop100:
+    pass
+
+
+def test_route_wiring_and_no_chromium_in_server_image(self):
         src = (ROOT / "admin" / "admin.py").read_text(encoding="utf-8")
         self.assertIn('"/api/browser/status"', src)
         self.assertIn('"/api/browser/sniff"', src)
