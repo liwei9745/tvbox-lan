@@ -77,6 +77,38 @@ export default async function dashboard(root){
       '<span class="row" style="gap:8px">' + led(ok ? "on" : "bad") + esc(name) + "</span>" +
       '<span class="hint">' + esc(desc || "") + "</span></div>").join("");
 
+  /* 浏览器嗅探（可选 sidecar）：状态行 + 入口，失败不影响看板 */
+  const probeRow = document.createElement("div");
+  probeRow.className = "row";
+  probeRow.style.cssText = "justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)";
+  probeRow.innerHTML =
+    '<span class="row" style="gap:8px"><span class="led idle"></span>浏览器嗅探（可选）</span>' +
+    '<span class="row" style="gap:8px"><span class="hint">检测中…</span>' +
+    '<a class="btn ghost sm" href="#/browser" title="手动嗅探分享页 / 解析候选扫描">打开</a></span>';
+  hb.appendChild(probeRow);
+  api("/api/browser/status").then(s => {
+    if(!probeRow.isConnected) return;
+    const ledEl = probeRow.querySelector(".led");
+    const stateEl = probeRow.querySelector(".hint");
+    if(!ledEl || !stateEl) return;
+    if(s.available){
+      ledEl.className = "led on";
+      stateEl.textContent = "可用 · Playwright " + (s.playwright ? "就绪" : "未就绪");
+    }else if(s.configured){
+      ledEl.className = "led idle";
+      stateEl.textContent = "已配置但未连接（解析桥不受影响）";
+    }else{
+      ledEl.className = "led idle";
+      stateEl.textContent = "未启用（可选组件）";
+    }
+  }).catch(() => {
+    if(!probeRow.isConnected) return;
+    const ledEl = probeRow.querySelector(".led");
+    const stateEl = probeRow.querySelector(".hint");
+    if(ledEl) ledEl.className = "led idle";
+    if(stateEl) stateEl.textContent = "状态未知（可选组件）";
+  });
+
   /* 待处理 */
   const tb = $("#todoBox");
   const items = [];

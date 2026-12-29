@@ -52,10 +52,26 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r player/requirements.txt pyinstaller
+      - name: Install browser runtime for bundled probe (optional, best-effort)
+        shell: bash
+        run: |
+          python -m pip install -r tools/requirements-browser.txt \
+            && python -m playwright install --only-shell chromium \
+            && echo "PLAYWRIGHT_BROWSERS_PATH=${{ github.workspace }}/ms-playwright" >> "$GITHUB_ENV" \
+            || echo "::warning::playwright headless shell unavailable; browser probe will degrade"
       - name: Build bundled server (PyInstaller)
         run: pyinstaller --clean --noconfirm server/pyinstaller.spec
         env:
           PYTHONIOENCODING: utf-8
+      - name: Bundle browser runtime into dist (if installed)
+        shell: bash
+        run: |
+          if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$PLAYWRIGHT_BROWSERS_PATH" ]; then
+            cp -r "$PLAYWRIGHT_BROWSERS_PATH" dist/tvbox-lan-server/ms-playwright
+            du -sh dist/tvbox-lan-server/ms-playwright || true
+          else
+            echo "no bundled browser runtime"
+          fi
       - name: Build/zip standalone server on macOS
         if: matrix.platform == 'mac'
         run: |
@@ -398,11 +414,27 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r player/requirements.txt pyinstaller
+      - name: Install browser runtime for bundled probe (optional, best-effort)
+        shell: bash
+        run: |
+          python -m pip install -r tools/requirements-browser.txt \
+            && python -m playwright install --only-shell chromium \
+            && echo "PLAYWRIGHT_BROWSERS_PATH=${{ github.workspace }}/ms-playwright" >> "$GITHUB_ENV" \
+            || echo "::warning::playwright headless shell unavailable; browser probe will degrade"
       - name: Build with PyInstaller
         run: |
           pyinstaller --clean --noconfirm server/pyinstaller.spec
         env:
           PYTHONIOENCODING: utf-8
+      - name: Bundle browser runtime into dist (if installed)
+        shell: bash
+        run: |
+          if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$PLAYWRIGHT_BROWSERS_PATH" ]; then
+            cp -r "$PLAYWRIGHT_BROWSERS_PATH" dist/tvbox-lan-server/ms-playwright
+            du -sh dist/tvbox-lan-server/ms-playwright || true
+          else
+            echo "no bundled browser runtime"
+          fi
       - name: Add launcher scripts (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -422,6 +454,20 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path dist/tvbox-lan-server -DestinationPath dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+      - name: Build Windows setup installer (Inno Setup, optional)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $version = ("${{ github.ref_name }}" -replace "^v", "")
+          if ($version -notmatch "^\d") { $version = "0.0.0" }
+          & $iscc /DAppVersion=$version server/tvbox-server.iss
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::Inno Setup build failed; shipping zip only" } else {
+            Copy-Item "dist/tvbox-lan-server/setup-out/*.exe" "dist/" -Force
+            Get-ChildItem dist/*.exe | ForEach-Object { $_.Name }
+          }
       - name: Zip (macOS/Linux)
         if: matrix.platform != 'windows'
         run: |
@@ -430,7 +476,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          path: |
+            dist/tvbox-lan-server-*.zip
+            dist/TVBox-LAN-*-setup.exe
           if-no-files-found: error
 
   publish:

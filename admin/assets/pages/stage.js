@@ -281,6 +281,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="btnScanAll" title="对全部 CMS 源直连 API 检测（不依赖引擎）">CMS 直连检测</button>' +
         '<button class="btn ghost sm" id="btnDeepAll">深度扫描全部</button>' +
         '<button class="btn ghost sm" id="btnMulti" title="用 Globalping 从中国/香港/日本/美国节点探测故障源">外部拨测（故障源）</button>' +
+        '<button class="btn ghost sm" id="btnBrowser" title="用无头浏览器嗅探分享页媒体（可选 sidecar，需已安装 browser-probe）">浏览器嗅探</button>' +
         '<button class="btn ghost sm" id="btnLive">测活</button>' +
         '<label class="row hint" style="gap:5px"><input type="checkbox" id="optJsPromote" checked>JS测试通过即转正</label>' +
         '<label class="row hint" style="gap:5px" title="再跑分类/详情/播放，耗时更长"><input type="checkbox" id="optJsDeep">深度校验(分类/详情/播放)</label>' +
@@ -300,6 +301,19 @@ export default async function stagePage(root){
       '<div class="scroll" style="overflow:auto;max-height:40vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th style="width:28px"></th><th>源</th><th>结果</th><th>站点数</th><th>耗时</th><th>说明</th></tr></thead>' +
         '<tbody id="jsBody"></tbody></table></div>' +
+    "</div>" +
+    '<div class="card" id="brCard" style="display:none">' +
+      '<div class="row"><b>浏览器嗅探（可选 sidecar）</b><span class="hint" id="brMsg">读取中…</span>' +
+        '<span style="margin-left:auto"></span>' +
+        '<button class="btn ghost sm" id="brStatus">查看服务状态</button>' +
+        '<button class="btn ghost sm" id="brClose">收起</button></div>' +
+      '<div class="hint" style="margin-top:8px">对 JS 分享页用无头 Chromium 真实加载并捕获 m3u8/mp4 等媒体请求；解析桥没出媒体时会自动作为回退（结果标记「浏览器发现」）。只跑候选源，不进入全量扫描，不改变转正/发布。</div>' +
+      '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">' +
+        '<input id="brUrl" type="url" inputmode="url" placeholder="粘贴播放页 / 分享页 URL（http/https）" ' +
+          'style="flex:1;min-width:240px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<button class="btn primary sm" id="brSniff">嗅探</button>' +
+      "</div>" +
+      '<div id="brResult" style="margin-top:10px"></div>' +
     "</div>" +
     '<div class="card" id="mnCard" style="display:none">' +
       '<div class="row"><b>外部拨测（Globalping 多节点）</b><span class="hint" id="mnMsg"></span><span style="margin-left:auto"></span>' +
@@ -423,6 +437,81 @@ export default async function stagePage(root){
   $("#mnClose").addEventListener("click", () => { $("#mnCard").style.display = "none"; });
   $("#btnMulti").addEventListener("click", runMultinode);
 
+  /* ---- 浏览器嗅探（可选 sidecar）---- */
+  let browserAvailable = null;
+  async function refreshBrowserStatus(msgOnly){
+    const msg = $("#brMsg");
+    try{
+      const s = await api("/api/browser/status");
+      browserAvailable = !!s.available;
+      if(msg) msg.textContent = browserAvailable
+        ? "可用 · Playwright " + (s.playwright ? "就绪" : "未就绪") + " · 并发 " + (Number(s.active) || 0) + "/" + (Number(s.max_concurrent) || 0)
+        : (s.configured ? "已配置但未连接（不影响解析桥）" : "未启用（可选组件，见 部署说明.md §37）");
+    }catch(e2){
+      browserAvailable = false;
+      if(msg) msg.textContent = "状态读取失败：" + e2.message;
+    }
+    const btn = $("#brSniff");
+    if(btn) btn.disabled = !browserAvailable;
+    if(browserAvailable && !msgOnly && $("#brCard").style.display !== "none"){
+      const url = ($("#brUrl") || {}).value || "";
+      if(!url.trim()) paintBrowserIdle();
+    }
+  }
+  function paintBrowserIdle(){
+    const box = $("#brResult");
+    if(box) box.innerHTML = '<div class="hint">输入分享页 URL 点「嗅探」；结果只保存脱敏地址（host/文件名），不保存 query token。</div>';
+  }
+  function browserResultHtml(r){
+    const code = String(r.error_code || "");
+    const ok = !!r.ok;
+    let h = '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(ok ? "成功" : code || "失败", ok ? "ok" : "warn") +
+      tag("耗时 " + (Number(r.elapsed_ms) || 0) + " ms") + (r.title ? tag(String(r.title)) : "") + "</div>";
+    const media = Array.isArray(r.media) ? r.media : [];
+    if(media.length){
+      h += '<div class="hint" style="margin-top:8px">发现 ' + media.length + ' 个媒体候选（脱敏）</div>' +
+        '<div class="scroll" style="overflow:auto;max-height:32vh;margin-top:4px"><table class="tbl"><thead><tr><th>类型</th><th>状态</th><th>媒体地址（脱敏）</th></tr></thead><tbody>' +
+        media.map(m => "<tr><td>" + esc(m.kind || "-") + "</td><td>" + (Number(m.status) || "-") + '</td><td class="mono" style="word-break:break-all">' + esc(m.redacted || "-") + "</td></tr>").join("") +
+        "</tbody></table></div>";
+    } else if(ok === false){
+      h += '<div class="hint" style="margin-top:8px">' + esc(r.error || "未发现媒体请求。可能是登录/验证码页面，或需要更长等待；不代表源失效。") + "</div>";
+    }
+    return h;
+  }
+  $("#brClose").addEventListener("click", () => { $("#brCard").style.display = "none"; });
+  $("#brStatus").addEventListener("click", () => { location.hash = "#/browser"; });
+  $("#btnBrowser").addEventListener("click", () => {
+    const card2 = $("#brCard");
+    const show = card2.style.display === "none";
+    card2.dataset.open = show ? "1" : "0";
+    card2.style.display = show ? "" : "none";
+    if(show){
+      paintBrowserIdle();
+      refreshBrowserStatus(true);
+      $("#brUrl").focus({preventScroll:true});
+    }
+  });
+  $("#brSniff").addEventListener("click", async () => {
+    const btn = $("#brSniff");
+    const url = ($("#brUrl").value || "").trim();
+    const low = url.toLowerCase();
+    if(!(low.startsWith("http://") || low.startsWith("https://"))){ toast("请输入 http/https 播放页地址", true); return; }
+    btn.disabled = true; btn.textContent = "嗅探中…";
+    $("#brResult").innerHTML = '<div class="hint">浏览器加载页面中，最长约 20 秒…</div>';
+    try{
+      const r = await api("/api/browser/sniff", {url});
+      $("#brResult").innerHTML = browserResultHtml(r);
+      if(r.error_code === "PROBE_UNAVAILABLE") refreshBrowserStatus(true);
+    }catch(e2){
+      $("#brResult").innerHTML = '<div class="hint">嗅探失败：' + esc(e2.message) + "</div>";
+      refreshBrowserStatus(true);
+    }
+    btn.disabled = !browserAvailable;
+    btn.textContent = "嗅探";
+  });
+  $("#brUrl").addEventListener("keydown", (ev) => { if(ev.key === "Enter"){ ev.preventDefault(); if(!$("#brSniff").disabled) $("#brSniff").click(); } });
+  refreshBrowserStatus(true);
+
 
   $("#jsBatchRun").addEventListener("click", runJsBatch);
   $("#jsImport").addEventListener("click", importJsSelected);
@@ -442,6 +531,13 @@ export default async function stagePage(root){
   await loadSummary();
   attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
+  if(hp.get("br") === "1"){
+    $("#brCard").dataset.open = "1";
+    $("#brCard").style.display = "";
+    paintBrowserIdle();
+    refreshBrowserStatus(true);
+    setTimeout(() => { try{ $("#brUrl").focus({preventScroll:true}); }catch(_){} }, 600);
+  }
   if(hp.get("js") === "1" && canRunJs(runtime.capabilities)){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
@@ -460,6 +556,8 @@ function paintMode(){
   $("#quickBar").hidden = !engine;
   $("#advCard").style.display = engine && ADV_OPEN ? "" : "none";
   $("#resCard").style.display = engine ? "" : "none";
+  const brCard = $("#brCard");
+  if(brCard) brCard.style.display = (engine && brCard.dataset.open === "1") ? "" : "none";
   $("#adbPane").style.display = engine ? "none" : "";
   $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === MODE));
   $("#modeHint").textContent = engine ? "按状态筛选检测结果" : "接真机做真机检测与控制";

@@ -1,4 +1,4 @@
-# Roadmap: TVBox-LAN — 检测质量 P0
+# Roadmap: TVBox-LAN — 检测质量 P0 → P1 观测与嗅探
 
 ## Overview
 
@@ -9,6 +9,8 @@
 - [x] **Phase 1: P0-1 健康分 2.0** — 加权健康评分、维度记录、API/UI 展示与按健康分排序（影子模式）
 - [x] **Phase 2: P0-2 真解码与媒体证据** — MEDIA_PROBE 入口修正、ffprobe 指标与错误分类、深检使用分类结果
 - [x] **Phase 3: P0-3 抗误判网络层** — gzip/截断/退避重试、DoH 钉 IP 复验、CMS 探测内聚
+- [x] **Phase 4: P1-1 健康趋势面板** — 每日健康快照、趋势 API、趋势页与资源库 sparkline
+- [x] **Phase 5: P1-2 浏览器播放嗅探** — 可选 Playwright 嗅探 sidecar、分享页媒体嗅探、解析检查回退与 UI
 
 ## Phase Details
 
@@ -54,13 +56,44 @@ Plans:
 Plans:
 - [x] 03-01: fetch 重试/gzip/截断、DoH 模块、CMS 集成与测试
 
+### Phase 4: P1-1 健康趋势面板
+**Goal**: 每日保存可解释的健康快照，提供 7/30/90 天趋势面板与逐源 sparkline，帮助判断健康分是否需要校准、哪些源在变好/变差。
+**Depends on**: Phase 3
+**Requirements**: HTR-01, HTR-02, HTR-03, HTR-04, HTR-05
+**Success Criteria** (what must be TRUE):
+  1. 每日快照 upsert 到 `health_history.json`，保留 90 天，旧/坏文件可恢复，不保存完整播放 URL。
+  2. 扫描完成与趋势 API/快照按钮会生成/更新今日快照；不改变健康分、unified status、转正/发布。
+  3. `GET /api/health/trend` 返回总体聚合（状态计数、平均分、搜索/播放成功率）与涨跌榜；`?key=` 返回逐源时间线。
+  4. 新增「健康趋势」页面（范围切换、KPI、SVG 趋势、涨跌榜、快照按钮、空状态）与资源库抽屉 sparkline；移动/TV 可用。
+  5. 新增测试（纯函数、API、扫描接线、UI 静态/浏览器）且现有测试全部通过。
+**Plans**: 1 plan
+
+Plans:
+- [x] 04-01: 健康历史模块/存储/API、趋势页与资源库 sparkline、测试
+
+### Phase 5: P1-2 浏览器播放嗅探
+**Goal**: 对服务端拿不到媒体的分享页/播放页，用可选的无头 Chromium 真实加载、嗅探 m3u8/mp4 请求并观察 video 事件；解析桥失败时作为回退证据，不改发布策略。
+**Depends on**: Phase 4
+**Requirements**: BRW-01, BRW-02, BRW-03, BRW-04
+**Success Criteria** (what must be TRUE):
+  1. `tools/browser-probe.py` 提供 `/health`、`/sniff`；捕获媒体请求与 video 状态，自动尝试播放，限制超时/并发/URL 安全，错误码稳定，输出脱敏证据。
+  2. admin 支持 `BROWSER_PROBE` 能力检测、手动嗅探 API；`_parsecheck_one` 在解析桥无媒体时回退浏览器；服务不可用时优雅提示且不改变旧结果。
+  3. 新增「浏览器嗅探」页面：服务状态、URL 嗅探结果、解析候选源扫描与回退结果、不可用安装提示；导航/路由可用。
+  4. 新增测试（本地测试页 + Playwright 可用时、mock 服务、UI 静态/浏览器）与 sidecar 部署文档；现有测试全部通过。
+**Plans**: 1 plan
+
+Plans:
+- [x] 05-01: browser-probe sidecar、admin 集成/回退、浏览器嗅探页面与测试文档
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. P0-1 健康分 2.0 | 1/1 | Complete | 2026-12-29 |
 | 2. P0-2 真解码与媒体证据 | 1/1 | Complete | 2026-12-29 |
 | 3. P0-3 抗误判网络层 | 1/1 | Complete | 2026-12-29 |
+| 4. P1-1 健康趋势面板 | 1/1 | Complete | 2026-12-29 |
+| 5. P1-2 浏览器播放嗅探 | 1/1 | Complete | 2026-12-29 |

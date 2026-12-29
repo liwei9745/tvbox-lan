@@ -31,6 +31,7 @@ TVBox-LAN 把这三件事收到服务端：一台 NAS 上跑三个容器，配�
 | 8 | **服务端代理设置** | 后台可配 http/socks5 代理，试播、导入、测活、播放代理立即生效 |
 | 9 | **内置预设源** | 导入源的「预设接口目录」内置「4K-AV JZ定制 XBPQ」和「4K-AV JZ定制 PY」两项（来自用户提供的使用说明，随包分发）。XBPQ 完整保留 `jar/ext` 配置供 TVBox/FongMi 等客户端运行；PY 使用随包内置并校验 SHA-256 的脚本快照离线导入，保存到本地。第三方源，实际播放取决于外部站点、JAR/脚本运行环境与网络 |
 | 10 | **在线更新** | 后台定时检查新版本并在侧栏显示提醒；「版本更新」页按运行端/ABI 自动匹配安装包；GitHub 直连 + 实测可用镜像线路（gh-proxy.org / ghproxy.net / gh-proxy.com），Range 实测后自动选最优，也可手动选线路并记住；下载失败自动换线；下载前自动备份；Android 可直接下载并拉起系统安装器 |
+| 11 | **健康趋势 + 浏览器嗅探（v0.5 P1）** | 「健康趋势」7/30/90 天面板与资源库 sparkline（每日快照，影子模式）；Docker 全合一**内置**浏览器嗅探（Playwright headless shell，开箱即用）：无头 Chromium 从 JS 分享页嗅探媒体并回退解析检查，未安装环境自动禁用（见下文「健康趋势与浏览器嗅探」） |
 
 ## 架构
 
@@ -112,6 +113,25 @@ GET /cms?key=py_xxx&ac=list|detail&t=分类&pg=1&wd=关键词
 ```
 
 代价是每个请求都要起一次子进程（5～15 秒），好处是电视端**不需要 Python 引擎**也能点播。
+
+## 健康趋势与浏览器嗅探（P1）
+
+- **健康趋势**（内置，无需额外服务）：「源治理 → 健康趋势」按 7/30/90 天展示每日平均健康分、状态构成、进步/退步 Top5；资源库详情抽屉显示单源 30 天 sparkline。每日快照存 `data/health_history.json`，只存分数/状态/维度计数（不存 URL/名称/错误文本）；健康分仍为影子模式，不参与转正/发布。
+- **浏览器播放嗅探**（可选 sidecar）：`tools/browser-probe.py` 用 Playwright 无头 Chromium 加载 JS 分享页，捕获 m3u8/mp4/flv/mpd 请求与 video 状态；工作台「采集与检测 → 浏览器嗅探」可手动嗅探 URL，或扫描解析候选源（解析桥没出媒体时自动回退，结果标记为「浏览器发现」）。概览页「系统状态」与检测中心「高级工具」也提供状态与快捷入口。**不装入主镜像**；未安装/未配置 `BROWSER_PROBE` 时自动禁用，不影响解析桥与旧 parsecheck 结果。
+
+**开箱即用（v0.5.0 起）**：Docker 全合一镜像与独立服务端 zip / 桌面一体版安装包均已内置 Playwright + Chromium headless shell（安装包约 +100~130MB）——下载解压/安装后直接启动即可用，无需任何配置（启动脚本自动设置浏览器路径并拉起探针；不想要可删除包内 `ms-playwright/` 目录）。仅在用「NAS 宿主机 Python 直跑」等裸环境时才需要手动安装（二选一：Playwright Chromium，或系统 Chrome/Edge）：
+
+```bash
+pip install -r tools/requirements-browser.txt && playwright install chromium
+BROWSER_PROBE_TOKEN=<随机串> python tools/browser-probe.py --host 127.0.0.1 --port 18093
+```
+
+然后在主服务环境设置 `BROWSER_PROBE` 与相同的 `BROWSER_PROBE_TOKEN`，重启主服务：
+
+- standalone / 桌面版：`BROWSER_PROBE=http://127.0.0.1:18093`；
+- Docker 全合一（默认 `172.17.0.1:18093`）：让 sidecar 监听宿主机可达地址（或单独容器映射 `18093`），确保容器能访问。
+
+安全边界：sidecar 默认仅监听 `127.0.0.1`、仅允许 http/https、默认拦截私网/回环/metadata 地址（`BROWSER_PROBE_ALLOW_PRIVATE=1` 仅供测试，metadata 始终禁止），并支持 `BROWSER_PROBE_TOKEN`；不要暴露公网。浏览器证据只保留脱敏 host/path，不保存完整 media URL query token、Cookie 或请求头。详见 `部署说明.md` 第三十七节。
 
 ## 在线更新与线路
 
@@ -285,6 +305,7 @@ https://github.com/liwei9745/tvbox-lan/releases
 
 - 默认监听 `0.0.0.0` 且后台无鉴权，**不要直接暴露到公网**；要暴露请走反代 + `ADMIN_PASSWORD` + HTTPS。
 - 服务端会执行你导入的 `.py`，请只导入可信来源的源。旧多容器布局里管理后台以 `1000:1001` 运行；全合一镜像因内置 nginx 以 root 启动，请只挂载必要目录、不要暴露公网。
+- 可选 `browser-probe`（18093）会用无头浏览器访问用户给定的分享页：默认只监听回环、仅 http/https、默认拦截私网/回环/metadata（Clash fake-IP 的 `198.18.0.0/15` 默认放行，可用 `BROWSER_PROBE_BLOCK_BENCHMARK=1` 关闭）、可设 `BROWSER_PROBE_TOKEN`；不要暴露公网。它不进入主镜像，不保存 Cookie/请求头，浏览器证据只保留脱敏 host/path。
 
 ## 免责声明
 

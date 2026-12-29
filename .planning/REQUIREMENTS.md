@@ -26,10 +26,25 @@
 - [x] **NET-03**: `cms_probe` 在直接/代理失败或空列表时走 DoH 复验；成功后同一探测的搜索/详情沿用 DoH 通道，并在结果中留下 `via_doh` 证据；失败保持原有 `net`/`transient` 语义。
 - [x] **NET-04**: gzip/截断/429/5xx/404、DoH 解析/钉 IP/重定向与 CMS 集成均有本地 mock 测试；新增文档说明。
 
+## v0.5 Requirements (P1)
+
+### Health Trends (P1-1)
+
+- [x] **HTR-01**: 每日从当前健康分/证据生成紧凑快照写入 `data/health_history.json`；按日期 upsert、保留 90 天；容忍缺失/损坏文件；不存完整播放 URL。
+- [x] **HTR-02**: CMS/引擎扫描完成、趋势 API 读取或手动快照按钮会生成/更新今日快照；不改变健康分、unified status、转正/发布。
+- [x] **HTR-03**: `GET /api/health/trend?days=7..90` 返回逐日聚合（状态计数、平均分、搜索/播放成功率）与涨跌榜；`?key=` 返回逐源时间线；未知/空数据/缺名安全处理。
+- [x] **HTR-04**: 新增「健康趋势」页面（范围切换、KPI、SVG 趋势图、涨跌榜、快照按钮、空状态）与资源库详情抽屉 sparkline；导航/路由注册，移动/TV 可用。
+- [x] **HTR-05**: 纯函数、API、扫描接线、UI 静态/浏览器测试通过；更新文档与 GSD 阶段记录。
+
+### Browser Sniff (P1-2)
+
+- [x] **BRW-01**: 可选 `tools/browser-probe.py` sidecar（Playwright/Chromium）提供 `/health`、`/sniff`：捕获 m3u8/mp4/flv/mpd 请求与 video 事件、自动尝试播放、超时/并发/URL 安全限制、稳定错误码与脱敏证据。
+- [x] **BRW-02**: admin 支持 `BROWSER_PROBE` 能力检测、手动嗅探 API；`_parsecheck_one` 在解析桥无媒体时回退浏览器；服务不可用时优雅提示且不改变旧结果。
+- [x] **BRW-03**: 新增「浏览器嗅探」页面：服务状态、URL 嗅探结果、解析候选源扫描与回退结果、不可用安装提示；导航/路由与移动/TV 可用。
+- [x] **BRW-04**: 本地测试页/Playwright（不可用时 skip）与 mock 服务/UI 静态/浏览器测试通过；补充 sidecar 安装与隐私/安全说明。
+
 ## v2 Requirements
 
-- 无头 Chromium 分享页嗅探与 browser 播放事件
-- 90 天逐源健康趋势与对比图
 - 直播源多维测速排序、循环广告识别、冻结/解冻回归
 - 基于历史数据的自动降级/恢复与阈值校准
 - 2423 AES / JPEG+`**` / JSONC 等订阅容器兼容
@@ -50,12 +65,15 @@
 | HLT-01..04 | Phase 1 | Complete |
 | MED-01..04 | Phase 2 | Complete |
 | NET-01..04 | Phase 3 | Complete |
+| HTR-01..05 | Phase 4 | Complete |
+| BRW-01..04 | Phase 5 | Complete |
 
 **Coverage:**
-- v1 requirements: 12 total
-- Mapped to phases: 12
+- v1 requirements: 12 total (all complete)
+- v0.5 requirements: 9 total (all complete)
+- Mapped to phases: 21
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-29 after P0-1..P0-3 verification (312 tests).*
+*Last updated: 2026-12-29 — v0.5.0 P1 complete (health trends + browser sniff); 375 tests passing; PR pending merge/release.*

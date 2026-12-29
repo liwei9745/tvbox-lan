@@ -1,5 +1,5 @@
-# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器 + 猫爪模板）
-# 一个容器即包含深度复核（试播服务）与 JS 预检（Node 执行器）所需的全部运行环境。
+# TVBox-LAN 全合一服务端镜像（nginx 静态 + 管理后台 + 试播服务 + Node JS 执行器 + 猫爪模板 + 可选浏览器嗅探）
+# 一个容器即包含深度复核（试播服务）、JS 预检（Node 执行器）与浏览器嗅探（Playwright headless shell）所需的全部运行环境。
 # 构建：docker build -f server/Dockerfile -t tvbox-lan .
 # Node 执行器运行时（给最终 Python 镜像提供 node 可执行文件）
 FROM node:22-bookworm-slim AS jsdevrt
@@ -14,8 +14,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     JS_DEV=http://127.0.0.1:18097 \
     JSDEV_HOST=0.0.0.0
 
+# 浏览器嗅探（可选，开箱即用）：Playwright + Chromium headless shell 的系统依赖库。
+# 仅装 headless shell（不装完整 Chromium），失败或不需要时可设 BROWSER_PROBE_AUTOSTART=0 关闭。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nginx curl ca-certificates tzdata libstdc++6 libatomic1 \
+      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+      libxkbcommon0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 \
+      libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default
 
@@ -23,13 +28,25 @@ WORKDIR /srv
 
 # 依赖
 COPY player/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
+COPY tools/requirements-browser.txt /tmp/requirements-browser.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt -r /tmp/requirements-browser.txt \
+    && rm /tmp/requirements.txt /tmp/requirements-browser.txt \
+    && python3 -m playwright install --with-deps --only-shell chromium \
+    || echo "[dockerfile] playwright headless shell install failed; browser probe will degrade gracefully"
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# 允许 headless shell 以 root 运行并禁用沙箱崩溃
+ENV BROWSER_PROBE_HOST=127.0.0.1
+ENV BROWSER_PROBE_PORT=18093
+ENV BROWSER_PROBE_AUTOSTART=1
 
 # 应用代码
 COPY admin /srv/admin
 COPY player /srv/player
 COPY tools/jsdev /srv/tools/jsdev
 COPY tools/catpaw /srv/tools/catpaw
+COPY tools/browser-probe.py /srv/tools/browser-probe.py
+COPY tools/requirements-browser.txt /srv/tools/requirements-browser.txt
 COPY --from=jsdevrt /usr/local/bin/node /usr/local/bin/node
 COPY server/nginx.conf /etc/nginx/conf.d/default.conf
 COPY server/entrypoint.sh /usr/local/bin/entrypoint.sh

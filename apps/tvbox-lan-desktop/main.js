@@ -95,6 +95,7 @@ function saveConfig(cfg) {
 
 let win = null;
 let serverProc = null;
+let probeProc = null;
 let tray = null;
 let isQuitting = false;
 
@@ -192,11 +193,36 @@ async function startBundledServer() {
   const exe = serverExeIn(dir);
   const dataDir = path.join(app.getPath("userData"), "server-data");
   try {
+    const env = Object.assign({}, process.env, { TVBOX_DATA: dataDir, TVBOX_DESKTOP: "1" });
+    // 内置浏览器嗅探：随包的 ms-playwright（headless shell）目录优先于系统安装
+    const bundledBrowsers = path.join(dir, "ms-playwright");
+    if (fs.existsSync(bundledBrowsers)) {
+      env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH || bundledBrowsers;
+      // 探针脚本与系统 Python 齐备时随桌面版一起拉起（best-effort，失败不影响主服务）
+      const probePy = path.join(dir, "tools", "browser-probe.py");
+      if (fs.existsSync(probePy) && !env.BROWSER_PROBE) {
+        env.BROWSER_PROBE = "http://127.0.0.1:18093";
+        if (!env.BROWSER_PROBE_TOKEN) env.BROWSER_PROBE_TOKEN = "tvboxlan-desktop";
+        const py = process.platform === "win32"
+          ? ["python", "python3"].find((c) => { try { require("node:child_process").execSync(c + " --version", { stdio: "ignore" }); return true; } catch { return false; } })
+          : "python3";
+        if (py) {
+          try {
+            const probe = spawn(py, ["-B", probePy, "--host", "127.0.0.1", "--port", "18093"], {
+              cwd: dir, stdio: "ignore", windowsHide: true, env, detached: process.platform !== "win32"
+            });
+            probe.on("error", () => {});
+            if (probeProc) try { probeProc.kill(); } catch {}
+            probeProc = probe;
+          } catch {}
+        }
+      }
+    }
     serverProc = spawn(exe, ["--no-browser", "--port", String(LOCAL_ADMIN_PORT), "--player-port", String(LOCAL_PLAYER_PORT)], {
       cwd: dir,
       stdio: "ignore",
       windowsHide: true,
-      env: Object.assign({}, process.env, { TVBOX_DATA: dataDir, TVBOX_DESKTOP: "1" })
+      env
     });
   } catch (e) {
     serverProc = null;
@@ -207,6 +233,7 @@ async function startBundledServer() {
 }
 
 function stopBundledServer() {
+  if (probeProc) { try { probeProc.kill(); } catch {} probeProc = null; }
   if (!serverProc) return;
   const pid = serverProc.pid;
   try {
