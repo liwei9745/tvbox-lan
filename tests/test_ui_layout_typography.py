@@ -36,6 +36,8 @@ class UiDesignSystemTests(unittest.TestCase):
                        ".btn.sm{min-height:32px;padding:5px 11px;font-size:13px}",
                        ".kpi .k{font-size:var(--fs-sm)",
                        ".kpi .v{font:600 var(--fs-xl)/1.2 var(--mono)",
+                       "@media (min-width:1260px) and (max-width:1400px)",
+                       ".kpi-strip{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}",
                        "white-space:nowrap}"):
             self.assertIn(needle, comp)
 
@@ -54,9 +56,9 @@ class UiDesignSystemTests(unittest.TestCase):
                        "#todoBox{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))"):
             self.assertIn(needle, css)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261229c", "base.css?v=20261229c",
-                       "components.css?v=20261229c", "layout.css?v=20261229c",
-                       "pages.css?v=20261229c", "dashboard.js?v=20261229c"):
+        for needle in ("tokens.css?v=20261229d", "base.css?v=20261229d",
+                       "components.css?v=20261229d", "layout.css?v=20261229d",
+                       "pages.css?v=20261229d", "dashboard.js?v=20261229d"):
             self.assertIn(needle, app)
 
 

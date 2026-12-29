@@ -52,6 +52,12 @@ table.tbl.compact th,table.tbl.compact td{padding:7px 10px}
 .kpi .v{font:600 var(--fs-xl)/1.2 var(--mono);margin-top:6px;letter-spacing:-.5px}
 .kpi .sub{font-size:var(--fs-sm);color:var(--muted);margin-top:4px}
 .kpi.ok .v{color:var(--ok)} .kpi.info .v{color:var(--accent)} .kpi.warn .v{color:var(--warn)} .kpi.bad .v{color:var(--bad)}
+/* 1280–1400px（含 1080p 电视 WebView 常见 CSS 宽度）：7 个 KPI 保持单行，避免首屏被挤成 6+1 */
+@media (min-width:1260px) and (max-width:1400px){
+  .kpi-strip{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  .kpi{padding:14px 12px}
+  .kpi .sub{font-size:13px}
+}
 
 .pbar{height:8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden}
 .pbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#7CC4FF);transition:width var(--dur-3) var(--ease)}
