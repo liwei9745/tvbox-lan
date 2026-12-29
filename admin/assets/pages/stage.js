@@ -334,15 +334,20 @@ export default async function stagePage(root){
         '<span style="margin-left:auto"></span>' +
         '<button class="btn ghost sm" id="brStatus">打开嗅探页</button>' +
         '<button class="btn ghost sm" id="brClose">收起</button></div>' +
-      '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析源，按 首页 → 详情 → 播放 → 解析桥 逐个检测；解析桥没出媒体时用无头浏览器加载播放页发现媒体（结果标记「浏览器发现」）。只做检测，不改变转正/发布。' +
+      '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析的本地 Python 源，按 首页 → 详情 → 播放 → 解析桥 逐个检测；解析桥没出媒体时用无头浏览器加载播放页发现媒体（结果标记「浏览器发现」）。只做检测，不改变转正/发布。仅支持本地 Python 源，CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」。' +
         '<span id="brProbeNote"></span></div>' +
       '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">' +
         '<button class="btn primary sm" id="brAuto">自动检测待解析源</button>' +
-        '<button class="btn ghost sm" id="brAll">检测全部源</button>' +
+        '<button class="btn ghost sm" id="brAll">检测全部本地源</button>' +
         '<button class="btn ghost sm" id="brStop">停止</button>' +
         '<button class="btn ghost sm" id="brRefreshParse">刷新结果</button>' +
         '<span class="hint" id="brProgress">尚未运行</span>' +
       "</div>" +
+      '<div class="parse-monitor" id="brMonitor">' +
+        '<div class="parse-monitor-head"><span class="parse-state idle" id="brParseState">尚未运行</span><span class="hint" id="brPercent">0%</span></div>' +
+        '<div class="pbar parse-bar" id="brBar" role="progressbar" aria-label="自动检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="brBarFill"></i></div>' +
+        '<div class="parse-log" id="brParseLog" role="log" aria-live="polite" aria-label="自动检测运行日志"></div>' +
+      '</div>' +
       '<div id="brResult" style="margin-top:10px"></div>' +
     "</div>" +
     '<div class="card" id="mnCard" style="display:none">' +
@@ -484,8 +489,9 @@ export default async function stagePage(root){
       browserAvailable = !!s.available;
       if(msg) msg.textContent = browserAvailable
         ? "可用 · Playwright " + (s.playwright ? "就绪" : "未就绪") + " · 并发 " + (Number(s.active) || 0) + "/" + (Number(s.max_concurrent) || 0)
-        : (s.configured ? "已配置但未连接（自动检测只做解析桥步骤，无浏览器回退）" : "未启用（自动检测只做解析桥步骤，无浏览器回退）");
-      if(note) note.textContent = browserAvailable ? "" : "浏览器回退暂不可用，其余步骤正常。";
+        : (s.platform === "android" ? "Android 端未内置浏览器（自动检测只做解析桥步骤）"
+          : (s.configured ? "已配置但未连接（自动检测只做解析桥步骤，无浏览器回退）" : "未启用（自动检测只做解析桥步骤，无浏览器回退）"));
+      if(note) note.textContent = browserAvailable ? "" : (s.platform === "android" ? "Android 端无浏览器回退，其余步骤正常。" : "浏览器回退暂不可用，其余步骤正常。");
     }catch(e2){
       browserAvailable = false;
       if(msg) msg.textContent = "状态读取失败：" + e2.message;
@@ -504,19 +510,80 @@ export default async function stagePage(root){
     return ({auto:"自动挑选", "auto-all":"自动挑选（回退全部非网盘）", all:"全部源", custom:"指定源"})[d.scope] || "";
   }
   function brParseStats(d){
-    const c = { bridged: 0, browser: 0, weak: 0, fail: 0 };
+    const c = { bridged: 0, browser: 0, weak: 0, fail: 0, skip: 0 };
     Object.values((d || {}).results || {}).forEach(r => { const st = (r && r.status) || "fail"; if(st in c) c[st] += 1; });
     return c;
   }
-  function brParseProgress(){
+  function brParseInfo(){
     const d = brParseData || {};
     const c = brParseStats(d);
+    const total = Number(d.total) || 0, done = Number(d.done) || 0;
     const found = c.bridged + c.browser;
     const scope = d.scope ? brScopeLabel(d) + "，" : "";
-    if(d.running) return "进行中：" + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) + " · 浏览器发现 " + c.browser + " · 桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
-    if(d.cancelled) return "已停止：" + scope + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) + "，发现媒体 " + found;
-    if(d.finished) return "上次完成：" + brStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
-    return "尚未运行";
+    let percent = 0, state = "idle", label = "尚未运行", text = "尚未运行";
+    if(d.running){
+      state = "running"; label = "进行中";
+      percent = total ? Math.min(99, Math.max(5, Math.round(done * 100 / total))) : 5;
+      text = "进行中：" + done + " / " + total + " · 浏览器发现 " + c.browser + " · 桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
+    } else if(d.error && !done && !Object.keys(d.results || {}).length){
+      state = "error"; label = "失败"; percent = 0; text = d.error;
+    } else if(d.cancelled){
+      state = "cancelled"; label = "已停止"; percent = total ? Math.round(done * 100 / total) : 0;
+      text = "已停止：" + done + " / " + total + "，发现媒体 " + found;
+    } else if(d.finished){
+      state = "done"; label = "已完成"; percent = total ? Math.round(done * 100 / total) : 100;
+      text = "上次完成：" + brStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
+    }
+    return { state, label, percent, text, counts: c, done, total, found };
+  }
+  function brParseProgress(){ return brParseInfo().text; }
+  function brPaintParseProgress(){
+    const info = brParseInfo();
+    const prog = $("#brProgress");
+    if(prog) prog.textContent = info.text;
+    const st = $("#brParseState");
+    if(st){ st.textContent = info.label; st.className = "parse-state " + info.state; }
+    const pct = $("#brPercent");
+    if(pct) pct.textContent = info.percent + "%";
+    const bar = $("#brBar");
+    if(bar){
+      bar.setAttribute("aria-valuenow", String(info.percent));
+      bar.setAttribute("aria-valuetext", info.label + " " + info.percent + "%");
+      bar.classList.toggle("running", info.state === "running");
+      bar.classList.toggle("done", info.state === "done");
+      bar.classList.toggle("error", info.state === "error");
+    }
+    const fill = $("#brBarFill");
+    if(fill) fill.style.width = info.percent + "%";
+    return info;
+  }
+  function brParseLogLine(ev){
+    const t = ev && ev.ts ? new Date(Number(ev.ts)).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+    const time = '<span class="parse-log-time">' + esc(t) + '</span>';
+    if(ev && ev.kind === "result"){
+      const LBL = { bridged: ["解析桥出媒体","ok"], browser: ["浏览器发现","ok"], weak: ["weak","warn"], skip: ["不支持","warn"], fail: ["fail","bad"] };
+      const meta = LBL[ev.status] || [ev.status || "fail", "warn"];
+      return '<div class="parse-log-line">' + time +
+        '<span class="parse-log-tag ' + meta[1] + '">' + esc(meta[0]) + '</span>' +
+        '<span class="parse-log-main"><b>' + esc(ev.name || ev.key || "") + '</b>' +
+        (ev.step ? ' <span class="hint">[' + esc(ev.step) + ']</span>' : '') +
+        (ev.error ? ' <span class="hint">' + esc(ev.error) + '</span>' : '') + '</span></div>';
+    }
+    const kind = ev && ev.kind ? ev.kind : "info";
+    const cls = kind === "error" ? "error" : (kind === "done" ? "done" : (kind === "cancelled" ? "stop" : "info"));
+    return '<div class="parse-log-line parse-log-' + cls + '">' + time +
+      '<span class="parse-log-main">' + esc((ev && ev.message) || "") + '</span></div>';
+  }
+  function brPaintParseLog(){
+    const el = $("#brParseLog");
+    if(!el) return;
+    const evs = Array.isArray((brParseData || {}).events) ? brParseData.events : [];
+    if(!evs.length){
+      el.innerHTML = '<div class="parse-log-empty">开始后将在此显示实时日志：开始 → 每个源的结果 → 完成 / 停止。</div>';
+      return;
+    }
+    el.innerHTML = evs.slice(-200).map(brParseLogLine).join("");
+    el.scrollTop = el.scrollHeight;
   }
   function brParseTable(){
     const d = brParseData || {};
@@ -544,8 +611,8 @@ export default async function stagePage(root){
   function brPaintParse(){
     const box = $("#brResult");
     if(box) box.innerHTML = brParseTable();
-    const prog = $("#brProgress");
-    if(prog) prog.textContent = brParseProgress();
+    brPaintParseProgress();
+    brPaintParseLog();
     const running = !!(brParseData && brParseData.running);
     const auto = $("#brAuto"), all = $("#brAll"), stop = $("#brStop");
     if(auto) auto.disabled = running;

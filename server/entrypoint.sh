@@ -34,8 +34,11 @@ if [ "${BROWSER_PROBE_AUTOSTART:-1}" = "1" ] && [ -n "${BROWSER_PROBE:-}" ]; the
     BROWSER_PROBE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
     export BROWSER_PROBE_TOKEN
   fi
+  PROBE_PY="/srv/tools/browser-probe.py"
+  # compose 可能把宿主机 ./tools 挂到 /srv/tools（旧目录可能不含探针脚本）→ 用镜像内兜底副本
+  [ -f "$PROBE_PY" ] || PROBE_PY="/opt/tvbox/browser-probe.py"
   if python3 -c "import playwright" 2>/dev/null; then
-    python3 /srv/tools/browser-probe.py \
+    python3 "$PROBE_PY" \
       --host "${BROWSER_PROBE_HOST:-127.0.0.1}" --port "${BROWSER_PROBE_PORT:-18093}" &
     BROWSER_PROBE_PID=$!
     echo "[entrypoint] browser-probe started on ${BROWSER_PROBE_HOST:-127.0.0.1}:${BROWSER_PROBE_PORT:-18093}"

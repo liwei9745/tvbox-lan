@@ -1,5 +1,6 @@
 /* ============ tv-nav.js：Android TV 遥控方向键空间导航 ============ */
-/* Geometry-based nearest-neighbor navigation for WebView (inspired by Norigin Spatial Navigation and @standarx/nav), plus explicit-OK keyboard gating. */
+/* Zone-aware D-pad navigation for Android TV WebView: sidebar / topbar / page / bottom deck / modal.
+   Stays inside the sidebar, guarantees the bottom "更多" deck is reachable, and activates links/buttons explicitly on OK. */
 const TEXT_INPUTS = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),textarea';
 const FOCUSABLE = 'a[href],button,input,select,textarea,[tabindex],label.btn,label.link,[role="button"]';
 
@@ -35,34 +36,68 @@ export async function initTvNav(){
     });
   }
 
-  function scrollToFocus(el){
-    try{ el.scrollIntoView({block:'center', inline:'nearest', behavior:'auto'}); }catch(_){}
-  }
-  function focusEl(el){
-    if(!el) return false;
-    try{ el.focus({preventScroll:true}); }catch(_){ try{ el.focus(); }catch(__){ return false; } }
-    scrollToFocus(el);
-    return true;
+  function zoneOf(el){
+    if(!el || !el.closest) return 'other';
+    if(el.closest('[data-tv-modal]')) return 'modal';
+    if(el.closest('#sideNav')) return 'sidebar';
+    if(el.closest('.bottomnav')) return 'bottomnav';
+    if(el.closest('.topbar')) return 'topbar';
+    if(el.closest('#page') || el.closest('.content')) return 'page';
+    return 'other';
   }
 
-  function pick(dir){
+  const lastByZone = {};
+  function remember(el){
+    const z = zoneOf(el);
+    if(z && z !== 'modal' && z !== 'other') lastByZone[z] = el;
+  }
+
+  function listZone(zone){
     const mods = document.querySelectorAll("[data-tv-modal]");
-    const root = mods.length ? mods[mods.length - 1] : undefined;
+    const root = mods.length ? mods[mods.length - 1] : document;
     const all = focusables(root);
-    if(!all.length) return null;
+    return all.filter(el => zoneOf(el) === zone);
+  }
+
+  function centerOf(el){
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+
+  function targetZone(zone){
+    const list = listZone(zone);
+    if(!list.length) return null;
+    const mem = lastByZone[zone];
+    if(mem && list.includes(mem)) return mem;
     const ae = document.activeElement;
-    if(!ae || ae === document.body || ae === document.documentElement || !all.includes(ae)){
-      return all.find(inViewport) || all[0];
+    if(!ae || !ae.getBoundingClientRect || !inViewport(ae)) return list.find(inViewport) || list[0];
+    const ac = centerOf(ae);
+    let best = null, bestD = Infinity;
+    for(const el of list){
+      const c = centerOf(el);
+      const d = Math.abs(c.x - ac.x);
+      // 侧栏是纵向列表：优先最接近顶部的可见项；底部栏按水平距离选最接近的按钮
+      const score = d + (zone === 'sidebar' ? Math.abs(c.y - ac.y) : 0);
+      if(score < bestD){ bestD = score; best = el; }
+    }
+    return best || list[0];
+  }
+
+  function pickIn(list, dir){
+    if(!list || !list.length) return null;
+    const ae = document.activeElement;
+    if(!ae || ae === document.body || ae === document.documentElement || !list.includes(ae)){
+      return list.find(inViewport) || list[0];
     }
     const ar = ae.getBoundingClientRect();
-    const acx = ar.left + ar.width/2, acy = ar.top + ar.height/2;
+    const acx = ar.left + ar.width / 2, acy = ar.top + ar.height / 2;
     const vertical = dir === 'ArrowUp' || dir === 'ArrowDown';
     const forward = dir === 'ArrowDown' || dir === 'ArrowRight';
     let best = null, bestScore = Infinity;
-    for(const el of all){
+    for(const el of list){
       if(el === ae) continue;
       const r = el.getBoundingClientRect();
-      const cx = r.left + r.width/2, cy = r.top + r.height/2;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       if(vertical){
         if((cy - acy) * (forward ? 1 : -1) <= 4) continue;
       } else {
@@ -77,6 +112,75 @@ export async function initTvNav(){
       if(score < bestScore){ bestScore = score; best = el; }
     }
     return best;
+  }
+
+  function pick(dir){
+    const mods = document.querySelectorAll("[data-tv-modal]");
+    if(mods.length){
+      return pickIn(focusables(mods[mods.length - 1]), dir);
+    }
+    const all = focusables();
+    if(!all.length) return null;
+    const ae = document.activeElement;
+    if(!ae || ae === document.body || ae === document.documentElement || !all.includes(ae)){
+      return all.find(inViewport) || all[0];
+    }
+    const zone = zoneOf(ae);
+    if(zone === 'sidebar'){
+      if(dir === 'ArrowLeft') return null;
+      if(dir === 'ArrowRight') return targetZone('page') || targetZone('topbar') || targetZone('bottomnav');
+      const list = listZone('sidebar');
+      const idx = list.indexOf(ae);
+      return list[idx + (dir === 'ArrowDown' ? 1 : -1)] || null;
+    }
+    if(zone === 'topbar'){
+      if(dir === 'ArrowUp') return null;
+      if(dir === 'ArrowDown') return targetZone('page') || targetZone('bottomnav');
+      const list = listZone('topbar');
+      const idx = list.indexOf(ae);
+      return list[idx + (dir === 'ArrowRight' ? 1 : -1)] || null;
+    }
+    if(zone === 'bottomnav'){
+      const list = listZone('bottomnav');
+      if(dir === 'ArrowUp') return targetZone('page') || targetZone('topbar');
+      const idx = list.indexOf(ae);
+      let next = idx;
+      if(dir === 'ArrowRight' || dir === 'ArrowDown') next = Math.min(list.length - 1, idx + 1);
+      else if(dir === 'ArrowLeft') next = Math.max(0, idx - 1);
+      return list[next] || null;
+    }
+    if(zone === 'page'){
+      const geom = pickIn(listZone('page'), dir);
+      if(geom) return geom;
+      if(dir === 'ArrowDown') return targetZone('bottomnav');
+      if(dir === 'ArrowUp') return targetZone('topbar');
+      if(dir === 'ArrowLeft') return targetZone('sidebar');
+      return null;
+    }
+    return pickIn(all, dir);
+  }
+
+  function scrollToFocus(el){
+    const zone = zoneOf(el);
+    try{
+      if(zone === 'sidebar'){
+        const sb = el.closest('#sideNav');
+        if(!sb) return;
+        const sr = sb.getBoundingClientRect(), er = el.getBoundingClientRect();
+        const topPad = 12, bottomPad = 124;
+        if(er.top < sr.top + topPad) sb.scrollTop -= (sr.top + topPad - er.top);
+        else if(er.bottom > sr.bottom - bottomPad) sb.scrollTop += (er.bottom - (sr.bottom - bottomPad));
+        return;
+      }
+      if(zone === 'bottomnav') return;
+      el.scrollIntoView({block: zone === 'topbar' ? 'nearest' : 'center', inline:'nearest', behavior:'auto'});
+    }catch(_){}
+  }
+  function focusEl(el){
+    if(!el) return false;
+    try{ el.focus({preventScroll:true}); }catch(_){ try{ el.focus(); }catch(__){ return false; } }
+    scrollToFocus(el);
+    return true;
   }
 
   function enhance(){
@@ -103,6 +207,8 @@ export async function initTvNav(){
     }, 30);
   }
 
+  document.addEventListener('focusin', e => { if(e.target) remember(e.target); }, true);
+
   document.addEventListener('keydown', e => {
     if(e.defaultPrevented) return;
     const ae = document.activeElement;
@@ -111,16 +217,26 @@ export async function initTvNav(){
     if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select'){
       if(ae && ae.matches && ae.matches(TEXT_INPUTS) && ae.readOnly){
         e.preventDefault(); e.stopPropagation(); unlockInput(ae);
-      } else if(ae && ae.matches && ae.matches('label.btn,label.link, input[type="checkbox"], input[type="radio"]')){
+        return;
+      }
+      if(!ae || ae === document.body || ae === document.documentElement) return;
+      // Android TV WebView 对 <a href> 的默认 Enter 行为不稳定：统一显式激活，避免「打开」点了没反应。
+      const act = ae.matches && ae.matches('a[href], button, summary, [role="button"], label.btn, label.link, input[type="checkbox"], input[type="radio"], .preset-item');
+      if(ae.matches && ae.matches('input[type="checkbox"], input[type="radio"], label.btn, label.link')){
         e.preventDefault(); e.stopPropagation(); ae.click();
+        return;
+      }
+      if(act){
+        e.preventDefault(); e.stopPropagation();
+        try{ ae.click(); }catch(_){}
       }
       return;
     }
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
     const next = pick(e.key);
     if(next){ e.preventDefault(); e.stopPropagation(); focusEl(next); return; }
-    // 到达可见焦点列表末端时继续按上下键滚动整页，避免长导入页停在“检查源包”后无法向下看。
-    if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+    // 页面内容区已到尽头：上下键滚动整页，避免长导入页停在某个卡片后无法继续看。
+    if((e.key === 'ArrowDown' || e.key === 'ArrowUp') && (!ae || zoneOf(ae) === 'page')){
       e.preventDefault(); e.stopPropagation();
       window.scrollBy(0, (e.key === 'ArrowDown' ? 1 : -1) * Math.max(160, Math.round(innerHeight * 0.65)));
     }
@@ -158,6 +274,6 @@ export async function initTvNav(){
     const a = document.activeElement;
     if(!a) return null;
     const r = a.getBoundingClientRect();
-    return {tag:a.tagName, text:(a.innerText || a.getAttribute('aria-label') || a.value || '').slice(0,80), x:Math.round(r.left), y:Math.round(r.top), w:Math.round(r.width), h:Math.round(r.height)};
+    return {tag:a.tagName, zone:zoneOf(a), text:(a.innerText || a.getAttribute('aria-label') || a.value || '').slice(0,80), x:Math.round(r.left), y:Math.round(r.top), w:Math.round(r.width), h:Math.round(r.height)};
   };
 }

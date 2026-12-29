@@ -17,6 +17,7 @@ const PARSE_STATUS = {
   bridged: { label: "解析桥出媒体", cls: "ok" },
   browser: { label: "浏览器发现", cls: "ok" },
   weak: { label: "weak", cls: "warn" },
+  skip: { label: "不支持", cls: "warn" },
   fail: { label: "fail", cls: "bad" }
 };
 const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
@@ -42,6 +43,10 @@ export default async function browserPage(root){
         tag((status.browser || "chromium") + (status.version ? " " + status.version : "")) +
         tag("并发 " + (Number(status.active) || 0) + "/" + (Number(status.max_concurrent) || 0)) +
         '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。自动检测时，解析桥没出媒体的源会交给无头浏览器回退；只保存脱敏证据，不自动改变转正/发布。</div>';
+    }
+    if(status.platform === "android"){
+      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("Android 端未内置浏览器", "warn") + '</div>' +
+        '<div class="hint" style="margin-top:8px">Android 电视 / 手机端没有桌面 Chromium，因此不提供浏览器回退；自动检测仍可运行（只做解析桥步骤），不影响解析候选与检测结果。</div>';
     }
     const base = status.base || "未配置 BROWSER_PROBE";
     const err = status.error ? "：" + esc(status.error) : "";
@@ -101,23 +106,85 @@ export default async function browserPage(root){
     return counts;
   }
 
-  function parseProgress(){
+  function parseInfo(){
     const d = parseData || {};
     const c = parseStats(d);
+    const total = Number(d.total) || 0;
+    const done = Number(d.done) || 0;
     const found = c.bridged + c.browser;
-    const scope = d.scope ? (SCOPE_LABEL[d.scope] || d.scope) + "，" : "";
-    if(d.running) return "进行中：" + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) +
-      " · 浏览器发现 " + c.browser + " · 解析桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
-    if(d.cancelled) return "已停止：" + scope + (Number(d.done) || 0) + " / " + (Number(d.total) || 0) + "，发现媒体 " + found;
-    if(d.finished) return "上次完成：" + fmtStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
-    return "尚未运行";
+    let percent = 0, state = "idle", label = "尚未运行", text = "尚未运行";
+    if(d.running){
+      state = "running"; label = "进行中";
+      percent = total ? Math.min(99, Math.max(5, Math.round(done * 100 / total))) : 5;
+      text = "进行中：" + done + " / " + total + " · 浏览器发现 " + c.browser + " · 解析桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
+    } else if(d.error && !done && !Object.keys(d.results || {}).length){
+      state = "error"; label = "失败"; percent = 0; text = d.error;
+    } else if(d.cancelled){
+      state = "cancelled"; label = "已停止"; percent = total ? Math.round(done * 100 / total) : 0;
+      text = "已停止：" + done + " / " + total + "，发现媒体 " + found;
+    } else if(d.finished){
+      state = "done"; label = "已完成"; percent = total ? Math.round(done * 100 / total) : 100;
+      const scope = d.scope ? (SCOPE_LABEL[d.scope] || d.scope) + "，" : "";
+      text = "上次完成：" + fmtStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
+    }
+    return { state, label, percent, text, counts: c, done, total, found };
+  }
+  function parseProgress(){
+    return parseInfo().text;
+  }
+  function paintParseProgress(){
+    const info = parseInfo();
+    const prog = box.querySelector("#parseProgress");
+    if(prog) prog.textContent = info.text;
+    const stateEl = box.querySelector("#parseState");
+    if(stateEl){ stateEl.textContent = info.label; stateEl.className = "parse-state " + info.state; }
+    const pctEl = box.querySelector("#parsePercent");
+    if(pctEl) pctEl.textContent = info.percent + "%";
+    const bar = box.querySelector("#parseBar");
+    if(bar){
+      bar.setAttribute("aria-valuenow", String(info.percent));
+      bar.setAttribute("aria-valuetext", info.label + " " + info.percent + "%");
+      bar.classList.toggle("running", info.state === "running");
+      bar.classList.toggle("done", info.state === "done");
+      bar.classList.toggle("error", info.state === "error");
+    }
+    const fill = box.querySelector("#parseBarFill");
+    if(fill) fill.style.width = info.percent + "%";
+    return info;
+  }
+  function parseLogLine(ev){
+    const t = ev && ev.ts ? new Date(Number(ev.ts)).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+    const time = '<span class="parse-log-time">' + esc(t) + '</span>';
+    if(ev && ev.kind === "result"){
+      const meta = PARSE_STATUS[ev.status] || { label: ev.status || "fail", cls: "warn" };
+      return '<div class="parse-log-line">' + time +
+        '<span class="parse-log-tag ' + esc(meta.cls) + '">' + esc(meta.label) + '</span>' +
+        '<span class="parse-log-main"><b>' + esc(ev.name || ev.key || "") + '</b>' +
+        (ev.step ? ' <span class="hint">[' + esc(ev.step) + ']</span>' : '') +
+        (ev.error ? ' <span class="hint">' + esc(ev.error) + '</span>' : '') + '</span></div>';
+    }
+    const kind = ev && ev.kind ? ev.kind : "info";
+    const cls = kind === "error" ? "error" : (kind === "done" ? "done" : (kind === "cancelled" ? "stop" : "info"));
+    return '<div class="parse-log-line parse-log-' + cls + '">' + time +
+      '<span class="parse-log-main">' + esc((ev && ev.message) || "") + '</span></div>';
+  }
+  function paintParseLog(){
+    const el = box.querySelector("#parseLog");
+    if(!el) return;
+    const evs = Array.isArray((parseData || {}).events) ? parseData.events : [];
+    if(!evs.length){
+      el.innerHTML = '<div class="parse-log-empty">开始后将在此显示实时日志：开始 → 每个源的检测结果 → 完成 / 停止。</div>';
+      return;
+    }
+    el.innerHTML = evs.slice(-200).map(parseLogLine).join("");
+    el.scrollTop = el.scrollHeight;
   }
 
   function parseTableHtml(){
     const d = parseData || {};
     const results = d.results || {};
     const keys = Object.keys(results);
-    if(!keys.length) return empty("暂无检测结果", "点「自动检测待解析源」即可开始，无需填写地址。默认挑选状态为「可解析」的源和常见 JS 分享页候选；没有匹配时会检测全部非网盘源。");
+    if(!keys.length) return empty("暂无检测结果", "点「自动检测待解析源」即可开始，无需填写地址。自动检测只覆盖本地 Python 源（CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」）；默认挑选状态为「可解析」的本地 Python 源和常见分享页候选，没有匹配时会检测全部本地 Python 源。");
     const rows = keys.map(k => {
       const r = results[k] || {};
       const st = r.status || "fail";
@@ -146,15 +213,20 @@ export default async function browserPage(root){
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
       card("自动检测源",
         '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
-        '<div class="hint">自动挑选规则：状态为「可解析」的源 + 名称含常见 JS 分享页的候选；没有匹配时检测全部非网盘源。每个源最长约 1–2 分钟，全部源可能较久，可随时停止。</div>' +
+        '<div class="hint">自动检测只覆盖<b>本地 Python 源</b>（CMS/远程 API 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」）。默认挑选状态为「可解析」的本地 Python 源和常见分享页候选；没有匹配时会检测全部本地 Python 源。每个源最长约 1–2 分钟，可随时停止。</div>' +
         '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
           '<button type="button" class="btn primary" id="btnParseScan" data-parse-auto>自动检测待解析源</button>' +
-          '<button type="button" class="btn ghost" id="btnParseAll" data-parse-all>检测全部源</button>' +
+          '<button type="button" class="btn ghost" id="btnParseAll" data-parse-all>检测全部本地源</button>' +
           '<button type="button" class="btn ghost" id="btnParseStop" data-parse-stop>停止</button>' +
           '<button type="button" class="btn ghost sm" data-refresh-parse>刷新结果</button>' +
           '<span class="hint" id="parseProgress" style="align-self:center">' + parseProgress() + '</span>' +
         '</div>' +
-        (dis ? '<div class="hint" style="margin-top:8px">浏览器嗅探服务未连接：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>' : '') +
+        '<div class="parse-monitor" id="parseMonitor">' +
+          '<div class="parse-monitor-head"><span class="parse-state idle" id="parseState">尚未运行</span><span class="hint" id="parsePercent">0%</span></div>' +
+          '<div class="pbar parse-bar" id="parseBar" role="progressbar" aria-label="自动检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="parseBarFill"></i></div>' +
+          '<div class="parse-log" id="parseLog" role="log" aria-live="polite" aria-label="自动检测运行日志"></div>' +
+        '</div>' +
+        (dis ? (status && status.platform === "android" ? '<div class="hint" style="margin-top:8px">Android 端未内置浏览器：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>' : '<div class="hint" style="margin-top:8px">浏览器嗅探服务未连接：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>') : '') +
         '<div id="parsePanel" style="margin-top:10px">' + parseTableHtml() + '</div>') +
       '<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">高级：手动 URL 嗅探（调试用，通常不需要）</summary>' +
         '<div style="margin-top:10px">' +
@@ -212,8 +284,7 @@ export default async function browserPage(root){
     });
     const stop = box.querySelector("#btnParseStop");
     if(stop) stop.disabled = !running;
-    const prog = box.querySelector("#parseProgress");
-    if(prog) prog.textContent = parseProgress();
+    paintParseProgress();
   }
 
   async function refreshParse(){
@@ -221,8 +292,8 @@ export default async function browserPage(root){
     if(!box.isConnected) return;
     const panel = box.querySelector("#parsePanel");
     if(panel) panel.innerHTML = parseTableHtml();
-    const prog = box.querySelector("#parseProgress");
-    if(prog) prog.textContent = parseProgress();
+    paintParseProgress();
+    paintParseLog();
     syncParseControls();
   }
 
@@ -235,7 +306,7 @@ export default async function browserPage(root){
         if(!box.isConnected) return;
         await refreshParse();
         schedulePoll();
-      }, 1500);
+      }, 1000);
     }
   }
 
@@ -322,6 +393,7 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
+  paintParseLog();
   syncParseControls();
   schedulePoll();
 }

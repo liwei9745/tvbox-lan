@@ -4005,7 +4005,7 @@ def start_liveness():
 # ---------------------------------------------------------------- 解析候选批量验证（P4）
 PARSECHECK = {"running": False, "done": 0, "total": 0, "started": None,
               "finished": None, "results": {}, "scope": "", "selected_by": "",
-              "keys": [], "cancelled": False, "error": ""}
+              "keys": [], "cancelled": False, "error": "", "events": []}
 PARSECHECK_LOCK = threading.Lock()
 try:
     PARSE_WORKERS = max(1, min(6, int(os.environ.get("PARSE_CHECK_WORKERS", "3") or 3)))
@@ -4018,7 +4018,8 @@ def load_parsecheck():
         with open(PARSECHECK_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
         if isinstance(d, dict) and d.get("results"):
-            for k, dv in (("scope", ""), ("selected_by", ""), ("keys", []), ("cancelled", False), ("error", "")):
+            for k, dv in (("scope", ""), ("selected_by", ""), ("keys", []), ("cancelled", False),
+                          ("error", ""), ("events", [])):
                 d.setdefault(k, dv)
             return d
     except Exception:
@@ -4037,6 +4038,7 @@ def save_parsecheck():
                    "keys": list(PARSECHECK.get("keys") or []),
                    "cancelled": bool(PARSECHECK.get("cancelled")),
                    "error": PARSECHECK.get("error") or "",
+                   "events": list(PARSECHECK.get("events") or []),
                    "results": dict(PARSECHECK["results"]), "updated": int(time.time())}
     try:
         atomic_write(PARSECHECK_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
@@ -4127,6 +4129,7 @@ def _browser_probe_ensure_running():
     candidates = [
         os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "browser-probe.py")),
         os.path.normpath(os.path.join(ADMIN_DIR, "tools", "browser-probe.py")),
+        "/opt/tvbox/browser-probe.py",
     ]
     probe_py = next((p for p in candidates if os.path.isfile(p)), "")
     if not probe_py:
@@ -4179,6 +4182,10 @@ def browser_probe_status():
     info = {"configured": bool(BROWSER_PROBE), "available": False, "service": "tvbox-browser-probe",
             "playwright": False, "browser": "chromium", "version": "", "active": 0,
             "max_concurrent": 0, "base": _redact_probe_url(BROWSER_PROBE) if BROWSER_PROBE else "", "error": ""}
+    try:
+        info["platform"] = update_runtime().get("kind") or ""
+    except Exception:
+        info["platform"] = ""
     if not BROWSER_PROBE:
         info["error"] = "未配置 BROWSER_PROBE（可选浏览器嗅探服务）"
         return info
@@ -4357,6 +4364,13 @@ def _parsecheck_one(key):
     """home -> detail -> play -> 交给解析桥，看能不能出媒体"""
     out = {"status": "fail", "step": "", "error": "", "play_url": "", "parse": {}}
     try:
+        with LOCK:
+            cfg = load_cfg()
+        site = next((s for s in (cfg.get("sites") or []) if str(s.get("key") or "") == str(key)), None)
+        reason = _parsecheck_support_reason(site)
+        if reason:
+            out.update(status="skip", step="", error=reason)
+            return out
         h = _pj(PLAYER_INTERNAL + "/api/home", {"key": key}, 60)
         out["step"] = "home"
         if not h.get("ok"):
@@ -4418,48 +4432,104 @@ def _parsecheck_one(key):
 
 
 PARSE_AUTO_MARKS = ("FoFo", "优酷", "君念", "初见", "影巢", "手机影院", "第九短剧")
+PARSE_BY_LABEL = {"auto": "自动挑选", "auto-all": "自动挑选（回退全部本地源）", "all": "全部本地源", "explicit": "指定源"}
+
+def _pc_append_event_locked(kind, **kw):
+    """追加一条自动检测日志（调用方需持有 PARSECHECK_LOCK）。最多保留 500 条。"""
+    ev = {"ts": int(time.time() * 1000), "kind": str(kind or "info")}
+    ev.update(kw)
+    evs = PARSECHECK.setdefault("events", [])
+    evs.append(ev)
+    if len(evs) > 500:
+        del evs[:len(evs) - 500]
+
+
+def _pc_append_event(kind, **kw):
+    with PARSECHECK_LOCK:
+        _pc_append_event_locked(kind, **kw)
+
+
+def _parsecheck_eligible_sites(cfg):
+    """可交给试播服务解析链的源：仅本地 .py 文件存在者。
+
+    CMS / 远程 API 源由「CMS 直连检测」负责；JS 源由「JS 源本地测试」负责；
+    二者都不能走 home→detail→play→解析桥 这条链，自动检测必须排除，
+    否则会把「源不存在或 py 文件缺失」误报给用户。
+    """
+    out = {}
+    for s in (cfg.get("sites") or []):
+        k = str(s.get("key") or "")
+        if not k:
+            continue
+        p = py_path_of(s)
+        if not p or not str(p).lower().endswith(".py"):
+            continue
+        try:
+            if os.path.isfile(p):
+                out[k] = str(s.get("name") or k)
+        except OSError:
+            pass
+    return out
+
+
+def _parsecheck_support_reason(site):
+    """说明某源为何不能进入解析/浏览器检测；返回空串表示支持。"""
+    if not site:
+        return "源不存在"
+    api = str((site or {}).get("api") or "")
+    p = py_path_of(site)
+    if api.startswith("./"):
+        if not p or not str(p).lower().endswith(".py"):
+            if str(api).lower().endswith(".js"):
+                return "JS 源不支持解析检测，请用「JS 源本地测试」"
+            return "仅支持本地 Python 源"
+        if not os.path.isfile(p):
+            return "本地 PY 文件缺失（%s）" % os.path.basename(p)
+        return ""
+    if api.lower().startswith(("http://", "https://")):
+        return "CMS/远程 API 源不支持解析检测，请用「CMS 直连检测」"
+    return "该源类型不支持解析检测（仅支持本地 Python 源）"
 
 
 def select_parsecheck_keys(scope="auto"):
     """自动挑选批量检测源，返回 (keys, selected_by)。
 
-    - scope="all"：全部已配置源；
-    - scope="auto"：优先「可解析(client)」状态的源 + 名称命中常见 JS 分享页的候选；
-      一个都没有时回退到全部非网盘源（避免用户点「自动检测」却 0 个候选）。
+    仅选择本地 .py 源（player 解析链可用）：CMS/远程 API 源与 JS 源不参与，
+    分别由「CMS 直连检测」「JS 源本地测试」负责。
+    - scope="all"：全部本地 Python 源；
+    - scope="auto"：优先「可解析(client)」+ 名称命中常见分享页的本地 Python 源（排除网盘）；
+      没有命中时回退到全部本地 Python 源。
     """
     want_all = str(scope or "").strip().lower() == "all"
     with LOCK:
         cfg = load_cfg()
-    sites = cfg.get("sites") or []
-    names = {str(s.get("key")): str(s.get("name") or "") for s in sites if s.get("key")}
-    all_keys = [str(s.get("key")) for s in sites if s.get("key")]
+    eligible = _parsecheck_eligible_sites(cfg)
     if want_all:
-        return all_keys, "all"
+        return list(eligible.keys()), "all"
     client_keys, pan_keys = [], set()
     try:
         for x in (health_summary().get("items") or []):
             k = str(x.get("key") or "")
-            if not k or k not in names:
+            if k not in eligible:
                 continue
             st = x.get("status")
-            if st == "client":
+            if st == "client" and k not in client_keys:
                 client_keys.append(k)
             elif st == "pan":
                 pan_keys.add(k)
     except Exception:
         pass
-    mark_keys = [k for k, n in names.items() if n and any(m in n for m in PARSE_AUTO_MARKS)]
+    mark_keys = [k for k, n in eligible.items() if n and any(m in n for m in PARSE_AUTO_MARKS)]
     keys = []
     for k in client_keys + mark_keys:
-        if k in names and k not in pan_keys and k not in keys:
+        if k in eligible and k not in pan_keys and k not in keys:
             keys.append(k)
     if keys:
         return keys, "auto"
-    return [k for k in all_keys if k not in pan_keys], "auto-all"
-
+    return [k for k in eligible if k not in pan_keys], "auto-all"
 
 def start_parsecheck(keys, scope="auto"):
-    """启动批量解析检测（并发、可取消）。keys 非空时仅检测指定 key（最多 12 个）。"""
+    """启动批量解析检测（并发、可取消、带事件日志）。keys 非空时仅检测指定 key（最多 12 个）。"""
     with LOCK:
         cfg = load_cfg()
     names = {s.get("key"): s.get("name") for s in cfg["sites"] if s.get("key")}
@@ -4470,18 +4540,23 @@ def start_parsecheck(keys, scope="auto"):
     else:
         selected, selected_by = select_parsecheck_keys(scope)
         scope = "all" if str(scope or "").strip().lower() == "all" else "auto"
+    no_src_msg = "没有可检测的本地 Python 源（CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」）"
     with PARSECHECK_LOCK:
         if PARSECHECK["running"]:
             return False
-        PARSECHECK.update(running=True, done=0, total=len(selected), started=now(),
-                          finished=None, results={}, scope=scope, selected_by=selected_by,
-                          keys=list(selected), cancelled=False,
-                          error="" if selected else "没有可检测的源")
+        if not selected:
+            PARSECHECK.update(running=False, done=0, total=0, started=now(), finished=now(),
+                              results={}, scope=scope, selected_by=selected_by, keys=[],
+                              cancelled=False, error=no_src_msg, events=[])
+            _pc_append_event_locked("error", message=no_src_msg)
+        else:
+            PARSECHECK.update(running=True, done=0, total=len(selected), started=now(),
+                              finished=None, results={}, scope=scope, selected_by=selected_by,
+                              keys=list(selected), cancelled=False, error="", events=[])
+            _pc_append_event_locked("start", total=len(selected), scope=scope, selected_by=selected_by,
+                                    message="开始检测 %d 个本地 Python 源（%s）" % (len(selected), PARSE_BY_LABEL.get(selected_by, selected_by)))
     save_parsecheck()
     if not selected:
-        with PARSECHECK_LOCK:
-            PARSECHECK.update(running=False, finished=now())
-        save_parsecheck()
         return False
 
     def worker():
@@ -4515,6 +4590,10 @@ def start_parsecheck(keys, scope="auto"):
                             continue
                         PARSECHECK["results"][k] = res
                         PARSECHECK["done"] = int(PARSECHECK.get("done") or 0) + 1
+                        _pc_append_event_locked("result", key=k, name=str(names.get(k) or k),
+                                                status=str(res.get("status") or "fail"),
+                                                step=str(res.get("step") or ""),
+                                                error=str(res.get("error") or "")[:180])
                     save_parsecheck()
                 if PARSECHECK.get("cancelled"):
                     break
@@ -4526,14 +4605,20 @@ def start_parsecheck(keys, scope="auto"):
             except TypeError:
                 pool.shutdown(wait=False)
             with PARSECHECK_LOCK:
+                was_cancelled = bool(PARSECHECK.get("cancelled"))
+                done_n = int(PARSECHECK.get("done") or 0)
+                total_n = int(PARSECHECK.get("total") or 0)
                 PARSECHECK["running"] = False
                 PARSECHECK["finished"] = now()
+                if was_cancelled:
+                    _pc_append_event_locked("cancelled", message="已手动停止：完成 %d/%d 个源" % (done_n, total_n))
+                else:
+                    _pc_append_event_locked("done", message="检测完成：共 %d 个源" % total_n)
             save_parsecheck()
 
     threading.Thread(target=worker, daemon=True).start()
     audit("parsecheck", "%d 个源（%s）" % (len(selected), selected_by))
     return True
-
 
 _LAN_HOST_CACHE = {"ts": 0.0, "host": ""}
 _LAN_VIRTUAL_IFACE_RE = re.compile(r"^(lo(?:\d+)?$|rmnet|ccmni|tun|ppp|dummy|sit|ip6tnl|wg|tailscale|zt|veth|docker|br-|virbr|vmnet|vboxnet|utun|awdl|llw)", re.I)

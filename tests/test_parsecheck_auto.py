@@ -14,11 +14,13 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_cms_search_gate import load_admin  # noqa: E402
 
 SITES = [
-    {"key": "c1", "name": "可解析源一", "api": "http://example.com/c1", "type": 1},
-    {"key": "c2", "name": "可解析源二", "api": "http://example.com/c2", "type": 1},
-    {"key": "m1", "name": "优酷分享页", "api": "http://example.com/m1", "type": 1},
-    {"key": "d1", "name": "失效源", "api": "http://example.com/d1", "type": 1},
-    {"key": "p1", "name": "夸克网盘源", "api": "http://example.com/p1", "type": 1},
+    {"key": "c1", "name": "可解析源一", "api": "./py/c1.py", "type": 1},
+    {"key": "c2", "name": "可解析源二", "api": "./py/c2.py", "type": 1},
+    {"key": "m1", "name": "优酷分享页", "api": "./py/m1.py", "type": 1},
+    {"key": "d1", "name": "失效源", "api": "./py/d1.py", "type": 1},
+    {"key": "cms1", "name": "CMS 远程源", "api": "http://example.com/cms", "type": 1},
+    {"key": "js1", "name": "JS 本地源", "api": "./js/js1.js", "type": 1},
+    {"key": "p1", "name": "夸克网盘源", "api": "http://example.com/pan", "type": 1},
 ]
 
 
@@ -47,13 +49,17 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.mod = load_admin(str(self.root))
         self.mod.ensure_dirs()
+        for rel in ("py/c1.py", "py/c2.py", "py/m1.py", "py/d1.py", "js/js1.js"):
+            fp = Path(self.mod.WWW) / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text("# test fixture\n", encoding="utf-8")
         cfg = self.mod.load_cfg()
         cfg["sites"] = [dict(s) for s in SITES]
         cfg["lives"] = []
         self.mod.save_cfg(cfg, "test")
         with self.mod.PARSECHECK_LOCK:
             self.mod.PARSECHECK.update(running=False, done=0, total=0, started=None, finished=None,
-                                       results={}, scope="", selected_by="", keys=[], cancelled=False, error="")
+                                       results={}, scope="", selected_by="", keys=[], cancelled=False, error="", events=[])
 
     def _restore_env(self):
         for k, v in self._env_old.items():
@@ -76,7 +82,7 @@ class ParsecheckAutoTests(unittest.TestCase):
         return started
 
     def test_auto_selects_client_sources_and_named_candidates_excluding_pan(self):
-        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "p1": "pan"})
+        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "cms1": "client", "js1": "client", "p1": "pan"})
         with patch.object(self.mod, "health_summary", return_value=summary):
             keys, by = self.mod.select_parsecheck_keys("auto")
         self.assertEqual(by, "auto")
@@ -85,7 +91,7 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertEqual(keys[:2], ["c1", "c2"])
 
     def test_auto_falls_back_to_all_non_pan_when_no_candidates(self):
-        summary = _summary({"c1": "ok", "c2": "dead", "m1": "ok", "d1": "untested", "p1": "pan"})
+        summary = _summary({"c1": "ok", "c2": "dead", "m1": "ok", "d1": "untested", "cms1": "client", "js1": "client", "p1": "pan"})
         with patch.object(self.mod, "health_summary", return_value=summary), \
                 patch.object(self.mod, "PARSE_AUTO_MARKS", ()):
             keys, by = self.mod.select_parsecheck_keys("auto")
@@ -93,10 +99,13 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertEqual(set(keys), {"c1", "c2", "m1", "d1"})
         self.assertNotIn("p1", keys)
 
-    def test_all_scope_selects_every_configured_source(self):
+    def test_all_scope_selects_every_eligible_python_source(self):
         keys, by = self.mod.select_parsecheck_keys("all")
         self.assertEqual(by, "all")
-        self.assertEqual(keys, ["c1", "c2", "m1", "d1", "p1"])
+        self.assertEqual(keys, ["c1", "c2", "m1", "d1"])
+        self.assertNotIn("cms1", keys)
+        self.assertNotIn("js1", keys)
+        self.assertNotIn("p1", keys)
 
     def test_explicit_keys_honored_and_unknown_ignored(self):
         with patch.object(self.mod, "_parsecheck_one", return_value={"status": "weak", "step": "play", "error": "x"}):
@@ -109,7 +118,7 @@ class ParsecheckAutoTests(unittest.TestCase):
             self.assertEqual(self.mod.PARSECHECK["scope"], "custom")
 
     def test_start_parsecheck_runs_auto_pipeline_and_persists_metadata(self):
-        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "p1": "pan"})
+        summary = _summary({"c1": "client", "c2": "client", "m1": "ok", "d1": "dead", "cms1": "client", "js1": "client", "p1": "pan"})
         results = {
             "c1": {"status": "browser", "step": "browser", "media": "cdn.example.com/live.m3u8",
                    "browser": {"ok": True, "error_code": "OK", "elapsed_ms": 12, "media": ["cdn.example.com/live.m3u8"],
@@ -133,6 +142,12 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertEqual(st["results"]["c1"]["status"], "browser")
         self.assertFalse(st["cancelled"])
         saved = json.loads(Path(self.mod.PARSECHECK_FILE).read_text(encoding="utf-8"))
+        kinds = [ev.get("kind") for ev in (saved.get("events") or [])]
+        self.assertEqual(kinds[0], "start")
+        self.assertEqual(kinds[-1], "done")
+        self.assertEqual(kinds.count("result"), 3)
+        result_names = {ev.get("name") for ev in saved["events"] if ev.get("kind") == "result"}
+        self.assertEqual(result_names, {"可解析源一", "可解析源二", "优酷分享页"})
         self.assertEqual(saved["selected_by"], "auto")
         self.assertEqual(saved["scope"], "auto")
         self.assertEqual(saved["keys"], ["c1", "c2", "m1"])
@@ -172,6 +187,8 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertLessEqual(st["done"], 2)
         self.assertLessEqual(len(calls), 2)
         self.assertEqual(len(st["results"]), st["done"])
+        self.assertEqual(st["events"][-1]["kind"], "cancelled")
+        self.assertIn("已手动停止", st["events"][-1]["message"])
 
     def test_api_parsecheck_passes_scope_and_supports_cancel(self):
         handler = object.__new__(self.mod.Handler)
@@ -208,17 +225,63 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertFalse(body["started"])
         self.assertIn("没有可检测", body["error"])
 
+    def test_parsecheck_one_rejects_cms_and_js_with_clear_reason(self):
+        cms = self.mod._parsecheck_one("cms1")
+        self.assertEqual(cms["status"], "skip")
+        self.assertIn("CMS 直连检测", cms["error"])
+        js = self.mod._parsecheck_one("js1")
+        self.assertEqual(js["status"], "skip")
+        self.assertIn("JS 源本地测试", js["error"])
+        missing = {"key": "x", "name": "x", "api": "./py/missing.py"}
+        self.assertIn("PY 文件缺失", self.mod._parsecheck_support_reason(missing))
+
+    def test_no_candidates_explains_supported_types_and_logs_error(self):
+        with patch.object(self.mod, "select_parsecheck_keys", return_value=([], "auto")):
+            self.assertFalse(self.mod.start_parsecheck([], scope="auto"))
+        with self.mod.PARSECHECK_LOCK:
+            st = dict(self.mod.PARSECHECK)
+        self.assertIn("CMS", st["error"])
+        self.assertIn("JS", st["error"])
+        self.assertEqual(st["events"][-1]["kind"], "error")
+
+    def test_browser_status_reports_platform_for_android_ui(self):
+        with patch.object(self.mod, "update_runtime", return_value={"kind": "android"}), \
+                patch.object(self.mod, "BROWSER_PROBE", ""):
+            st = self.mod.browser_probe_status()
+        self.assertEqual(st["platform"], "android")
+        self.assertFalse(st["available"])
+
+    def test_tv_nav_and_docker_probe_fixes_static(self):
+        nav = (ROOT / "admin" / "assets" / "tv-nav.js").read_text(encoding="utf-8")
+        for needle in ("zoneOf", "targetZone", "listZone", "ArrowDown", "ArrowRight",
+                       "a[href], button, summary", "Android TV WebView", "lastByZone"):
+            self.assertIn(needle, nav)
+        dash = (ROOT / "admin" / "assets" / "pages" / "dashboard.js").read_text(encoding="utf-8")
+        self.assertIn("Android 端未内置浏览器", dash)
+        page_js = (ROOT / "admin" / "assets" / "pages" / "browser.js").read_text(encoding="utf-8")
+        self.assertIn("Android 端未内置浏览器", page_js)
+        stage_js = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
+        self.assertIn("Android 端未内置浏览器", stage_js)
+        docker = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertLess(docker.index("PLAYWRIGHT_BROWSERS_PATH"), docker.index("playwright install"))
+        self.assertIn("/opt/tvbox/browser-probe.py", docker)
+        entry = (ROOT / "server" / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("/opt/tvbox/browser-probe.py", entry)
+
     def test_ui_prioritizes_auto_detection_without_manual_url_in_main_flow(self):
         page = (ROOT / "admin" / "assets" / "pages" / "browser.js").read_text(encoding="utf-8")
-        for needle in ("自动检测待解析源", "检测全部源", "data-parse-auto", "data-parse-all",
-                       "data-parse-stop", "高级：手动 URL 嗅探", "/api/parsecheck"):
+        for needle in ("自动检测待解析源", "检测全部本地源", "data-parse-auto", "data-parse-all",
+                       "data-parse-stop", "高级：手动 URL 嗅探", "/api/parsecheck",
+                       "parse-monitor", "parseState", "parseLog", 'role="progressbar"',
+                       "本地 Python 源", "CMS 直连检测", "JS 源本地测试"):
             self.assertIn(needle, page)
         self.assertNotIn("parseKeys", page)
         self.assertNotIn("开始解析检查", page)
         # manual URL stays available only inside the collapsed advanced section
         self.assertLess(page.index("自动检测待解析源"), page.index("高级：手动 URL 嗅探"))
         stage = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
-        for needle in ('id="brAuto"', 'id="brAll"', 'id="brStop"', "/api/parsecheck", "不用填写地址"):
+        for needle in ('id="brAuto"', 'id="brAll"', 'id="brStop"', "/api/parsecheck", "不用填写地址",
+                       'id="brParseState"', 'id="brParseLog"', 'id="brBar"', "parse-log"):
             self.assertIn(needle, stage)
         self.assertNotIn('id="brUrl"', stage)
         self.assertNotIn('id="brSniff"', stage)

@@ -1,5 +1,6 @@
 """P1-2 browser-probe admin integration tests (local mock sidecar)."""
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -148,8 +149,11 @@ class BrowserAdminTests(unittest.TestCase):
         # must not spawn real probe processes on 127.0.0.1.
         self.mod.BROWSER_PROBE_AUTOSTART = False
         self.mod._BROWSER_PROBE_PROC.update(proc=None, ts=0.0)
+        os.makedirs(os.path.join(self.mod.WWW, "py"), exist_ok=True)
+        with open(os.path.join(self.mod.WWW, "py", "test_k1.py"), "w", encoding="utf-8") as fh:
+            fh.write("# parsecheck fixture\n")
         cfg = self.mod.load_cfg()
-        cfg["sites"] = [{"key": "k1", "name": "测试源", "api": "http://example.com/api.php",
+        cfg["sites"] = [{"key": "k1", "name": "测试源", "api": "./py/test_k1.py",
                          "type": 1, "stage": "plain"}]
         self.mod.save_cfg(cfg, "test")
 

@@ -26,15 +26,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /srv
 
-# 依赖
+# 依赖（PLAYWRIGHT_BROWSERS_PATH 必须在 install 之前设置，否则浏览器会装到 /root/.cache 而运行时找不到）
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 COPY player/requirements.txt /tmp/requirements.txt
 COPY tools/requirements-browser.txt /tmp/requirements-browser.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt -r /tmp/requirements-browser.txt \
     && rm /tmp/requirements.txt /tmp/requirements-browser.txt \
+    && mkdir -p /opt/ms-playwright \
     && python3 -m playwright install --with-deps --only-shell chromium \
     || echo "[dockerfile] playwright headless shell install failed; browser probe will degrade gracefully"
 
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # 允许 headless shell 以 root 运行并禁用沙箱崩溃
 ENV BROWSER_PROBE_HOST=127.0.0.1
 ENV BROWSER_PROBE_PORT=18093
@@ -46,6 +47,8 @@ COPY player /srv/player
 COPY tools/jsdev /srv/tools/jsdev
 COPY tools/catpaw /srv/tools/catpaw
 COPY tools/browser-probe.py /srv/tools/browser-probe.py
+# 兜底副本：compose 里 ./tools:/srv/tools 会遮蔽镜像内 /srv/tools，旧部署的 tools 目录可能没有 browser-probe.py
+COPY tools/browser-probe.py /opt/tvbox/browser-probe.py
 COPY tools/requirements-browser.txt /srv/tools/requirements-browser.txt
 COPY --from=jsdevrt /usr/local/bin/node /usr/local/bin/node
 COPY server/nginx.conf /etc/nginx/conf.d/default.conf
