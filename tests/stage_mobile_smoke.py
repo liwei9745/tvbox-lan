@@ -290,9 +290,10 @@ def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
     expect(page.locator('#page [data-mode=engine]')).to_be_focused()
     # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
-    # Zone-aware D-pad: content Down enters status chips → filters (3rd stop = 导入方式),
-    # then Right walks filter selects to #fltKind. (Sidebar no longer steals content focus.)
-    for key in ((['ArrowDown'] * 3) + (['ArrowRight'] * 2)):
+    # Zone-aware D-pad: content Down enters status chips → 清除分类 (3rd stop),
+    # then Right walks the filter selects (导入方式 → 导入来源 → 源类型) to #fltKind.
+    # (Sidebar no longer steals content focus; larger type changed the wrap order.)
+    for key in ((['ArrowDown'] * 3) + (['ArrowRight'] * 3)):
         page.keyboard.press(key)
     expect(page.locator('#fltKind')).to_be_focused()
     page.keyboard.press('ArrowDown')
@@ -499,7 +500,7 @@ if __name__ == "__main__":
                 # Compact auto-fit grid through 900px; desktop wraps after six flex items.
                 for case in ((320, 640, 3, 100, [3, 3, 2]), (320, 640, 3, 200, [3, 3, 2]),
                              (360, 800, 3, 130, [3, 3, 2]), (390, 844, 3, 100, [4, 4]),
-                             (844, 390, 3, 150, [7, 1]), (1280, 720, 1, 100, [6, 2])):
+                             (844, 390, 3, 150, [6, 2]), (1280, 720, 1, 100, [6, 2])):
                     check_status_grid(browser, *case)
                 for width in (320, 360, 375, 390, 844, 1280):
                     for kind in ("android", "docker"):

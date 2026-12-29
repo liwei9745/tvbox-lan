@@ -17,10 +17,12 @@
   /* 动效 */
   --dur-1:120ms; --dur-2:180ms; --dur-3:260ms;
   --ease:cubic-bezier(.2,.7,.3,1);
-  /* 字体 */
-  --font:"Fira Sans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  /* 字体与字号阶梯（12 / 14 / 16 / 18 / 22 / 28） */
+  --font:"Fira Sans",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   --mono:"Fira Code",ui-monospace,SFMono-Regular,Consolas,monospace;
-  --sidebar:236px;
+  --fs-xs:12px; --fs-sm:14px; --fs-base:16px; --fs-md:18px; --fs-lg:22px; --fs-xl:28px;
+  --lh-body:1.6;
+  --sidebar:244px;
 }
 html[data-theme="light"]{
   --bg:#F5F7FB; --bg-deep:#EDF1F7; --surface:#FFFFFF; --surface-2:#F3F6FB; --surface-3:#E9EFF8;

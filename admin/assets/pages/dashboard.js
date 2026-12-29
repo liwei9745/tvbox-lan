@@ -5,25 +5,25 @@ import { kpi, card, tag, led, skeletonRows, empty } from "../ui.js";
 export default async function dashboard(root){
   root.innerHTML =
     '<div class="kpi-strip" id="kpis">' +
-      Array.from({ length: 5 }).map(() => '<div class="kpi"><div class="k">…</div><div class="v">-</div></div>').join("") +
+      Array.from({ length: 7 }).map(() => '<div class="kpi"><div class="k">…</div><div class="v">-</div></div>').join("") +
     "</div>" +
     card("快速开始",
-      '<div class="row" style="gap:8px;align-items:stretch;flex-wrap:wrap">' +
+      '<div class="quick-links">' +
         [["① 加源","导入源","粘贴订阅或上传文件","#/import"],
          ["② 检测","检测中心","单源检测 / 引擎扫描","#/stage"],
-         ["③ 发布","客户端订阅","复制给电视 / 手机客户端","#/clients"]].map(function(s,i){
-          return '<a class="card flat card-hover" href="' + s[3] + '" style="flex:1;min-width:180px;text-decoration:none;color:inherit">' +
+         ["③ 发布","客户端订阅","复制给电视 / 手机客户端","#/clients"]].map(function(s){
+          return '<a class="card flat card-hover quick-link" href="' + s[3] + '">' +
             '<div class="hint">' + s[0] + "</div>" +
-            '<div style="font-weight:600;margin-top:4px">' + s[1] + "</div>" +
-            '<div class="hint" style="margin-top:4px">' + s[2] + "</div></a>";
+            '<div class="quick-link-title">' + s[1] + "</div>" +
+            '<div class="hint quick-link-desc">' + s[2] + "</div></a>";
         }).join("") +
       "</div>" +
-      '<div class="hint" style="margin-top:10px">导入后会自动检测本次新增源，结果在检测中心查看。</div>') +
-    '<div class="dash-split">' +
-      card("最近扫描", '<div id="jobBox"><div class="hint">读取中…</div></div>') +
-      card("系统状态", '<div id="healthBox"><div class="hint">读取中…</div></div>') +
-    "</div>" +
-    card("待处理", '<div id="todoBox"><div class="hint">读取中…</div></div>');
+      '<div class="hint" style="margin-top:12px">导入后会自动检测本次新增源，结果在检测中心查看。</div>') +
+    '<div class="dash-grid">' +
+      '<div class="dash-col dash-recent">' + card("最近扫描", '<div id="jobBox"><div class="hint">读取中…</div></div>') + "</div>" +
+      '<div class="dash-col dash-system">' + card("系统状态", '<div id="healthBox"><div class="hint">读取中…</div></div>') + "</div>" +
+      '<div class="dash-col dash-todo">' + card("待处理", '<div id="todoBox"><div class="hint">读取中…</div></div>') + "</div>" +
+    "</div>";
 
   let gov = null, st = null, job = null;
   try{
@@ -45,7 +45,7 @@ export default async function dashboard(root){
     kpi("失效", hc.dead || 0, (hc.dead || 0) > 0 ? "bad" : "", "未检测 " + (hc.untested || 0))
   ];
   if(hc.searchbad) kpis.push(kpi("搜索异常", hc.searchbad || 0, "bad", "搜索污染或不可用"));
-  if(hc.unknown) kpis.push(kpi("待确认", hc.unknown || 0, "warn", "超时/限流，不判死"));
+  if(hc.unknown) kpis.push(kpi("待确认", hc.unknown || 0, "warn", "超时/限流不判死"));
   $("#kpis").innerHTML = kpis.join("");
   const meta = document.getElementById("metaSites");
   if(meta) meta.textContent = sites.length + " 源 · 可用 " + (hc.ok || 0);

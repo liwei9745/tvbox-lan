@@ -2,43 +2,46 @@
 .app{display:flex;min-height:100vh}
 .sidebar{width:var(--sidebar);flex:0 0 var(--sidebar);background:var(--bg-deep);
   border-right:1px solid var(--line);display:flex;flex-direction:column;
-  position:sticky;top:0;height:100vh;padding:18px 12px 12px}
+  position:sticky;top:0;height:100vh;padding:18px 14px 14px;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:var(--surface-3) transparent}
+.sidebar::-webkit-scrollbar{width:6px}
+.sidebar::-webkit-scrollbar-thumb{border-width:1px}
 .brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px}
 .brand .logo{width:34px;height:34px;border-radius:11px;display:block;flex:0 0 auto;object-fit:contain;
   box-shadow:0 0 0 1px rgba(90,162,255,.18),0 4px 14px -6px rgba(61,139,253,.55)}
-.brand b{display:block;font-size:13.5px;letter-spacing:.2px}
-.brand small{display:block;color:var(--muted);font-size:11px}
+.brand b{display:block;font-size:var(--fs-base);letter-spacing:.2px}
+.brand small{display:block;color:var(--muted);font-size:12.5px}
 .nav-group{margin-top:6px}
-.nav-group .lbl{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);
-  padding:10px 10px 6px;opacity:.75}
+.nav-group .lbl{font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);
+  padding:11px 10px 6px;opacity:.8}
 .nav{display:flex;flex-direction:column;gap:2px}
-.nav a{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:var(--r-sm);
-  color:var(--text-2);font-size:13px;text-decoration:none}
+.nav a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--r-sm);
+  color:var(--text-2);font-size:15px;text-decoration:none}
 .nav a:hover{background:var(--surface-2);color:var(--text);text-decoration:none}
 .nav a.on{background:var(--surface-3);color:var(--text);font-weight:600;position:relative}
 .nav a.on::before{content:"";position:absolute;left:-12px;top:7px;bottom:7px;width:2px;border-radius:2px;background:var(--accent)}
 .nav a .dot{width:6px;height:6px;border-radius:50%;background:var(--muted);margin-left:auto}
-.nav-badge{margin-left:auto;font-size:10px;line-height:1.5;padding:1px 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-weight:700;white-space:nowrap}
+.nav-badge{margin-left:auto;font-size:11px;line-height:1.5;padding:1px 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-weight:700;white-space:nowrap}
 .sidebar.rail .nav a .nav-badge{display:none}
-.sidebar-foot{margin-top:auto;padding:10px 8px 2px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
+.sidebar-foot{margin-top:auto;padding:10px 8px 2px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
 
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
-.topbar{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);
+.topbar{display:flex;align-items:center;gap:12px;padding:16px 28px;border-bottom:1px solid var(--line);
   background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(8px);
   position:sticky;top:0;z-index:50}
-.topbar h1{margin:0;font-size:17px;letter-spacing:.2px}
-.topbar .sub{color:var(--muted);font-size:12px;margin-top:2px}
-.topbar .meta{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12px}
-.content{padding:20px 24px 40px;display:flex;flex-direction:column;gap:var(--sp-4);max-width:1360px;width:100%}
+.topbar h1{margin:0;font-size:var(--fs-lg);letter-spacing:.2px;line-height:1.3}
+.topbar .sub{color:var(--muted);font-size:var(--fs-sm);margin-top:2px}
+.topbar .meta{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--muted);font-size:var(--fs-sm)}
+.content{padding:24px 28px 44px;display:flex;flex-direction:column;gap:20px;width:100%;min-width:0}
 
 /* 页面基础布局 */
 .page-head{display:flex;align-items:flex-end;gap:var(--sp-3);flex-wrap:wrap}
-.page-head h2{margin:0;font-size:16px}
+.page-head h2{margin:0;font-size:var(--fs-lg);line-height:1.35}
 .page-head .hint{margin-left:auto}
 
 @media (max-width:1100px){
-  :root{--sidebar:200px}
-  .content{padding:16px}
+  :root{--sidebar:208px}
+  .content{padding:18px 20px 36px}
 }
 @media (max-width:768px){
   .app{flex-direction:column}
@@ -50,7 +53,7 @@
   .nav-group{margin:0}
   .nav a{padding:8px 12px;white-space:nowrap}
   .nav a.on::before{display:none}
-  .topbar{padding:10px 14px}
+  .topbar{padding:12px 14px}
   .content{padding:14px 14px 30px}
   .drawer{width:100vw}
   .btn{min-height:44px}
@@ -65,8 +68,8 @@
 /* ===== 导航重构（六域 IA + 图标） ===== */
 .brand .brand-text{min-width:0;flex:1}
 .nav-root{display:flex;flex-direction:column}
-.nav-group .lbl{font-size:11px;font-weight:600;letter-spacing:.08em;opacity:1;color:var(--muted)}
-.nav a{display:flex;align-items:center;gap:10px;min-height:36px}
+.nav-group .lbl{font-size:12px;font-weight:600;letter-spacing:.08em;opacity:1;color:var(--muted)}
+.nav a{display:flex;align-items:center;gap:10px;min-height:40px}
 .nav a .ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;color:var(--muted);
   transition:color var(--dur-1) var(--ease)}
@@ -74,9 +77,9 @@
 .nav a.on .ico{color:var(--accent)}
 .nav a.ext{color:var(--muted)}
 .nav a.ext:hover{color:var(--text-2)}
-.nav a.ext::after{content:"↗";margin-left:auto;font-size:11px;opacity:.7}
+.nav a.ext::after{content:"↗";margin-left:auto;font-size:12px;opacity:.7}
 
-.topbar .eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+.topbar .eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;
   color:var(--muted);margin-bottom:3px}
 .sidebar-foot .foot-legacy{display:inline-block;margin-right:10px}
 
@@ -102,7 +105,7 @@
 }
 
 /* ===== 侧栏折叠（rail）与移动端抽屉 ===== */
-.nav-toggle{display:grid;place-items:center;width:32px;height:32px;margin-left:auto;
+.nav-toggle{display:grid;place-items:center;width:34px;height:34px;margin-left:auto;
   background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
 .nav-toggle:hover{color:var(--text);border-color:var(--line-2)}
 .nav-open{display:none;place-items:center;width:44px;height:44px;margin-right:6px;
@@ -143,8 +146,8 @@
 .ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:32px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);
-  background:var(--surface-2);color:var(--text-2);font-size:12.5px}
+  min-height:36px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);
+  background:var(--surface-2);color:var(--text-2);font-size:var(--fs-sm)}
 .icon-btn:hover{color:var(--text);border-color:var(--line-2)}
 .nav-toggle .ico{width:16px;height:16px}
 
@@ -166,7 +169,7 @@
     z-index:60;background:var(--bg-deep);border-top:1px solid var(--line);
     padding-bottom:env(safe-area-inset-bottom)}
   .bn-item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
-    min-height:56px;border:0;background:transparent;color:var(--muted);font-size:11px;text-decoration:none}
+    min-height:56px;border:0;background:transparent;color:var(--muted);font-size:12px;text-decoration:none}
   .bn-item .ico{width:20px;height:20px}
   .bn-item.on{color:var(--accent)}
   .bn-item.on::before{content:"";position:absolute;top:0;width:24px;height:2px;border-radius:2px;background:var(--accent)}
@@ -178,7 +181,7 @@
 @media (max-width:768px){
   .bottomnav{grid-template-columns:repeat(5,minmax(0,1fr));width:100%;box-sizing:border-box;overflow:hidden}
   .bn-item{min-width:0;padding:0 2px}
-  .bn-item span{font-size:11px;white-space:nowrap}
+  .bn-item span{font-size:12px;white-space:nowrap}
 }
 
 @media (max-width:768px){
@@ -189,17 +192,17 @@
 .help-wrap{position:relative}
 .help-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:208px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:70}
 .help-menu[hidden]{display:none}
-.help-menu a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-size:13px;min-height:38px}
+.help-menu a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;border-radius:8px;color:var(--text);text-decoration:none;font-size:var(--fs-sm);min-height:42px}
 .help-menu a:hover,.help-menu a:focus-visible{background:var(--surface-3);outline:2px solid var(--ring);outline-offset:-2px}
-.help-menu .ext{color:var(--muted);font-size:12px}
-.help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:11px;color:var(--muted);line-height:1.5}
+.help-menu .ext{color:var(--muted);font-size:13px}
+.help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:12px;color:var(--muted);line-height:1.55}
 
 @media (max-width:600px){
   .topbar{gap:8px}
-  .topbar h1{font-size:15px;white-space:nowrap}
-  .topbar .sub{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
-  .topbar .meta{gap:5px;font-size:11px;flex-shrink:0}
-  .topbar .meta .icon-btn{padding:7px 10px;font-size:11px;white-space:nowrap;min-height:44px}
+  .topbar h1{font-size:18px;white-space:nowrap}
+  .topbar .sub{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .topbar .meta{gap:5px;font-size:12.5px;flex-shrink:0}
+  .topbar .meta .icon-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap;min-height:44px}
   .topbar .nav-open{min-height:44px;min-width:44px}
   .topbar .meta .kbd-hint{display:none}
   .topbar .meta #metaSites{display:none}
@@ -213,7 +216,7 @@
     box-shadow:0 -14px 34px rgba(0,0,0,.38)}
   html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;
     min-height:64px;padding:10px 14px;border:1px solid rgba(255,255,255,.07);border-radius:14px;
-    background:rgba(255,255,255,.025);color:var(--text-2);font-size:15px;font-weight:600;letter-spacing:.2px;
+    background:rgba(255,255,255,.025);color:var(--text-2);font-size:16px;font-weight:600;letter-spacing:.2px;
     text-decoration:none;white-space:nowrap}
   html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}
   html.tv-mode .bottomnav .bn-item:hover{background:var(--surface-2);color:var(--text)}
