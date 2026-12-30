@@ -227,13 +227,27 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertTrue(page.locator("#btnQuick").evaluate("el => el === document.activeElement"),
                         "stage should autofocus the primary 一键检测 action on TV")
         reached = False
+        checked_summary = False
         for _ in range(12):
             page.keyboard.press("ArrowDown")
             page.wait_for_timeout(120)
+            if not checked_summary and page.locator("#fltDate:focus").count():
+                page.keyboard.press("ArrowUp")
+                self.assertEqual(page.locator("#provFilters > summary:focus").count(), 1)
+                for opened in (False, True):
+                    page.keyboard.press("Enter")
+                    self.assertEqual(page.locator("#provFilters").evaluate("el => el.open"), opened)
+                    self.assertEqual(page.locator("#provFilters > summary:focus").count(), 1)
+                page.keyboard.press("ArrowDown")
+                self.assertEqual(page.locator("#fltDate:focus").count(), 1)
+                checked_summary = True
             if page.evaluate("document.activeElement && document.activeElement.matches('[data-check]')"):
                 reached = True
                 break
+        self.assertTrue(checked_summary, "Expected to reach the classification filters")
         self.assertTrue(reached, "D-pad should reach the first row 检测 button")
+        self.assertTrue(page.locator("#resBody tr:first-child [data-check]").evaluate("el => el === document.activeElement"),
+                        "Down from search must not skip earlier rows")
         # 检测 → Right → 更多 → Enter expands and focuses the first secondary action.
         page.keyboard.press("ArrowRight")
         page.wait_for_timeout(200)

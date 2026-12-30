@@ -2,7 +2,7 @@
 /* Zone-aware D-pad navigation for Android TV WebView: sidebar / topbar / page / bottom deck / modal.
    Stays inside the sidebar, guarantees the bottom "更多" deck is reachable, and activates links/buttons explicitly on OK. */
 const TEXT_INPUTS = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),textarea';
-const FOCUSABLE = 'a[href],button,input,select,textarea,[tabindex],label.btn,label.link,[role="button"]';
+const FOCUSABLE = 'a[href],button,input,select,textarea,details > summary,[tabindex],label.btn,label.link,[role="button"]';
 
 function inViewport(el){
   const r = el.getBoundingClientRect();

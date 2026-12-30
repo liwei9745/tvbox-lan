@@ -264,9 +264,9 @@ export default async function stagePage(root){
       '<div class="hint quick-base-state" id="quickBaseState">基础 CMS 直连：读取中…</div>' +
       '<div id="healthChips" role="group" aria-label="按检测状态筛选" style="margin-top:12px"></div>' +
       '<details id="provFilters"' + (window.matchMedia("(max-width: 768px)").matches ? "" : " open") + '>' +
-        '<summary><b>分类筛选</b> <span class="hint" id="provCount"></span></summary>' +
+        '<summary data-tv-down="#fltDate"><b>分类筛选</b> <span class="hint" id="provCount"></span></summary>' +
         '<div class="row">' +
-        '<label class="row hint" style="gap:4px">导入日期 <select id="fltDate" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部日期</option></select></label>' +
+        '<label class="row hint" style="gap:4px">导入日期 <select id="fltDate" data-tv-up="#provFilters > summary" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部日期</option></select></label>' +
         '<label class="row hint" style="gap:4px">导入方式 <select id="fltFrom" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部方式</option></select></label>' +
         '<label class="row hint" style="gap:4px">导入来源 <select id="fltUrl" style="max-width:270px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部来源</option></select></label>' +
         '<label class="row hint" style="gap:4px">源类型 <select id="fltKind" style="padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)"><option value="">全部类型</option></select></label>' +
@@ -359,7 +359,7 @@ export default async function stagePage(root){
     '<div class="card" id="resCard">' +
       '<div class="row">' +
         "<b>检测结果</b>" +
-        '<input type="search" id="resQ" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
+        '<input type="search" id="resQ" data-tv-down="#resBody tr:first-child [data-check]:enabled, #resBody tr:first-child .tv-action-more" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
         '<span class="hint" id="resCount"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
