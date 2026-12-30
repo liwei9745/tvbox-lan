@@ -14,7 +14,7 @@ html.tv-mode{
 
 /* 基准字号/字重/行高：距离 2.5–3.5m 观看，正文不低于 19px，次要文字不低于 16px。 */
 html.tv-mode body{font-size:var(--tv-fs-body);font-weight:500;line-height:1.55}
-html.tv-mode .content{padding:24px var(--tv-pad) 56px;gap:24px;font-size:var(--tv-fs-body);line-height:1.55}
+html.tv-mode .content{padding:24px var(--tv-pad) calc(120px + env(safe-area-inset-bottom));gap:24px;font-size:var(--tv-fs-body);line-height:1.55}
 html.tv-mode .topbar{padding:12px var(--tv-pad);gap:16px;min-height:76px}
 html.tv-mode .topbar h1{font-size:28px;line-height:1.2}
 html.tv-mode .topbar .sub{font-size:16px;margin-top:2px}
@@ -31,20 +31,36 @@ html.tv-mode .help-menu a{min-height:56px;font-size:18px}
 html.tv-mode .help-menu .ext{font-size:15px}
 html.tv-mode .help-about{font-size:15px}
 
-/* 统一主导航：TV 只保留左侧永久侧栏；底部 deck 与“更多页面”抽屉已移除。 */
-html.tv-mode .bottomnav{display:none!important}
-html.tv-mode .sidebar{padding:20px 16px 24px;width:var(--sidebar);flex-basis:var(--sidebar)}
-html.tv-mode .brand{padding:0 8px 18px;gap:12px}
-html.tv-mode .brand b{font-size:20px}
-html.tv-mode .brand small{font-size:14px}
-html.tv-mode .sidebar .nav-group .lbl{font-size:14px;padding:16px 10px 8px}
-html.tv-mode .sidebar .nav a{min-height:56px;padding:10px 12px;font-size:18px;gap:12px;border-radius:12px}
-html.tv-mode .sidebar .nav a .ico{width:22px;height:22px}
-html.tv-mode .sidebar .nav a.on::before{top:10px;bottom:10px;width:3px;left:-10px}
-html.tv-mode .sidebar .nav a .nav-badge{font-size:13px}
-html.tv-mode .sidebar-foot{font-size:14px;padding-top:14px}
-html.tv-mode .sidebar-foot .gh-foot{min-height:48px}
-html.tv-mode .nav-toggle{font-size:16px}
+/* C 方案：TV 隐藏侧栏，底部 5 项 deck 作为唯一一级主导航；“更多”打开全部页面抽屉。 */
+html.tv-mode .sidebar{display:none!important}
+html.tv-mode .bottomnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;position:fixed;left:0;right:0;bottom:0;z-index:60;
+  padding:14px max(var(--tv-pad), env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(var(--tv-pad), env(safe-area-inset-left));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--bg-deep) 96%, transparent), var(--bg-deep));
+  border-top:1px solid var(--line);box-shadow:0 -14px 34px rgba(0,0,0,.38)}
+html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;
+  min-height:64px;padding:10px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text-2);
+  font-family:inherit;font-size:19px;font-weight:600;letter-spacing:.2px;text-decoration:none;white-space:nowrap;cursor:pointer}
+html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}
+html.tv-mode .bottomnav .bn-item:hover{background:var(--surface);color:var(--text)}
+html.tv-mode .bottomnav .bn-item.on{color:var(--text);border-color:color-mix(in srgb, var(--accent) 55%, transparent);
+  background:linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 8%, transparent))}
+html.tv-mode .bottomnav .bn-item.on::before{content:"";position:absolute;left:14px;top:50%;width:3px;height:26px;margin-top:-13px;
+  border-radius:3px;background:var(--accent);box-shadow:0 0 12px color-mix(in srgb, var(--accent) 70%, transparent)}
+html[data-ui-theme="apple"].tv-mode .bottomnav{background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-top:.5px solid var(--line);box-shadow:0 -12px 30px rgba(0,0,0,.08)}
+html[data-ui-theme="apple"].tv-mode .bottomnav .bn-item{background:var(--surface-2);border-color:transparent;color:var(--text)}
+html[data-ui-theme="apple"].tv-mode .bottomnav .bn-item:hover{background:var(--surface-3);color:var(--text)}
+html[data-ui-theme="apple"].tv-mode .bottomnav .bn-item.on{color:var(--accent);border-color:rgba(0,122,255,.4);background:rgba(0,122,255,.10)}
+html[data-ui-theme="apple"].tv-mode .bottomnav .bn-item.on::before{background:var(--accent);box-shadow:none}
+html.tv-mode .toast-wrap{bottom:calc(108px + env(safe-area-inset-bottom))}
+
+/* “更多页面”抽屉：列出侧栏全部页面；64px 目标，TV 3 列。 */
+.tv-more-drawer{width:min(1080px,94vw)!important}
+.tv-more-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tv-more-item{display:flex;align-items:center;gap:12px;min-height:64px;padding:14px 18px;border:1px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text-2);font-size:19px;font-weight:600;text-decoration:none}
+.tv-more-item .ico{width:24px;height:24px;flex:0 0 auto;color:var(--accent)}
+.tv-more-item:hover,.tv-more-item:focus{color:var(--text);border-color:var(--line-2)}
+.tv-more-item.on{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text)}
+@media (max-width:900px){.tv-more-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* 10-foot 目标：所有按钮/图标/分段/标签/输入至少 56px；视觉轨道与复选框保持原尺寸。 */
 html.tv-mode .btn{font-size:var(--tv-fs-btn);min-width:56px;min-height:56px;padding:12px 22px;gap:8px;border-radius:12px}

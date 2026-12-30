@@ -517,7 +517,7 @@ class DataDirPickerIntegrationTests(unittest.TestCase):
             self.assertIn(needle, css)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         self.assertIn('id="i-folder"', app)
-        self.assertIn("20261230r", app)
+        self.assertIn("20261230s", app)
         admin = (ROOT / "admin" / "admin.py").read_text(encoding="utf-8")
         self.assertIn("/api/data-location/browse", admin)
         self.assertIn("api_data_location_browse", admin)

@@ -106,26 +106,29 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(unexpected, [])
 
     def test_tv_10foot_tokens_single_nav_targets_and_help(self):
-        TARGETS = ".content .btn, .content .seg-btn, .content select, .content .chip, .content .subtab, .content .switch, .content .lib-check, .topbar .icon-btn, .sidebar .nav a, .content .tv-action-more, .content input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])"
-        for ui, side in (("classic", 244), ("apple", 260)):
+        TARGETS = ".content .btn, .content .seg-btn, .content select, .content .chip, .content .subtab, .content .switch, .content .lib-check, .topbar .icon-btn, .bottomnav .bn-item, .content .tv-action-more, .content input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])"
+        for ui in ("classic", "apple"):
             with self.subTest(theme=ui):
                 page, errors, unexpected = self._open(ui)
                 m = page.evaluate("""() => {
                   const v=(e)=>{const c=getComputedStyle(e),r=e.getBoundingClientRect();return c.display!=="none"&&c.visibility!=="hidden"&&r.width>0&&r.height>0&&r.right>0&&r.left<innerWidth;};
                   const c=document.querySelector(".content"), sb=document.querySelector("#sideNav"), tb=document.querySelector(".topbar");
-                  const els=[...document.querySelectorAll(".content .btn, .content .seg-btn, .content select, .content .chip, .content .subtab, .content .switch, .content .lib-check, .topbar .icon-btn, .sidebar .nav a")].filter(v);
-                  const bad=els.map(e=>{const r=e.getBoundingClientRect();return {tag:e.tagName.toLowerCase(),cls:(e.className||"").toString().slice(0,24),w:Math.round(r.width),h:Math.round(r.height),text:(e.textContent||"").trim().slice(0,12)};}).filter(x=>x.w<55.9||x.h<55.9);
                   const bn=document.querySelector(".bottomnav");
-                  return {tv:document.documentElement.classList.contains("tv-mode"), bodyFs:getComputedStyle(document.body).fontSize, bodyFw:getComputedStyle(document.body).fontWeight, pad:getComputedStyle(c).paddingLeft, sideW:Math.round(sb.getBoundingClientRect().width), topH:Math.round(tb.getBoundingClientRect().height), eyebrow:getComputedStyle(document.querySelector(".topbar .eyebrow")).display, bottom:v(bn), navLinks:[...document.querySelectorAll("#sideNav .nav a")].filter(v).length, navFs:getComputedStyle(document.querySelector("#sideNav .nav a")).fontSize, bad, sw:document.documentElement.scrollWidth};
+                  const deck=[...document.querySelectorAll(".bottomnav .bn-item")].filter(v);
+                  const els=[...document.querySelectorAll(".content .btn, .content .seg-btn, .content select, .content .chip, .content .subtab, .content .switch, .content .lib-check, .topbar .icon-btn, .bottomnav .bn-item")].filter(v);
+                  const bad=els.map(e=>{const r=e.getBoundingClientRect();return {tag:e.tagName.toLowerCase(),cls:(e.className||"").toString().slice(0,24),w:Math.round(r.width),h:Math.round(r.height),text:(e.textContent||"").trim().slice(0,12)};}).filter(x=>x.w<55.9||x.h<55.9);
+                  return {tv:document.documentElement.classList.contains("tv-mode"), bodyFs:getComputedStyle(document.body).fontSize, bodyFw:getComputedStyle(document.body).fontWeight, pad:getComputedStyle(c).paddingLeft, padB:getComputedStyle(c).paddingBottom, sideVis:v(sb), bottom:v(bn), deckN:deck.length, deckFs:deck.length?getComputedStyle(deck[0]).fontSize:"", deckH:deck.length?Math.round(deck[0].getBoundingClientRect().height):0, topH:Math.round(tb.getBoundingClientRect().height), eyebrow:getComputedStyle(document.querySelector(".topbar .eyebrow")).display, bad, sw:document.documentElement.scrollWidth};
                 }""")
                 self.assertTrue(m["tv"])
                 self.assertEqual(m["bodyFs"], "20px")
                 self.assertEqual(m["bodyFw"], "500")
                 self.assertEqual(m["pad"], "40px")
-                self.assertEqual(m["sideW"], side)
-                self.assertFalse(m["bottom"], "TV must not show the mobile bottom nav/deck")
-                self.assertGreaterEqual(m["navLinks"], 15, "sidebar is the single primary nav")
-                self.assertEqual(m["navFs"], "18px")
+                self.assertEqual(m["padB"], "120px", "TV content must reserve space for the bottom deck")
+                self.assertFalse(m["sideVis"], "TV must hide the sidebar (C design)")
+                self.assertTrue(m["bottom"], "TV must show the bottom deck as sole primary nav")
+                self.assertEqual(m["deckN"], 5, "bottom deck should expose 5 primary entries")
+                self.assertEqual(m["deckFs"], "19px")
+                self.assertGreaterEqual(m["deckH"], 56)
                 self.assertEqual(m["eyebrow"], "none")
                 self.assertLessEqual(m["topH"], 110)
                 self.assertEqual(m["bad"], [], "TV controls below 56px")
@@ -134,11 +137,13 @@ class ResponsiveP2UiTests(unittest.TestCase):
                 page.evaluate("location.hash = '#/help'")
                 page.wait_for_selector(".help-grid", timeout=8000)
                 page.wait_for_timeout(300)
-                h = page.evaluate("""() => { const g=document.querySelector(".help-grid"), t=document.querySelector(".help-table"), sc=t&&t.closest(".scroll"); return {cols:getComputedStyle(g).gridTemplateColumns.split(" ").length, tw:Math.round(t.getBoundingClientRect().width), cw:sc?Math.round(sc.clientWidth):0, sw:document.documentElement.scrollWidth, title:getComputedStyle(document.querySelector(".help-hero h2")).fontSize}; }""")
+                h = page.evaluate("""() => { const g=document.querySelector(".help-grid"), t=document.querySelector(".help-table"), sc=t&&t.closest(".scroll"); return {cols:getComputedStyle(g).gridTemplateColumns.split(" ").length, tw:Math.round(t.getBoundingClientRect().width), cw:sc?Math.round(sc.clientWidth):0, sw:document.documentElement.scrollWidth, title:getComputedStyle(document.querySelector(".help-hero h2")).fontSize, moreOn:document.querySelector("#bnMore").classList.contains("on"), moreExpanded:document.querySelector("#bnMore").getAttribute("aria-expanded")}; }""")
                 self.assertEqual(h["cols"], 1)
                 self.assertLessEqual(h["tw"], h["cw"] + 1)
                 self.assertEqual(h["sw"], 1280)
                 self.assertEqual(h["title"], "32px")
+                self.assertTrue(h["moreOn"], "Help is an overflow route and should light up 更多")
+                self.assertEqual(h["moreExpanded"], "false")
                 self._assert_clean(errors, unexpected)
 
     def test_stage_and_library_tv_simplified_views(self):
@@ -227,6 +232,60 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.wait_for_timeout(250)
         self.assertTrue(page.evaluate("document.activeElement && document.activeElement.classList.contains('tv-secondary')"), "OK on 更多 should focus the first revealed action")
         self.assertEqual(page.locator("#resBody .tv-action-more").first.get_attribute("aria-expanded"), "true")
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_bottom_deck_more_drawer_and_dpad(self):
+        page, errors, unexpected = self._open("classic")
+        page.wait_for_timeout(300)
+        # Dashboard is an overflow route for the 5-item deck: 更多 carries the location.
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.bottomnav .bn-item.on')].map(e=>e.textContent.trim())"), ["更多"])
+        # D-pad from page content reaches the bottom deck.
+        reached = False
+        for _ in range(30):
+            if page.evaluate("document.activeElement && document.activeElement.classList.contains('bn-item')"):
+                reached = True
+                break
+            page.keyboard.press("ArrowDown")
+            page.wait_for_timeout(70)
+        self.assertTrue(reached, "D-pad ArrowDown should reach the TV bottom deck")
+        for _ in range(6):
+            if page.evaluate("document.activeElement && document.activeElement.id === 'bnMore'"):
+                break
+            page.keyboard.press("ArrowRight")
+            page.wait_for_timeout(90)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "bnMore")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#tvMore .tv-more-grid", timeout=5000)
+        page.wait_for_timeout(300)
+        info = page.evaluate("""() => {
+          const items=[...document.querySelectorAll(".tv-more-item")];
+          const bad=items.map(e=>{const r=e.getBoundingClientRect(); return {w:Math.round(r.width),h:Math.round(r.height)};}).filter(x=>x.w<55.9||x.h<55.9);
+          const a=document.activeElement;
+          return {n:items.length, bad, focus:a&&a.classList.contains("tv-more-item"), expanded:document.querySelector("#bnMore").getAttribute("aria-expanded"), controls:document.querySelector("#bnMore").getAttribute("aria-controls"), active:items.filter(x=>x.classList.contains("on")).map(x=>x.textContent.trim())};
+        }""")
+        self.assertGreaterEqual(info["n"], 15, "More drawer should list all pages")
+        self.assertEqual(info["bad"], [], "More page targets below 56px")
+        self.assertTrue(info["focus"], "More drawer should focus the current or first page")
+        self.assertEqual(info["expanded"], "true")
+        self.assertEqual(info["controls"], "tvMore")
+        self.assertEqual(info["active"], ["概览"])
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(700)
+        self.assertEqual(page.locator("[data-tv-modal]").count(), 0)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "bnMore")
+        self.assertEqual(page.get_attribute("#bnMore", "aria-expanded"), "false")
+        self.assertEqual(page.get_attribute("#bnMore", "aria-controls"), "sideNav")
+        # Reopen and pick 资源库: drawer closes, route changes, 更多 remains the active deck item.
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#tvMore .tv-more-grid", timeout=5000)
+        page.locator('.tv-more-item[href="#/library"]').click()
+        page.wait_for_function("location.hash === '#/library'", timeout=5000)
+        page.wait_for_selector("#libGrid .lib-card", timeout=8000)
+        page.wait_for_timeout(700)
+        self.assertEqual(page.locator("[data-tv-modal]").count(), 0)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.bottomnav .bn-item.on')].map(e=>e.textContent.trim())"), ["更多"])
+        self.assertEqual(page.get_attribute("#bnMore", "aria-expanded"), "false")
+        self.assertGreaterEqual(page.locator("#libGrid .lib-card").count(), 6)
         self._assert_clean(errors, unexpected)
 
 

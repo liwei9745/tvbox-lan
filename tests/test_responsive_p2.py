@@ -13,17 +13,25 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230r", "tv.css?v=20261230r"]
+        order = ["touch.css?v=20261230s", "tv.css?v=20261230s"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261230r", app)
+        self.assertIn("tv.css?v=20261230s", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",
             "html.tv-mode body{font-size:var(--tv-fs-body);font-weight:500;line-height:1.55}",
-            "html.tv-mode .content{padding:24px var(--tv-pad) 56px",
+            "html.tv-mode .content{padding:24px var(--tv-pad) calc(120px + env(safe-area-inset-bottom))",
             "html.tv-mode .topbar{padding:12px var(--tv-pad)",
             "html.tv-mode .topbar .eyebrow{display:none}",
-            "html.tv-mode .sidebar .nav a{min-height:56px;padding:10px 12px;font-size:18px",
+            "html.tv-mode .sidebar{display:none!important}",
+            "html.tv-mode .bottomnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;position:fixed",
+            "html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row",
+            "html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}",
+            "min-height:64px",
+            "font-size:19px",
+            'html[data-ui-theme="apple"].tv-mode .bottomnav{background:rgba(255,255,255,.92)',
+            ".tv-more-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))",
+            ".tv-more-item{display:flex;align-items:center;gap:12px;min-height:64px",
             "html.tv-mode .btn{font-size:var(--tv-fs-btn);min-width:56px;min-height:56px",
             'html.tv-mode .content .btn[style*="min-height"]{min-height:56px!important}',
             "html.tv-mode .btn.sm{font-size:var(--tv-fs-btn);min-height:56px",
@@ -43,13 +51,22 @@ class P2StaticContractTests(unittest.TestCase):
 
     def test_tv_single_primary_navigation(self):
         app = read("admin/app.html")
-        self.assertNotIn("openTvMore", app)
-        self.assertNotIn("tv-more-grid", app)
-        # Bottom bar markup remains for mobile non-TV; TV CSS hides it.
+        # TV (C 方案): bottom deck is the single primary nav; sidebar is hidden; More opens all pages.
+        self.assertIn("openTvMore", app)
+        self.assertIn("tv-more-grid", app)
+        self.assertIn("tv-more-drawer", app)
+        self.assertIn('d.el.id = "tvMore"', app)
+        self.assertIn('bnMore.setAttribute("aria-expanded", "true")', app)
+        self.assertIn('bnMore.setAttribute("aria-controls", "tvMore")', app)
+        self.assertIn("bnMore.classList.toggle(\"on\", !onDeck)", app)
         self.assertIn('<nav class="bottomnav" aria-label="快捷导航">', app)
         self.assertIn('data-route="stage" class="bn-item"', app)
         tv = read("admin/assets/tv.css")
-        self.assertIn("html.tv-mode .bottomnav{display:none!important}", tv)
+        self.assertIn("html.tv-mode .sidebar{display:none!important}", tv)
+        self.assertIn("html.tv-mode .bottomnav{display:grid", tv)
+        self.assertIn(".tv-more-drawer{width:min(1080px,94vw)!important}", tv)
+        self.assertIn(".tv-more-item.on{", tv)
+        self.assertNotIn("html.tv-mode .bottomnav{display:none!important}", tv)
         layout = read("admin/assets/layout.css")
         self.assertNotIn("html.tv-mode .bottomnav{display:grid", layout)
         self.assertNotIn("html.tv-mode .content{padding-bottom:112px}", layout)
@@ -75,9 +92,13 @@ class P2StaticContractTests(unittest.TestCase):
         for needle in ("#libGrid .lib-card:nth-child(n+7)", "#resBody>tr:nth-child(n+9)", "#cliRows>div:nth-child(n+3)"):
             self.assertIn(needle, tv)
 
-    def test_tv_nav_safe_scroll_and_removed_deck(self):
+    def test_tv_nav_safe_scroll_and_deck_dpad(self):
         nav = read("admin/assets/tv-nav.js")
-        for needle in ("zone === 'page'", "const safeTop = (tb ? tb.getBoundingClientRect().bottom : 0) + 16", "if(r.top >= safeTop && r.bottom <= innerHeight - 24) return;", "el.scrollIntoView({block:'center'"):
+        for needle in ("zone === 'page'", "const safeTop = (tb ? tb.getBoundingClientRect().bottom : 0) + 16",
+                       "const deckTop = deck && getComputedStyle(deck).display !== 'none' ? deck.getBoundingClientRect().top : innerHeight",
+                       "const safeBottom = Math.max(24, innerHeight - deckTop + 16)",
+                       "if(r.top >= safeTop && r.bottom <= innerHeight - safeBottom) return;",
+                       "el.scrollIntoView({block:'center'"):
             self.assertIn(needle, nav)
         smoke = read("tests/stage_mobile_smoke.py")
         self.assertIn("D-pad could not reach the first row 检测 button", smoke)
@@ -85,7 +106,7 @@ class P2StaticContractTests(unittest.TestCase):
 
     def test_versions_and_p0_p1_preserved(self):
         for rel in ("tests/test_apple_preview.py", "tests/test_data_location.py", "tests/test_ui_layout_typography.py", "tests/test_responsive_p0.py", "tests/test_responsive_p1.py"):
-            self.assertIn("20261230r", read(rel), rel)
+            self.assertIn("20261230s", read(rel), rel)
         self.assertIn("--tap-min:44px", read("admin/assets/tokens.css"))
         self.assertIn("html.tv-mode{--tap-min:0px}", read("admin/assets/touch.css"))
         self.assertNotIn("tv-mode .bottomnav", read("tests/test_apple_preview.py"))

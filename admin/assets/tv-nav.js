@@ -179,8 +179,12 @@ export async function initTvNav(){
       if(zone === 'page'){
         const r = el.getBoundingClientRect();
         const tb = document.querySelector('.topbar');
+        const deck = document.querySelector('.bottomnav');
         const safeTop = (tb ? tb.getBoundingClientRect().bottom : 0) + 16;
-        if(r.top >= safeTop && r.bottom <= innerHeight - 24) return;
+        // TV 底部 deck 常驻时，安全区下沿需让出 deck（含 16px 呼吸空间）；无 deck 时保持 24px。
+        const deckTop = deck && getComputedStyle(deck).display !== 'none' ? deck.getBoundingClientRect().top : innerHeight;
+        const safeBottom = Math.max(24, innerHeight - deckTop + 16);
+        if(r.top >= safeTop && r.bottom <= innerHeight - safeBottom) return;
         el.scrollIntoView({block:'center', inline:'nearest', behavior:'auto'});
         return;
       }

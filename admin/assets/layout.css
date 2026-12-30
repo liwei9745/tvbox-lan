@@ -223,4 +223,4 @@
   .topbar .meta #metaSites{display:none}
 }
 
-/* P2：TV 统一使用左侧永久导航作为唯一主导航；旧底部 deck 与 tv-more 抽屉已移除（见 tv.css）。 */
+/* P2（C 方案）：TV 隐藏侧栏，底部 5 项 deck + “更多”抽屉作为唯一主导航（具体见 tv.css）。 */

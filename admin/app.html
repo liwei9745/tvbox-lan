@@ -23,15 +23,15 @@
 </script>
 <link rel="icon" type="image/svg+xml" href="/assets/img/logo.svg">
 <link rel="alternate icon" type="image/x-icon" href="/assets/img/favicon.ico">
-<link rel="stylesheet" href="/assets/tokens.css?v=20261230r">
-<link rel="stylesheet" href="/assets/base.css?v=20261230r">
-<link rel="stylesheet" href="/assets/components.css?v=20261230r">
-<link rel="stylesheet" href="/assets/layout.css?v=20261230r">
-<link rel="stylesheet" href="/assets/pages.css?v=20261230r">
-<link rel="stylesheet" href="/assets/update.css?v=20261230r">
-<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230r">
-<link rel="stylesheet" href="/assets/touch.css?v=20261230r">
-<link rel="stylesheet" href="/assets/tv.css?v=20261230r">
+<link rel="stylesheet" href="/assets/tokens.css?v=20261230s">
+<link rel="stylesheet" href="/assets/base.css?v=20261230s">
+<link rel="stylesheet" href="/assets/components.css?v=20261230s">
+<link rel="stylesheet" href="/assets/layout.css?v=20261230s">
+<link rel="stylesheet" href="/assets/pages.css?v=20261230s">
+<link rel="stylesheet" href="/assets/update.css?v=20261230s">
+<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230s">
+<link rel="stylesheet" href="/assets/touch.css?v=20261230s">
+<link rel="stylesheet" href="/assets/tv.css?v=20261230s">
 </head>
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
@@ -182,8 +182,8 @@
 
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
-import dashboard from "/assets/pages/dashboard.js?v=20261230r";
-import stagePage from "/assets/pages/stage.js?v=20261230r";
+import dashboard from "/assets/pages/dashboard.js?v=20261230s";
+import stagePage from "/assets/pages/stage.js?v=20261230s";
 import libraryPage from "/assets/pages/library.js";
 import trendsPage from "/assets/pages/trends.js";
 import browserPage from "/assets/pages/browser.js";
@@ -206,9 +206,9 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
-import updatePage from "/assets/pages/update.js?v=20261230r";
+import updatePage from "/assets/pages/update.js?v=20261230s";
 import { initSearch } from "/assets/global-search.js";
-import { initTvNav } from "/assets/tv-nav.js";
+import { initTvNav } from "/assets/tv-nav.js?v=20261230s";
 import { initPhonePerm } from "/assets/phone-perm.js";
 
 route("dashboard", dashboard);
@@ -320,8 +320,55 @@ if(btnHelp && helpMenu){
 
 const bnMore = $("#bnMore");
 if(bnMore) bnMore.addEventListener("click", () => {
+  if(document.documentElement.classList.contains("tv-mode")){ openTvMore(); return; }
   try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){}
 });
+/* TV 底部 deck 的“更多”：把隐藏侧栏的全部页面克隆进抽屉，作为唯一底部导航的完整入口。 */
+let tvMoreOpen = false;
+async function openTvMore(){
+  if(tvMoreOpen || document.querySelector("[data-tv-modal]")) return;
+  tvMoreOpen = true;
+  try{
+    const { drawer } = await import("/assets/ui.js");
+    const links = Array.from(sideNav.querySelectorAll(".nav a"));
+    if(!links.length) throw new Error("未找到导航入口");
+    const grid = document.createElement("div");
+    grid.className = "tv-more-grid";
+    for(const a of links){
+      const c = a.cloneNode(true);
+      c.className = "tv-more-item" + (a.classList.contains("on") ? " on" : "");
+      c.removeAttribute("aria-current");
+      grid.appendChild(c);
+    }
+    const d = drawer({ title: "更多页面", body: grid.outerHTML });
+    d.el.id = "tvMore";
+    d.el.classList.add("tv-more-drawer");
+    if(bnMore){ bnMore.setAttribute("aria-expanded", "true"); bnMore.setAttribute("aria-controls", "tvMore"); }
+    const reset = () => { if(bnMore){ bnMore.setAttribute("aria-expanded", "false"); bnMore.setAttribute("aria-controls", "sideNav"); } tvMoreOpen = false; };
+    const obs = new MutationObserver(() => { if(!d.el.isConnected){ obs.disconnect(); reset(); } });
+    obs.observe(document.body, { childList: true });
+    d.body.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a[href]");
+      if(!a) return;
+      ev.preventDefault();
+      const href = a.getAttribute("href") || "";
+      let went = false;
+      const go = () => { if(went) return; went = true; try{ location.hash = href; }catch(_){} };
+      window.addEventListener("popstate", go, { once: true });
+      if(bnMore) bnMore.setAttribute("aria-expanded", "false");
+      d.close();
+      setTimeout(go, 500);
+    });
+    requestAnimationFrame(() => {
+      const first = d.body.querySelector(".tv-more-item.on") || d.body.querySelector("a[href]");
+      if(first) try{ first.focus({preventScroll:true}); }catch(_){}
+    });
+  }catch(err){
+    tvMoreOpen = false;
+    if(bnMore){ bnMore.setAttribute("aria-expanded", "false"); bnMore.setAttribute("aria-controls", "sideNav"); }
+    toast("更多页面打开失败：" + err.message, true);
+  }
+}
 
 /* TV 精简视图：把次要操作收进“更多”（按钮仅 TV 模式可见，其他端被 CSS 隐藏）。 */
 document.addEventListener("click", (e) => {
@@ -340,11 +387,14 @@ document.addEventListener("click", (e) => {
 function syncBottomNav(){
   const name = (location.hash || "").replace(/^#\/?/, "").split("?")[0] || "dashboard";
   const active = ({shell:"clients", subscribe:"import", web:"import"})[name] || name;
+  let onDeck = false;
   document.querySelectorAll(".bottomnav .bn-item[data-route]").forEach(el => {
     const on = el.dataset.route === active;
     el.classList.toggle("on", on);
-    if(on) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
+    if(on){ onDeck = true; el.setAttribute("aria-current", "page"); } else el.removeAttribute("aria-current");
   });
+  // 非 deck 路由（概览/帮助/资源库/设置等）在“更多”里；让“更多”承担溢出页面的位置指示。
+  if(bnMore) bnMore.classList.toggle("on", !onDeck);
 }
 window.addEventListener("hashchange", syncBottomNav);
 syncBottomNav();
@@ -496,6 +546,6 @@ async function pollUpdateNotice(){
 }
 setTimeout(pollUpdateNotice, 1500);
 </script>
-<script type="module" src="/assets/theme.js?v=20261230r"></script>
+<script type="module" src="/assets/theme.js?v=20261230s"></script>
 </body>
 </html>
