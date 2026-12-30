@@ -4,11 +4,12 @@
 
 ## 入口与边界
 
-在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」。仅本机顶层工作台的前台浏览器页面可启动，离开、切后台或按取消时停止；固定 1 秒静音样例，15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
+在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」或「检测中心 → 高级工具 → 浏览器嗅探 → 本机 WebView 自检」。仅这两个本机顶层工作台路由可在前台启动，离开、切后台或按取消时停止；固定 1 秒静音样例，15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
 - Android 与独立仪器测试共用 `OfflineMediaCheck.java` 及 `assets/diagnostics/probe.html`。仪器包只打入这两份生产资源和自指向测试入口，不包含用户配置，不声明网络权限。
 - [APK 构建 52772986247](https://github.com/liwei9745/tvbox-lan/actions/runs/52772986247) 的 TV / mobile 各四种架构均通过原签名、ABI、来源检查。下载后再对 8 个实际 APK 逐个核对 SHA256SUMS、准确的 HTML 夹具字节、含 startMediaCheck 的页面模块和 DEX 的 OfflineMediaCheck 类标记，8/8 通过。成品门禁已增加两个静态资源的必需条目。未安装到 HK1。
 - 自检通过只证明受控样例请求和元数据加载；自动检测仍按服务端能力判断，不能将此结果用于转正、发布或认定网页可播放。
 - 页面回归使用模拟原生桥验证延迟注入、旧批次成功不串用、证据不全不通过、主动取消及切页取消；不是端到端真机测试。
+- 双入口提交 `c1fc62e`：[运行 52777746439](https://github.com/liwei9745/tvbox-lan/actions/runs/52777746439) 的 Android 11 / WebView 83.0.4103.106 仪器结果为 `page=true`、`request=true`、`status=pass`、`-1`；浏览器冒烟、JS 及 Python 测试均通过。自动解析记录不可替代真机实播证据。
 
 ### 重跑验收
 
@@ -45,3 +46,19 @@ jar uf build/probe.apk -C build classes.dex
 早期 Windows 本地编译使用已有的 tvbox-apk-verifier-sdk 中的 android-35/android.jar 与 SDK Build Tools 35.0.0。JDK 25 提示 Java 8 目标过时；编译、链接、DEX、对齐检查成功。清单反查包名与 targetPackage 均为 `org.example.offlineprobe`，没有 uses-permission。未签名、未安装。`Get-Command emulator -ErrorAction SilentlyContinue` 无结果，`Test-Path "$env:USERPROFILE/.android/avd"` 为 False，未发现可用隔离模拟器。
 
 如需本地复验，仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及三个返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
+
+## 解析检测证据（Phase 11 首批）
+
+两处入口共用同一套显示逻辑：检测中心 → 高级工具 → 浏览器嗅探，以及独立的浏览器嗅探页。自检仅在用户主动触发后运行；收起卡片、切换页面或退到后台时取消。页面回归使用模拟接口，覆盖同一批数据的两处汇总、结果、日志、取消与迟到响应；不触发真实扫描。
+
+`GET /api/parsecheck` 在读取结果时增加 `evidence`，保留旧 `status`，不回写历史、不改变转正。`playbackVerified` 始终为 `false`，表示这条解析记录不能证明实播，而非断言这个源无法播放。实际设备实播证据仍由 `validation_evidence` 单独维护。
+
+| level | 依据与显示 |
+|---|---|
+| `media_found` | 解析桥返回非空候选地址，或浏览器成功且有媒体记录；标记「未验证实际播放」 |
+| `environment_unavailable` | 当次有探针或浏览器不可用的明确记录；不据此判源失效 |
+| `inconclusive` | 媒体不足、超时、繁忙、地址受限，或旧记录证据不充分 |
+| `unsupported` | 该源类型不支持当前解析检查 |
+| `failed` | 检测步骤失败，并非自动转为失效源 |
+
+离线实验与本机自检不替代在线业务能力，也不会将地址转交局域网设备。协同功能需另行建立配对、明确授权、撤销和证据归属机制。
