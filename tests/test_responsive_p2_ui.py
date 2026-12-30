@@ -422,6 +422,115 @@ class ResponsiveP2UiTests(unittest.TestCase):
                         "the focused row's 更多 must be expanded after OK")
         self._assert_clean(errors, unexpected)
 
+    def test_direct_toggle_route_with_delayed_tv_identification(self):
+        page, errors, unexpected = self._open("classic")
+        requests = []
+        page.route(ORIGIN + "/api/runtime", lambda r: requests.append(r))
+        sites = [{"key": f"cms_{i:03}", "name": f"频道 {i:03}"} for i in range(1,18)]
+        page.route(ORIGIN + "/api/state", lambda r: r.fulfill(json={"sites":sites}))
+        page.goto(ORIGIN + "/?nosse=1&ui=classic#/toggles", wait_until="domcontentloaded")
+        page.wait_for_selector("#tgList [data-tg=cms_017]", state="attached", timeout=5000)
+        self.assertFalse(page.is_visible("#tgPager"))
+        self.assertTrue(requests)
+        for request in requests:
+            request.fulfill(json=TV_RUNTIME)
+        page.wait_for_selector("#tgPager", timeout=5000)
+        self.assertEqual(page.locator("#tgList [data-tg]").count(), 8)
+        self.assertIn("第 1 / 3 页", page.inner_text("#tgRange"))
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_switch_page_clamps_after_last_result_is_removed(self):
+        page, errors, unexpected = self._open("classic")
+        sites = [{"key": f"cms_{i:03}", "name": f"频道 {i:03}"} for i in range(1, 10)]
+        disabled, writes = [], []
+        def load(route):
+            route.fulfill(json={"sites":sites, "disabledSites":disabled})
+        def save(route):
+            writes.append(route.request.post_data_json)
+            disabled.append(sites.pop())
+            route.fulfill(json={"ok":True})
+        page.route(ORIGIN + "/api/state", load)
+        page.route(ORIGIN + "/api/sites", save)
+        page.evaluate("location.hash = '#/toggles'")
+        page.wait_for_selector("#tgQ:focus")
+        page.click("#tgSeg [data-f=enabled]")
+        page.locator("#tgNext").press("Enter")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement.dataset.tg"), "cms_009")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("[data-tg=cms_001]:focus", timeout=5000)
+        self.assertEqual(writes,[{"action":"disable","key":"cms_009"}])
+        self.assertEqual(page.locator("#tgList [data-tg]").count(),8)
+        self.assertFalse(page.is_visible("#tgPager"))
+        page.evaluate("location.hash = '#/dashboard'")
+        page.wait_for_selector("#page .quick-link")
+        page.evaluate("location.hash = '#/toggles'")
+        page.wait_for_selector("#tgPager")
+        self.assertEqual(page.locator("#tgSeg .on").inner_text(), "全部")
+        self.assertIn("1–8 / 9", page.inner_text("#tgRange"))
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_197_switches_by_remote(self):
+        sites = [{"key": f"cms_{i:03}", "name": f"频道 {i:03}"} for i in range(1, 198)]
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(theme)
+                page.route(ORIGIN + "/api/state", lambda r: r.fulfill(json={"sites":sites[:190], "disabledSites":sites[190:]}))
+                page.evaluate("location.hash = '#/toggles'")
+                page.wait_for_selector("#tgQ:focus")
+                rows = page.locator("#tgList [data-tg]")
+                self.assertEqual(rows.count(), 8)
+                self.assertIn("1–8 / 197", page.inner_text("#tgRange"))
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 1280)
+                def key(name, target):
+                    page.keyboard.press(name)
+                    self.assertEqual(page.locator(target + ":focus").count(), 1,
+                                     (name, target, page.evaluate("document.activeElement.outerHTML.slice(0,150)")))
+                key("ArrowDown", "[data-tg=cms_001]")
+                key("ArrowRight", "#tgNext")
+                key("ArrowRight", '[data-page="5"]')
+                key("ArrowRight", "[data-page=last]")
+                key("Enter", "[data-page=last]")
+                key("ArrowDown", "[data-tg=cms_197]")
+                self.assertEqual(rows.count(), 5)
+                self.assertIn("193–197 / 197", page.inner_text("#tgRange"))
+                self.assertTrue(rows.last.evaluate("el => el.getBoundingClientRect().bottom < document.querySelector('.bottomnav').getBoundingClientRect().top"))
+                key("ArrowLeft", ".bottomnav .bn-item.on")
+                key("ArrowUp", "[data-tg=cms_197]")
+                key("PageUp", "[data-tg=cms_189]")
+                key("PageDown", "[data-tg=cms_197]")
+                key("Home", "[data-tg=cms_001]")
+                key("End", "[data-tg=cms_197]")
+                key("ArrowRight", "#tgPrev")
+                key("ArrowLeft", '[data-page="-5"]')
+                key("Enter", '[data-page="-5"]')
+                self.assertIn("第 20 / 25 页", page.inner_text("#tgRange"))
+                key("ArrowUp", "#tgQ")
+                page.click("#tgSeg [data-f=disabled]")
+                self.assertEqual(rows.count(), 7)
+                self.assertFalse(page.is_visible("#tgPager"))
+                page.click("#tgSeg [data-f=all]")
+                self.assertEqual(rows.first.get_attribute("data-tg"), "cms_001")
+                page.locator("#tgQ").press("Enter")
+                page.locator("#tgQ").fill("cms_194")
+                page.wait_for_function("document.querySelectorAll('#tgList [data-tg]').length === 1")
+                self.assertEqual(rows.first.get_attribute("data-tg"), "cms_194")
+                page.click("#tgClear")
+                self.assertTrue(page.locator("#tgQ:focus").count())
+                self.assertEqual(rows.count(), 8)
+                self.assertIn("1–8 / 197", page.inner_text("#tgRange"))
+                seen = []
+                key("ArrowDown", "[data-tg=cms_001]")
+                for n in range(25):
+                    seen.extend(rows.evaluate_all("xs => xs.map(x => x.dataset.tg)"))
+                    if n < 24:
+                        key("PageDown", "[data-tg=cms_%03d]" % (1 + 8 * (n+1)))
+                self.assertEqual(seen, [s["key"] for s in sites])
+                key("PageDown", "[data-tg=cms_193]")
+                key("Home", "[data-tg=cms_001]")
+                key("PageUp", "[data-tg=cms_001]")
+                self._assert_clean(errors, unexpected)
+
     def test_tv_source_switches_are_visible_to_dpad(self):
         for theme in ("classic", "apple"):
             with self.subTest(theme=theme):

@@ -13,9 +13,9 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230u", "tv.css?v=20261230w"]
+        order = ["touch.css?v=20261230u", "tv.css?v=20261230z6"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261230w", app)
+        self.assertIn("tv.css?v=20261230z6", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",
@@ -145,6 +145,24 @@ class P2StaticContractTests(unittest.TestCase):
         smoke = read("tests/stage_mobile_smoke.py")
         self.assertIn("D-pad could not reach the first row 检测 button", smoke)
         self.assertNotIn("expect(page.locator('#fltKind')).to_be_focused()", smoke)
+
+    def test_tv_source_switches_paginate_without_mutating_sources(self):
+        js = read("admin/assets/pages/toggles.js")
+        for needle in ("const pageSize = 8;", "rows.slice(page * pageSize, (page+1)*pageSize)",
+                       "PageDown:1, PageUp:-1, Home:\"first\", End:\"last\"",
+                       "if(!isTv() || !e.target.matches(\"[data-tg]\"",
+                       "query = search.value.trim();", "page = 0;",
+                       "if(seq !== loadSeq || !list.isConnected) return;",
+                       "tvReady?.then(() => {"):
+            self.assertIn(needle, js)
+        tv = read("admin/assets/tv.css")
+        for needle in ("html.tv-mode #tgPager{display:flex",
+                       "html.tv-mode #tgPager[hidden]",
+                       "html.tv-mode #tgList .scroll{max-height:none!important}"):
+            self.assertIn(needle, tv)
+        app = read("admin/app.html")
+        self.assertIn("const tvReady = initTvNav();", app)
+        self.assertIn("route(\"toggles\", root => togglesPage(root, tvReady))", app)
 
     def test_versions_and_p0_p1_preserved(self):
         for rel in ("tests/test_apple_preview.py", "tests/test_data_location.py", "tests/test_ui_layout_typography.py", "tests/test_responsive_p0.py", "tests/test_responsive_p1.py"):

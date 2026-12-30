@@ -201,6 +201,22 @@ class ResponsiveP0UiTests(unittest.TestCase):
         page.evaluate("(html) => document.querySelector('#page').insertAdjacentHTML('beforeend', html)", FIXTURE)
         page.wait_for_timeout(120)
 
+    def test_phone_and_desktop_switches_remain_unpaged(self):
+        sites = [{"key": f"cms_{i:03}", "name": f"频道 {i:03}"} for i in range(1, 198)]
+        for width, height, touch in ((390,844,True),(1280,720,False)):
+            with self.subTest(width=width):
+                page, errors, unexpected = self._open(width,height,touch)
+                page.route(ORIGIN + "/api/state", lambda route: route.fulfill(json={"sites":sites}))
+                page.evaluate("location.hash = '#/toggles'")
+                page.wait_for_selector("#tgList [data-tg=cms_197]", state="attached", timeout=5000)
+                self.assertEqual(page.locator("#tgList [data-tg]").count(), 197)
+                self.assertFalse(page.is_visible("#tgPager"))
+                self.assertFalse(page.is_visible("#tgTips"))
+                page.fill("#tgQ", "cms_090")
+                page.wait_for_function("document.querySelectorAll('#tgList [data-tg]').length === 1", timeout=5000)
+                self.assertFalse(page.is_visible("#tgClear"))
+                self.assertEqual(errors + unexpected, [])
+
     def test_touch_targets_at_phone_tablet_and_desktop(self):
         for width, height in TOUCH_VIEWPORTS:
             with self.subTest(width=width):

@@ -11,7 +11,7 @@ progress:
   total_plans: 8
   completed_plans: 8
   percent: 100
-stopped_at: "P2 C + HK1 focus checks complete; follow-ups: long-list navigation, mobile system bars, 3m viewing, P2-4 remote text input."
+stopped_at: "v0.6 engineering on feat/browser-runtime-gates: diagnostics, LAN consent, Android self-check, TV source pagination verified; macOS ARM64 enhanced bundle still waiting on GitHub runner capacity; release/deploy not done."
 milestone: null
 ---
 
@@ -22,14 +22,14 @@ milestone: null
 See: .planning/PROJECT.md (updated 2026-12-29; 多端设计/实现见 `docs/多端响应式设计审查.md`、`docs/源测试体系.md` §57/§58/§59).
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** TV 使用底部 5 项唯一导航与 18 页抽屉。HK1 已保留数据安装 `0cc9d1f`，真机截图与 ADB 方向键确认检测中心默认“一键检测”、高级工具/刷新能力往返及底栏不透字；未启动检测。 飞牛独立服务仍为 `b284207`，运行健康。
+**Current focus:** 开发分支 `feat/browser-runtime-gates` 已推进全平台浏览器运行时、Android 离线自检、局域网协同与检测证据分级；本轮完成 TV 源开关分页（197 条模拟、两主题、6 键到末项）。尚未安装 HK1 或更新飞牛；飞牛为 `b284207`。
 
 ## Current Position
 
 Phase: 8 of 8 (P2 TV 10-foot 字号、精简视图与底部 deck 唯一导航)
 Plan: 1 of 1 in current phase
 Status: P2 C 关键路径已验证；长列表、手机/平板系统栏、3 米人工观感、P2-4 输入待后续。
-Last activity: 2026-12-30 — 462 项测试通过；classic / Apple 各 18 页 719 个焦点位置，初始状态无不可达，256 个位置仍超过 8 步。见 `docs/源测试体系.md` §59。
+Last activity: 2026-12-31 — TV 源开关分页通过 197 条模拟与全量回归（541 项，2 项跳过）；完整 stage/TV 冒烟通过；开发分支待提交。
 
 Progress: [██████████] 100%
 

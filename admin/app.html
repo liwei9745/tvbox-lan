@@ -31,7 +31,7 @@
 <link rel="stylesheet" href="/assets/update.css?v=20261230u">
 <link rel="stylesheet" href="/assets/apple-theme.css?v=20261230u">
 <link rel="stylesheet" href="/assets/touch.css?v=20261230u">
-<link rel="stylesheet" href="/assets/tv.css?v=20261230w">
+<link rel="stylesheet" href="/assets/tv.css?v=20261230z6">
 <link rel="stylesheet" href="/assets/adb-panel.css?v=20261230y">
 </head>
 <body>
@@ -206,7 +206,7 @@ import { makeHost } from "/assets/pages/host.js";
 import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
-import togglesPage from "/assets/pages/toggles.js?v=20261230w";
+import togglesPage from "/assets/pages/toggles.js?v=20261230z6";
 import updatePage from "/assets/pages/update.js?v=20261230z";
 import { initSearch } from "/assets/global-search.js";
 import { initTvNav } from "/assets/tv-nav.js?v=20261230v";
@@ -220,7 +220,7 @@ route("settings", settingsPage);
 route("compat", compatPage);
 route("github", githubPage);
 route("help", helpPage);
-route("toggles", togglesPage);
+route("toggles", root => togglesPage(root, tvReady));
 route("update", updatePage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
@@ -295,9 +295,9 @@ function syncTitle(){
 }
 window.addEventListener("hashchange", () => { syncTitle(); render(); });
 syncTitle();
+const tvReady = initTvNav();
 render();
 initSearch();
-initTvNav();
 initPhonePerm();
 const btnSearch = $("#btnSearch");
 if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });

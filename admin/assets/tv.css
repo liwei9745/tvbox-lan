@@ -96,6 +96,19 @@ html.tv-mode .switch{width:56px;height:56px;align-items:center;justify-content:c
 /* 空白透明输入也必须有真实几何尺寸；旧 WebView 不支持 :focus-visible。 */
 html.tv-mode .switch input[type="checkbox"]{top:0;left:0;margin:0;width:100%;height:100%}
 html.tv-mode .switch input:focus + i{box-shadow:0 0 0 3px var(--accent),0 0 0 7px rgba(90,162,255,.25)}
+
+/* TV 源开关：分页只切换视图，方向键不改变源状态。 */
+html.tv-mode #tgPager[hidden],html.tv-mode #tgTips[hidden],html.tv-mode #tgClear[hidden]{display:none!important}
+html.tv-mode #tgPager{display:flex;align-items:center;flex-wrap:wrap;margin-top:12px}
+html.tv-mode #tgPager button{margin:4px;padding-inline:16px}
+html.tv-mode #tgRange{flex:1 1 14em;font-variant-numeric:tabular-nums}
+html.tv-mode #tgPager [aria-disabled="true"]{color:var(--muted);background:var(--surface-2);cursor:default}
+html.tv-mode #tgList .scroll{max-height:none!important}
+html.tv-mode #tgList table{table-layout:fixed;width:100%}
+html.tv-mode #tgList th:first-child{width:38%}
+html.tv-mode #tgList td{overflow-wrap:anywhere;padding-block:8px}
+html.tv-mode #tgList td .mono{font-size:15px!important}
+html.tv-mode #tgList tr:focus-within{background:var(--surface-3)}
 html.tv-mode .switch i{inset:auto;top:50%;left:50%;width:40px;height:22px;transform:translate(-50%,-50%)}
 html[data-ui-theme="apple"].tv-mode .switch{width:56px;min-width:56px}
 html[data-ui-theme="apple"].tv-mode .switch i{width:51px;height:31px}
