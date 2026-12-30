@@ -1,0 +1,55 @@
+"""Contracts for the disposable API 30 instrumented test; never use local adb."""
+import os
+from pathlib import Path
+import subprocess
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "apps/tvbox-lan-android/app/src/androidTest/standalone"
+SCRIPT = ROOT / "scripts/check_android_webview.sh"
+A = "{http://schemas.android.com/apk/res/android}"
+
+
+class OfflineWebViewContracts(unittest.TestCase):
+    def test_fixture_targets_itself_and_has_no_permissions(self):
+        manifest = ET.parse(SRC / "AndroidManifest.xml").getroot()
+        self.assertEqual(manifest.attrib["package"], "org.example.offlineprobe")
+        self.assertEqual(manifest.find("instrumentation").attrib[A+"targetPackage"], manifest.attrib["package"])
+        self.assertFalse(any(e.tag.startswith("uses-permission") for e in manifest.iter()))
+        self.assertEqual(manifest.find("application").attrib[A+"usesCleartextTraffic"], "false")
+        src = (SRC / "OfflineProbe.java").read_text(encoding="utf8")
+        for item in ("setBlockNetworkLoads(true)", "setAllowFileAccess(false)", "setAllowContentAccess(false)",
+                     "MEDIA.equals(r.getUrl().toString())", "view.destroy()", "a.readyState>=1"):
+            self.assertIn(item, src)
+        for item in ("addJavascriptInterface(", "startActivity(", "setWebContentsDebuggingEnabled("):
+            self.assertNotIn(item, src)
+
+    def test_workflow_is_manual_and_not_a_release_job(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf8")
+        job = workflow.split("  android-webview-offline:", 1)[1].split("  python-tests:", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", job)
+        self.assertIn("bash scripts/check_android_webview.sh", job)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn("continue-on-error", job)
+
+    def test_runner_guards_and_required_evidence(self):
+        script = SCRIPT.read_text(encoding="utf8")
+        self.assertLess(script.index("== github-hosted"), script.index("sdkmanager"))
+        self.assertIn('"$adb" -s "$serial"', script)
+        self.assertLess(script.index("ro.kernel.qemu"), script.index("device install"))
+        self.assertLess(script.index("airplane_mode_on"), script.index("device install"))
+        for field in ("page=true", "request=true", "status=pass", "INSTRUMENTATION_CODE: -1"):
+            self.assertIn(field, script)
+        self.assertIn("trap cleanup EXIT", script)
+
+    @unittest.skipIf(os.name == "nt", "No POSIX command requirement for the Windows test suite")
+    def test_script_fails_closed_outside_the_hosted_runner(self):
+        result = subprocess.run(["bash", str(SCRIPT)], env={"PATH": "/usr/bin:/bin"},
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("disposable", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

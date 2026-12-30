@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  android-webview-offline:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Allow the runner user to use hardware acceleration
+        run: sudo setfacl -m "u:$USER:rw" /dev/kvm
+      - name: Verify offline Android media metadata in a fresh API 30 emulator
+        run: bash scripts/check_android_webview.sh
   python-tests:
     runs-on: ubuntu-latest
     steps:
