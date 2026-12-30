@@ -97,12 +97,16 @@ public final class OfflineMediaCheck {
 
     private void checkState() {
         if (done) return;
-        view.evaluateJavascript(STATE, result -> {
-            if (done) return;
-            if ("1".equals(result)) end(requested.get() ? "pass" : "missing-request");
-            else if ("0".equals(result)) main.postDelayed(this::checkState, 150);
-            else end("-2".equals(result) ? "media-error" : "state-error");
-        });
+        try {
+            view.evaluateJavascript(STATE, result -> {
+                if (done) return;
+                if ("1".equals(result)) end(requested.get() ? "pass" : "missing-request");
+                else if ("0".equals(result)) main.postDelayed(this::checkState, 150);
+                else end("-2".equals(result) ? "media-error" : "state-error");
+            });
+        } catch (RuntimeException e) {
+            end("webview-error");
+        }
     }
 
     private void end(String status) {
@@ -110,7 +114,7 @@ public final class OfflineMediaCheck {
         done = true;
         main.removeCallbacksAndMessages(null);
         if (view != null) {
-            view.destroy();
+            try { view.destroy(); } catch (RuntimeException ignored) { status = "webview-error"; }
             view = null;
         }
         Bundle report = new Bundle();

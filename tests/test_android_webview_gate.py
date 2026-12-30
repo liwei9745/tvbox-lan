@@ -29,6 +29,16 @@ class OfflineWebViewContracts(unittest.TestCase):
         for item in ("addJavascriptInterface(", "startActivity(", "setWebContentsDebuggingEnabled("):
             self.assertNotIn(item, src)
 
+    def test_native_check_is_local_foreground_and_limited_to_two_routes(self):
+        path = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/UpdateBridge.kt"
+        src = path.read_text(encoding="utf8")
+        self.assertIn("foreground && token.isNotEmpty() && key == token && local(web.url)", src)
+        self.assertIn("fun startMediaCheck(key: String?) = command(key)", src)
+        self.assertIn('route != "/browser" && route != "/stage"', src)
+        self.assertIn("if (mediaCheck != null ||", src)
+        for marker in ("override fun onPageStarted(", "fun onPause()", "fun close()"):
+            self.assertIn("stopMediaCheck()", src.split(marker, 1)[1].split("\n    }", 1)[0])
+
     def test_workflow_is_manual_and_not_a_release_job(self):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf8")
         job = workflow.split("  android-webview-offline:", 1)[1].split("  python-tests:", 1)[0]

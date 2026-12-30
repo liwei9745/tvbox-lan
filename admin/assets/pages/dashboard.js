@@ -102,10 +102,10 @@ export default async function dashboard(root){
     if(!ledEl || !stateEl) return;
     if(s.available){
       ledEl.className = "led on";
-      stateEl.textContent = "可用 · Playwright " + (s.playwright ? "就绪" : "未就绪");
+      stateEl.textContent = "探针已连接 · Playwright " + (s.playwright ? "就绪" : "未就绪");
     }else if(s.platform === "android"){
       ledEl.className = "led idle";
-      stateEl.textContent = "Android 端未内置浏览器（解析桥不受影响）";
+      stateEl.textContent = "Android 端未内置浏览器探针（解析桥不受影响）";
     }else if(s.configured){
       ledEl.className = "led idle";
       stateEl.textContent = "已配置但未连接（解析桥不受影响）";

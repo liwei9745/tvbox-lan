@@ -15,6 +15,7 @@ ABIS = frozenset({"armeabi-v7a", "arm64-v8a", "x86_64"})
 ASSETS = {
     "assets/diagnostics/probe.html",
     "assets/tvbox/admin/assets/pages/browser.js",
+    "assets/tvbox/admin/assets/media-check.js",
     "assets/tvbox/admin/admin.py",
     "assets/tvbox/admin/app.html",
     "assets/tvbox/admin/assets/presets/4k-av-jz.json",

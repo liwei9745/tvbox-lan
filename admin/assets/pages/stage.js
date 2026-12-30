@@ -2,6 +2,7 @@
 import { api, esc, fmtTime, toast, $ } from "../core.js";
 import { ensurePlayerClient } from "../player-clients.js";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
+import { bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },
@@ -336,6 +337,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="brClose">收起</button></div>' +
       '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析的本地 Python 源，按 首页 → 详情 → 播放 → 解析桥 逐个检测；解析桥没出媒体时用无头浏览器加载播放页发现媒体（结果标记「浏览器发现」）。只做检测，不改变转正/发布。仅支持本地 Python 源，CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」。' +
         '<span id="brProbeNote"></span></div>' +
+      '<div id="brMediaCheck"></div>' +
       '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">' +
         '<button class="btn primary sm" id="brAuto">自动检测待解析源</button>' +
         '<button class="btn ghost sm" id="brAll">检测全部本地源</button>' +
@@ -489,16 +491,19 @@ export default async function stagePage(root){
   let browserAvailable = null;
   let brParseData = null;
   let brParseTimer = null;
+  const mediaHolder = $("#brMediaCheck");
+  const browserCard = $("#brCard");
   async function refreshBrowserStatus(){
     const msg = $("#brMsg"), note = $("#brProbeNote");
     try{
       const s = await api("/api/browser/status");
       browserAvailable = !!s.available;
+      if(s.platform === "android") bindMediaCheck(mediaHolder);
       if(msg) msg.textContent = browserAvailable
-        ? "可用 · Playwright " + (s.playwright ? "就绪" : "未就绪") + " · 并发 " + (Number(s.active) || 0) + "/" + (Number(s.max_concurrent) || 0)
-        : (s.platform === "android" ? "Android 端未内置浏览器（自动检测只做解析桥步骤）"
+        ? "探针已连接 · Playwright " + (s.playwright ? "就绪" : "未就绪") + " · 并发 " + (Number(s.active) || 0) + "/" + (Number(s.max_concurrent) || 0)
+        : (s.platform === "android" ? "Android 端未内置浏览器探针（自动检测只做解析桥步骤）"
           : (s.configured ? "已配置但未连接（自动检测只做解析桥步骤，无浏览器回退）" : "未启用（自动检测只做解析桥步骤，无浏览器回退）"));
-      if(note) note.textContent = browserAvailable ? "" : (s.platform === "android" ? "Android 端无浏览器回退，其余步骤正常。" : "浏览器回退暂不可用，其余步骤正常。");
+      if(note) note.textContent = browserAvailable ? " 发现媒体不代表实播成功。" : " 未连接浏览器探针时只检查解析桥，不据此判定源失效。";
     }catch(e2){
       browserAvailable = false;
       if(msg) msg.textContent = "状态读取失败：" + e2.message;
@@ -516,32 +521,28 @@ export default async function stagePage(root){
   function brScopeLabel(d){
     return ({auto:"自动挑选", "auto-all":"自动挑选（回退全部非网盘）", all:"全部源", custom:"指定源"})[d.scope] || "";
   }
-  function brParseStats(d){
-    const c = { bridged: 0, browser: 0, weak: 0, fail: 0, skip: 0 };
-    Object.values((d || {}).results || {}).forEach(r => { const st = (r && r.status) || "fail"; if(st in c) c[st] += 1; });
-    return c;
-  }
+
   function brParseInfo(){
     const d = brParseData || {};
-    const c = brParseStats(d);
+    const c = parseCounts(d);
     const total = Number(d.total) || 0, done = Number(d.done) || 0;
-    const found = c.bridged + c.browser;
+    const summary = parseSummary(c);
     const scope = d.scope ? brScopeLabel(d) + "，" : "";
     let percent = 0, state = "idle", label = "尚未运行", text = "尚未运行";
     if(d.running){
       state = "running"; label = "进行中";
       percent = total ? Math.min(99, Math.max(5, Math.round(done * 100 / total))) : 5;
-      text = "进行中：" + done + " / " + total + " · 浏览器发现 " + c.browser + " · 桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
+      text = "进行中：" + done + " / " + total + " · " + summary;
     } else if(d.error && !done && !Object.keys(d.results || {}).length){
       state = "error"; label = "失败"; percent = 0; text = d.error;
     } else if(d.cancelled){
       state = "cancelled"; label = "已停止"; percent = total ? Math.round(done * 100 / total) : 0;
-      text = "已停止：" + done + " / " + total + "，发现媒体 " + found;
+      text = "已停止：" + done + " / " + total + " · " + summary;
     } else if(d.finished){
       state = "done"; label = "已完成"; percent = total ? Math.round(done * 100 / total) : 100;
-      text = "上次完成：" + brStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
+      text = "上次完成：" + brStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果） · " + summary;
     }
-    return { state, label, percent, text, counts: c, done, total, found };
+    return { state, label, percent, text, counts: c, done, total, found:c.bridged + c.browser };
   }
   function brParseProgress(){ return brParseInfo().text; }
   function brPaintParseProgress(){
@@ -568,10 +569,9 @@ export default async function stagePage(root){
     const t = ev && ev.ts ? new Date(Number(ev.ts)).toLocaleTimeString("zh-CN", { hour12: false }) : "";
     const time = '<span class="parse-log-time">' + esc(t) + '</span>';
     if(ev && ev.kind === "result"){
-      const LBL = { bridged: ["解析桥出媒体","ok"], browser: ["浏览器发现","ok"], weak: ["weak","warn"], skip: ["不支持","warn"], fail: ["fail","bad"] };
-      const meta = LBL[ev.status] || [ev.status || "fail", "warn"];
+      const meta = parseEvidence(brParseData?.results?.[ev.key] || ev);
       return '<div class="parse-log-line">' + time +
-        '<span class="parse-log-tag ' + meta[1] + '">' + esc(meta[0]) + '</span>' +
+        '<span class="parse-log-tag ' + meta.tone + '">' + esc(meta.label) + '</span>' +
         '<span class="parse-log-main"><b>' + esc(ev.name || ev.key || "") + '</b>' +
         (ev.step ? ' <span class="hint">[' + esc(ev.step) + ']</span>' : '') +
         (ev.error ? ' <span class="hint">' + esc(ev.error) + '</span>' : '') + '</span></div>';
@@ -598,20 +598,20 @@ export default async function stagePage(root){
     const keys = Object.keys(results);
     if(!keys.length) return '<div class="hint">还没有检测结果。点「自动检测待解析源」即可开始，无需填写地址。</div>';
     const nameOf = k => { const it = (SUMMARY.items || []).find(x => x.key === k); return (it && it.name) || k; };
-    const STATUS_LABEL = { bridged: ["解析桥出媒体","ok"], browser: ["浏览器发现","ok"], weak: ["weak","warn"], fail: ["fail","bad"] };
+
     const rows = keys.map(k => {
       const r = results[k] || {};
       const st = r.status || "fail";
-      const meta = STATUS_LABEL[st] || [st, "warn"];
+      const meta = parseEvidence(r);
       const ev = r.browser || null;
       let mediaText = r.media ? String(r.media) : (r.error || "");
       if(st === "browser" && ev) mediaText = ev.best_redacted || ((ev.media || [])[0] || mediaText);
       let note = "";
       if(ev){
-        const bOk = !!ev.ok, v = ev.video || {};
+        const bOk = meta.level === "media_found", v = ev.video || {};
         note = '<div class="hint" style="margin-top:4px">浏览器：' + esc(bOk ? "发现媒体" : (ev.error_code || "未发现")) + " · " + (Number(ev.elapsed_ms) || 0) + " ms" + (bOk && v.found ? " · video readyState=" + (Number(v.ready_state) || 0) : "") + "</div>";
       }
-      return '<tr><td><div>' + esc(nameOf(k)) + '</div><div class="hint mono">' + esc(k) + '</div></td><td>' + tag(meta[0], meta[1]) + '</td><td>' + esc(r.step || "-") + '</td><td style="word-break:break-all">' + esc(mediaText || "-") + note + '</td></tr>';
+      return '<tr><td><div>' + esc(nameOf(k)) + '</div><div class="hint mono">' + esc(k) + '</div></td><td>' + tag(meta.label, meta.tone) + '<div class="hint">' + esc(meta.note) + '</div></td><td>' + esc(r.step || "-") + '</td><td style="word-break:break-all">' + esc(mediaText || "-") + note + '</td></tr>';
     }).join("");
     return '<div class="scroll" style="overflow:auto;max-height:40vh"><table class="tbl"><thead><tr><th>源</th><th>结果</th><th>步骤</th><th>媒体 / 说明（browser 结果已脱敏）</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
@@ -622,34 +622,46 @@ export default async function stagePage(root){
     brPaintParseLog();
     const running = !!(brParseData && brParseData.running);
     const auto = $("#brAuto"), all = $("#brAll"), stop = $("#brStop");
+    const current = document.activeElement;
     if(auto) auto.disabled = running;
     if(all) all.disabled = running;
     if(stop) stop.disabled = !running;
+    if(current?.disabled && browserCard.contains(current) && brVisible()){
+      (running ? stop : auto)?.focus();
+    }
   }
   function brStopPoll(){
     if(brParseTimer){ clearTimeout(brParseTimer); brParseTimer = null; }
   }
+  function brVisible(){
+    return browserCard.isConnected && browserCard.getClientRects().length > 0;
+  }
   function brSchedulePoll(){
     brStopPoll();
-    const open = $("#brCard") && $("#brCard").style.display !== "none";
-    if(!open) return;
-    if(brParseData && brParseData.running){
-      brParseTimer = setTimeout(async () => {
-        try{ await brLoadParse(); }catch(_){ }
-        brPaintParse();
-        brSchedulePoll();
-      }, 1500);
-    }
+    if(brVisible() && brParseData?.running) brParseTimer = setTimeout(brRefreshParse, 1500);
   }
-  async function brLoadParse(){
-    try{ brParseData = await api("/api/parsecheck"); }catch(_){ /* keep previous */ }
-  }
+  let brSeq = 0;
   async function brRefreshParse(){
-    await brLoadParse();
+    if(!brVisible()) return;
+    const seq = ++brSeq;
+    let next;
+    try{ next = await api("/api/parsecheck"); }catch(_){ /* keep previous */ }
+    if(!brVisible() || seq !== brSeq) return;
+    if(next) brParseData = next;
     brPaintParse();
     brSchedulePoll();
   }
-  $("#brClose").addEventListener("click", () => { $("#brCard").style.display = "none"; brStopPoll(); });
+  function closeBrowserCard(){
+    const card = $("#brCard");
+    ++brSeq;
+    card.dataset.open = "0";
+    card.style.display = "none";
+    brStopPoll();
+    cancelMediaCheck(mediaHolder);
+    const opener = $("#btnBrowser");
+    (opener.getClientRects().length ? opener : $("#btnQuick")).focus();
+  }
+  $("#brClose").addEventListener("click", closeBrowserCard);
   $("#brStatus").addEventListener("click", () => { location.hash = "#/browser"; });
   $("#btnBrowser").addEventListener("click", async () => {
     const card2 = $("#brCard");
@@ -657,12 +669,11 @@ export default async function stagePage(root){
     card2.dataset.open = show ? "1" : "0";
     card2.style.display = show ? "" : "none";
     if(show){
-      await brRefreshParse();
+      ($("#brAuto").disabled ? $("#brStop") : $("#brAuto")).focus();
       refreshBrowserStatus();
-      const auto = $("#brAuto");
-      if(auto) auto.focus({preventScroll:true});
+      await brRefreshParse();
     } else {
-      brStopPoll();
+      closeBrowserCard();
     }
   });
   $("#brAuto").addEventListener("click", async () => {
@@ -726,7 +737,7 @@ export default async function stagePage(root){
     $("#brCard").style.display = "";
     brRefreshParse();
     refreshBrowserStatus();
-    setTimeout(() => { try{ $("#brAuto").focus({preventScroll:true}); }catch(_){} }, 600);
+    if(brVisible()) $("#brAuto").focus();
   }
   if(hp.get("js") === "1" && canRunJs(runtime.capabilities)){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
@@ -748,6 +759,7 @@ function paintMode(){
   $("#resCard").style.display = engine ? "" : "none";
   const brCard = $("#brCard");
   if(brCard) brCard.style.display = (engine && brCard.dataset.open === "1") ? "" : "none";
+  if(!engine) cancelMediaCheck($("#brMediaCheck"));
   $("#adbPane").style.display = engine ? "none" : "";
   $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === MODE));
   $("#modeHint").textContent = engine ? "按状态筛选检测结果" : "接真机做真机检测与控制";

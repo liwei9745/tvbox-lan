@@ -1,6 +1,7 @@
 /* ============ pages/browser.js：浏览器嗅探（自动检测源为主，手动 URL 仅高级调试） ============ */
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
+import { bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
 
 const ERR_LABEL = {
   OK: "成功",
@@ -13,65 +14,8 @@ const ERR_LABEL = {
   PROBE_UNAVAILABLE: "嗅探服务不可用",
   BUSY: "服务繁忙，请稍后重试"
 };
-const PARSE_STATUS = {
-  bridged: { label: "解析桥出媒体", cls: "ok" },
-  browser: { label: "浏览器发现", cls: "ok" },
-  weak: { label: "weak", cls: "warn" },
-  skip: { label: "不支持", cls: "warn" },
-  fail: { label: "fail", cls: "bad" }
-};
-const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
 
-function mountMediaCheck(box){
-  const holder = box.querySelector("#nativeMediaCheck");
-  const bridge = window.TVBoxAndroid;
-  if(!box.isConnected || !holder || holder.childElementCount ||
-     !["startMediaCheck", "mediaCheckStatus", "cancelMediaCheck"].every(k => typeof bridge?.[k] === "function")) return;
-  holder.innerHTML = '<div class="row" style="margin-top:12px;gap:10px"><button class="btn ghost sm" type="button">本机 WebView 自检</button>' +
-    '<span class="hint" role="status">仅检查内置静音样例，不联网、不检测你的源。</span></div>';
-  const button = holder.querySelector("button"), note = holder.querySelector("[role=status]");
-  let timer = null;
-  function finish(text, cancel = false){
-    clearInterval(timer);
-    timer = null;
-    if(cancel){ try{ bridge.cancelMediaCheck(); }catch(_){} }
-    button.textContent = "本机 WebView 自检";
-    note.textContent = text;
-    window.removeEventListener("hashchange", leave);
-    window.removeEventListener("pagehide", leave);
-    document.removeEventListener("visibilitychange", hide);
-  }
-  function leave(){ finish("已取消本机自检。", true); }
-  function hide(){ if(document.hidden) leave(); }
-  button.onclick = () => {
-    if(timer !== null){ leave(); return; }
-    const read = () => JSON.parse(bridge.mediaCheckStatus() || "{}");
-    let previous;
-    try{ previous = read().run || 0; bridge.startMediaCheck(); }
-    catch(_){ finish("无法启动自检，请重试。", true); return; }
-    button.textContent = "取消自检";
-    note.textContent = "正在验证本机页面加载、媒体请求与时长…";
-    const deadline = Date.now() + 18000;
-    window.addEventListener("hashchange", leave);
-    window.addEventListener("pagehide", leave);
-    document.addEventListener("visibilitychange", hide);
-    timer = setInterval(() => {
-      if(!box.isConnected || document.hidden){ leave(); return; }
-      if(Date.now() > deadline){ finish("自检超时，未能确认本机能力。", true); return; }
-      let result;
-      try{ result = read(); }catch(_){ finish("未收到有效自检结果。", true); return; }
-      if(!result || !(result.run > previous) || result.status === "running") return;
-      const suffix = result.provider ? " · WebView " + result.provider : "";
-      if(result.status === "pass" && result.page === true && result.request === true){
-        finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix);
-        return;
-      }
-      const reasons = {cancelled:"已取消自检", timeout:"自检超时", "asset-error":"缺少本地样例",
-        "state-error":"页面状态异常", "media-error":"样例媒体加载失败", "missing-request":"未观察到样例请求"};
-      finish((reasons[result.status] || "本机能力未确认") + suffix);
-    }, 300);
-  };
-}
+const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
 
 export default async function browserPage(root){
   const box = document.createElement("div");
@@ -90,15 +34,15 @@ export default async function browserPage(root){
   function statusHtml(){
     if(!status) return '<div class="hint">读取中…</div>';
     if(status.available){
-      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("可用", "ok") +
+      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("探针已连接", "info") +
         tag("Playwright " + (status.playwright ? "就绪" : "未就绪")) +
-        tag((status.browser || "chromium") + (status.version ? " " + status.version : "")) +
+        tag((status.browser || "chromium") + (status.version ? " · 探针版本 " + status.version : "")) +
         tag("并发 " + (Number(status.active) || 0) + "/" + (Number(status.max_concurrent) || 0)) +
         '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。自动检测时，解析桥没出媒体的源会交给无头浏览器回退；只保存脱敏证据，不自动改变转正/发布。</div>';
     }
     if(status.platform === "android"){
-      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("Android 端未内置浏览器", "warn") + '</div>' +
-        '<div class="hint" style="margin-top:8px">Android 电视 / 手机端没有桌面 Chromium，因此不提供浏览器回退；自动检测仍可运行（只做解析桥步骤），不影响解析候选与检测结果。</div>';
+      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("Android 端未内置浏览器探针", "warn") + '</div>' +
+        '<div class="hint" style="margin-top:8px">当前没有桌面 Chromium 探针。自动检测仍可使用解析桥；本机 WebView 自检仅验证离线样例，不替代浏览器回退。</div>';
     }
     const base = status.base || "未配置 BROWSER_PROBE";
     const err = status.error ? "：" + esc(status.error) : "";
@@ -115,7 +59,7 @@ export default async function browserPage(root){
     if(!r) return "";
     const code = String(r.error_code || "");
     const ok = !!r.ok;
-    let h = '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(ok ? "成功" : errLabel(code), ok ? "ok" : "warn") +
+    let h = '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(ok ? "发现媒体候选（未验证实播）" : errLabel(code), ok ? "info" : "warn") +
       tag("耗时 " + (Number(r.elapsed_ms) || 0) + " ms") +
       (r.requests ? tag("请求 " + r.requests) : "") +
       (r.title ? tag(String(r.title)) : "") + '</div>';
@@ -149,37 +93,30 @@ export default async function browserPage(root){
     return s || "-";
   }
 
-  function parseStats(d){
-    const counts = { bridged: 0, browser: 0, weak: 0, fail: 0 };
-    Object.values((d || {}).results || {}).forEach(r => {
-      const st = (r && r.status) || "fail";
-      if(st in counts) counts[st] += 1;
-    });
-    return counts;
-  }
+
 
   function parseInfo(){
     const d = parseData || {};
-    const c = parseStats(d);
+    const c = parseCounts(d);
     const total = Number(d.total) || 0;
     const done = Number(d.done) || 0;
-    const found = c.bridged + c.browser;
+    const summary = parseSummary(c);
     let percent = 0, state = "idle", label = "尚未运行", text = "尚未运行";
     if(d.running){
       state = "running"; label = "进行中";
       percent = total ? Math.min(99, Math.max(5, Math.round(done * 100 / total))) : 5;
-      text = "进行中：" + done + " / " + total + " · 浏览器发现 " + c.browser + " · 解析桥出媒体 " + c.bridged + " · weak " + c.weak + " · fail " + c.fail;
+      text = "进行中：" + done + " / " + total + " · " + summary;
     } else if(d.error && !done && !Object.keys(d.results || {}).length){
       state = "error"; label = "失败"; percent = 0; text = d.error;
     } else if(d.cancelled){
       state = "cancelled"; label = "已停止"; percent = total ? Math.round(done * 100 / total) : 0;
-      text = "已停止：" + done + " / " + total + "，发现媒体 " + found;
+      text = "已停止：" + done + " / " + total + " · " + summary;
     } else if(d.finished){
       state = "done"; label = "已完成"; percent = total ? Math.round(done * 100 / total) : 100;
       const scope = d.scope ? (SCOPE_LABEL[d.scope] || d.scope) + "，" : "";
-      text = "上次完成：" + fmtStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果，发现媒体 " + found + "）";
+      text = "上次完成：" + fmtStamp(d.finished) + "（" + scope + "共 " + Object.keys(d.results || {}).length + " 个结果） · " + summary;
     }
-    return { state, label, percent, text, counts: c, done, total, found };
+    return { state, label, percent, text, counts: c, done, total, found:c.bridged + c.browser };
   }
   function parseProgress(){
     return parseInfo().text;
@@ -208,9 +145,9 @@ export default async function browserPage(root){
     const t = ev && ev.ts ? new Date(Number(ev.ts)).toLocaleTimeString("zh-CN", { hour12: false }) : "";
     const time = '<span class="parse-log-time">' + esc(t) + '</span>';
     if(ev && ev.kind === "result"){
-      const meta = PARSE_STATUS[ev.status] || { label: ev.status || "fail", cls: "warn" };
+      const meta = parseEvidence(parseData?.results?.[ev.key] || ev);
       return '<div class="parse-log-line">' + time +
-        '<span class="parse-log-tag ' + esc(meta.cls) + '">' + esc(meta.label) + '</span>' +
+        '<span class="parse-log-tag ' + esc(meta.tone) + '">' + esc(meta.label) + '</span>' +
         '<span class="parse-log-main"><b>' + esc(ev.name || ev.key || "") + '</b>' +
         (ev.step ? ' <span class="hint">[' + esc(ev.step) + ']</span>' : '') +
         (ev.error ? ' <span class="hint">' + esc(ev.error) + '</span>' : '') + '</span></div>';
@@ -240,19 +177,19 @@ export default async function browserPage(root){
     const rows = keys.map(k => {
       const r = results[k] || {};
       const st = r.status || "fail";
-      const meta = PARSE_STATUS[st] || { label: st, cls: "warn" };
+      const meta = parseEvidence(r);
       const ev = r.browser || null;
       let mediaText = r.media ? String(r.media) : (r.error || "");
       if(st === "browser" && ev) mediaText = ev.best_redacted || ((ev.media || [])[0] || mediaText);
       let browserNote = "";
       if(ev){
-        const bOk = !!ev.ok;
+        const bOk = meta.level === "media_found";
         const v = ev.video || {};
         browserNote = '<div class="hint" style="margin-top:4px">浏览器：' + esc(bOk ? "发现媒体" : errLabel(ev.error_code)) +
           ' · ' + (Number(ev.elapsed_ms) || 0) + " ms" + (bOk && v.found ? ' · video readyState=' + (Number(v.ready_state) || 0) : '') + '</div>';
       }
       return '<tr><td><div>' + esc(sites[k] || k) + '</div><div class="hint mono">' + esc(k) + '</div></td>' +
-        '<td>' + tag(meta.label, meta.cls) + '</td>' +
+        '<td>' + tag(meta.label, meta.tone) + '<div class="hint">' + esc(meta.note) + '</div></td>' +
         '<td>' + esc(r.step || "-") + '</td>' +
         '<td style="word-break:break-all">' + esc(mediaText || "-") + browserNote + '</td></tr>';
     }).join("");
@@ -278,7 +215,7 @@ export default async function browserPage(root){
           '<div class="pbar parse-bar" id="parseBar" role="progressbar" aria-label="自动检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="parseBarFill"></i></div>' +
           '<div class="parse-log" id="parseLog" role="log" aria-live="polite" aria-label="自动检测运行日志"></div>' +
         '</div>' +
-        (dis ? (status && status.platform === "android" ? '<div class="hint" style="margin-top:8px">Android 端未内置浏览器：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>' : '<div class="hint" style="margin-top:8px">浏览器嗅探服务未连接：自动检测仍可运行，但只有解析桥步骤、没有浏览器回退。</div>') : '') +
+        '<div class="hint" style="margin-top:8px">发现媒体只代表获取了候选地址，不能代替真机实播验证。</div>' +
         '<div id="parsePanel" style="margin-top:10px">' + parseTableHtml() + '</div>') +
       '<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">高级：手动 URL 嗅探（调试用，通常不需要）</summary>' +
         '<div style="margin-top:10px">' +
@@ -445,15 +382,7 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
-  if(status?.platform === "android"){
-    if(window.TVBoxAndroid?.startMediaCheck) mountMediaCheck(box);
-    else {
-      const ready = () => { window.removeEventListener("hashchange", detach); mountMediaCheck(box); };
-      const detach = () => window.removeEventListener("tvbox-media-ready", ready);
-      window.addEventListener("tvbox-media-ready", ready, {once:true});
-      window.addEventListener("hashchange", detach, {once:true});
-    }
-  }
+  if(status?.platform === "android") bindMediaCheck(box.querySelector("#nativeMediaCheck"));
   paintParseLog();
   syncParseControls();
   schedulePoll();

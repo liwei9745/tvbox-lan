@@ -4038,11 +4038,48 @@ except Exception:
     PARSE_WORKERS = 3
 
 
+def _parsecheck_evidence(row):
+    """Classify recorded observations only; automatic discovery is not playback."""
+    status = row.get("status")
+    browser = row.get("browser") if isinstance(row.get("browser"), dict) else {}
+    code = str(browser.get("error_code") or row.get("probe_error_code") or "")
+    media = row.get("media")
+    has_media = isinstance(media, str) and media.strip() not in ("", "[url]")
+    if status == "bridged" and has_media:
+        level, reason = "media_found", "bridge_media"
+    elif (status == "browser" and has_media and browser.get("ok") is True
+          and isinstance(browser.get("media"), list)
+          and any(isinstance(m, str) and m.strip() not in ("", "[url]") for m in browser["media"])):
+        level, reason = "media_found", "browser_media"
+    elif status == "skip":
+        level, reason = "unsupported", "unsupported_source"
+    elif code in ("PROBE_UNAVAILABLE", "BROWSER_UNAVAILABLE"):
+        level, reason = "environment_unavailable", code.lower()
+    elif status in ("weak", "bridged", "browser") or code in BROWSER_PROBE_CODES:
+        level = "inconclusive"
+        reason = {"BUSY": "busy", "URL_BLOCKED": "url_blocked", "NAVIGATION_TIMEOUT": "timeout",
+                  "INVALID_URL": "invalid_url", "BROWSER_ERROR": "browser_error"}.get(code, "no_media")
+    else:
+        level, reason = "failed", "check_failed"
+    return {"level": level, "reason": reason, "playbackVerified": False}
+
+
 def load_parsecheck():
+    snapshot = _load_parsecheck_snapshot()
+    # Never annotate shared worker rows or write derived evidence into history.
+    results = {}
+    for key, row in snapshot["results"].items():
+        if not isinstance(row, dict):
+            row = {}
+        results[key] = dict(row, evidence=_parsecheck_evidence(row))
+    return dict(snapshot, results=results)
+
+
+def _load_parsecheck_snapshot():
     try:
         with open(PARSECHECK_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
-        if isinstance(d, dict) and d.get("results"):
+        if isinstance(d, dict) and isinstance(d.get("results"), dict) and d["results"]:
             for k, dv in (("scope", ""), ("selected_by", ""), ("keys", []), ("cancelled", False),
                           ("error", ""), ("events", [])):
                 d.setdefault(k, dv)
@@ -4418,6 +4455,7 @@ def _parsecheck_browser_fallback(out, page_url):
     except Exception:
         st = {}
     if not st.get("available"):
+        out["probe_error_code"] = "PROBE_UNAVAILABLE"
         return out
     res = _browser_sniff(page_url, timeout=20, wait=8)
     media = [m.get("redacted") for m in (res.get("media") or []) if m.get("redacted")]

@@ -104,12 +104,15 @@ internal class UpdateBridge(
     @JavascriptInterface fun cancelMediaCheck(key: String?) = command(key) { stopMediaCheck() }
 
     @JavascriptInterface fun startMediaCheck(key: String?) = command(key) {
-        if (mediaCheck != null || Uri.parse(web.url ?: "").fragment?.substringBefore('?') != "/browser") return@command
+        val route = Uri.parse(web.url ?: "").fragment?.substringBefore('?')
+        if (mediaCheck != null || (route != "/browser" && route != "/stage")) return@command
         mediaRun++
         mediaSnapshot = JSONObject().put("run", mediaRun).put("status", "running").toString()
         val check = OfflineMediaCheck(activity) { report ->
             mediaCheck = null
-            val provider = if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName else null
+            val provider = runCatching {
+                if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName else null
+            }.getOrNull()
             mediaSnapshot = JSONObject().put("run", mediaRun).put("status", report.getString("status"))
                 .put("page", report.getBoolean("page")).put("request", report.getBoolean("request"))
                 .put("provider", provider.orEmpty()).toString()

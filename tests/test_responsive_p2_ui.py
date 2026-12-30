@@ -118,6 +118,81 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
 
+    def test_stage_close_drops_late_results_and_restores_remote_focus(self):
+        page, errors, unexpected = self._open("classic")
+        pending = []
+        page.route("**/api/parsecheck", lambda route: pending.append(route))
+        page.evaluate("location.hash = '#/stage'")
+        page.wait_for_selector("#btnQuick:focus")
+        if not page.locator("#btnBrowser").is_visible():
+            page.locator("#btnAdv").press("Enter")
+        with page.expect_request("**/api/parsecheck"):
+            page.locator("#btnBrowser").press("Enter")
+        page.locator("#brClose").press("Enter")
+        page.locator("#btnBrowser:focus").wait_for()
+        self.assertEqual(len(pending), 1)
+        with page.expect_response("**/api/parsecheck"):
+            pending[0].fulfill(json={"running":True, "results":{"late":{"status":"fail"}}})
+        page.wait_for_timeout(100)
+        self.assertEqual(page.locator("#brResult tbody tr").count(), 0)
+        self.assertEqual(page.evaluate("document.activeElement.id"), "btnBrowser")
+        self.assertEqual(page.locator("#brCard").get_attribute("data-open"), "0")
+        self._assert_clean(errors, unexpected)
+
+    def test_stage_and_browser_use_the_same_evidence_without_starting_scans(self):
+        page, errors, unexpected = self._open("classic")
+        rows = {
+            "bridge": {"status":"bridged", "media":"fixture.m3u8"},
+            "found": {"status":"browser", "media":"redacted", "browser":{"ok":True, "media":["redacted"]},
+                      "evidence":{"level":"media_found", "reason":"browser_media", "playbackVerified":False}},
+            "empty": {"status":"browser", "browser":{"ok":True, "media":[]},
+                      "evidence":{"level":"inconclusive", "reason":"no_media"}},
+            "no-probe": {"status":"weak", "evidence":{"level":"environment_unavailable", "reason":"probe_unavailable"}},
+            "legacy": {"status":"weak"}, "skip": {"status":"skip"}, "failed": {"status":"fail"},
+        }
+        calls = []
+        def respond(route):
+            calls.append(route.request.method)
+            route.fulfill(json={"results":rows, "finished":"20261230-214100", "done":7, "total":7,
+                                "events":[{"kind":"result", "key":"no-probe", "status":"weak"}]})
+        page.route("**/api/parsecheck", respond)
+        page.evaluate("""() => {
+            window.started = window.cancelled = 0;
+            window.TVBoxAndroid = {
+                startMediaCheck(){ started++; },
+                cancelMediaCheck(){ cancelled++; },
+                mediaCheckStatus(){ return JSON.stringify({run:started, status:"running"}); }
+            };
+            location.hash = "#/stage";
+        }""")
+        page.wait_for_selector("#btnQuick:focus")
+        if not page.locator("#btnBrowser").is_visible():
+            page.locator("#btnAdv").press("Enter")
+        page.locator("#btnBrowser").press("Enter")
+        page.wait_for_selector("#brResult tbody tr")
+        def verify(selector, summary, log):
+            labels = page.locator(selector+" tbody tr td:nth-child(2) .tag").all_text_contents()
+            self.assertEqual(labels, ["解析桥发现媒体", "浏览器发现媒体", "待确认", "环境不足", "待确认", "不支持此检测", "检测失败"])
+            self.assertEqual(page.locator(selector).inner_text().count("未验证实际播放"), 2)
+            text = page.locator(summary).inner_text()
+            for needle in ("发现媒体（未实播） 2", "环境不足 1", "待确认 2", "不支持 1", "检测失败 1"):
+                self.assertIn(needle, text)
+            self.assertIn("环境不足", page.locator(log).inner_text())
+        verify("#brResult", "#brProgress", "#brParseLog")
+        btn = page.locator("#brMediaCheck button")
+        btn.wait_for(state="visible")
+        self.assertEqual(page.evaluate("started"), 0)
+        btn.press("Enter")
+        self.assertEqual(btn.inner_text(), "取消自检")
+        page.locator("#brClose").press("Enter")
+        self.assertEqual(page.evaluate("cancelled"), 1)
+        self.assertEqual(page.evaluate("document.activeElement.id"), "btnBrowser")
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_selector("#parsePanel tbody tr")
+        verify("#parsePanel", "#parseProgress", "#parseLog")
+        self.assertEqual(calls, ["GET", "GET"])
+        self._assert_clean(errors, unexpected)
+
     def test_native_webview_check_is_explicit_and_not_playback_evidence(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("location.hash = '#/browser'")
