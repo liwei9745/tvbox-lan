@@ -1,6 +1,14 @@
 # Phase 10A：Android 离线 WebView 能力实验
 
-**状态：已通过一次性 Android 11 模拟器受控实验，尚未集成正式应用。** [CI 运行 52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 使用 x86_64 API 30、Google WebView 83.0.4103.106。结果 `page=true`、`request=true`、`status=pass`、`INSTRUMENTATION_CODE: -1`。它与 HK1 的 WebView 83.0.4103.120 同主版本，但不是同设备、同架构或完全相同的提供程序，不能替代 HK1 实测。
+**状态：共享自检已接入 Android 手机和 TV 开发版，未验证真实来源播放。** 原型 [52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 与共享实现 [52772975758](https://github.com/liwei9745/tvbox-lan/actions/runs/52772975758) 均在 x86_64 API 30、Google WebView 83.0.4103.106 收到 `page=true`、`request=true`、`status=pass`、`INSTRUMENTATION_CODE: -1`。与 HK1 的 83.0.4103.120 同主版本，但不能替代 HK1 实测。
+
+## 入口与边界
+
+在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」。仅本机顶层工作台的前台浏览器页面可启动，离开、切后台或按取消时停止；固定 1 秒静音样例，15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
+- Android 与独立仪器测试共用 `OfflineMediaCheck.java` 及 `assets/diagnostics/probe.html`。仪器包只打入这两份生产资源和自指向测试入口，不包含用户配置，不声明网络权限。
+- [APK 构建 52772986247](https://github.com/liwei9745/tvbox-lan/actions/runs/52772986247) 的 TV / mobile 各四种架构均通过原签名、ABI、来源检查。下载后再对 8 个实际 APK 逐个核对 SHA256SUMS、准确的 HTML 夹具字节、含 startMediaCheck 的页面模块和 DEX 的 OfflineMediaCheck 类标记，8/8 通过。成品门禁已增加两个静态资源的必需条目。未安装到 HK1。
+- 自检通过只证明受控样例请求和元数据加载；自动检测仍按服务端能力判断，不能将此结果用于转正、发布或认定网页可播放。
+- 页面回归使用模拟原生桥验证延迟注入、旧批次成功不串用、证据不全不通过、主动取消及切页取消；不是端到端真机测试。
 
 ### 重跑验收
 
@@ -22,8 +30,10 @@
 ```powershell
 $a = "$env:ANDROID_HOME/platforms/android-35/android.jar"
 $b = "$env:ANDROID_HOME/build-tools/35.0.0"
-javac --release 8 -classpath $a -d build/classes OfflineProbe.java
-& "$b/aapt2.exe" link -I $a --manifest AndroidManifest.xml -A assets -o build/probe.apk
+New-Item -ItemType Directory -Path build/classes,build/assets/diagnostics -Force | Out-Null
+Copy-Item ../../main/assets/diagnostics/probe.html build/assets/diagnostics/
+javac --release 8 -classpath $a -d build/classes OfflineProbe.java ../../main/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java
+& "$b/aapt2.exe" link -I $a --manifest AndroidManifest.xml -A build/assets -o build/probe.apk
 jar cf build/classes.jar -C build/classes .
 & "$b/d8.bat" --lib $a --min-api 24 --output build build/classes.jar
 jar uf build/probe.apk -C build classes.dex

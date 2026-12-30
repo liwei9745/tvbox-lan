@@ -78,6 +78,21 @@ class AndroidApkVerifierTests(unittest.TestCase):
         self.assertEqual(len(expected), 8)
         self.assertEqual(self.sums.read_bytes(), ("\n".join(expected) + "\n").encode("ascii"))
 
+    def test_missing_offline_webview_assets_fail_both_editions(self):
+        for edition, entry in (("tv", "assets/diagnostics/probe.html"),
+                               ("mobile", "assets/tvbox/admin/assets/pages/browser.js")):
+            with self.subTest(edition=edition):
+                with patch.object(verifier, "ASSETS", verifier.ASSETS - {entry}):
+                    self.make_matrix()
+                self.assertIn(entry, verifier.ASSETS)
+                # Only one variant lacks the asset, so verify every APK, not a sample.
+                missing = f"app-{edition}-arm64-v8a-debug.apk"
+                for apk in self.apk_manifests:
+                    if apk.name != missing:
+                        with zipfile.ZipFile(apk, "a") as archive:
+                            archive.writestr(entry, entry)
+                self.assert_rejected("missing assets: .*" + entry)
+
     def test_verifies_eager_release_without_debuggable(self):
         self.make_matrix("release", "eager")
         self.verify("release", "eager")

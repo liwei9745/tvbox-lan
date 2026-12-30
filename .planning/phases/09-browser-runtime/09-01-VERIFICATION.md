@@ -20,9 +20,11 @@ v0.5.0 run 52469974803 的五个桌面/独立任务都在下载后才设置浏�
 - Android 原型见 `docs/Android受控WebView原型.md`。未在用户 HK1 安装测试包。
 - 独立审查后增加第二层门禁：在 `TVBOX_VERIFY_MANAGED_PROBE=1` 的成品验收进程内，真实托管子进程以业务使用的校验代理、Chromium 启动参数和上下文配置渲染固定离线 DOM。验证时禁止系统浏览器兜底。只有管理端携带临时凭据才获得明确的自检标记，不改变普通用户的轻量健康检查。已在本地 Windows 冻结包验证离线执行、标记交接和父进程退出后端口释放。
 - 辅助独立版和一体版工作流现已接入同样的预置缓存和成品门禁。纯客户端工作流不携带服务端，不作同样宣称。
+- [一体化桌面复测 52773548346](https://github.com/liwei9745/tvbox-lan/actions/runs/52773548346)：Linux 3 条（构建目录、deb、AppImage），Windows 与 macOS 各 2 条（构建目录、安装后或挂载后），均有 managed proxy / offline DOM / authenticated handoff 成功日志。首轮 52771859504 的 Unix 校验脚本缺少 fi，已修正并加入 Bash 语法回归。
+- [独立 ZIP 52771849791](https://github.com/liwei9745/tvbox-lan/actions/runs/52771849791)：Windows、Linux 各 2 条托管证明；macOS 首次排队取消，已单独发起重试，不能将此前统一构建的基础证明替代为加强版证明。
 - 本轮完整测试共 508 项，507 通过、1 项仅 POSIX 的保护测试在 Windows 跳过；Git Bash 单独验证了非托管环境退出码 2。另通过 7 项 TV 浏览器测试，其中模拟缺失 `replaceChildren` 的回归覆盖了浏览器嗅探状态、趋势空态和更新失败提示。
 - [Android 实验 52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 在 API 30 / Google WebView 83.0.4103.106 观察到预期本地音频请求并验证了时长。尚未在生产 APK 或用户的 HK1 上验证。
 
 ## 待办
 
-跟踪两个辅助工作流对托管启动门禁的实测结果；继续 Android 生产能力、用户授权协同与统一检测证据。
+跟踪 macOS 独立 ZIP 重试。Android 共享自检见 52772975758 及原型记录；真实业务能力、用户授权协同与统一检测证据仍需后续验证。
