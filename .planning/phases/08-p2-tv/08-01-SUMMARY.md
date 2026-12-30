@@ -6,48 +6,41 @@ completed: 2026-12-30
 requirements: [RSP-08, RSP-09, RSP-10]
 ---
 
-# Phase 8 Summary: P2 TV 10-foot 字号、简化视图与单一导航
+# Phase 8 Summary: P2 TV 10-foot、精简视图与底部 deck 唯一导航（最终 C 方案）
 
 ## 交付内容
 
-- **10-foot 层**：新增 `admin/assets/tv.css`（`touch.css` 之后加载，仅 `html.tv-mode`）。正文 20px/500/1.55、`.hint` 16.5px、按钮 19px、导航 18px/56px、卡片标题 22px；内容/顶栏左右 40px、顶栏 12px 40px（classic 91px / Apple 89px，隐藏 eyebrow/kbd-hint）；核心控件 56px 基线（btn/btn.sm/icon-btn/seg/chip/subtab/输入/switch/lib-check/更多），并覆盖设置页内联 48px 按钮；卡片 24px、表格 17–18px、帮助单列（hero 32px/正文 19px/表格 17px 完整适配）；KPI 7 列单行保持。
-- **单一主导航**：`html.tv-mode .bottomnav{display:none!important}`；左侧永久侧栏（classic 244 / Apple 260）成为唯一一级导航；删除 `layout.css`/`apple-theme.css` 的旧 TV deck、`.tv-more-*` 规则与 `app.html` 的 `openTvMore()`/`bnMore` TV 分支（移动端底栏 DOM/CSS 保留）。
-- **页面精简**：
-  - stage：默认 8 行、2 操作/行（检测+更多）；网络/本机实播/详情/转正交 `tv-secondary`；上方 `#tvShowAllRows` + `#tvRowsHint`；显示全部/收起切换 `#resCard.tv-show-all`；筛选/刷新重置。
-  - library：3 列 6 卡、2 操作/卡（详情+更多）；编辑/复制接口/拨测/删除/转正交 `tv-secondary`；`#tvShowAllLib` + `#tvLibHint`；显示本页全部/收起切换 `#libGrid.tv-show-all`；翻页/筛选重置。
-  - clients：默认前 2 个客户端（`#cliRows>div:nth-child(n+3)` 隐藏），`#tvShowAllClients` + `#tvClientsHint` 展开全部；WebHome 首页包卡片主操作「导入包内 CMS」+「更多」，次要操作折叠；复制/预览/单链开关/成人总闸保留。
-  - help：单列、不把接口表改卡片；表格 892px 完整落在 1036px 内容宽内。
-  - 通用：`[data-tv-more]` document 委托，同步 `aria-expanded`/文案「更多/收起」，展开后聚焦首个未禁用且可见 `.tv-secondary`；`.tv-list-tools.tv-only` 置于列表上方，非 TV 隐藏。
-- **焦点与滚动**：`tv-nav.js` page zone 安全区（topbar.bottom+16 至 innerHeight−24 不滚动）；`core.js` focusin smooth 在 TV 跳过；修复首屏 KPI 被顶栏遮挡与 library「更多」首次点击失效。D-pad 路径改为 ArrowDown ≤10 步到首行检测 → Right → 更多 → Enter 展开（完整 stage smoke 通过）。
-- **测试/CI**：新增 `tests/test_responsive_p2.py`（5 项静态）与 `tests/test_responsive_p2_ui.py`（3 项 Playwright）；`test_tv_deck_import_layout.py`、`test_apple_preview.py`、版本断言、`stage_mobile_smoke.py` 同步；`.github/workflows/tests.yml` 增加 P2 browser 步骤。
-- **文档/部署**：`docs/源测试体系.md` §59、`docs/多端响应式设计审查.md` §5.9.1、README、部署说明；GSD Phase 8 / RSP-08..10 / STATE 8/8。飞牛更新到最终镜像 `5efde77`（临时 `pull_policy` 重建后恢复原 compose）；HK1 安装 P2 TV APK 并截图/主题切换。
+- **导航修订（A→C）**：首版按审查报告方案 A 实现“仅左侧永久侧栏”（`337f147`、`5efde77`）；验收反馈希望保留底部常用入口。按产品确认改为 **C 方案**（`00f0e6e`）：**TV 隐藏侧栏，底部 5 项 deck（导入源/检测中心/客户端订阅/设备连接/更多）为唯一一级主导航**，“更多”打开全部 18 个页面的抽屉。移动端底部导航/布局保持不变。
+- **10-foot 层**（`admin/assets/tv.css`，`touch.css` 之后）：正文 20px/500/1.55、按钮 19px、卡片标题 22px、内容/顶栏左右 40px、顶栏 12px 40px（classic 91px / Apple 89px，隐藏 eyebrow/kbd-hint/nav-open）；内容底部 `calc(120px + env(safe-area-inset-bottom))`；核心控件全部 ≥56px，并覆盖设置页内联 48px 的 3 个按钮；帮助单列（hero 32px/正文 19px/表格 17px 完整适配）；KPI 行保持单行（数据含搜索异常/待确认时最多 7 列）。
+- **底部 deck**：固定底部、5 列等宽（`repeat(5,minmax(0,1fr))`、gap 12px、左右 40px + safe-area、上下 14px + safe-area）；`.bn-item` 64px 高/19px/600/24px 图标、各 230×64，deck 高 93px；active 左侧 3px accent 条 + 高亮；classic 用主题变量渐变，Apple 用半透明玻璃底/浅灰项/蓝色高亮；toast 上移 108px + safe-area。非 deck 路由（概览/帮助/资源库/设置等）在 `syncBottomNav()` 中让“更多”加 `.on`，deck 路由高亮对应项并设 `aria-current="page"`。
+- **更多页面抽屉**：恢复 `openTvMore()`；`#tvMore`（`.tv-more-drawer`）宽 1080px、`.tv-more-grid` 3 列 gap 12px、18 个 `.tv-more-item` 64px/19px/24px 图标；当前页 `.on` 并默认聚焦；`aria-expanded` 同步；`aria-controls` 在 `sideNav`/`tvMore` 间切换；Escape/关闭/遮罩后焦点归还 `#bnMore` 且状态复位；点击链接关闭抽屉并切换 hash；防重复打开/已有模态时忽略。
+- **页面精简（保留）**：stage 默认 8 行/2 操作行（检测+更多）；library 3 列 6 卡/2 操作卡（详情+更多）；clients 2/11 个客户端（复制/预览/单链开关）且 WebHome 首页包卡片主操作+更多；`更多` 展开后同步 aria 并聚焦首个可用次要操作；显示全部/收起在筛选/刷新/翻页后重置；帮助单列。
+- **焦点/滚动**：`core.js` 全局 focusin smooth 在 TV 跳过（修复点击位移）；`tv-nav.js` page 安全区下沿按 deck 顶边（`safeBottom = max(24, innerHeight - deckTop + 16)`），既防首屏 KPI 被顶栏遮挡，也防焦点落到 deck 下；D-pad 概览 ArrowDown 4 步入 deck，Right 至“更多”，Enter 打开并聚焦当前页，Escape 焦点回 `#bnMore`；检测 D-pad 检测→更多→次操作保持。
+- **测试/CI**：`tests/test_responsive_p2.py`（5 项静态）、`tests/test_responsive_p2_ui.py`（4 项 Playwright，新增底部 deck/More 抽屉/D-pad/跳转）；更新 `test_tv_deck_import_layout.py`、版本断言（s）、stage smoke；CI browser-smoke 保留 P2 步骤。
+- **文档/部署**：`docs/源测试体系.md` §59、`docs/多端响应式设计审查.md` §5.9.1、README、部署说明；GSD Phase 8 / RSP-08..10 / STATE 8/8。飞牛更新到 `00f0e6e`（镜像 ID `42a4529a…`、digest `dd3d4c48…`）并恢复原 compose；HK1 尝试 C 画面/复装但受 Wi-Fi adb 不稳定限制，如实记录。
 
 ## 关键决策
 
-- **方案 A（单侧栏）**：TV 仅保留左侧永久侧栏；移除第二套主导航与旧 deck/更多抽屉，焦点模型更单向。
-- **1080p → 1280×720**：HK1 实测 1920×1080 / density 240，20 CSS px ≈ 30 物理 px；以 1280×720 作为设计与自动化基准，并在 HK1 截图复核。
-- **默认 8/6/2 与显示全部**：不改数据/API/分页；TV 仅用 CSS 折叠并通过 `tv-show-all` 展开；任何筛选/刷新/翻页/重新读取都重置为精简视图，避免旧状态误导。
-- **更多展开自动聚焦**：展开后焦点落到首个可用且可见的次要操作，减少方向键步数；首行展开状态跨「显示全部」保留，收起后恢复默认 2 操作/行。
-- **滚动冲突根治**：P2 发现 `core.js` smooth focus 滚动与 `tv-nav` 冲突导致 mousedown 后页面移动 77px、点击落空；TV 下交由 `tv-nav` 唯一接管，非 TV 保持原行为。
-- **56px 全路由审计修复**：设置页 3 个带内联 `min-height:48px` 的 Android 按钮初始仅 50–52px；用 `html.tv-mode .content .btn[style*="min-height"]{min-height:56px!important}` 抬到 56px 后全路由审计 0 个核心控件不达标。
-- **行内 URL 例外**：clients 订阅 URL 链接（默认 4 个，高约 24px）保留为可点击/可聚焦文本链接，不作为核心控件；复制/预览为 56px 主操作。
-- **飞牛发布**：fnOS 的 `imageUpgrade` 对 Compose 托管容器/缓存返回 unchanged，`imagePull latest` 报「镜像已存在」；最终采用备份 compose → 临时加 `pull_policy: always` → Compose 重建（拉取新 latest）→ 恢复原 compose 再重建，清理全部临时文件。最终容器运行 `5efde77` 镜像且 compose 为原始 1172 字节。
+- **最终选 C**：用户明确倾向保留底部常用入口（“TV 和移动端底部...更方便用户定位常用功能”），确认 C 方案；底部 5 项覆盖高频入口，其余 13 页收进“更多”抽屉；焦点模型保持单一主导航（deck 唯一）而非两套并列。
+- **“更多”承载溢出路由位置**：抽屉包含侧栏全部 18 页（含概览/帮助），当前页高亮并聚焦；非 deck 路由让“更多”高亮，避免用户位置感丢失。
+- **64px deck 项/18 页抽屉**：10-foot 目标高于普通 56px 基线；每项 64px/19px，加 icon，deck 高 93px；内容底部 120px 预留。
+- **安全区随 deck 变化**：无侧栏后内容宽 1280/内宽 1200；tv-nav 安全区下沿按 deckTop 计算，避免焦点落到 deck 下。
+- **保留 10-foot/精简**：导航重做不影响已通过的 10-foot 令牌、56px 修复、stage/library/clients/help 精简与无障碍行为。
+- **部署可回滚**：fnOS Compose 托管镜像仍需临时 `pull_policy: always` 触发重建（`imageUpgrade` unchanged、`imagePull latest` 报镜像已存在）；部署流程备份原 compose → 临时文件重建 → 恢复原 compose → 再重建 → 清理备份/临时文件；最终 compose 1172 字节。
 
 ## 验证
 
-- **全量单测**：`python -B -m unittest discover -s tests -p "test*.py"` → **458 tests OK**（Edge 本地，含 P2 浏览器；修复 CSS 后再跑仍 OK）。
-- **浏览器**：P2 3 项 OK；P1 5 项、P0 3 项、preset 4 项通过；完整 `stage_mobile_smoke.py` 通过（TV D-pad、cold JS、320–1280 网格、Android/Docker 冒烟）。
-- **全路由 TV 审计**：18 路由 × classic/Apple = **36 次 1280×720 加载**：0 页面横向滚动、0 pageerror、0 个核心控件 <56px、无底部 deck；body 20/500、padding 40px、顶栏 91/89px、侧栏 244/260。
-- **真页面交互**：stage 8/197 行与显示全部/收起；library 6/24 卡；clients 2/11 行、30/30 核心控件 ≥56px、展开 11 行；更多展开聚焦首个次要操作。
-- **截图**：classic + Apple 的 dashboard/stage/library/clients/help 10 张 + 展开状态 + HK1 真机 classic/Apple，均目检无遮挡/横向溢出。
-- **CI（`5efde77`）**：Unit Tests success（52697156904）、Build Server Image success（52697156862）、Build Android App success（52697200320）；`337f147` 三项亦全 success（Android 52689728048）。
-- **飞牛**：容器运行镜像 `sha256:88a1fe90…`（revision `5efde776…`，created 2026-12-30T06:45:20Z）；`/app` 为 `?v=20261230r`，`tv.css` 200/9823B 含设置页 56px 覆盖与客户端精简，`core.js` 含 TV 守卫，`clients.js` 含 `tvShowAllClients`；compose 目录无临时文件。
-- **HK1**：安装 P2 TV flavor APK（`337f147` 构建）成功；1920×1080 截图为 P2 UI；D-pad 上移→经典、右→Apple、OK 切换、再切回经典，两主题无裁切。TV 全屏下系统栏不可见，系统栏颜色/图标与 3 米人工观感待现场确认。最终修复构建 `5efde77` APK 已下载但 HK1 Wi-Fi adb 复装反复离线/推送超时未完成；HK1 当前从飞牛加载最新 `20261230r` 资源（设置页修复由服务端 CSS 生效）。
+- **全量单测**：`python -B -m unittest discover -s tests -p "test*.py"` → **459 tests OK**（Edge 本地）。
+- **浏览器**：P2 4 项、P1 5 项、P0 3 项、preset 4 项通过；完整 `stage_mobile_smoke.py` 通过（TV D-pad、cold JS、320–1280 网格、Android/Docker 冒烟）。
+- **全路由 TV 审计**：18 路由 × classic/Apple = **36 次 1280×720 加载**：0 页面横向滚动、0 pageerror、0 个核心控件 <56px；所有页面侧栏隐藏、底部 deck 5 项可见、底部 padding 120px；body 20/500、padding 40px、顶栏 91/89px。
+- **真页面交互**：deck 5 项各 230×64、0 bad；More 抽屉 18 项 64px/19px、1080px/3 列、当前“概览”聚焦；Escape 焦点回 `#bnMore`、aria/controls 复位；点击资源库后 hash/高亮/抽屉状态正确；D-pad 4 步入 deck、Right 至更多、Enter 打开并聚焦；stage/library/clients 默认/展开/收起计数保持。
+- **截图**：1280×720 classic + Apple 的 dashboard/stage/library/clients/help 10 张（均带底部 deck）、classic/Apple More 抽屉、展开状态；无遮挡/横向溢出；KPI 单行（当前数据 6 列，含待确认时 7 列）。
+- **CI（`00f0e6e`）**：Unit Tests success（52718990997）、Build Server Image success（52718990984）、Build Android App success（52719073177）；此前 `337f147`/`5efde77` 全部 success。
+- **飞牛**：容器最终 ImageID `sha256:42a4529a…`、label revision `00f0e6ec…`、created 2026-12-30T09:14:31Z；`/app` 为 `?v=20261230s`；`/assets/tv.css` 200/12268B（含 `sidebar{display:none}`、底部 deck、Apple deck、More 抽屉）；compose 恢复原始 1172 字节，备份/临时文件清理。
+- **HK1（限制如实）**：首版 A 方案曾安装 `337f147` APK、抓取 1920×1080 截图、遥控切换 classic→Apple→classic；系统栏在 TV 全屏下不可见。C 方案后 HK1 Wi-Fi adb 在 force-stop/截屏/install 时反复离线、挂起或推送超时：`00f0e6e` APK 已构建（run 52719073177）并下载，但 **C 方案 HK1 真机截图与最终 APK 复装未完成**；`5efde77` APK 亦未复装。C 方案在与 HK1 实测一致的 1280×720 CSS 视口通过本地/飞牛真实资源验证。
 
 ## 限制与后续
 
-- P2-4 遥控长文本输入替代未实施；搜索/源地址仍依赖系统输入法。
-- 最终 `5efde77` APK 的 HK1 复装为收尾项；已装 APK + 最新服务端资源完成 P2 真机验证。
-- Android 手机/平板系统栏颜色/图标与 3 米人工观看需真机现场确认；P1 桥接/CI 编译保持通过。
-- clients 行内 URL 链接为 56px 统计例外；stage 保留既有 400 行渲染上限。
-- 回滚：回退 `tv.css`/`app.html`/`layout.css`/`apple-theme.css`/`core.js`/`tv-nav.js`/页面 JS 与版本；无数据/API 迁移。飞牛可拉取上一镜像 tag（如 `sha-337f147` 或旧 digest）重部署。
+- C 方案 HK1 真机截图、最终 APK 复装；Android 手机/平板系统栏视觉；3 米人工观感——均待现场确认。
+- P2-4 遥控长文本输入替代未实施；clients 行内 URL 链接（默认 4 个，高约 24px）为 56px 统计例外；stage 保留 400 行渲染上限；`:has()` label 增强在旧 WebView 仅降级。
+- 回滚：回退 `tv.css`/`app.html`/`tv-nav.js`/`layout.css` 与版本；飞牛可拉取旧镜像 tag（如 `sha-5efde77`、`sha-337f147`）重部署。

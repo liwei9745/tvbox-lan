@@ -60,9 +60,9 @@
 
 ### TV 10-foot & Simplified Views (P2)
 
-- [x] **RSP-08**: TV 10-foot 层（`html.tv-mode`，`tv.css` 在 `touch.css` 之后）：正文 20px/500/1.55、按钮 19px、导航 18px/56px、卡片标题 22px、安全边距 40px、顶栏 12px 40px（高度 ≤110px）；核心控件（btn/seg/chip/subtab/switch/lib-check/输入）≥56px；TV 仅保留左侧永久侧栏主导航，移除底部 deck/更多抽屉；TV 下跳过全局 focusin 平滑滚动，`tv-nav` 按安全区接管并避免首屏 KPI 被顶栏遮挡。
+- [x] **RSP-08**: TV 10-foot 层（`html.tv-mode`，`tv.css` 在 `touch.css` 之后）：正文 20px/500/1.55、按钮 19px、卡片标题 22px、安全边距 40px、顶栏 12px 40px（高度 ≤110px）；核心控件（btn/seg/chip/subtab/switch/lib-check/输入/底部 deck 项）≥56px（deck 项 64px/19px）；**最终 C 方案：TV 隐藏侧栏，底部 5 项 deck（导入源/检测中心/客户端订阅/设备连接/更多）为唯一一级主导航，“更多”打开 1080px/3 列/18 页抽屉（64px 项），aria-expanded/aria-controls 同步，溢出路由高亮“更多”，Escape 归还焦点；内容底部预留 120px**；TV 下跳过全局 focusin 平滑滚动，`tv-nav` 按顶栏与 deck 安全区接管并避免首屏 KPI 被顶栏遮挡、焦点落到 deck 下。
 - [x] **RSP-09**: TV 精简视图与显示全部：stage 默认 8 行（检测+更多）、library 默认 6 卡（详情+更多）、clients 默认 2 个客户端（复制/预览/单链开关，首页包卡片主操作+更多）；次要操作由 `[data-tv-more]` 展开，同步 `aria-expanded`、文案与首个可用次操作焦点；显示全部/收起在筛选/刷新/翻页后重置；help 单列、hero 32px、正文 19px、表格 17px 完整适配；非 TV 完全不受影响。
-- [x] **RSP-10**: P2 回归与交付：5 项静态契约 + 3 项 Playwright 进 CI；更新 TV deck/Apple/版本断言与 stage smoke D-pad 路径；全量 458 项单测与完整 stage/TV 冒烟通过；1280×720 classic/Apple 截图与真页面审计；飞牛部署、HK1 安装/截图；Android 系统栏与 3 米人工观感的验证边界如实记录于 GSD Phase 8 与 docs §59。
+- [x] **RSP-10**: P2 回归与交付：5 项静态契约 + 4 项 Playwright（含底部 deck/More 抽屉/D-pad）进 CI；更新 TV deck/Apple/版本断言与 stage smoke D-pad 路径；全量 459 项单测与完整 stage/TV 冒烟通过；1280×720 classic/Apple 36 次全路由审计/截图与 deck/More 真实交互；飞牛部署到最终 `00f0e6e` 镜像；C 方案 HK1 真机/最终 APK 复装、Android 系统栏与 3 米人工观感的验证边界如实记录于 GSD Phase 8 与 docs §59。
 
 ## v2 Requirements
 
@@ -101,4 +101,4 @@
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-30 — P0 + P1 + P2 多端响应式完成（触控/焦点、三档导航、容器查询布局、Android 系统栏主题、TV 10-foot/单侧栏/精简视图与 458 项测试通过）。*
+*Last updated: 2026-12-30 — P0 + P1 + P2 多端响应式完成（触控/焦点、三档导航、容器查询布局、Android 系统栏主题、TV 10-foot/底部 deck 唯一导航/精简视图与 459 项测试通过；TV 导航最终 C 方案）。*
