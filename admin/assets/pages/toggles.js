@@ -22,12 +22,12 @@ export default async function togglesPage(root, tvReady){
         '<div class="seg" id="tgSeg">' +
           '<button class="seg-btn on" data-f="all">全部</button>' +
           '<button class="seg-btn" data-f="enabled">已启用</button>' +
-          '<button class="seg-btn" data-f="disabled">已停用</button>' +
+          '<button class="seg-btn" data-f="disabled" data-tv-right="#tgReload">已停用</button>' +
         '</div>' +
         '<span class="hint" id="tgStats">读取中…</span>' +
         '<span style="margin-left:auto"></span>' +
-        '<button class="btn ghost sm" id="tgReload">刷新</button>' +
-        '<button class="btn ghost sm" id="tgEnableAll">启用全部停用源</button>' +
+        '<button class="btn ghost sm" id="tgReload" data-tv-left="#tgSeg [data-f=disabled]" data-tv-right="#tgEnableAll">刷新</button>' +
+        '<button class="btn ghost sm" id="tgEnableAll" data-tv-left="#tgReload">启用全部停用源</button>' +
       '</div>' +
       '<div id="tgPager" class="tv-only" role="group" aria-label="源列表翻页" hidden>' +
         '<span id="tgRange" role="status"></span>' +
