@@ -13,19 +13,21 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230t", "tv.css?v=20261230t"]
+        order = ["touch.css?v=20261230u", "tv.css?v=20261230u"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261230t", app)
+        self.assertIn("tv.css?v=20261230u", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",
             "html.tv-mode body{font-size:var(--tv-fs-body);font-weight:500;line-height:1.55}",
             "html.tv-mode .content{padding:24px var(--tv-pad) calc(120px + env(safe-area-inset-bottom))",
-            "html.tv-mode .topbar{background:var(--bg);background:color-mix(in srgb, var(--bg) 86%, transparent);padding:12px var(--tv-pad)",
+            "html.tv-mode .topbar{background:var(--bg);padding:12px var(--tv-pad)",
             "html.tv-mode .topbar .eyebrow{display:none}",
             "html.tv-mode .sidebar{display:none!important}",
             "html.tv-mode .bottomnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;position:fixed",
-            "background:var(--bg-deep);\n  background:linear-gradient(180deg, color-mix",
+            "background:var(--bg-deep);\n  border-top:1px solid var(--line)",
+            "@supports (color: color-mix(in srgb, red 50%, blue)){",
+            "html.tv-mode .bottomnav .bn-item.on{color:var(--text);border-color:var(--accent);background:var(--surface-3)}",
             "html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row",
             "html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}",
             "min-height:64px",
@@ -146,7 +148,7 @@ class P2StaticContractTests(unittest.TestCase):
 
     def test_versions_and_p0_p1_preserved(self):
         for rel in ("tests/test_apple_preview.py", "tests/test_data_location.py", "tests/test_ui_layout_typography.py", "tests/test_responsive_p0.py", "tests/test_responsive_p1.py"):
-            self.assertIn("20261230t", read(rel), rel)
+            self.assertIn("20261230u", read(rel), rel)
         self.assertIn("--tap-min:44px", read("admin/assets/tokens.css"))
         self.assertIn("html.tv-mode{--tap-min:0px}", read("admin/assets/touch.css"))
         self.assertNotIn("tv-mode .bottomnav", read("tests/test_apple_preview.py"))

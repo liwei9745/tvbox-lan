@@ -137,14 +137,14 @@ class P0StaticContractTests(unittest.TestCase):
     def test_assets_load_touch_last_and_bump_cache_version(self):
         app = read("admin/app.html")
         order = [
-            "tokens.css?v=20261230t", "base.css?v=20261230t", "components.css?v=20261230t",
-            "layout.css?v=20261230t", "pages.css?v=20261230t", "update.css?v=20261230t",
-            "apple-theme.css?v=20261230t", "touch.css?v=20261230t",
+            "tokens.css?v=20261230u", "base.css?v=20261230u", "components.css?v=20261230u",
+            "layout.css?v=20261230u", "pages.css?v=20261230u", "update.css?v=20261230u",
+            "apple-theme.css?v=20261230u", "touch.css?v=20261230u",
         ]
         positions = [app.index(x) for x in order]
         self.assertEqual(positions, sorted(positions), "touch.css must load after apple-theme.css")
-        self.assertIn("theme.js?v=20261230t", app)
-        self.assertIn("dashboard.js?v=20261230t", app)
+        self.assertIn("theme.js?v=20261230u", app)
+        self.assertIn("dashboard.js?v=20261230u", app)
 
 
 if __name__ == "__main__":
