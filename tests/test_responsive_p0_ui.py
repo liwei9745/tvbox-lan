@@ -201,6 +201,19 @@ class ResponsiveP0UiTests(unittest.TestCase):
         page.evaluate("(html) => document.querySelector('#page').insertAdjacentHTML('beforeend', html)", FIXTURE)
         page.wait_for_timeout(120)
 
+    def test_narrow_review_wraps_long_source_name(self):
+        page, errors, unexpected = self._open(320, 640, True)
+        review = {"total":1,"asOf":"2026-12-31",
+                  "counts":{"repeated_play_failure":0,"declining":1,"watch":0,"stable":0,"insufficient":0},
+                  "items":[{"key":"fixture","name":"verylongname"*10,"reason":"declining","from":40,"to":10,"newFailures":3}]}
+        page.route("**/api/health/trend?*", lambda r:r.fulfill(json={
+            "days":[{"date":"2026-12-31","scored":1,"avg":10}], "review":review}))
+        page.evaluate("location.hash = '#/trends'")
+        page.wait_for_selector("#trendReview button")
+        self.assertTrue(page.locator("#trendReview").evaluate("el=>el.scrollWidth<=el.clientWidth+1"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),321)
+        self.assertEqual(errors + unexpected, [])
+
     def test_phone_and_desktop_switches_remain_unpaged(self):
         sites = [{"key": f"cms_{i:03}", "name": f"频道 {i:03}"} for i in range(1, 198)]
         for width, height, touch in ((390,844,True),(1280,720,False)):

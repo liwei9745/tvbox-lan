@@ -422,6 +422,67 @@ class ResponsiveP2UiTests(unittest.TestCase):
                         "the focused row's 更多 must be expanded after OK")
         self._assert_clean(errors, unexpected)
 
+    def test_snapshot_failure_remains_actionable_without_success_notice(self):
+        page, errors, unexpected = self._open("classic")
+        calls = []
+        def fail(route):
+            calls.append(route.request.method)
+            route.fulfill(json={"ok":False,"error":"健康数据暂不可读，未生成今日快照。"})
+        page.route("**/api/health/trend/snapshot", fail)
+        page.evaluate("location.hash = '#/trends'")
+        page.locator("[data-snap]").press("Enter")
+        page.wait_for_selector(".toast.err", timeout=3000)
+        self.assertIn("未生成今日快照", page.locator(".toast.err").inner_text())
+        self.assertNotIn("已生成今日快照", page.locator(".toast-wrap").inner_text())
+        self.assertEqual(page.locator("[data-snap]:focus").count(), 1)
+        self.assertEqual(calls, ["POST"])
+        self._assert_clean(errors, unexpected)
+
+    def test_quality_review_and_negative_chart_without_source_writes(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(theme)
+                methods = []
+                review = {"asOf":"2026-12-31", "total":5,
+                          "counts":{"repeated_play_failure":1, "declining":1, "watch":1, "stable":1, "insufficient":1},
+                          "items":[{"key":"k1","name":"星河 <测试>","reason":"repeated_play_failure",
+                                    "from":20,"to":-30,"newFailures":5,"newPlayFailures":3},
+                                   {"key":"k2","name":"长河","reason":"declining",
+                                    "from":30,"to":10,"newFailures":2,"newPlayFailures":0}]}
+                def respond(route):
+                    methods.append(route.request.method)
+                    if "key=" in route.request.url:
+                        return route.fulfill(json={"key":"k1", "name":"星河 <测试>",
+                            "points":[{"date":"2026-12-31","s":-30,"st":"bad"}]})
+                    days = [{"date":f"2026-12-{day}","scored":3,"total":5,"avg":score} for day, score in ((29,0),(30,-10),(31,-30))]
+                    if "days=7" in route.request.url:
+                        days = [dict(days[0], date="2026-12-26"), dict(days[0], date="2026-12-28"),
+                                dict(days[0], scored=0), days[1], days[2]]
+                    route.fulfill(json={"days":days,"review":review})
+                page.route("**/api/health/trend?*", respond)
+                page.evaluate("location.hash = '#/trends'")
+                page.wait_for_selector("#trendReview button")
+                review_box = page.locator("#trendReview")
+                for text in ("建议复核 2", "继续观察 1", "证据不足 1", "新增 3 次", "星河 <测试>"):
+                    self.assertIn(text, review_box.inner_text())
+                ys = page.locator('svg[aria-label="每日平均健康分趋势"] circle').evaluate_all("xs => xs.map(x => +x.getAttribute('cy'))")
+                self.assertLess(ys[0], ys[1])
+                self.assertLess(ys[1], ys[2])
+                page.locator('[data-range="7"]').press("Enter")
+                page.wait_for_selector('[data-range="7"].on:focus', timeout=4000)
+                chart = page.locator('svg[aria-label="每日平均健康分趋势"]')
+                self.assertEqual(chart.locator("circle").count(), 4)
+                self.assertEqual(chart.locator("path").count(), 1)
+                page.keyboard.press("ArrowDown")
+                page.wait_for_selector("#trendReview button:focus", timeout=3000)
+                page.keyboard.press("Enter")
+                page.wait_for_selector(".drawer .dbody table", timeout=4000)
+                self.assertIn("星河 <测试>", page.locator(".drawer").inner_text())
+                page.keyboard.press("Escape")
+                page.wait_for_selector("#trendReview button:focus",timeout=4000)
+                self.assertEqual(methods, ["GET", "GET", "GET"])
+                self._assert_clean(errors, unexpected)
+
     def test_tv_search_all_pages_recents_and_return(self):
         for theme in ("classic", "apple"):
             with self.subTest(theme=theme):

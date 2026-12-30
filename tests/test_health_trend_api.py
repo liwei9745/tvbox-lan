@@ -71,6 +71,44 @@ class HealthTrendApiTests(unittest.TestCase):
         self.assertEqual(missing["points"], [])
         self.assertIsNone(missing["current"])
 
+    def test_review_only_projects_current_sources_and_preserves_files(self):
+        end = date.fromisoformat(self.mod.health_history.today_str())
+        history = {}
+        for i in range(3):
+            stamp = (end - timedelta(days=2-i)).isoformat()
+            item = dict(s=20-10*i, st="warn", ms=1+i, so=1, sf=0, do=0, df=0, po=0, pf=i)
+            history[stamp] = {"date":stamp, "items":{"k1":item, "removed":item}}
+        self._write_history(history)
+        paths = [Path(p) for p in (self.mod.HEALTH_HISTORY_FILE, self.mod.HEALTH_FILE, self.mod.CFG)]
+        before = [p.read_bytes() for p in paths]
+        with patch.object(self.mod, "save_cfg", side_effect=AssertionError("must not write sources")), \
+                patch.object(self.mod, "regen_configs", side_effect=AssertionError("must not publish")):
+            reviews = [self.mod.api_health_trend({"days":str(n)})["review"] for n in (7, 30, 90)]
+        self.assertEqual(reviews[0], reviews[1])
+        self.assertEqual(reviews[0], reviews[2])
+        self.assertEqual(reviews[0]["total"], 3)
+        self.assertEqual(reviews[0]["counts"]["insufficient"], 2)
+        self.assertEqual([i["name"] for i in reviews[0]["items"]], ["K1"])
+        self.assertEqual(reviews[0]["items"][0]["newPlayFailures"], 2)
+        self.assertNotIn("http",json.dumps(reviews))
+        self.assertEqual(before, [p.read_bytes() for p in paths])
+
+    def test_unreadable_health_preserves_last_good_snapshot(self):
+        self.mod.health_history_snapshot()
+        saved = Path(self.mod.HEALTH_HISTORY_FILE).read_bytes()
+        for broken in ("not json", '{"items":[]}', '{"items":null}', "{}"):
+            with self.subTest(broken=broken):
+                Path(self.mod.HEALTH_FILE).write_text(broken, encoding="utf8")
+                result = self.mod.api_health_trend_snapshot()
+                self.assertFalse(result["ok"])
+                self.assertEqual(Path(self.mod.HEALTH_HISTORY_FILE).read_bytes(), saved)
+
+    def test_failed_snapshot_does_not_claim_success(self):
+        with patch.object(self.mod, "health_history_snapshot", return_value=None):
+            result = self.mod.api_health_trend_snapshot()
+        self.assertFalse(result["ok"])
+        self.assertIn("未生成", result["error"])
+
     def test_api_clamps_days(self):
         self.assertEqual(self.mod.api_health_trend({"days": "999"})["meta"]["window_days"], 90)
         self.assertEqual(self.mod.api_health_trend({"days": "0"})["meta"]["window_days"], 7)

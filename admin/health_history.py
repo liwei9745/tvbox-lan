@@ -226,6 +226,67 @@ def _movers(days, dates, names=None):
     return {"up": up, "down": down}
 
 
+_COUNTERS = ("so", "sf", "do", "df", "po", "pf")
+_REVIEW_LIMIT = 10
+
+
+def _observation(item):
+    """Missing counters and unknown scores cannot serve as a baseline."""
+    if not isinstance(item, dict) or item.get("st") not in ("good", "warn", "bad"):
+        return None
+    score = item.get("s")
+    if type(score) not in (int, float) or not -200 <= score <= 200:
+        return None
+    counts = [item.get(field) for field in _COUNTERS]
+    if any(type(n) is not int or n < 0 for n in counts):
+        return None
+    if type(item.get("ms")) is not int or item["ms"] <= 0 or item["ms"] != sum(counts):
+        return None
+    return item
+
+
+def _review_change(points):
+    if any(p is None for p in points):
+        return "insufficient", None
+    changes = []
+    for a, b in zip(points, points[1:]):
+        if b["ms"] <= a["ms"] or any(b[k] < a[k] for k in _COUNTERS):
+            return "insufficient", None
+        changes.append({k: b[k] - a[k] for k in _COUNTERS})
+    failures = [c["sf"] + c["df"] + c["pf"] for c in changes]
+    first, middle, last = (p["s"] for p in points)
+    delta = round(last - first, 1)
+    if all(c["pf"] > 0 and c["po"] == 0 for c in changes):
+        reason = "repeated_play_failure"
+    elif all(failures) and first > middle > last and delta <= -15:
+        reason = "declining"
+    else:
+        return ("watch" if failures[-1] else "stable"), None
+    return reason, {"from": first, "to": last, "delta": delta, "newFailures": sum(failures),
+                    "newPlayFailures": sum(c["pf"] for c in changes)}
+
+
+def review(history, names, *, as_of=None):
+    """Read-only triage over two calendar-day intervals, independent of chart range."""
+    end = date.fromisoformat(as_of or today_str())
+    days = _normalize_history(history)["days"]
+    tables = []
+    for offset in (2, 1, 0):
+        stamp = (end - timedelta(days=offset)).isoformat()
+        day = days.get(stamp, {})
+        items = day.get("items") if day.get("date", stamp) == stamp else None
+        tables.append(items if isinstance(items, dict) else {})
+    counts = dict(repeated_play_failure=0, declining=0, watch=0, stable=0, insufficient=0)
+    rows = []
+    for key, name in names.items():
+        reason, evidence = _review_change([_observation(items.get(key)) for items in tables])
+        counts[reason] += 1
+        if evidence:
+            rows.append(dict(evidence, key=key, name=str(name or key), reason=reason))
+    rows.sort(key=lambda r: (r["reason"] != "repeated_play_failure", r["delta"], r["key"]))
+    return {"asOf": end.isoformat(), "total": len(names), "counts": counts, "items": rows[:_REVIEW_LIMIT]}
+
+
 def overall(history, days=30, names=None):
     """Aggregate window: daily rows + status/score/success rates + movers."""
     hist = _normalize_history(history)

@@ -10034,13 +10034,16 @@ def health_history_snapshot():
         cfg = load_cfg()
     keys = [s.get("key") for s in cfg.get("sites") or [] if s.get("key")]
     with HEALTH_LOCK:
+        # load_health() deliberately turns read errors into an empty collection for
+        # display. For a snapshot that would overwrite valid evidence with unknowns.
         try:
-            items = dict(load_health().get("items") or {})
-        except Exception:
+            with open(HEALTH_FILE, "r", encoding="utf-8-sig") as stream:
+                health = json.load(stream)
+        except (OSError, ValueError):
             return None
-    if not isinstance(items, dict):
+    if not isinstance(health, dict) or not isinstance(health.get("items"), dict):
         return None
-    snap = health_history.snapshot_from_health(items, keys)
+    snap = health_history.snapshot_from_health(health["items"], keys)
     with HEALTH_HISTORY_LOCK:
         hist = load_health_history()
         new = health_history.upsert_day(hist, snap, HEALTH_HISTORY_DAYS)
@@ -10079,12 +10082,15 @@ def api_health_trend(qs):
         res["ok"] = True
         return res
     res = health_history.overall(hist, days, names)
+    res["review"] = health_history.review(hist, names)
     res["ok"] = True
     return res
 
 
 def api_health_trend_snapshot():
     snap = health_history_snapshot()
+    if snap is None:
+        return {"ok": False, "error": "健康数据暂不可读，未生成今日快照。"}
     return {"ok": True, "date": snap.get("date") or health_history.today_str(),
             "total": snap.get("total") or 0, "summary": snap.get("summary") or {},
             "updated": snap.get("ts") or int(time.time())}
