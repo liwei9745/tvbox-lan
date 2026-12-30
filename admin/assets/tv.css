@@ -49,6 +49,8 @@ html.tv-mode .nav-toggle{font-size:16px}
 /* 10-foot 目标：所有按钮/图标/分段/标签/输入至少 56px；视觉轨道与复选框保持原尺寸。 */
 html.tv-mode .btn{font-size:var(--tv-fs-btn);min-width:56px;min-height:56px;padding:12px 22px;gap:8px;border-radius:12px}
 html.tv-mode .btn.sm{font-size:var(--tv-fs-btn);min-height:56px;padding:10px 18px}
+/* Android 设置页个别按钮带内联 48px min-height；TV 下统一抬到 56px 基线。 */
+html.tv-mode .content .btn[style*="min-height"]{min-height:56px!important}
 html.tv-mode .btn .ico{width:20px;height:20px}
 html.tv-mode .icon-btn{font-size:18px;min-height:56px;padding:10px 16px}
 html.tv-mode .seg-btn{min-height:56px;font-size:18px;padding:10px 22px}

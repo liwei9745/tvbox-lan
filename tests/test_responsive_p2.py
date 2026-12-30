@@ -25,6 +25,7 @@ class P2StaticContractTests(unittest.TestCase):
             "html.tv-mode .topbar .eyebrow{display:none}",
             "html.tv-mode .sidebar .nav a{min-height:56px;padding:10px 12px;font-size:18px",
             "html.tv-mode .btn{font-size:var(--tv-fs-btn);min-width:56px;min-height:56px",
+            'html.tv-mode .content .btn[style*="min-height"]{min-height:56px!important}',
             "html.tv-mode .btn.sm{font-size:var(--tv-fs-btn);min-height:56px",
             "html.tv-mode .switch{width:56px;height:56px",
             "html.tv-mode .help-grid{grid-template-columns:minmax(0,1fr)",
