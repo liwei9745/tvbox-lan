@@ -1,0 +1,33 @@
+# Phase 10A：Android 离线 WebView 能力实验
+
+**状态：已编译，未做设备验证。** 本次仅验证打包可行性，不能据此宣称 Android 11 / WebView 83 已支持请求回调或媒体加载。
+
+## 范围与判据
+
+应用模块 minSdk 24、compile/target 35，未配置 AndroidX 测试 runner 或 androidTestImplementation。为避免加载生产进程，`apps/tvbox-lan-android/app/src/androidTest/standalone/` 独立打包，不走 connectedAndroidTest。系统 Instrumentation 只以自身包为目标，没有 Activity、服务、网络权限或业务依赖。必须使用空白、断网、一次性模拟器，不在 HK1 或用户设备运行。
+
+- 本地资产通过 loadDataWithBaseURL 载入，`.invalid` 仅作固定基址和合成请求标识；页面无脚本，CSP 仅允许自有静音 WAV。WebView 禁止网络、文件、content 访问和页面跳转；回调只对精确匹配的 GET 子资源返回内存生成的 1 秒 PCM，其他请求拒绝。不接受 URL、脚本或其他外部参数，不访问浏览记录或 Cookie。
+- `page=true` 要求完成回调、地址和标题匹配；`request=true` 要求实际收到该媒体请求。仅执行固定只读表达式，检查 currentSrc、paused、readyState ≥ HAVE_METADATA、时长误差小于 0.01 秒。只有两项均为 true、`status=pass` 且结果码为 -1 才通过。
+- `asset-error` 表示夹具缺失，`state-error` 表示 DOM 或求值不符，`media-error` 表示媒体元素报错，`missing-request` 表示状态符合但未观察到回调。主线程定时 15 秒未完成返回 `timeout`，应结合两个布尔值定位；进程崩溃或无结果不能算通过。
+- API 30 满足 evaluateJavascript（19）、WebResourceRequest 回调（21）和新版导航回调（24）。WebView 83 无需新语法或 AndroidX WebKit，但网络阻断可能早于拦截，未附着窗口的 WebView 也可能不预载；模拟响应仅提供完整 WAV，不模拟 Range。失败时保留隔离条件，不放开网络重试。此实验不证明实际播放、视频解码、任意网页、重定向、MSE/blob、DRM 或后台可用性。
+
+## 离线复现
+
+在上述 standalone 目录运行 PowerShell，使用空的 build 目录、JDK 和已安装的 SDK 35。每步检查退出码，失败即停。
+
+```powershell
+$a = "$env:ANDROID_HOME/platforms/android-35/android.jar"
+$b = "$env:ANDROID_HOME/build-tools/35.0.0"
+javac --release 8 -classpath $a -d build/classes OfflineProbe.java
+& "$b/aapt2.exe" link -I $a --manifest AndroidManifest.xml -A assets -o build/probe.apk
+jar cf build/classes.jar -C build/classes .
+& "$b/d8.bat" --lib $a --min-api 24 --output build build/classes.jar
+jar uf build/probe.apk -C build classes.dex
+& "$b/zipalign.exe" -f 4 build/probe.apk build/aligned.apk
+& "$b/zipalign.exe" -c 4 build/aligned.apk
+& "$b/aapt2.exe" dump xmltree build/aligned.apk --file AndroidManifest.xml
+```
+
+本次使用已有的 tvbox-apk-verifier-sdk 中的 android-35/android.jar 与 SDK Build Tools 35.0.0。JDK 25 提示 Java 8 目标过时；编译、链接、DEX、对齐检查成功。清单反查包名与 targetPackage 均为 `org.example.offlineprobe`，没有 uses-permission。未签名、未安装。`Get-Command emulator -ErrorAction SilentlyContinue` 无结果，`Test-Path "$env:USERPROFILE/.android/avd"` 为 False，未发现可用隔离模拟器。
+
+后续仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及三个返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
