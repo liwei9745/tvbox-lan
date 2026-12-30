@@ -80,11 +80,7 @@ jobs:
           set -euo pipefail
           folder="$RUNNER_TEMP/standalone-extracted"
           mkdir -p "$folder"
-          if [[ "$RUNNER_OS" = Windows ]]; then
-            tar -xf dist/tvbox-lan-server-*.zip -C "$folder"
-          else
-            unzip -q dist/tvbox-lan-server-*.zip -d "$folder"
-          fi
+          unzip -q dist/tvbox-lan-server-*.zip -d "$folder"
           python scripts/verify_bundled_probe.py "$folder/tvbox-lan-server"
       - name: Upload standalone server artifact (macOS)
         if: matrix.platform == 'mac'
@@ -484,12 +480,23 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           $version = ("${{ github.ref_name }}" -replace "^v", "")
           if ($version -notmatch "^\d") { $version = "0.0.0" }
-          & $iscc /DAppVersion=$version server/tvbox-server.iss 2>&1 | ForEach-Object { "$_" }
+          $defines = @("/DAppVersion=$version")
+          if (Test-Path (Join-Path (Split-Path $iscc) "Languages/ChineseSimplified.isl")) {
+            $defines += "/DBundleChineseMessages"
+          }
+          & $iscc @defines server/tvbox-server.iss 2>&1 | ForEach-Object { "$_" }
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::Inno Setup build failed; shipping zip only"
             exit 0
           }
-          Copy-Item "dist/tvbox-lan-server/setup-out/*.exe" "dist/" -Force
+          $installer = Get-ChildItem "dist/tvbox-lan-server/setup-out/*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "Missing Windows setup" }
+          $target = Join-Path $env:RUNNER_TEMP "tvbox setup verification"
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=", ('/DIR="' + $target + '"')) -PassThru
+          if (-not $p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "Windows setup failed" }
+          python scripts/verify_bundled_probe.py "$target"
+          if ($LASTEXITCODE) { throw "Windows setup browser self-test failed" }
+          Copy-Item $installer.FullName "dist/" -Force
           Get-ChildItem dist/*.exe | ForEach-Object { $_.Name }
       - name: Zip (macOS/Linux)
         if: matrix.platform != 'windows'
@@ -502,7 +509,7 @@ jobs:
           folder="$RUNNER_TEMP/standalone-extracted"
           mkdir -p "$folder"
           if [[ "$RUNNER_OS" = Windows ]]; then
-            tar -xf dist/tvbox-lan-server-*.zip -C "$folder"
+            python -m zipfile -e dist/tvbox-lan-server-*.zip "$folder"
           else
             unzip -q dist/tvbox-lan-server-*.zip -d "$folder"
           fi

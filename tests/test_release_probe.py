@@ -79,6 +79,8 @@ class BrowserReleaseTests(unittest.TestCase):
             self.assertLess(text.index("PLAYWRIGHT_BROWSERS_PATH:"), install)
             self.assertGreater(text.index("verify_bundled_probe.py dist/tvbox-lan-server --stage"), install)
             self.assertNotIn("no bundled browser runtime", text)
+        self.assertIn("python -m zipfile -e dist/tvbox-lan-server-*.zip", workflow)
+        self.assertNotIn("tar -xf dist/tvbox-lan-server-*.zip", workflow)
         for rel in ("server/start-linux.sh", "server/start-macos.command", "server/start-windows.bat", "apps/tvbox-lan-desktop/main.js"):
             self.assertNotIn("browser-probe.py", (ROOT / rel).read_text(encoding="utf-8"))
 

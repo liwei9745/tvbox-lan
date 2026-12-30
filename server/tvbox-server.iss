@@ -28,7 +28,9 @@ WizardStyle=modern
 SetupIconFile=setup-icon.ico
 
 [Languages]
+#ifdef BundleChineseMessages
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
@@ -44,7 +46,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "autostart"; Description: "开机自动启动 TVBox-LAN 服务端"; GroupDescription: "其他："
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TVBox-LAN Server"; ValueData: ""{app}\Start-TVBox-LAN.bat""; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TVBox-LAN Server"; ValueData: """{app}\Start-TVBox-LAN.bat"""; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\Start-TVBox-LAN.bat"; Flags: postinstall skipifsilent runasoriginaluser; Description: "立即启动 TVBox-LAN 服务端"
