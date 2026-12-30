@@ -5,6 +5,7 @@ set -euo pipefail
   echo "This check requires a disposable GitHub-hosted Linux runner." >&2; exit 2
 }
 src=apps/tvbox-lan-android/app/src/androidTest/standalone
+production=apps/tvbox-lan-android/app/src/main
 build=$(mktemp -d "$RUNNER_TEMP/webview-test.XXXXXXXX")
 export ANDROID_AVD_HOME="$build/avd"
 mkdir -p "$ANDROID_AVD_HOME" "$build/classes"
@@ -15,8 +16,10 @@ image="system-images;android-30;google_apis;x86_64"
 "$sdk/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35" "emulator" "$image" > "$build/sdk.log" || { cat "$build/sdk.log"; exit 1; }
 
 # Build only the standalone self-targeting instrumentation; no production APK or signing material.
-javac --release 8 -classpath "$android" -d "$build/classes" "$src/OfflineProbe.java"
-"$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -A "$src/assets" -o "$build/raw.apk"
+mkdir -p "$build/assets/diagnostics"
+cp "$production/assets/diagnostics/probe.html" "$build/assets/diagnostics/"
+javac --release 8 -classpath "$android" -d "$build/classes" "$src/OfflineProbe.java" "$production/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java"
+"$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -A "$build/assets" -o "$build/raw.apk"
 jar cf "$build/classes.jar" -C "$build/classes" .
 "$tools/d8" --lib "$android" --min-api 24 --output "$build" "$build/classes.jar"
 jar uf "$build/raw.apk" -C "$build" classes.dex

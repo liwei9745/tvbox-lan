@@ -118,6 +118,43 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
 
+    def test_native_webview_check_is_explicit_and_not_playback_evidence(self):
+        page, errors, unexpected = self._open("classic")
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_selector("#browserStatus")
+        holder = page.locator("#nativeMediaCheck")
+        self.assertEqual(holder.locator("button").count(), 0)
+        page.evaluate("""() => {
+            window.state = {run: 1, status:"pass", page:true, request:true};
+            window.started = window.cancelled = 0;
+            window.TVBoxAndroid = {
+                startMediaCheck(){ started++; },
+                cancelMediaCheck(){ cancelled++; },
+                mediaCheckStatus(){ return JSON.stringify(state); }
+            };
+            window.dispatchEvent(new Event("tvbox-media-ready"));
+        }""")
+        button = holder.locator("button")
+        self.assertEqual(page.evaluate("started"), 0)
+        button.press("Enter")
+        page.wait_for_timeout(420)
+        self.assertEqual(button.inner_text(), "取消自检", "stale success must not pass a new run")
+        page.evaluate("state = {run:2, status:'pass', page:true, request:false}")
+        page.wait_for_function("document.querySelector('#nativeMediaCheck').textContent.includes('未确认')")
+        button.press("Enter")
+        page.evaluate("state = {run:3, status:'pass', page:true, request:true, provider:'83.0.4103.106'}")
+        page.wait_for_function("document.querySelector('#nativeMediaCheck').textContent.includes('自检通过')")
+        self.assertIn("未验证实际源播放", holder.inner_text())
+        self.assertIn("83.0.4103.106", holder.inner_text())
+        self.assertTrue(page.locator("#btnSniff").is_disabled())
+        button.press("Enter")
+        button.press("Enter")
+        self.assertEqual(page.evaluate("cancelled"), 1)
+        button.press("Enter")
+        page.evaluate("location.hash = '#/dashboard'")
+        page.wait_for_function("cancelled === 2")
+        self._assert_clean(errors, unexpected)
+
     def test_legacy_webview_browser_trends_and_update_failure(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("delete Element.prototype.replaceChildren")

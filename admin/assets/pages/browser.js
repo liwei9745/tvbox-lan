@@ -22,6 +22,57 @@ const PARSE_STATUS = {
 };
 const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
 
+function mountMediaCheck(box){
+  const holder = box.querySelector("#nativeMediaCheck");
+  const bridge = window.TVBoxAndroid;
+  if(!box.isConnected || !holder || holder.childElementCount ||
+     !["startMediaCheck", "mediaCheckStatus", "cancelMediaCheck"].every(k => typeof bridge?.[k] === "function")) return;
+  holder.innerHTML = '<div class="row" style="margin-top:12px;gap:10px"><button class="btn ghost sm" type="button">本机 WebView 自检</button>' +
+    '<span class="hint" role="status">仅检查内置静音样例，不联网、不检测你的源。</span></div>';
+  const button = holder.querySelector("button"), note = holder.querySelector("[role=status]");
+  let timer = null;
+  function finish(text, cancel = false){
+    clearInterval(timer);
+    timer = null;
+    if(cancel){ try{ bridge.cancelMediaCheck(); }catch(_){} }
+    button.textContent = "本机 WebView 自检";
+    note.textContent = text;
+    window.removeEventListener("hashchange", leave);
+    window.removeEventListener("pagehide", leave);
+    document.removeEventListener("visibilitychange", hide);
+  }
+  function leave(){ finish("已取消本机自检。", true); }
+  function hide(){ if(document.hidden) leave(); }
+  button.onclick = () => {
+    if(timer !== null){ leave(); return; }
+    const read = () => JSON.parse(bridge.mediaCheckStatus() || "{}");
+    let previous;
+    try{ previous = read().run || 0; bridge.startMediaCheck(); }
+    catch(_){ finish("无法启动自检，请重试。", true); return; }
+    button.textContent = "取消自检";
+    note.textContent = "正在验证本机页面加载、媒体请求与时长…";
+    const deadline = Date.now() + 18000;
+    window.addEventListener("hashchange", leave);
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", hide);
+    timer = setInterval(() => {
+      if(!box.isConnected || document.hidden){ leave(); return; }
+      if(Date.now() > deadline){ finish("自检超时，未能确认本机能力。", true); return; }
+      let result;
+      try{ result = read(); }catch(_){ finish("未收到有效自检结果。", true); return; }
+      if(!result || !(result.run > previous) || result.status === "running") return;
+      const suffix = result.provider ? " · WebView " + result.provider : "";
+      if(result.status === "pass" && result.page === true && result.request === true){
+        finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix);
+        return;
+      }
+      const reasons = {cancelled:"已取消自检", timeout:"自检超时", "asset-error":"缺少本地样例",
+        "state-error":"页面状态异常", "media-error":"样例媒体加载失败", "missing-request":"未观察到样例请求"};
+      finish((reasons[result.status] || "本机能力未确认") + suffix);
+    }, 300);
+  };
+}
+
 export default async function browserPage(root){
   const box = document.createElement("div");
   root.textContent = "";
@@ -210,7 +261,7 @@ export default async function browserPage(root){
 
   function shell(){
     const dis = !(status && status.available);
-    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div>',
+    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="nativeMediaCheck"></div>',
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
       card("自动检测源",
         '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
@@ -394,6 +445,15 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
+  if(status?.platform === "android"){
+    if(window.TVBoxAndroid?.startMediaCheck) mountMediaCheck(box);
+    else {
+      const ready = () => { window.removeEventListener("hashchange", detach); mountMediaCheck(box); };
+      const detach = () => window.removeEventListener("tvbox-media-ready", ready);
+      window.addEventListener("tvbox-media-ready", ready, {once:true});
+      window.addEventListener("hashchange", detach, {once:true});
+    }
+  }
   paintParseLog();
   syncParseControls();
   schedulePoll();

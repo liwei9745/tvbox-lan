@@ -18,7 +18,11 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertEqual(manifest.find("instrumentation").attrib[A+"targetPackage"], manifest.attrib["package"])
         self.assertFalse(any(e.tag.startswith("uses-permission") for e in manifest.iter()))
         self.assertEqual(manifest.find("application").attrib[A+"usesCleartextTraffic"], "false")
-        src = (SRC / "OfflineProbe.java").read_text(encoding="utf8")
+        main = SRC.parents[1] / "main"
+        src = (main / "java/com/liwei9745/tvboxlan/OfflineMediaCheck.java").read_text(encoding="utf8")
+        self.assertIn("new OfflineMediaCheck(", (SRC / "OfflineProbe.java").read_text(encoding="utf8"))
+        self.assertIn("OfflineMediaCheck.java", SCRIPT.read_text(encoding="utf8"))
+        self.assertTrue((main / "assets/diagnostics/probe.html").is_file())
         for item in ("setBlockNetworkLoads(true)", "setAllowFileAccess(false)", "setAllowContentAccess(false)",
                      "MEDIA.equals(r.getUrl().toString())", "view.destroy()", "a.readyState>=1"):
             self.assertIn(item, src)

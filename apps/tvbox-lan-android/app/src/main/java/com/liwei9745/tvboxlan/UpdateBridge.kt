@@ -57,6 +57,8 @@ internal class UpdateBridge(
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         token = ""
+        stopMediaCheck()
+        mediaSnapshot = "{}"
     }
 
     override fun onPageFinished(view: WebView, url: String?) {
@@ -67,11 +69,15 @@ internal class UpdateBridge(
             (function(key, native) {
                 if (location.origin !== '$ADMIN_ORIGIN' || !/^\/app(\/|$)/.test(location.pathname)) return;
                 window.TVBoxAndroid = {
+                    startMediaCheck: function() { native.startMediaCheck(key); },
+                    cancelMediaCheck: function() { native.cancelMediaCheck(key); },
+                    mediaCheckStatus: function() { return native.mediaCheckStatus(key); },
                     startUpdate: function(a, s) { native.startUpdate(key, a, s || 'auto'); },
                     cancelUpdate: function() { native.cancelUpdate(key); },
                     retryInstall: function() { native.retryInstall(key); },
                     updateStatus: function() { return native.updateStatus(key); }
                 };
+                window.dispatchEvent(new Event('tvbox-media-ready'));
                 if (typeof window.onTVBoxUpdate === 'function') window.onTVBoxUpdate($snapshot);
             })('$token', window._TVBoxUpdate);
         """.trimIndent(), null)
@@ -81,6 +87,35 @@ internal class UpdateBridge(
         activity.runOnUiThread {
             if (foreground && token.isNotEmpty() && key == token && local(web.url)) action()
         }
+    }
+
+    private var mediaRun = 0L
+    private var mediaCheck: OfflineMediaCheck? = null
+    @Volatile private var mediaSnapshot = "{}"
+
+    private fun stopMediaCheck() {
+        mediaCheck?.cancel()
+        mediaCheck = null
+    }
+
+    @JavascriptInterface fun mediaCheckStatus(key: String?): String =
+        if (token.isNotEmpty() && key == token) mediaSnapshot else "{}"
+
+    @JavascriptInterface fun cancelMediaCheck(key: String?) = command(key) { stopMediaCheck() }
+
+    @JavascriptInterface fun startMediaCheck(key: String?) = command(key) {
+        if (mediaCheck != null || Uri.parse(web.url ?: "").fragment?.substringBefore('?') != "/browser") return@command
+        mediaRun++
+        mediaSnapshot = JSONObject().put("run", mediaRun).put("status", "running").toString()
+        val check = OfflineMediaCheck(activity) { report ->
+            mediaCheck = null
+            val provider = if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName else null
+            mediaSnapshot = JSONObject().put("run", mediaRun).put("status", report.getString("status"))
+                .put("page", report.getBoolean("page")).put("request", report.getBoolean("request"))
+                .put("provider", provider.orEmpty()).toString()
+        }
+        mediaCheck = check
+        check.start()
     }
 
     @JavascriptInterface fun updateStatus(key: String?): String =
@@ -226,7 +261,10 @@ internal class UpdateBridge(
         }
     }
 
-    fun onPause() { foreground = false }
+    fun onPause() {
+        foreground = false
+        stopMediaCheck()
+    }
 
     fun save(out: Bundle) {
         if (!cached) return
@@ -238,6 +276,7 @@ internal class UpdateBridge(
 
     fun close() {
         token = ""
+        stopMediaCheck()
         active?.cancel()
         active = null
         web.removeJavascriptInterface("_TVBoxUpdate")
