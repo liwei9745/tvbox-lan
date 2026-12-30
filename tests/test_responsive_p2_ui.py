@@ -193,6 +193,37 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(calls, ["GET", "GET"])
         self._assert_clean(errors, unexpected)
 
+    def test_probe_health_is_not_selftest_and_results_follow_probe(self):
+        page, errors, unexpected = self._open("classic")
+        state = {"state":"untested"}
+        checks = []
+        page.route("**/api/browser/status", lambda r: r.fulfill(json={
+            "ok":True, "platform":"docker", "available":True, "playwright":True,
+            "canSelftest":True, "diagnostic":state, "version":"0.1.0", "active":0, "max_concurrent":2}))
+        def check(route):
+            checks.append(route.request.post_data_json)
+            if len(checks) == 1:
+                route.fulfill(status=503, json={"ok":False, "error":"探针繁忙"})
+                return
+            state.update(state="passed", checkedAt=1800000000, elapsedMs=562)
+            route.fulfill(json={"ok":True, "passed":True, "scope":"offline_selftest", "playbackVerified":False})
+        page.route("**/api/browser/selftest", check)
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_selector("#probeRuntimeCheck button")
+        self.assertIn("尚未验证", page.inner_text("#probeRuntimeCheck"))
+        self.assertEqual(checks, [])
+        button = page.locator("#probeRuntimeCheck button")
+        button.press("Enter")
+        page.wait_for_function("document.querySelector('#probeRuntimeCheck').innerText.includes('繁忙')", timeout=4000)
+        button.press("Enter")
+        page.wait_for_function("document.querySelector('#probeRuntimeCheck').innerText.includes('562 ms')", timeout=4000)
+        self.assertIn("不代表源可播放", page.inner_text("#probeRuntimeCheck"))
+        page.evaluate("location.hash = '#/stage?br=1'")
+        page.wait_for_selector("#brProbeCheck button", timeout=5000)
+        self.assertIn("上次离线自检通过", page.inner_text("#brProbeCheck"))
+        self.assertEqual(checks, [{"confirm":True}]*2)
+        self._assert_clean(errors, unexpected)
+
     def test_native_webview_check_is_explicit_and_not_playback_evidence(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("location.hash = '#/browser'")

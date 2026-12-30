@@ -25,6 +25,10 @@ v0.5.0 run 52469974803 的五个桌面/独立任务都在下载后才设置浏�
 - 本轮完整测试共 508 项，507 通过、1 项仅 POSIX 的保护测试在 Windows 跳过；Git Bash 单独验证了非托管环境退出码 2。另通过 7 项 TV 浏览器测试，其中模拟缺失 `replaceChildren` 的回归覆盖了浏览器嗅探状态、趋势空态和更新失败提示。
 - [Android 实验 52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 在 API 30 / Google WebView 83.0.4103.106 观察到预期本地音频请求并验证了时长。尚未在生产 APK 或用户的 HK1 上验证。
 
+## 工作台诊断门禁
+
+Windows 开发机构建的隔离成品通过原有健康检查、托管进程离线 JS、鉴权交接、新增的 `POST /api/browser/selftest` 以及随后 `GET /api/browser/status` 的结果回读和退出清理。新鲜探针的初始状态必须是 `untested`，最后必须是 `passed` 且含完成时间，不能仅依赖健康接口。其它平台此轮新增门禁待 CI 实测。
+
 ## 待办
 
 统一成品构建 52777760173 的 Linux、Windows 和 Android 作业均通过；macOS ARM64 因 GitHub 托管 runner 容量不足再次取消（无构建步骤），需要单独复验增强版独立 ZIP。没有发布。

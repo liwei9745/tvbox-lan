@@ -1,3 +1,61 @@
+import { api } from "./core.js";
+
+// Health is a dependency inventory, not a playback or runtime verdict.
+export function probeCheckLabel(status){
+  const d = status?.diagnostic;
+  if(!d) return "未提供离线自检记录";
+  if(d.state === "running") return "离线自检中…";
+  if(!["passed", "failed"].includes(d.state) || !d.checkedAt) return "尚未验证 Chromium 启动";
+  const stamp = new Date(d.checkedAt * 1000).toLocaleString();
+  const elapsed = Number.isFinite(d.elapsedMs) ? ` · ${d.elapsedMs} ms` : "";
+  return `上次离线自检${d.state === "passed" ? "通过" : "失败"} · ${stamp}${elapsed}`;
+}
+
+export function bindProbeCheck(holder, status, refresh){
+  if(!holder?.isConnected || holder.dataset.checking) return;
+  holder.textContent = "";
+  if(!status?.diagnostic) return;
+  const row = document.createElement("div");
+  row.className = "row";
+  row.style.cssText = "gap:10px;margin-top:10px;flex-wrap:wrap";
+  const note = document.createElement("span");
+  note.className = "hint";
+  note.setAttribute("role", "status");
+  note.textContent = probeCheckLabel(status) + "。仅验证本机浏览器，不代表源可播放。";
+  if(status.canSelftest){
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn ghost sm";
+    button.textContent = "服务端 Chromium 自检";
+    button.onclick = async () => {
+      if(holder.dataset.checking || !holder.isConnected || document.hidden) return;
+      holder.dataset.checking = "1";
+      button.setAttribute("aria-disabled", "true");
+      note.textContent = "正在启动服务端 Chromium，验证离线样例…";
+      let error = "";
+      try{
+        const response = await api("/api/browser/selftest", {confirm:true});
+        if(!response.ok || response.scope !== "offline_selftest" || response.passed !== true || response.playbackVerified !== false) throw Error("未收到有效的自检结果");
+        note.textContent = "离线样例通过，未验证源播放。";
+      }catch(e){ error = e.message || "无法确认离线自检结果。"; }
+      finally{
+        delete holder.dataset.checking;
+        button.removeAttribute("aria-disabled");
+      }
+      if(!holder.isConnected) return;
+      if(error){ note.textContent = error + " 本次检查不影响源状态。"; return; }
+      const focused = document.activeElement === button;
+      await refresh();
+      if(focused && holder.isConnected && holder.getClientRects().length && document.activeElement === document.body){
+        holder.querySelector("button")?.focus({preventScroll:true});
+      }
+    };
+    row.appendChild(button);
+  }
+  row.appendChild(note);
+  holder.appendChild(row);
+}
+
 // Offline WebView readiness never promotes a source or enables the desktop probe.
 let activeCheck = null;
 

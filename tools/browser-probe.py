@@ -1084,11 +1084,36 @@ class ProbeService:
     def __init__(self, cfg):
         self.cfg = dict(cfg or {})
         self.limiter = SlotLimiter(self.cfg.get("max_concurrent", 2))
+        self._check_lock = threading.Lock()
+        self._diagnostic = {"state": "untested"}
+
+    def diagnostic(self):
+        # Only one offline check may run; it shares the real probe slot limit.
+        if not self._check_lock.acquire(blocking=False):
+            return 429
+        try:
+            if not self.limiter.acquire(timeout=0):
+                return 429
+            start = time.monotonic()
+            self._diagnostic = {"state": "running"}
+            try:
+                _verify_managed_runtime()
+                state = "passed"
+            except Exception:
+                state = "failed"
+            finally:
+                self.limiter.release()
+            self._diagnostic = {"state": state, "checkedAt": int(time.time()),
+                                "elapsedMs": int((time.monotonic() - start) * 1000)}
+            return 200 if state == "passed" else 503
+        finally:
+            self._check_lock.release()
 
     def health(self):
         pw, br, err = _browser_state(self.cfg)
         return {"ok": bool(pw and br), "service": SERVICE, "playwright": bool(pw),
                 "browser": "chromium", "version": VERSION,
+                "offlineCheck": bool(self.cfg.get("token")), "diagnostic": dict(self._diagnostic),
                 "active": int(self.limiter.active),
                 "max_concurrent": int(self.cfg.get("max_concurrent", 2)),
                 "error": err}
@@ -1180,15 +1205,9 @@ class ProbeHandler(BaseHTTPRequestHandler):
         if (self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding")
                 or self.headers.get("Content-Length") != "2" or self.rfile.read(2) != b"{}"):
             return self._send({"ok": False}, 400)
-        limiter = self.server.svc.limiter
-        if not limiter.acquire(timeout=0):
-            return self._send({"ok": False}, 429)
-        try:
-            _verify_managed_runtime()
-        except Exception:
-            return self._send({"ok": False}, 503)
-        finally:
-            limiter.release()
+        status = self.server.svc.diagnostic()
+        if status != 200:
+            return self._send({"ok": False}, status)
         return self._send({"ok": True, "scope": "offline_selftest", "passed": True, "playbackVerified": False})
 
     def do_POST(self):

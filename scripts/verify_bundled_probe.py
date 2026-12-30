@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 def verify_runtime_proof(state):
@@ -24,6 +24,25 @@ def verify_runtime_proof(state):
         if "verified_runtime" in json.load(reply):
             raise RuntimeError("Verification proof should require the managed credential")
     return url.port
+
+
+def verify_console_check(port, state):
+    """Require the UX action, not just the executable self-test, to work offline."""
+    if state.get("canSelftest") is not True or state.get("diagnostic", {}).get("state") != "untested":
+        raise RuntimeError("Missing or stale diagnostic in fresh server")
+    base = f"http://127.0.0.1:{port}"
+    req = Request(base + "/api/browser/selftest", data=b'{"confirm":true}',
+                  headers={"Content-Type": "application/json", "Origin": base})
+    with urlopen(req, timeout=55) as reply:
+        result = json.load(reply)
+    if (result.get("scope") != "offline_selftest" or result.get("ok") is not True
+            or result.get("passed") is not True or result.get("playbackVerified") is not False):
+        raise RuntimeError("Invalid self-test verdict")
+    with urlopen(base + "/api/browser/status", timeout=5) as reply:
+        diagnostic = json.load(reply).get("diagnostic", {})
+    if diagnostic.get("state") != "passed" or not diagnostic.get("checkedAt"):
+        raise RuntimeError("Probe did not retain diagnostic evidence")
+    print("Bundled browser: console diagnostic and status readback passed")
 
 
 def check_managed_probe(exe, work, env):
@@ -56,6 +75,7 @@ def check_managed_probe(exe, work, env):
                 time.sleep(0.5)
             if not probe_port:
                 raise RuntimeError("Packaged admin did not bring up its own probe")
+            verify_console_check(port, state)
         finally:
             if proc.poll() is None:
                 proc.terminate()

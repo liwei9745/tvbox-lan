@@ -1,7 +1,7 @@
 /* ============ pages/browser.js：浏览器嗅探（自动检测源为主，手动 URL 仅高级调试） ============ */
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
-import { bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
+import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z5";
 import { mountLanCapability } from "../lan-capability.js?v=20261230z4";
 
 const ERR_LABEL = {
@@ -199,7 +199,7 @@ export default async function browserPage(root){
 
   function shell(){
     const dis = !(status && status.available);
-    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="nativeMediaCheck"></div><div id="lanCapability"></div>',
+    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="probeRuntimeCheck"></div><div id="nativeMediaCheck"></div><div id="lanCapability"></div>',
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
       card("自动检测源",
         '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
@@ -234,10 +234,14 @@ export default async function browserPage(root){
         '</div></details>';
   }
 
+  let refreshSequence = 0;
   async function refreshStatus(){
+    const seq = ++refreshSequence;
     try{
-      status = await api("/api/browser/status");
+      const latest = await api("/api/browser/status");
+      if(seq === refreshSequence) status = latest;
     }catch(e){
+      if(seq !== refreshSequence) return;
       status = { available: false, configured: false, base: "", error: e.message };
     }
   }
@@ -254,9 +258,17 @@ export default async function browserPage(root){
     }catch(e){ /* names fall back to key */ }
   }
 
+  function bindRuntimeCheck(){
+    bindProbeCheck(box.querySelector("#probeRuntimeCheck"), status, async () => {
+      await refreshStatus();
+      syncStatusUi();
+    });
+  }
+
   function syncStatusUi(){
     if(!box.isConnected) return;
     mountLanCapability(box, status);
+    bindRuntimeCheck();
     const holder = box.querySelector("#browserStatus");
     if(holder) holder.innerHTML = statusHtml();
     const btn = box.querySelector("#btnSniff");
@@ -385,6 +397,7 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
+  bindRuntimeCheck();
   mountLanCapability(box, status);
   if(status?.platform === "android") bindMediaCheck(box.querySelector("#nativeMediaCheck"));
   paintParseLog();

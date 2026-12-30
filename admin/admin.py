@@ -4309,13 +4309,26 @@ def browser_probe_status():
         info["error"] = _redact_urls("%s: %s" % (type(e).__name__, str(e)[:80]))[:160]
         _browser_probe_ensure_running()
         return info
-    if not isinstance(d, dict):
-        info["error"] = "浏览器嗅探服务返回格式异常"
+    if not isinstance(d, dict) or d.get("service") != info["service"]:
+        info["error"] = "未收到 TVBox-LAN 浏览器探针的有效响应"
         return info
-    info["available"] = bool(d.get("ok"))
+    info["available"] = d.get("ok") is True and d.get("playwright") is True
+    if d.get("offlineCheck") is True:
+        info["canSelftest"] = lan_capability.supports_local_fixture(BROWSER_PROBE, BROWSER_PROBE_TOKEN)
+        report = d.get("diagnostic")
+        if isinstance(report, dict) and report.get("state") in ("untested", "running", "passed", "failed"):
+            diagnostic = {"state": report["state"]}
+            if report["state"] in ("passed", "failed"):
+                for field in ("checkedAt", "elapsedMs"):
+                    val = report.get(field)
+                    if type(val) is int and 0 <= val < 10**12:
+                        diagnostic[field] = val
+                if not diagnostic.get("checkedAt"):
+                    diagnostic = {"state": "untested"}
+            info["diagnostic"] = diagnostic
     if _BUNDLED_PROBE and os.environ.get("TVBOX_VERIFY_MANAGED_PROBE") == "1":
         info["verifiedRuntime"] = d.get("verified_runtime") is True
-    info["playwright"] = bool(d.get("playwright"))
+    info["playwright"] = d.get("playwright") is True
     info["browser"] = str(d.get("browser") or "chromium")[:20]
     info["version"] = str(d.get("version") or "")[:24]
     for field in ("active", "max_concurrent"):
@@ -6028,7 +6041,11 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             if path == "/api/parsecheck":
                 return self.send_json(load_parsecheck())
             if path == "/api/browser/status":
-                return self.send_json(dict(browser_probe_status(), ok=True))
+                status = browser_probe_status()
+                if status.get("canSelftest") and not PASSWORD:
+                    status["canSelftest"] = self.device_connection_allowed() and not any(
+                        h in self.headers for h in ("Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto"))
+                return self.send_json(dict(status, ok=True))
             if path == "/api/checkcfg":
                 return self.api_checkcfg()
             if path == "/api/qrlogin/qr":
@@ -6144,11 +6161,21 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return api_subscription_policy(self, body)
             if path == "/api/import":
                 return self.api_import(body)
+            if path == "/api/browser/selftest":
+                if not lan_capability.offer_request(self.headers, self.client_address[0], bool(PASSWORD)):
+                    return self.send_json({"ok": False, "error": "仅允许本机或已验证的私网管理台运行自检。"}, 403)
+                if body != {"confirm": True} or body.get("confirm") is not True:
+                    return self.send_json({"ok": False, "error": "仅允许明确确认的内置离线自检。"}, 400)
+                try:
+                    result = lan_capability.run_local_fixture(BROWSER_PROBE, BROWSER_PROBE_TOKEN)
+                except ValueError as exc:
+                    return self.send_json({"ok": False, "error": str(exc)}, 503)
+                return self.send_json(result)
             if path == "/api/browser/lan-offer":
                 if not lan_capability.offer_request(self.headers, self.client_address[0], bool(PASSWORD)):
                     return self.send_json({"ok": False, "error": "请在本机或已设置管理密码的私网工作台操作。"}, 403)
                 try:
-                    ready = bool(_browser_probe_local_base() and BROWSER_PROBE_TOKEN)
+                    ready = lan_capability.supports_local_fixture(BROWSER_PROBE, BROWSER_PROBE_TOKEN)
                     return self.send_json(LAN_OFFER.manage(body, ready))
                 except ValueError as exc:
                     return self.send_json({"ok": False, "error": str(exc)}, 400)

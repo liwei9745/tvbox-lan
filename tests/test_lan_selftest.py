@@ -105,6 +105,76 @@ class OfflineConsent(unittest.TestCase):
         finally:
             con.close()
 
+    def test_health_cannot_claim_playback_or_impersonate_a_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            admin = load_admin(tmp)
+            admin.BROWSER_PROBE = "http://127.0.0.1:18093"
+            admin.BROWSER_PROBE_TOKEN = "fixture-only"
+            data = {"service":"unexpected", "ok":True, "playwright":True, "offlineCheck":True,
+                    "diagnostic":{"state":"passed", "checkedAt":123, "extra":"private", "playbackVerified":True}}
+            with patch.object(admin, "urlopen") as get:
+                get.return_value.__enter__.return_value.read.side_effect = lambda: json.dumps(data).encode()
+                self.assertFalse(admin.browser_probe_status()["available"])
+                data["service"] = "tvbox-browser-probe"
+                data["playwright"] = "false"
+                self.assertFalse(admin.browser_probe_status()["available"])
+                data["playwright"] = True
+                status = admin.browser_probe_status()
+                self.assertTrue(status["available"])
+                self.assertEqual(status["diagnostic"], {"state":"passed", "checkedAt":123})
+                data["diagnostic"].pop("checkedAt")
+                self.assertEqual(admin.browser_probe_status()["diagnostic"], {"state":"untested"})
+                del data["offlineCheck"]
+                self.assertNotIn("diagnostic", admin.browser_probe_status())
+
+    def test_diagnostic_is_explicit_and_recoverable(self):
+        svc = probe.ProbeService({"token":"fixture-only", "max_concurrent":1})
+        with patch.object(probe, "_browser_state", return_value=(True,True,"")), patch.object(probe, "_verify_managed_runtime") as verify:
+            self.assertEqual(svc.health()["diagnostic"], {"state":"untested"})
+            verify.assert_not_called()
+            self.assertTrue(svc.limiter.acquire())
+            self.assertEqual(svc.diagnostic(), 429)
+            svc.limiter.release()
+            def fail():
+                self.assertEqual(svc.health()["diagnostic"]["state"], "running")
+                self.assertEqual(svc.diagnostic(), 429)
+                raise RuntimeError("sensitive runtime detail")
+            verify.side_effect = fail
+            self.assertEqual(svc.diagnostic(), 503)
+            self.assertEqual(svc.limiter.active, 0)
+            self.assertEqual(svc.health()["diagnostic"]["state"], "failed")
+            self.assertNotIn("sensitive", json.dumps(svc.health()))
+            verify.side_effect = None
+            self.assertEqual(svc.diagnostic(), 200)
+            self.assertEqual(svc.health()["diagnostic"]["state"], "passed")
+            self.assertEqual(verify.call_count, 2)
+
+    def test_admin_local_diagnostic_fixed_payload_and_origin(self):
+        with contextlib.ExitStack() as stack:
+            admin = load_admin(stack.enter_context(tempfile.TemporaryDirectory()))
+            admin.PASSWORD = ""
+            admin.BROWSER_PROBE_TOKEN = "fixture-only"
+            port = stack.enter_context(self.serve(probe.make_server("127.0.0.1", 0, {"token":"fixture-only"})))
+            admin.BROWSER_PROBE = f"http://127.0.0.1:{port}"
+            owner = stack.enter_context(self.serve(admin.make_http_server("127.0.0.1",0)))
+            origin = {"Origin":f"http://127.0.0.1:{owner}"}
+            path = "/api/browser/selftest"
+            verify = stack.enter_context(patch.object(probe, "_verify_managed_runtime"))
+            stack.enter_context(patch.object(probe, "_browser_state", return_value=(True,True,"")))
+            self.assertEqual(self.post(owner, path, {"confirm":True})[0], 403)
+            for payload in ({}, {"confirm":1}, {"confirm":True, "url":"https://fixture.invalid"}):
+                self.assertEqual(self.post(owner,path,payload,origin)[0], 400)
+            initial = admin.browser_probe_status()
+            self.assertTrue(initial["canSelftest"])
+            self.assertEqual(initial["diagnostic"], {"state":"untested"})
+            verify.assert_not_called()
+            self.assertEqual(self.post(owner,path,{"confirm":True},origin), (200,lan._result()))
+            self.assertEqual(admin.browser_probe_status()["diagnostic"]["state"], "passed")
+            verify.assert_called_once_with()
+            admin.BROWSER_PROBE = "http://192.168.1.1:18093"
+            self.assertEqual(self.post(owner,path,{"confirm":True},origin)[0], 503)
+            verify.assert_called_once_with()
+
     def test_end_to_end(self):
         self.exchange(False)
 

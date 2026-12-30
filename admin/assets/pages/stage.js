@@ -2,7 +2,7 @@
 import { api, esc, fmtTime, toast, $ } from "../core.js";
 import { ensurePlayerClient } from "../player-clients.js";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
-import { bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
+import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z5";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },
@@ -337,7 +337,7 @@ export default async function stagePage(root){
         '<button class="btn ghost sm" id="brClose">收起</button></div>' +
       '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析的本地 Python 源，按 首页 → 详情 → 播放 → 解析桥 逐个检测；解析桥没出媒体时用无头浏览器加载播放页发现媒体（结果标记「浏览器发现」）。只做检测，不改变转正/发布。仅支持本地 Python 源，CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」。' +
         '<span id="brProbeNote"></span></div>' +
-      '<div id="brMediaCheck"></div>' +
+      '<div id="brProbeCheck"></div><div id="brMediaCheck"></div>' +
       '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">' +
         '<button class="btn primary sm" id="brAuto">自动检测待解析源</button>' +
         '<button class="btn ghost sm" id="brAll">检测全部本地源</button>' +
@@ -492,11 +492,16 @@ export default async function stagePage(root){
   let brParseData = null;
   let brParseTimer = null;
   const mediaHolder = $("#brMediaCheck");
+  const probeHolder = $("#brProbeCheck");
+  let statusSeq = 0;
   const browserCard = $("#brCard");
   async function refreshBrowserStatus(){
+    const seq = ++statusSeq;
     const msg = $("#brMsg"), note = $("#brProbeNote");
     try{
       const s = await api("/api/browser/status");
+      if(seq !== statusSeq || !browserCard.isConnected) return;
+      bindProbeCheck(probeHolder, s, refreshBrowserStatus);
       browserAvailable = !!s.available;
       if(s.platform === "android") bindMediaCheck(mediaHolder);
       if(msg) msg.textContent = browserAvailable
@@ -505,6 +510,8 @@ export default async function stagePage(root){
           : (s.configured ? "已配置但未连接（自动检测只做解析桥步骤，无浏览器回退）" : "未启用（自动检测只做解析桥步骤，无浏览器回退）"));
       if(note) note.textContent = browserAvailable ? " 发现媒体不代表实播成功。" : " 未连接浏览器探针时只检查解析桥，不据此判定源失效。";
     }catch(e2){
+      if(seq !== statusSeq || !browserCard.isConnected) return;
+      bindProbeCheck(probeHolder, null, refreshBrowserStatus);
       browserAvailable = false;
       if(msg) msg.textContent = "状态读取失败：" + e2.message;
       if(note) note.textContent = "";

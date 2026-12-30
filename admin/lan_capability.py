@@ -208,6 +208,14 @@ def _post_fixed(conn, path, payload, headers):
                      headers={"Content-Type": "application/json", "Connection": "close", **headers})
         reply = conn.getresponse()
         if reply.status != 200 or reply.headers.get_content_type() != "application/json":
+            if path == "/selftest":
+                if reply.status == 429:
+                    raise ValueError("探针繁忙，请等待当前任务完成。")
+                if reply.status == 403:
+                    raise ValueError("本机探针认证失败，请核对服务配置。")
+                if reply.status == 404:
+                    raise ValueError("当前探针版本不支持离线自检。")
+                raise ValueError("浏览器未通过离线自检，请检查运行时和系统依赖。")
             if reply.status == 403:
                 raise ValueError("授权码无效、过期或已撤销。")
             raise ValueError("未能完成离线自检，请检查两端版本和探针状态。")
@@ -225,11 +233,20 @@ def _post_fixed(conn, path, payload, headers):
     return _result()
 
 
+def _fixture_port(probe):
+    match = re.fullmatch(r"http://(127[.]0[.]0[.]1|localhost):([1-9][0-9]{0,4})", probe)
+    return int(match[2]) if match and 1024 <= int(match[2]) <= 65535 else None
+
+
+def supports_local_fixture(probe, token):
+    return bool(token and _fixture_port(probe))
+
+
 def run_local_fixture(probe, token):
-    verified = re.fullmatch(r"http://(127[.]0[.]0[.]1|localhost):([1-9][0-9]{0,4})", probe)
-    if not token or not verified or not 1024 <= int(verified[2]) <= 65535:
+    port = _fixture_port(probe)
+    if not token or not port:
         raise ValueError("仅允许已授权的本机探针执行自检。")
-    conn = http.client.HTTPConnection("127.0.0.1", int(verified[2]), timeout=45)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
     return _post_fixed(conn, "/selftest", {}, {"X-Browser-Probe-Token": token})
 
 
