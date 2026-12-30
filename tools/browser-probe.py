@@ -777,7 +777,7 @@ def _browser_context(browser, **options):
 
 
 def _verify_managed_runtime():
-    """CI only: exercise the child process, validation proxy and bundled browser offline."""
+    """Exercise the validation proxy and bundled browser with a fixed offline page."""
     from playwright.sync_api import sync_playwright
 
     # Fail closed even if Chromium tries background traffic before the offline context.
@@ -1171,8 +1171,30 @@ class ProbeHandler(BaseHTTPRequestHandler):
             return self._sniff(payload)
         return self._send({"ok": False, "error_code": "NOT_FOUND", "error": "unknown path"}, 404)
 
+    def _offline_check(self):
+        self.close_connection = True
+        if (self.path != "/selftest" or self.server.server_address[0] not in ("127.0.0.1", "::1")
+                or self.client_address[0] not in ("127.0.0.1", "::1")
+                or not self.server.svc.cfg.get("token") or not self._auth_ok({})):
+            return self._send({"ok": False}, 403)
+        if (self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding")
+                or self.headers.get("Content-Length") != "2" or self.rfile.read(2) != b"{}"):
+            return self._send({"ok": False}, 400)
+        limiter = self.server.svc.limiter
+        if not limiter.acquire(timeout=0):
+            return self._send({"ok": False}, 429)
+        try:
+            _verify_managed_runtime()
+        except Exception:
+            return self._send({"ok": False}, 503)
+        finally:
+            limiter.release()
+        return self._send({"ok": True, "scope": "offline_selftest", "passed": True, "playbackVerified": False})
+
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == "/selftest":
+            return self._offline_check()
         q = parse_qs(u.query)
         if u.path != "/sniff":
             return self._send({"ok": False, "error_code": "NOT_FOUND", "error": "unknown path"}, 404)

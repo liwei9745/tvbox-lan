@@ -143,6 +143,7 @@ BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
 # tools/browser-probe.py + playwright，admin 会以子进程方式拉起它（仅回环）。
 BROWSER_PROBE_AUTOSTART = os.environ.get("BROWSER_PROBE_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off", "")
 LAN_CAPABILITY = lan_capability.CapabilityGrant()
+LAN_OFFER = lan_capability.OfflineOffer()
 _BROWSER_PROBE_PROC = {"proc": None, "ts": 0.0}
 _BROWSER_PROBE_PROC_LOCK = threading.Lock()
 BROWSER_PROBE_CODES = ("OK", "NO_MEDIA", "NAVIGATION_TIMEOUT", "INVALID_URL", "URL_BLOCKED",
@@ -6084,6 +6085,23 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
     # ---- POST
     def do_POST(self):
         _ppath = urlparse(self.path).path
+        if _ppath == "/api/browser/lan-selftest":
+            # No admin session is shared. This endpoint accepts only a one-shot
+            # offline fixture grant and has no ability to inspect or edit sources.
+            self.close_connection = True
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if (self.path != _ppath or self.headers.get_content_type() != "application/json"
+                        or not 0 < length <= 128 or self.headers.get("Origin") is not None
+                        or self.headers.get("Transfer-Encoding")):
+                    raise ValueError()
+                payload = self.body_json()
+                result = LAN_OFFER.redeem(payload, lambda: lan_capability.run_local_fixture(BROWSER_PROBE, BROWSER_PROBE_TOKEN))
+            except lan_capability.FixtureFailed:
+                return self.send_json({"ok": False, "error": "离线自检未通过。"}, 503)
+            except ValueError:
+                return self.send_json({"ok": False, "error": "授权无效、已失效或自检未完成。"}, 403)
+            return self.send_json(result)
         if _ppath == "/backup-webdav-pair":
             try:
                 _pbody = self.body_json()
@@ -6126,10 +6144,20 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return api_subscription_policy(self, body)
             if path == "/api/import":
                 return self.api_import(body)
+            if path == "/api/browser/lan-offer":
+                if not lan_capability.offer_request(self.headers, self.client_address[0], bool(PASSWORD)):
+                    return self.send_json({"ok": False, "error": "请在本机或已设置管理密码的私网工作台操作。"}, 403)
+                try:
+                    ready = bool(_browser_probe_local_base() and BROWSER_PROBE_TOKEN)
+                    return self.send_json(LAN_OFFER.manage(body, ready))
+                except ValueError as exc:
+                    return self.send_json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/browser/lan-capability":
                 if not lan_capability.local_request(self.headers, self.client_address[0]):
                     return self.send_json({"ok": False, "error": "只允许本机工作台管理协同授权。"}, 403)
                 try:
+                    if isinstance(body, dict) and body.get("action") == "selftest":
+                        return self.send_json(lan_capability.request_fixture(body))
                     return self.send_json(LAN_CAPABILITY.apply(body))
                 except ValueError as exc:
                     return self.send_json({"ok": False, "error": str(exc)}, 400)

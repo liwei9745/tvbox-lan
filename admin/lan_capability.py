@@ -1,8 +1,9 @@
-"""Short-lived LAN consent for a fixed, read-only TVBox-LAN capability request."""
+"""Independent LAN permissions for status checks and single-use offline fixtures."""
 import http.client
 import ipaddress
 import json
 import re
+import secrets
 import threading
 import time
 
@@ -113,3 +114,134 @@ class CapabilityGrant:
         finally:
             with self.lock:
                 self.busy = False
+
+
+SELFTEST_SCOPE = "offline_selftest"
+OFFER_TTL = 120
+
+
+def offer_request(headers, peer, authenticated):
+    # Only the existing local console, or an authenticated private-IP admin UI.
+    if local_request(headers, peer):
+        return True
+    if not authenticated or headers.get_content_type() != "application/json":
+        return False
+    origin = headers.get("Origin", "")
+    try:
+        normalize(origin)
+    except ValueError:
+        return False
+    return (origin in ("http://" + headers.get("Host", ""), "https://" + headers.get("Host", ""))
+            and headers.get("Sec-Fetch-Site", "same-origin") == "same-origin")
+
+
+def _result():
+    return {"ok": True, "scope": SELFTEST_SCOPE, "passed": True, "playbackVerified": False}
+
+
+class FixtureFailed(Exception):
+    """An authorized fixture failed, distinct from an invalid code."""
+
+
+class OfflineOffer:
+    """Single-use capability. No remote page, source data or executable input."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.code = None
+        self.expires = 0
+        self.failures = 0
+        self.generation = 0
+        self.busy = False
+
+    def manage(self, body, ready):
+        with self.lock:
+            if body == {"action": "revoke"}:
+                self.generation += 1
+                self.code = None
+                return {"ok": True}
+            if body != {"action": "create", "confirm": True} or body.get("confirm") is not True:
+                raise ValueError("需要确认仅允许一次离线自检。")
+            if not ready:
+                raise ValueError("需要已配置认证的本机浏览器探针。")
+            if self.busy:
+                raise ValueError("已有自检正在执行，请等待完成。")
+            if self.code and self.expires > time.monotonic():
+                raise ValueError("已有授权码，请先撤销或等待到期。")
+            self.generation += 1
+            self.failures = 0
+            self.code = f"{secrets.randbelow(100000000):08d}"
+            self.expires = time.monotonic() + OFFER_TTL
+            return {"ok": True, "code": self.code, "ttl": OFFER_TTL, "scope": SELFTEST_SCOPE}
+
+    def redeem(self, body, run):
+        with self.lock:
+            if not self.code or time.monotonic() >= self.expires:
+                self.code = None
+                raise ValueError("授权码无效或已失效。")
+            code = body.get("code") if isinstance(body, dict) else None
+            if (not isinstance(code, str) or not re.fullmatch("[0-9]{8}", code)
+                    or set(body) != {"code"} or not secrets.compare_digest(code, self.code)):
+                self.failures += 1
+                if self.failures >= 5:
+                    self.code = None
+                raise ValueError("授权码无效或已失效。")
+            self.code = None  # Consume before releasing the lock, including on failure.
+            generation = self.generation
+            self.busy = True
+        try:
+            try:
+                result = run()
+            except ValueError as exc:
+                raise FixtureFailed() from exc
+            with self.lock:
+                if generation != self.generation or time.monotonic() >= self.expires:
+                    raise ValueError("授权已撤销或过期。")
+                return result
+        finally:
+            with self.lock:
+                self.busy = False
+
+
+def _post_fixed(conn, path, payload, headers):
+    try:
+        conn.request("POST", path, body=json.dumps(payload).encode("ascii"),
+                     headers={"Content-Type": "application/json", "Connection": "close", **headers})
+        reply = conn.getresponse()
+        if reply.status != 200 or reply.headers.get_content_type() != "application/json":
+            if reply.status == 403:
+                raise ValueError("授权码无效、过期或已撤销。")
+            raise ValueError("未能完成离线自检，请检查两端版本和探针状态。")
+        raw = reply.read(4097)
+        if len(raw) > 4096:
+            raise ValueError("协助端响应过大。")
+        value = json.loads(raw.decode("utf-8"))
+    except (OSError, http.client.HTTPException, UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError("自检响应中断，请重新确认协助端和网络。") from None
+    finally:
+        conn.close()
+    if (not isinstance(value, dict) or value.get("ok") is not True or value.get("scope") != SELFTEST_SCOPE
+            or value.get("passed") is not True or value.get("playbackVerified") is not False):
+        raise ValueError("未收到有效的离线自检结果。")
+    return _result()
+
+
+def run_local_fixture(probe, token):
+    verified = re.fullmatch(r"http://(127[.]0[.]0[.]1|localhost):([1-9][0-9]{0,4})", probe)
+    if not token or not verified or not 1024 <= int(verified[2]) <= 65535:
+        raise ValueError("仅允许已授权的本机探针执行自检。")
+    conn = http.client.HTTPConnection("127.0.0.1", int(verified[2]), timeout=45)
+    return _post_fixed(conn, "/selftest", {}, {"X-Browser-Probe-Token": token})
+
+
+def request_fixture(body):
+    if set(body) != {"action", "peer", "code", "confirm"} or body["confirm"] is not True or body["action"] != "selftest":
+        raise ValueError("请单独确认离线自检。")
+    code = body.get("code")
+    if not isinstance(code, str) or not re.fullmatch("[0-9]{8}", code):
+        raise ValueError("请填写协助端提供的 8 位授权码。")
+    peer = normalize(body["peer"])
+    scheme, endpoint = peer.split("://")
+    host, port = endpoint.split(":")
+    cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    result = _post_fixed(cls(host, int(port), timeout=50), "/api/browser/lan-selftest", {"code": code}, {})
+    return dict(result, peer=peer)

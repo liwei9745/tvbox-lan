@@ -2,7 +2,7 @@
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 import { bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
-import { mountLanCapability } from "../lan-capability.js?v=20261230z3";
+import { mountLanCapability } from "../lan-capability.js?v=20261230z4";
 
 const ERR_LABEL = {
   OK: "成功",
@@ -255,6 +255,8 @@ export default async function browserPage(root){
   }
 
   function syncStatusUi(){
+    if(!box.isConnected) return;
+    mountLanCapability(box, status);
     const holder = box.querySelector("#browserStatus");
     if(holder) holder.innerHTML = statusHtml();
     const btn = box.querySelector("#btnSniff");
@@ -383,7 +385,7 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
-  mountLanCapability(box);
+  mountLanCapability(box, status);
   if(status?.platform === "android") bindMediaCheck(box.querySelector("#nativeMediaCheck"));
   paintParseLog();
   syncParseControls();

@@ -58,6 +58,11 @@ jobs:
         run: |
           python -m pip install playwright==1.55.0
           python -m playwright install --with-deps chromium
+      - name: Verify opt-in offline helper exchange without a LAN or user data
+        env:
+          TVBOX_REQUIRE_BROWSER_TESTS: "1"
+          TVBOX_TEST_OFFLINE_CHROMIUM: "1"
+        run: python -B -m unittest discover -s tests -p "test_lan_selftest*.py" -v
       - name: Verify local-only ADB panel and device selection
         env:
           TVBOX_REQUIRE_BROWSER_TESTS: "1"
