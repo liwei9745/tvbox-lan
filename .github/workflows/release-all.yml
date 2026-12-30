@@ -15,6 +15,8 @@ env:
 
 jobs:
   desktop:
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright
     strategy:
       fail-fast: false
       matrix:
@@ -52,26 +54,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r player/requirements.txt pyinstaller
-      - name: Install browser runtime for bundled probe (optional, best-effort)
+      - name: Install required browser runtime into the staging cache
         shell: bash
         run: |
-          python -m pip install -r tools/requirements-browser.txt \
-            && python -m playwright install --only-shell chromium \
-            && echo "PLAYWRIGHT_BROWSERS_PATH=${{ github.workspace }}/ms-playwright" >> "$GITHUB_ENV" \
-            || echo "::warning::playwright headless shell unavailable; browser probe will degrade"
+          python -m pip install -r tools/requirements-browser.txt
+          python -m playwright install --only-shell chromium
       - name: Build bundled server (PyInstaller)
         run: pyinstaller --clean --noconfirm server/pyinstaller.spec
         env:
           PYTHONIOENCODING: utf-8
-      - name: Bundle browser runtime into dist (if installed)
-        shell: bash
-        run: |
-          if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$PLAYWRIGHT_BROWSERS_PATH" ]; then
-            cp -r "$PLAYWRIGHT_BROWSERS_PATH" dist/tvbox-lan-server/ms-playwright
-            du -sh dist/tvbox-lan-server/ms-playwright || true
-          else
-            echo "no bundled browser runtime"
-          fi
+      - name: Verify frozen browser runtime without system Python or host cache
+        run: python scripts/verify_bundled_probe.py dist/tvbox-lan-server --stage
       - name: Build/zip standalone server on macOS
         if: matrix.platform == 'mac'
         run: |
@@ -80,6 +73,19 @@ jobs:
           cp server/start-macos.command dist/tvbox-lan-server/Start-TVBox-LAN.command
           chmod +x dist/tvbox-lan-server/Start-TVBox-LAN.command
           cd dist && zip -r tvbox-lan-server-macos-arm64.zip tvbox-lan-server
+      - name: Verify extracted standalone ZIP
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/standalone-extracted"
+          mkdir -p "$folder"
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            tar -xf dist/tvbox-lan-server-*.zip -C "$folder"
+          else
+            unzip -q dist/tvbox-lan-server-*.zip -d "$folder"
+          fi
+          python scripts/verify_bundled_probe.py "$folder/tvbox-lan-server"
       - name: Upload standalone server artifact (macOS)
         if: matrix.platform == 'mac'
         uses: actions/upload-artifact@v4
@@ -156,6 +162,8 @@ jobs:
           $srvExe  = Join-Path $srvDir "tvbox-lan-server.exe"
           if (-not (Test-Path $srvExe)) { throw "缺少内置服务端: $srvExe" }
           Write-Host "Server exe: $srvExe ($([math]::Round((Get-Item $srvExe).Length/1MB,1)) MB)"
+          python scripts/verify_bundled_probe.py "$srvDir"
+          if ($LASTEXITCODE) { throw "已安装的桌面端浏览器自检失败" }
           # 直接运行服务端，验证 /api/state 就绪（绕过 Electron GUI）
           $srvProc = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
             -WorkingDirectory $srvDir -PassThru -NoNewWindow
@@ -238,6 +246,25 @@ jobs:
           else
             test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo 'no AppImage'; exit 1)
             test -f apps/tvbox-lan-desktop/dist/*.deb || (echo 'no deb'; exit 1)
+          fi
+      - name: Verify browser in packaged Unix desktop binaries
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/apps/tvbox-lan-desktop/dist"
+          if [[ "$RUNNER_OS" = macOS ]]; then
+            mount="$RUNNER_TEMP/tvbox-dmg"
+            mkdir -p "$mount"
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$out"/*.dmg
+            trap 'hdiutil detach "$mount"' EXIT
+            python scripts/verify_bundled_probe.py "$mount"/*.app/Contents/Resources/server
+          else
+            deb="$RUNNER_TEMP/tvbox-deb"
+            dpkg-deb -x "$out"/*.deb "$deb"
+            python scripts/verify_bundled_probe.py "$deb"/opt/*/resources/server
+            (cd "$RUNNER_TEMP" && "$out"/*.AppImage --appimage-extract >/dev/null)
+            python scripts/verify_bundled_probe.py "$RUNNER_TEMP/squashfs-root/resources/server"
           fi
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -380,6 +407,8 @@ jobs:
           if-no-files-found: error
 
   standalone:
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright
     strategy:
       fail-fast: false
       matrix:
@@ -414,27 +443,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r player/requirements.txt pyinstaller
-      - name: Install browser runtime for bundled probe (optional, best-effort)
+      - name: Install required browser runtime into the staging cache
         shell: bash
         run: |
-          python -m pip install -r tools/requirements-browser.txt \
-            && python -m playwright install --only-shell chromium \
-            && echo "PLAYWRIGHT_BROWSERS_PATH=${{ github.workspace }}/ms-playwright" >> "$GITHUB_ENV" \
-            || echo "::warning::playwright headless shell unavailable; browser probe will degrade"
+          python -m pip install -r tools/requirements-browser.txt
+          python -m playwright install --only-shell chromium
       - name: Build with PyInstaller
         run: |
           pyinstaller --clean --noconfirm server/pyinstaller.spec
         env:
           PYTHONIOENCODING: utf-8
-      - name: Bundle browser runtime into dist (if installed)
-        shell: bash
-        run: |
-          if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$PLAYWRIGHT_BROWSERS_PATH" ]; then
-            cp -r "$PLAYWRIGHT_BROWSERS_PATH" dist/tvbox-lan-server/ms-playwright
-            du -sh dist/tvbox-lan-server/ms-playwright || true
-          else
-            echo "no bundled browser runtime"
-          fi
+      - name: Verify frozen browser runtime without system Python or host cache
+        run: python scripts/verify_bundled_probe.py dist/tvbox-lan-server --stage
       - name: Add launcher scripts (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -475,6 +495,18 @@ jobs:
         if: matrix.platform != 'windows'
         run: |
           cd dist && zip -r tvbox-lan-server-${{ matrix.platform }}-${{ matrix.arch }}.zip tvbox-lan-server
+      - name: Verify extracted standalone ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/standalone-extracted"
+          mkdir -p "$folder"
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            tar -xf dist/tvbox-lan-server-*.zip -C "$folder"
+          else
+            unzip -q dist/tvbox-lan-server-*.zip -d "$folder"
+          fi
+          python scripts/verify_bundled_probe.py "$folder/tvbox-lan-server"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -552,4 +584,3 @@ jobs:
             dist/*.deb
             dist/*.apk
             dist/*.zip
-

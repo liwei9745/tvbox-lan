@@ -132,6 +132,9 @@ UIFILE = os.path.join(ADMIN_DIR, "ui.html")
 APP_VERSION = os.environ.get("APP_VERSION", "2026.12.07")
 REPO_URL = "https://github.com/liwei9745/tvbox-lan"
 PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
+# Only packaged standalone servers own a private probe by default. Explicit remote
+# URLs and an explicitly empty value remain administrator-controlled.
+_BUNDLED_PROBE = bool(getattr(sys, "frozen", False) and os.environ.get("TVBOX_STANDALONE") == "1")
 BROWSER_PROBE = os.environ.get("BROWSER_PROBE", "http://172.17.0.1:18093").rstrip("/")
 BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
 # 开箱即用：BROWSER_PROBE_AUTOSTART=1（默认）时，若探针不可达且本机存在
@@ -4133,6 +4136,46 @@ def _browser_probe_local_base():
     return ""
 
 
+def _configure_bundled_probe():
+    global BROWSER_PROBE, BROWSER_PROBE_TOKEN
+    if not _BUNDLED_PROBE or "BROWSER_PROBE" in os.environ:
+        return
+    BROWSER_PROBE = ""
+    if not BROWSER_PROBE_AUTOSTART:
+        return
+    try:
+        # Desktop and standalone may coexist; do not attach to another instance.
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+    except OSError:
+        return  # Optional probe failure must not block the main service.
+    BROWSER_PROBE = "http://127.0.0.1:%d" % port
+    BROWSER_PROBE_TOKEN = os.urandom(32).hex()
+
+
+def _supervise_bundled_probe(stop):
+    while not stop.is_set():
+        _browser_probe_ensure_running()
+        if stop.wait(5):
+            break
+
+
+def _shutdown_bundled_probe():
+    with _BROWSER_PROBE_PROC_LOCK:
+        proc = _BROWSER_PROBE_PROC["proc"]
+        _BROWSER_PROBE_PROC["proc"] = None
+    if proc is None:
+        return
+    if proc.stdin:
+        proc.stdin.close()
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def _browser_probe_ensure_running():
     """Best-effort local autostart of tools/browser-probe.py (open-the-box mode).
 
@@ -4145,27 +4188,31 @@ def _browser_probe_ensure_running():
     base = _browser_probe_local_base()
     if not base:
         return
-    # admin.py 与 tools/ 在源码树中同级；打包/容器布局由 entrypoint 负责启动，
-    # 这里对两种可能都做一次尝试。
-    candidates = [
-        os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "browser-probe.py")),
-        os.path.normpath(os.path.join(ADMIN_DIR, "tools", "browser-probe.py")),
-        "/opt/tvbox/browser-probe.py",
-    ]
-    probe_py = next((p for p in candidates if os.path.isfile(p)), "")
-    if not probe_py:
-        return
-    try:
-        importlib.import_module("playwright")
-    except Exception:
-        return
-    if getattr(sys, "frozen", False):
-        # 打包后的 sys.executable 是服务端 exe 而不是 python，无法这样拉起探针；
-        # 由启动脚本 start-*.bat/.sh/.command 预置环境并直接运行包内探针。
-        return
+    if _BUNDLED_PROBE:
+        command = [sys.executable, "--browser-probe"]
+        workdir = os.path.dirname(sys.executable)
+    else:
+        if getattr(sys, "frozen", False):
+            return
+        candidates = [
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "browser-probe.py"),
+            os.path.join(ADMIN_DIR, "tools", "browser-probe.py"),
+            "/opt/tvbox/browser-probe.py",
+        ]
+        probe_py = next((p for p in candidates if os.path.isfile(p)), "")
+        if not probe_py:
+            return
+        try:
+            importlib.import_module("playwright")
+        except Exception:
+            return
+        command = [sys.executable, "-B", probe_py]
+        workdir = os.path.dirname(probe_py)
     with _BROWSER_PROBE_PROC_LOCK:
         proc = _BROWSER_PROBE_PROC.get("proc")
         if proc is not None and proc.poll() is not None:
+            if _BUNDLED_PROBE and proc.stdin:
+                proc.stdin.close()
             _BROWSER_PROBE_PROC["proc"] = None
             proc = None
         if proc is not None:
@@ -4188,10 +4235,13 @@ def _browser_probe_ensure_running():
             kw = {}
             if os.name != "nt":
                 kw["start_new_session"] = True
+            if _BUNDLED_PROBE:
+                kw["env"] = dict(os.environ, BROWSER_PROBE_TOKEN=BROWSER_PROBE_TOKEN,
+                                 TVBOX_PROBE_WATCH_STDIN="1")
             proc = subprocess.Popen(
-                [sys.executable, "-B", probe_py, "--host", "127.0.0.1", "--port", str(port)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, cwd=os.path.dirname(probe_py), **kw)
+                command + ["--host", "127.0.0.1", "--port", str(port)],
+                stdin=subprocess.PIPE if _BUNDLED_PROBE else subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=workdir, **kw)
             _BROWSER_PROBE_PROC["proc"] = proc
             _BROWSER_PROBE_PROC["ts"] = time.time()
         except Exception:
@@ -12905,6 +12955,21 @@ def start_server():
 
 
 def main():
+    _configure_bundled_probe()
+    if not (_BUNDLED_PROBE and BROWSER_PROBE_AUTOSTART and _browser_probe_local_base()):
+        return _serve_admin()
+    stop = threading.Event()
+    worker = threading.Thread(target=_supervise_bundled_probe, args=(stop,), daemon=True)
+    worker.start()
+    try:
+        return _serve_admin()
+    finally:
+        stop.set()
+        worker.join()
+        _shutdown_bundled_probe()
+
+
+def _serve_admin():
     service_state.load_counter(ROOT)
     service_state.clear_failures()
     restarted = False

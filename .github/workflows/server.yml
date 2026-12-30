@@ -10,28 +10,30 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  docker:
-    runs-on: ubuntu-latest
+  verify:
+    # Chromium 启动须在目标 CPU 上验证，不依赖 QEMU。
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      # 标签仅由仓库和 Git ref 生成，两条矩阵分支完全一致。
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      - name: Login to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -43,12 +45,77 @@ jobs:
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=sha,prefix=sha-
-      - name: Build and push
+      - name: Build local image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: server/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          tags: tvbox-lan:verify
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Launch Chromium and render an offline fixture
+        timeout-minutes: 3
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' tvbox-lan:verify)" = "$PLATFORM"
+          docker run --rm -i --pull=never --platform "$PLATFORM" --network none \
+            --no-healthcheck --entrypoint python3 tvbox-lan:verify - --smoke \
+            < tests/test_docker_browser_gate.py
+          arch="${PLATFORM#linux/}"
+          docker tag tvbox-lan:verify "tvbox-lan:verified-$arch"
+          docker save -o "$RUNNER_TEMP/verified-$arch.tar" "tvbox-lan:verified-$arch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.runner }}
+          path: ${{ runner.temp }}/verified-*.tar
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/server-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verified-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified
+      - name: Load both verified images without rebuilding
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            docker load -i "$RUNNER_TEMP/verified/verified-$arch.tar"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "tvbox-lan:verified-$arch")" = "linux/$arch"
+          done
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested platforms and multi-arch tags
+        env:
+          TAGS: ${{ needs.verify.outputs.tags }}
+        run: |
+          set -euo pipefail
+          tags=()
+          while IFS= read -r tag; do
+            if [[ -n "$tag" ]]; then tags+=(-t "$tag"); fi
+          done <<< "$TAGS"
+          test "${#tags[@]}" -gt 0
+          sources=()
+          for arch in amd64 arm64; do
+            ref="$REGISTRY/${IMAGE_NAME,,}:verified-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch"
+            docker tag "tvbox-lan:verified-$arch" "$ref"
+            docker push "$ref"
+            sources+=("$ref")
+          done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"

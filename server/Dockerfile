@@ -14,13 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     JS_DEV=http://127.0.0.1:18097 \
     JSDEV_HOST=0.0.0.0
 
-# 浏览器嗅探（可选，开箱即用）：Playwright + Chromium headless shell 的系统依赖库。
-# 仅装 headless shell（不装完整 Chromium），失败或不需要时可设 BROWSER_PROBE_AUTOSTART=0 关闭。
+# 浏览器系统库由下方 Playwright --with-deps 按发行版和架构安装。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nginx curl ca-certificates tzdata libstdc++6 libatomic1 \
-      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-      libxkbcommon0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 \
-      libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default
 
@@ -34,9 +30,9 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt -r /tmp/requirements-bro
     && rm /tmp/requirements.txt /tmp/requirements-browser.txt \
     && mkdir -p /opt/ms-playwright \
     && python3 -m playwright install --with-deps --only-shell chromium \
-    || echo "[dockerfile] playwright headless shell install failed; browser probe will degrade gracefully"
+    && rm -rf /var/lib/apt/lists/*
 
-# 允许 headless shell 以 root 运行并禁用沙箱崩溃
+# 仅运行时允许通过 BROWSER_PROBE_AUTOSTART=0 关闭探针；安装失败必须中止构建。
 ENV BROWSER_PROBE_HOST=127.0.0.1
 ENV BROWSER_PROBE_PORT=18093
 ENV BROWSER_PROBE_AUTOSTART=1

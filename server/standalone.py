@@ -6,6 +6,8 @@
   tvbox-lan-server.exe                启动服务并打开浏览器
   tvbox-lan-server.exe --port 18090   指定后台端口（默认 18090）
   tvbox-lan-server.exe --no-browser   不自动打开浏览器
+  tvbox-lan-server.exe --browser-probe --host 127.0.0.1 --port 18093  独立浏览器探针
+  tvbox-lan-server.exe --browser-selftest  离线检查 Chromium、JS 和 DOM
   tvbox-lan-server.exe --tvbox-runner 内部：作为单源执行器子进程（供 player.py 调用）
 
 源码直接运行（同一进程启动管理后台 + 试播服务 + Node 执行器，无需单独部署）：
@@ -304,7 +306,57 @@ def open_browser_later(url, delay=2.0):
     threading.Thread(target=_go, daemon=True).start()
 
 
+def _configure_browser_runtime():
+    # PyInstaller 6: Python/driver 在 _MEIPASS，浏览器缓存随可执行文件分发。
+    # 源码模式保留 Playwright 自己的平台缓存目录。
+    if getattr(sys, "frozen", False) and not os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip():
+        app_dir = os.path.dirname(os.path.realpath(sys.executable))
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.path.join(app_dir, "ms-playwright")
+
+
+def _watch_probe_parent():
+    # Read the pipe directly: a blocked buffered read can deadlock interpreter shutdown.
+    try:
+        while os.read(0, 4096):
+            pass
+    except OSError:
+        pass
+    os._exit(0)  # Parent closed its pipe or died; stop even if serve_forever is blocked.
+
+
+def run_browser_probe(argv):
+    import runpy
+    script = os.path.join(_res_dir(), "tools", "browser-probe.py")
+    probe = runpy.run_path(script)
+    if os.environ.get("TVBOX_PROBE_WATCH_STDIN") == "1":
+        threading.Thread(target=_watch_probe_parent, daemon=True).start()
+    return probe["main"](argv)
+
+
+def browser_selftest():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(offline=True)
+            page = context.new_page()
+            page.set_content("<output id=result></output>"
+                             "<script>document.querySelector('#result').textContent = 6 * 7</script>")
+            if page.text_content("#result") != "42":
+                raise RuntimeError("Chromium offline JS/DOM self-test failed")
+        finally:
+            browser.close()
+    print("TVBOX_BROWSER_SELFTEST_OK", flush=True)
+
+
 def main():
+    _configure_browser_runtime()
+    if sys.argv[1:2] == ["--browser-probe"]:
+        raise SystemExit(run_browser_probe(sys.argv[2:]))
+    if sys.argv[1:2] == ["--browser-selftest"]:
+        browser_selftest()
+        return
     if len(sys.argv) >= 2 and sys.argv[1] == "--tvbox-runner":
         run_runner()
         return
