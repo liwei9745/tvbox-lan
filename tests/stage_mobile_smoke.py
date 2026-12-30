@@ -337,6 +337,16 @@ def check_js_cancellation(browser, mobile=False, *, tv=False, cold=False):
         context.route(cancel_url, lambda r: cancels.append(r))
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def wait_route(lst, n):
+            # expect_request can resolve before the route handler has appended; wait deterministically
+            # for the Route object we will later fulfill (avoids Chromium timing races in CI).
+            for _ in range(100):
+                if len(lst) >= n:
+                    return
+                page.wait_for_timeout(20)
+            raise AssertionError("route handler did not record request #%d" % n)
+
         page.goto(ORIGIN + "/?nosse=1#/stage")
         button = page.locator('[data-check="other"]')
         row = button.locator("xpath=ancestor::tr")
@@ -368,6 +378,8 @@ def check_js_cancellation(browser, mobile=False, *, tv=False, cold=False):
             activate()
         assert cancel.value.method == "POST"
         assert cancel.value.post_data_json == {"jobId": scan_body["jobId"]}
+        wait_route(scans, 1)
+        wait_route(cancels, 1)
         expect(button).to_have_text("正在取消…")
         expect(button).to_have_attribute("aria-disabled", "true")
         if tv:
@@ -387,6 +399,7 @@ def check_js_cancellation(browser, mobile=False, *, tv=False, cold=False):
         rerun_body = rerun.value.post_data_json
         assert rerun_body["keys"] == scan_body["keys"]
         assert rerun_body["jobId"] and rerun_body["jobId"] != scan_body["jobId"]
+        wait_route(scans, 2)
         scans[1].fulfill(json={"ok": True, "okCount": 1})
         expect(row.get_by_role("status")).to_contain_text("JS 首页预检通过")
         if tv:
