@@ -19,7 +19,7 @@ export default async function togglesPage(root){
     card("源开关",
       '<div class="hint" style="margin-bottom:10px;line-height:1.6">这里列出 <b>已启用</b> 和 <b>已停用</b> 的全部源。打开开关即启用（会重新进入 TVBox / OK影视 / 天光云影 / ArcaneTV 等发布配置），关闭即停用（不再发布）。从「导入源 → 从地址导入」导入 ArcaneTV 的 JSON 配置后，里面的源也会出现在这里。</div>' +
       '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">' +
-        '<input id="tgQ" placeholder="搜索名称 / key / 分组…" style="flex:1;min-width:200px;max-width:320px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<input id="tgQ" data-tv-down="#tgList [data-tg]:enabled" placeholder="搜索名称 / key / 分组…" style="flex:1;min-width:200px;max-width:320px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
         '<div class="seg" id="tgSeg">' +
           '<button class="seg-btn on" data-f="all">全部</button>' +
           '<button class="seg-btn" data-f="enabled">已启用</button>' +
@@ -94,6 +94,9 @@ export default async function togglesPage(root){
     if(!cb) return;
     const key = cb.dataset.tg;
     const enabling = cb.checked;
+    const list = cb.closest("#tgList");
+    const restore = window.__tvNav?.active && document.activeElement === cb;
+    const index = restore ? Array.from(list.querySelectorAll("[data-tg]")).indexOf(cb) : -1;
     cb.disabled = true;
     try{
       if(enabling){
@@ -107,6 +110,14 @@ export default async function togglesPage(root){
       cb.checked = !cb.checked;
       cb.disabled = false;
       toast(err.message || "操作失败", true);
+    }finally{
+      // 启停后列表会重排；留在原行附近，用户已移走或切页时不抢焦点。
+      if(restore && list.isConnected && document.activeElement === document.body){
+        const rows = list.querySelectorAll("[data-tg]");
+        const target = rows[Math.min(index, rows.length - 1)] || $("#tgQ");
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:"center", inline:"nearest"});
+      }
     }
   });
 

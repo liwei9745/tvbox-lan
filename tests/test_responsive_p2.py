@@ -13,9 +13,9 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230u", "tv.css?v=20261230u"]
+        order = ["touch.css?v=20261230u", "tv.css?v=20261230w"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261230u", app)
+        self.assertIn("tv.css?v=20261230w", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",

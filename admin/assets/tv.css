@@ -93,6 +93,9 @@ html.tv-mode #provReset{min-height:56px;font-size:19px}
 
 /* checkbox / switch：可见框/轨道不变，命中区 56px；整行 label 同高。 */
 html.tv-mode .switch{width:56px;height:56px;align-items:center;justify-content:center}
+/* 空白透明输入也必须有真实几何尺寸；旧 WebView 不支持 :focus-visible。 */
+html.tv-mode .switch input[type="checkbox"]{top:0;left:0;margin:0;width:100%;height:100%}
+html.tv-mode .switch input:focus + i{box-shadow:0 0 0 3px var(--accent),0 0 0 7px rgba(90,162,255,.25)}
 html.tv-mode .switch i{inset:auto;top:50%;left:50%;width:40px;height:22px;transform:translate(-50%,-50%)}
 html[data-ui-theme="apple"].tv-mode .switch{width:56px;min-width:56px}
 html[data-ui-theme="apple"].tv-mode .switch i{width:51px;height:31px}

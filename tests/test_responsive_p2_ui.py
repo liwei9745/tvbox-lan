@@ -259,6 +259,28 @@ class ResponsiveP2UiTests(unittest.TestCase):
                         "the focused row's 更多 must be expanded after OK")
         self._assert_clean(errors, unexpected)
 
+    def test_tv_source_switches_are_visible_to_dpad(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(theme)
+                page.route(ORIGIN + "/api/sites", lambda r: r.fulfill(json={"ok": True}))
+                page.evaluate("location.hash = '#/toggles'")
+                page.wait_for_selector("#tgQ:focus")
+                page.keyboard.press("ArrowDown")
+                first = page.locator("#tgList [data-tg]").first
+                self.assertTrue(first.evaluate("el => el === document.activeElement && el.offsetWidth >= 56 && el.offsetHeight >= 56"))
+                self.assertNotEqual(first.evaluate("el => getComputedStyle(el.nextElementSibling).boxShadow"), "none")
+                page.keyboard.press("ArrowDown")
+                second = page.locator("#tgList [data-tg]").nth(1)
+                self.assertTrue(second.evaluate("el => el === document.activeElement"))
+                old = second.element_handle()
+                with page.expect_request(ORIGIN + "/api/sites"):
+                    page.keyboard.press("Enter")
+                old.wait_for_element_state("hidden")
+                page.wait_for_selector("#tgList [data-tg]:focus")
+                self.assertTrue(second.evaluate("el => el === document.activeElement"))
+                self._assert_clean(errors, unexpected)
+
     def test_tv_primary_focus_guides_and_clients_autofocus(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("location.hash = '#/stage'")
