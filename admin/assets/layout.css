@@ -56,8 +56,8 @@
   .topbar{padding:12px 14px}
   .content{padding:14px 14px 30px}
   .drawer{width:100vw}
-  .btn{min-height:44px}
-  .chip{min-height:40px}
+  .btn{min-height:max(44px,var(--tap-min))}
+  .chip{min-height:max(40px,var(--tap-min))}
 }
 
 /* 可访问性：跳过导航 */
@@ -69,7 +69,7 @@
 .brand .brand-text{min-width:0;flex:1}
 .nav-root{display:flex;flex-direction:column}
 .nav-group .lbl{font-size:12px;font-weight:600;letter-spacing:.08em;opacity:1;color:var(--muted)}
-.nav a{display:flex;align-items:center;gap:10px;min-height:40px}
+.nav a{display:flex;align-items:center;gap:10px;min-height:max(40px,var(--tap-min))}
 .nav a .ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;color:var(--muted);
   transition:color var(--dur-1) var(--ease)}
@@ -85,7 +85,7 @@
 
 @media (max-width:768px){
   .nav a .ico{width:16px;height:16px}
-  .nav a{min-height:44px}
+  .nav a{min-height:max(44px,var(--tap-min))}
   .nav a.ext::after{display:none}
   .topbar .eyebrow{display:none}
 }
@@ -105,17 +105,17 @@
 }
 
 /* ===== 侧栏折叠（rail）与移动端抽屉 ===== */
-.nav-toggle{display:grid;place-items:center;width:34px;height:34px;margin-left:auto;
+.nav-toggle{display:grid;place-items:center;width:max(34px,var(--tap-min));height:max(34px,var(--tap-min));margin-left:auto;
   background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
 .nav-toggle:hover{color:var(--text);border-color:var(--line-2)}
-.nav-open{display:none;place-items:center;width:44px;height:44px;margin-right:6px;
+.nav-open{display:none;place-items:center;width:max(44px,var(--tap-min));height:max(44px,var(--tap-min));margin-right:6px;
   background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text-2)}
 .sidebar.rail{width:64px;flex:0 0 64px;padding-left:8px;padding-right:8px}
 .sidebar.rail .brand-text{display:none}
 .sidebar.rail .nav-group .lbl{display:none}
 .sidebar.rail .nav a .nav-text,
 .sidebar.rail .nav a span:not(.ico){display:none}
-.sidebar.rail .nav a{justify-content:center;padding:8px 0;min-height:40px}
+.sidebar.rail .nav a{justify-content:center;padding:8px 0;min-height:max(40px,var(--tap-min))}
 .sidebar.rail .nav a.on::before{left:-8px}
 .sidebar.rail .nav-toggle{margin:0 auto}
 .sidebar.rail .sidebar-foot{display:none}
@@ -133,7 +133,7 @@
   .sidebar .nav-group{display:block;margin-top:6px}
   .sidebar .nav-group .lbl{display:block}
   .sidebar .nav{flex-direction:column;gap:4px}
-  .sidebar .nav a{min-height:44px;padding:10px 12px}
+  .sidebar .nav a{min-height:max(44px,var(--tap-min));padding:10px 12px}
   .sidebar .nav a .ico{width:18px;height:18px}
   .nav-toggle{display:none}
   .nav-open{display:grid}
@@ -146,7 +146,7 @@
 .ico{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:36px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);
+  min-height:max(36px,var(--tap-min));padding:7px 12px;border-radius:8px;border:1px solid var(--line);
   background:var(--surface-2);color:var(--text-2);font-size:var(--fs-sm)}
 .icon-btn:hover{color:var(--text);border-color:var(--line-2)}
 .nav-toggle .ico{width:16px;height:16px}
@@ -192,7 +192,7 @@
 .help-wrap{position:relative}
 .help-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:208px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:70}
 .help-menu[hidden]{display:none}
-.help-menu a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;border-radius:8px;color:var(--text);text-decoration:none;font-size:var(--fs-sm);min-height:42px}
+.help-menu a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 11px;border-radius:8px;color:var(--text);text-decoration:none;font-size:var(--fs-sm);min-height:max(42px,var(--tap-min))}
 .help-menu a:hover,.help-menu a:focus-visible{background:var(--surface-3);outline:2px solid var(--ring);outline-offset:-2px}
 .help-menu .ext{color:var(--muted);font-size:13px}
 .help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:12px;color:var(--muted);line-height:1.55}
@@ -203,8 +203,8 @@
   .topbar h1{font-size:18px;white-space:nowrap}
   .topbar .sub{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
   .topbar .meta{gap:5px;font-size:12.5px;flex-shrink:0}
-  .topbar .meta .icon-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap;min-height:44px}
-  .topbar .nav-open{min-height:44px;min-width:44px}
+  .topbar .meta .icon-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap;min-height:max(44px,var(--tap-min))}
+  .topbar .nav-open{min-height:max(44px,var(--tap-min));min-width:max(44px,var(--tap-min))}
   .topbar .meta .kbd-hint{display:none}
   .topbar .meta #metaSites{display:none}
 }

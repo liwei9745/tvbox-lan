@@ -1,8 +1,10 @@
-# Roadmap: TVBox-LAN — 检测质量 P0 → P1 观测与嗅探
+# Roadmap: TVBox-LAN — 检测质量 P0 → P1 观测与嗅探 + 多端 P0 体验
 
 ## Overview
 
 在 v0.3.53 稳定基线上，按 P0-1 → P0-2 → P0-3 的顺序提升检测的可信度与可解释性：先把现有 evidence 汇总成可排序的健康分（影子模式），再补强媒体真解码与错误分类，最后加固网络层的抗误判与 DoH 复验。每个阶段独立可发布、可回滚，不改变现有发布与更新流程。
+
+Phase 6 起进入多端响应式与可访问性系列（v0.6）：P0 先落非 TV 触控命中区与弹层焦点基线；P1 平板导航档位/Android 系统栏与 P2 TV 10-foot 另行规划。
 
 ## Phases
 
@@ -11,6 +13,7 @@
 - [x] **Phase 3: P0-3 抗误判网络层** — gzip/截断/退避重试、DoH 钉 IP 复验、CMS 探测内聚
 - [x] **Phase 4: P1-1 健康趋势面板** — 每日健康快照、趋势 API、趋势页与资源库 sparkline
 - [x] **Phase 5: P1-2 浏览器播放嗅探** — 可选 Playwright 嗅探 sidecar、分享页媒体嗅探、解析检查回退与 UI
+- [x] **Phase 6: P0 多端触控命中区与弹层可访问性基线** — 非 TV 44/48px 触控、抽屉/搜索焦点陷阱与返回键、hover/focus 分级、回归测试
 
 ## Phase Details
 
@@ -85,10 +88,24 @@ Plans:
 Plans:
 - [x] 05-01: browser-probe sidecar、admin 集成/回退、浏览器嗅探页面与测试文档
 
+### Phase 6: P0 多端触控命中区与弹层可访问性基线
+**Goal**: 在非 TV 的手机/平板/桌面建立 44px（`pointer: coarse` 为 48px）触控命中区基线；抽屉与全局搜索具备 Tab 焦点陷阱、背景 inert、关闭归还与返回键关闭；hover 位移受能力媒体守卫并具 focus parity。不改变 TV 10-foot 几何与信息架构。
+**Depends on**: Phase 5
+**Requirements**: RSP-01, RSP-02, RSP-03, RSP-04
+**Success Criteria** (what must be TRUE):
+  1. 390/600/768/834/1024（coarse）与 1440（fine）选中控件全部 ≥48/44px；TV 几何不变。
+  2. 抽屉/搜索 Tab 30 次不逃逸，Escape/遮罩/返回键关闭并归还焦点；搜索接入 history，结果跳转不留空搜索层。
+  3. 320 与 844×390 真实页面/组件矩阵无页面横向滚动；390px 资源库操作不被裁切。
+  4. hover 抬升受 `hover:hover` 守卫并有 focus 等价；静态/浏览器回归 + 既有单测与 TV 冒烟通过。
+**Plans**: 1 plan
+
+Plans:
+- [x] 06-01: 触控 floor（tokens/touch/max）、focus-trap 与抽屉/搜索接入、hover 守卫、静态+Playwright 回归、CI/文档
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -97,3 +114,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | 3. P0-3 抗误判网络层 | 1/1 | Complete | 2026-12-29 |
 | 4. P1-1 健康趋势面板 | 1/1 | Complete | 2026-12-29 |
 | 5. P1-2 浏览器播放嗅探 | 1/1 | Complete | 2026-12-29 |
+| 6. P0 多端触控命中区与弹层可访问性基线 | 1/1 | Complete | 2026-12-30 |

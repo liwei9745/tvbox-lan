@@ -43,6 +43,15 @@
 - [x] **BRW-03**: 新增「浏览器嗅探」页面：服务状态、URL 嗅探结果、解析候选源扫描与回退结果、不可用安装提示；导航/路由与移动/TV 可用。
 - [x] **BRW-04**: 本地测试页/Playwright（不可用时 skip）与 mock 服务/UI 静态/浏览器测试通过；补充 sidecar 安装与隐私/安全说明。
 
+## v0.6 Requirements (P0 多端响应式与可访问性)
+
+### Touch & Focus Baseline (P0)
+
+- [x] **RSP-01**: 非 TV 控件建立 44px（桌面）/ 48px（`pointer: coarse` 手机、平板）命中区基线：`.btn`/`.btn.sm`、icon 按钮、chip、seg/subtab、select/input/textarea、表格行操作、侧栏/帮助菜单、主题切换、checkbox/switch 整行 label；用 `max()` 只升不降，不改变既有大尺寸与视觉轨道。
+- [x] **RSP-02**: 抽屉与全局搜索统一 `trapFocus`：Tab/Shift+Tab 循环、背景 `inert` + `aria-hidden`、关闭/遮罩/Escape 归还焦点；搜索接入 history，Android 返回键先关闭弹层，结果跳转不留空搜索历史。
+- [x] **RSP-03**: 卡片/磁贴 hover 抬升与阴影只在 `(hover: hover) and (pointer: fine)` 生效；`.card-hover`、`.lib-card`、`.adv-tile`、Apple `.quick-link.card` 提供 focus-visible/focus-within 等价反馈；TV `tv-mode` 几何与 D-pad 路径不变（P2 再处理）。
+- [x] **RSP-04**: 新增静态契约测试（6 项）与 Playwright 回归（3 项：390/600/768/834/1024 coarse 48px、1440 fine 44px、320/844×390 无横向滚动、抽屉/搜索 30 次 Tab 循环）；纳入 CI browser-smoke；既有全量单测与 stage/TV 冒烟通过；补文档与 GSD 记录。
+
 ## v2 Requirements
 
 - 直播源多维测速排序、循环广告识别、冻结/解冻回归
@@ -67,13 +76,15 @@
 | NET-01..04 | Phase 3 | Complete |
 | HTR-01..05 | Phase 4 | Complete |
 | BRW-01..04 | Phase 5 | Complete |
+| RSP-01..04 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 12 total (all complete)
 - v0.5 requirements: 9 total (all complete)
-- Mapped to phases: 21
+- v0.6 requirements: 4 total (all complete)
+- Mapped to phases: 25
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-29 — v0.5.0 P1 complete (health trends + browser sniff); 375 tests passing; PR pending merge/release.*
+*Last updated: 2026-12-30 — P0 多端响应式与可访问性基线完成（触控 44/48px、弹层焦点、hover/focus、440 项测试通过）。*

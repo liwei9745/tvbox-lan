@@ -63,7 +63,7 @@ class MobileEditionTests(unittest.TestCase):
         css = (ROOT / 'admin/assets/pages.css').read_text(encoding='utf-8')
         self.assertIn('#healthChips .chips{display:grid', css)
         self.assertIn('#libChips .chips{display:grid', css)
-        self.assertIn('#libChips .chip{justify-content:center;min-height:40px', css)
+        self.assertIn('#libChips .chip{justify-content:center;min-height:max(40px,var(--tap-min));', css)
         self.assertIn('minmax(78px,1fr)', css)
 
     def test_player_client_handoff_falls_back_when_uid_is_blocked(self):

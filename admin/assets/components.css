@@ -1,18 +1,18 @@
 /* 界面主题切换（经典深色 / Apple 风格） */
 .theme-switch{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);flex:0 0 auto}
-.theme-switch button{position:relative;min-height:28px;padding:3px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
+.theme-switch button{position:relative;min-height:max(28px,var(--tap-min));padding:3px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
 .theme-switch button:hover{color:var(--text)}
 .theme-switch button[aria-pressed="true"]{background:var(--surface-3);color:var(--text);font-weight:600}
 .help-theme{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;margin:0 0 4px;border-bottom:1px solid var(--line)}
 .help-theme-label{font-size:11.5px;color:var(--muted)}
 .help-theme-opts{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2)}
-.help-theme-opts button{min-height:28px;padding:3px 9px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:11.5px}
+.help-theme-opts button{min-height:max(28px,var(--tap-min));padding:3px 9px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:11.5px}
 .help-theme-opts button[aria-checked="true"]{background:var(--surface-3);color:var(--text);font-weight:600}
 @media (max-width:768px){.theme-switch{display:none}}
 
 /* ============ 基础组件 ============ */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:38px;padding:8px 16px;border-radius:var(--r-sm);border:1px solid var(--line);
+  min-height:max(38px,var(--tap-min));padding:8px 16px;border-radius:var(--r-sm);border:1px solid var(--line);
   background:var(--surface-2);color:var(--text);font-size:var(--fs-sm);font-weight:500}
 .btn:hover{border-color:var(--line-2);background:var(--surface-3)}
 .btn:active{transform:scale(.975)}
@@ -21,7 +21,7 @@
 .btn.primary:hover{filter:brightness(1.06)}
 .btn.ghost{background:transparent}
 .btn.danger{color:#ffd9d6;border-color:var(--bad-line);background:var(--bad-bg)}
-.btn.sm{min-height:32px;padding:5px 11px;font-size:13px}
+.btn.sm{min-height:max(32px,var(--tap-min));padding:5px 11px;font-size:13px}
 .btn[disabled]{opacity:.45;pointer-events:none}
 
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:20px}
@@ -29,7 +29,10 @@
 .card-title{display:flex;align-items:center;gap:var(--sp-2);margin:0 0 14px;font-size:var(--fs-base);font-weight:600;letter-spacing:.2px}
 .card-title .hint{margin-left:auto;font-weight:400}
 .card-hover{transition:transform var(--dur-2) var(--ease),border-color var(--dur-2) var(--ease),box-shadow var(--dur-2) var(--ease)}
-.card-hover:hover{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 28px rgba(0,0,0,.28)}
+.card-hover:focus-visible{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 28px rgba(0,0,0,.28)}
+@media (hover: hover) and (pointer: fine){
+  .card-hover:hover{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 28px rgba(0,0,0,.28)}
+}
 
 .tag{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
   font-size:12.5px;border:1px solid var(--line);color:var(--text-2);background:var(--surface-2);white-space:nowrap}
@@ -149,4 +152,4 @@ table.tbl.compact th,table.tbl.compact td{padding:7px 10px}
 }
 
 .drawer :focus-visible{outline:3px solid var(--ring);outline-offset:2px}
-.drawer .dhead [data-close],.drawer .dfoot [data-close]{min-width:44px;min-height:40px}
+.drawer .dhead [data-close],.drawer .dfoot [data-close]{min-width:max(44px,var(--tap-min));min-height:max(40px,var(--tap-min))}

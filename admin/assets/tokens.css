@@ -23,6 +23,8 @@
   --fs-xs:12px; --fs-sm:14px; --fs-base:16px; --fs-md:18px; --fs-lg:22px; --fs-xl:28px;
   --lh-body:1.6;
   --sidebar:244px;
+  /* P0 触控下限：桌面 44px；pointer:coarse 在 touch.css 提升到 48px */
+  --tap-min:44px;
 }
 html[data-theme="light"]{
   --bg:#F5F7FB; --bg-deep:#EDF1F7; --surface:#FFFFFF; --surface-2:#F3F6FB; --surface-3:#E9EFF8;

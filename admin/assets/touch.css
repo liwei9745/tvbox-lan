@@ -1,0 +1,47 @@
+/* ============ P0：触控命中区与焦点可见性基线 ============ */
+/* 基础下限 --tap-min:44px 在 tokens.css；coarse pointer（手机/平板）提升到 48px。
+   组件的 min-height / min-width 使用 max(原尺寸, var(--tap-min))，只放大不缩小。
+   P0 范围 = 手机/平板/桌面；TV 10-foot 尺寸与几何由 P2 统一处理，
+   因此 html.tv-mode 下把 floor 置 0（max 规则自动恢复原尺寸），并排除结构性触控规则。 */
+@media (pointer: coarse){
+  :root{--tap-min:48px}
+}
+html.tv-mode{--tap-min:0px}
+
+/* 非 TV：为原先没有尺寸下限的控件补充 44/48 下限（不改 TV 几何） */
+html:not(.tv-mode)[data-ui-theme] .btn,
+html:not(.tv-mode)[data-ui-theme] .icon-btn,
+html:not(.tv-mode)[data-ui-theme] .chip,
+html:not(.tv-mode)[data-ui-theme] .seg-btn,
+html:not(.tv-mode)[data-ui-theme] .theme-switch button,
+html:not(.tv-mode)[data-ui-theme] .help-theme-opts button,
+html:not(.tv-mode)[data-ui-theme] .subtab{min-width:var(--tap-min)}
+html:not(.tv-mode)[data-ui-theme] .chip,
+html:not(.tv-mode)[data-ui-theme] .seg-btn,
+html:not(.tv-mode)[data-ui-theme] .field input,
+html:not(.tv-mode)[data-ui-theme] .field select,
+html:not(.tv-mode)[data-ui-theme] .field textarea{min-height:var(--tap-min)}
+
+/* 文本类表单控件：无组件专属规则时也至少 44/48px（低特异性；已有更大尺寸的 ID/组件规则可覆盖） */
+html:not(.tv-mode) :where(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="range"]), select, textarea){min-height:var(--tap-min)}
+
+/* 复选框：可见框保持 16/18px，整块 label 命中区为 44/48px */
+html:not(.tv-mode)[data-ui-theme] .lib-check{top:0;right:0;width:var(--tap-min);height:var(--tap-min);display:flex;align-items:center;justify-content:center}
+html:not(.tv-mode)[data-ui-theme] .lib-card .lib-head{padding-right:calc(var(--tap-min) - 8px)}
+
+/* 开关：命中区 44/48px；轨道保持 40×22（经典）/ 51×31（Apple），视觉不变 */
+html:not(.tv-mode)[data-ui-theme] .switch{width:var(--tap-min);height:var(--tap-min);align-items:center;justify-content:center}
+html:not(.tv-mode)[data-ui-theme] .switch i{inset:auto;top:50%;left:50%;width:40px;height:22px;transform:translate(-50%,-50%)}
+html:not(.tv-mode)[data-ui-theme="apple"] .switch{width:51px;min-width:51px}
+html:not(.tv-mode)[data-ui-theme="apple"] .switch i{width:51px;height:31px}
+
+/* 含 checkbox / radio 的整行 label（如“参与搜索”、客户端开关行、复选框行） */
+html:not(.tv-mode)[data-ui-theme] label.row:has(input[type="checkbox"]:not(.lib-cb)),
+html:not(.tv-mode)[data-ui-theme] label.row:has(input[type="radio"]){min-height:var(--tap-min)}
+
+/* 固定顶栏/底部导航让出滚动余量：focus / tap 自动滚动时不把控件压在栏下（非 TV） */
+html:not(.tv-mode) :where(.content a[href], .content button, .content input, .content select, .content textarea,
+  .content summary, .content .chip, .content .switch, .content .lib-check){
+  scroll-margin-block-start: 84px;
+  scroll-margin-block-end: calc(80px + env(safe-area-inset-bottom));
+}

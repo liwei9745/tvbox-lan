@@ -237,7 +237,7 @@ export default async function stagePage(root){
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
-    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:44px" id="capRefresh">刷新能力</button></div>' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:max(44px,var(--tap-min))" id="capRefresh">刷新能力</button></div>' +
       '<div class="row" id="quickBar" role="status" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
         '<span class="spin" id="quickSpin"></span>' +
         '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
@@ -963,7 +963,7 @@ function paintRows(){
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
       '<td><div class="row">' +
-        '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (x.sourceType === "js" ? ' data-js-precheck style="min-height:44px"' : '') + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
+        '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (x.sourceType === "js" ? ' data-js-precheck style="min-height:max(44px,var(--tap-min))"' : '') + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
         '<button class="btn ghost sm" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
         (x.hasPlaybackCandidate && runtime.capabilities?.localPlaybackTest ? '<button class="btn ghost sm" data-playback="' + esc(x.key) + '">本机实播</button>' : "") +
         '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +

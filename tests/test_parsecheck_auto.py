@@ -300,8 +300,8 @@ class ParsecheckAutoTests(unittest.TestCase):
                        ".adv-grid{", ".adv-check{", "@media (max-width:640px)"):
             self.assertIn(needle, css)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        self.assertIn("pages.css?v=20261229", app)
-        self.assertIn("stage.js?v=20261229", app)
+        self.assertIn("pages.css?v=20261230", app)
+        self.assertIn("stage.js?v=20261230", app)
 
 
 if __name__ == "__main__":

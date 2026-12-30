@@ -61,10 +61,13 @@ body{overflow-x:hidden}
 
 /* 资源库卡片网格 */
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
-.lib-card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);
+.lib-card{position:relative;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);
   padding:16px 16px 14px;display:flex;flex-direction:column;gap:2px;cursor:pointer;
   transition:transform var(--dur-2) var(--ease),border-color var(--dur-2) var(--ease),box-shadow var(--dur-2) var(--ease)}
-.lib-card:hover{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 26px rgba(0,0,0,.28)}
+.lib-card:focus-within{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 26px rgba(0,0,0,.28)}
+@media (hover: hover) and (pointer: fine){
+  .lib-card:hover{transform:translateY(-2px);border-color:var(--line-2);box-shadow:0 12px 26px rgba(0,0,0,.28)}
+}
 .lib-head{display:flex;align-items:center;gap:8px;min-width:0}
 .lib-head b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-key{font-size:12px;opacity:.85;margin-top:3px}
@@ -72,7 +75,7 @@ body{overflow-x:hidden}
 .lib-check{position:absolute;top:10px;right:10px;z-index:2}
 .lib-check input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
 .lib-card .lib-head{padding-right:22px}
-@media (max-width:520px){ .lib-grid{grid-template-columns:1fr} }
+@media (max-width:520px){ .lib-grid{grid-template-columns:minmax(0,1fr)} }
 
 /* 定时任务卡片 */
 .task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:stretch}
@@ -131,7 +134,7 @@ body{overflow-x:hidden}
 /* 页面合并 Tab */
 .subtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
 .subtabs::-webkit-scrollbar{display:none}
-.subtab{position:relative;min-height:44px;padding:10px 16px;border:0;background:transparent;
+.subtab{position:relative;min-height:max(44px,var(--tap-min));padding:10px 16px;border:0;background:transparent;
   color:var(--muted);font-size:var(--fs-sm);font-weight:500;white-space:nowrap}
 .subtab:hover{color:var(--text-2)}
 .subtab.on{color:var(--text);font-weight:600}
@@ -212,7 +215,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 #resBody td:first-child>.row{align-items:flex-start;flex-wrap:nowrap}
 #resBody .led{flex:none;margin-top:6px}
 #resBody td:first-child>.row>div{min-width:0}
-#resBody td:nth-child(4) .btn{min-width:44px;min-height:36px;padding-inline:8px}
+#resBody td:nth-child(4) .btn{min-width:max(44px,var(--tap-min));min-height:max(36px,var(--tap-min));padding-inline:8px}
 #modeSeg button:focus,#quickCard :focus,#resCard :focus,#advCard :focus{
   outline:3px solid var(--ring);outline-offset:2px;scroll-margin-block:80px}
 #resBody tr:focus-within{background:var(--surface-2)}
@@ -220,7 +223,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 /* 同一组四列在窄屏排成卡片，保留表头语义与原有操作顺序 */
 @media (max-width:900px){
   #healthChips .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:4px;flex-wrap:nowrap;overflow:visible}
-  #healthChips .chip{flex:none;min-width:0;min-height:40px;flex-direction:row;justify-content:center;gap:4px;padding:6px 8px;border-radius:10px;font-size:12px;line-height:1.2}
+  #healthChips .chip{flex:none;min-width:0;min-height:max(40px,var(--tap-min));flex-direction:row;justify-content:center;gap:4px;padding:6px 8px;border-radius:10px;font-size:12px;line-height:1.2}
   #healthChips .chip b{font-size:13px}
   #resCard .scroll{max-height:none;overflow:visible}
   #resCard table.tbl{display:block}
@@ -232,10 +235,10 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
   #resBody td:nth-child(n+3),#resBody td[colspan]{grid-column:1/-1}
   #resBody td:nth-child(3):empty{display:none}
   #resBody td:nth-child(4)>.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(48px,1fr));gap:8px!important}
-  #resBody td:nth-child(4) .btn{min-height:44px;font-size:13px;padding-inline:6px;background-color:var(--surface-2)}
+  #resBody td:nth-child(4) .btn{min-height:max(44px,var(--tap-min));font-size:13px;padding-inline:6px;background-color:var(--surface-2)}
   #resBody td:first-child b{font-size:15px}
   #resBody .tag{font-size:12px}
-  #resQ{order:1;width:100%;min-height:44px;font-size:16px}
+  #resQ{order:1;width:100%;min-height:max(44px,var(--tap-min));font-size:16px}
 }
 
 .quick-head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
@@ -278,7 +281,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
     z-index:12;background:var(--surface);padding:10px 12px;border-radius:var(--r);border:1px solid var(--line)}
   #quickPbar{grid-row:2;grid-column:1/-1;height:6px}
   #quickText{grid-column:2;overflow-wrap:anywhere}
-  #provFilters summary,#provFilters select,#quickCard .btn,#modeSeg button{min-height:44px}
+  #provFilters summary,#provFilters select,#quickCard .btn,#modeSeg button{min-height:max(44px,var(--tap-min))}
   #provFilters label{width:100%;display:grid;grid-template-columns:5em minmax(0,1fr)}
   #provFilters select{width:100%;max-width:none!important;font-size:16px}
   #provReset{width:100%}
@@ -340,7 +343,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 /* 资源库状态筛选：手机端用紧凑数字胶囊，防止默认横滚 chips 被 flex 压成圆圈 */
 @media (max-width:768px){
   #libChips .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:4px;overflow:visible;flex-wrap:wrap}
-  #libChips .chip{justify-content:center;min-height:40px;padding:6px 8px;border-radius:10px;font-size:12px;white-space:nowrap}
+  #libChips .chip{justify-content:center;min-height:max(40px,var(--tap-min));padding:6px 8px;border-radius:10px;font-size:12px;white-space:nowrap}
   #libChips .chip b{font-size:13px}
 }
 
@@ -353,7 +356,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .preset-heading b{font-size:var(--fs-base)}
 .preset-count{flex:0 0 auto;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--text-2);font-size:12.5px;font-weight:600;white-space:nowrap;background:var(--surface-2)}
 .preset-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px}
-.preset-actions .btn{min-height:44px;max-width:100%;white-space:normal}
+.preset-actions .btn{min-height:max(44px,var(--tap-min));max-width:100%;white-space:normal}
 .preset-run{display:grid;gap:8px;min-width:0;padding:10px 12px;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow-wrap:anywhere}
 .preset-run-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
 .preset-run progress{appearance:none;-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:999px;background:var(--surface-3);overflow:hidden}
@@ -416,7 +419,10 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .adv-tile{position:relative;display:flex;align-items:flex-start;gap:11px;width:100%;min-height:72px;padding:12px;
   text-align:left;border:1px solid var(--line-2);border-radius:12px;background:var(--surface-2);color:var(--text);
   font:inherit;cursor:pointer;transition:border-color var(--dur-1) var(--ease),background var(--dur-1) var(--ease),box-shadow var(--dur-1) var(--ease)}
-.adv-tile:hover{border-color:var(--accent);background:var(--surface-3);box-shadow:0 6px 18px rgba(0,0,0,.20)}
+.adv-tile:focus-visible{border-color:var(--accent);background:var(--surface-3);box-shadow:0 6px 18px rgba(0,0,0,.20)}
+@media (hover: hover) and (pointer: fine){
+  .adv-tile:hover{border-color:var(--accent);background:var(--surface-3);box-shadow:0 6px 18px rgba(0,0,0,.20)}
+}
 .adv-tile:active{transform:scale(.99)}
 .adv-tile[disabled]{opacity:.45;cursor:not-allowed;pointer-events:none;box-shadow:none}
 .adv-tile-ico{width:34px;height:34px;flex:0 0 auto;display:grid;place-items:center;border-radius:9px;
@@ -437,7 +443,7 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 .adv-js-head b{font-size:15px}
 .adv-js-head span{font-size:13px;color:var(--text-2)}
 .adv-js-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
-.adv-js-opts .btn{min-height:40px}
+.adv-js-opts .btn{min-height:max(40px,var(--tap-min))}
 .adv-js-opts .btn .ico{width:16px;height:16px}
 .adv-check{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:6px 10px;border:1px solid var(--line);
   border-radius:9px;background:var(--surface);color:var(--text-2);font-size:14px;cursor:pointer}
@@ -454,8 +460,8 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
   .adv-head-tip{display:none}
   .adv-tile{min-height:60px}
   .adv-js-opts{margin-left:0;width:100%}
-  .adv-js-opts .btn{width:100%;min-height:44px}
-  .adv-check{min-height:44px}
+  .adv-js-opts .btn{width:100%;min-height:max(44px,var(--tap-min))}
+  .adv-check{min-height:max(44px,var(--tap-min))}
 }
 @media (prefers-reduced-motion:reduce){
   .adv-tile{transition:none}
@@ -517,7 +523,7 @@ html[data-theme="light"] .parse-log-tag.bad{color:#B91C1C}
 .dir-quick-chip{border:1px solid var(--line);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12.5px;line-height:1.45;padding:5px 10px;max-width:100%;overflow-wrap:anywhere;text-align:left}
 .dir-quick-chip:hover{border-color:var(--line-2);color:var(--text);background:var(--surface-3)}
 .dir-picker-list{display:flex;flex-direction:column;gap:2px;max-height:min(46vh,360px);overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:4px;min-height:88px}
-.dir-picker-item{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:14px;text-align:left;min-width:0}
+.dir-picker-item{display:flex;align-items:center;gap:10px;width:100%;min-height:max(42px,var(--tap-min));padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:14px;text-align:left;min-width:0}
 .dir-picker-item:hover,.dir-picker-item:focus-visible{background:var(--surface-2)}
 .dir-picker-item.is-hidden{color:var(--muted)}
 .dir-picker-item .ico{width:18px;height:18px;color:var(--accent);flex:0 0 auto}

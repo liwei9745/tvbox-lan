@@ -1,5 +1,6 @@
 /* ============ ui.js：组件工厂 ============ */
 import { esc, $ } from "./core.js";
+import { trapFocus } from "./focus-trap.js";
 
 export const kpi = (label, value, cls = "", sub = "") =>
   '<div class="kpi ' + cls + '"><div class="k">' + esc(label) + '</div><div class="v">' + esc(value) +
@@ -56,6 +57,7 @@ export function drawer({ title, body, foot }){
   document.body.appendChild(el);
   let closed = false;
   let historyArmed = false;
+  let trap = null;
   try {
     const old = history.state && typeof history.state === "object" ? history.state : {};
     history.pushState(Object.assign({}, old, { __tvboxDrawer: token }), "");
@@ -71,6 +73,7 @@ export function drawer({ title, body, foot }){
     closed = true;
     window.removeEventListener("popstate", onPop);
     document.removeEventListener("keydown", onKey);
+    if(trap){ trap.release(); trap = null; }
     el.classList.remove("on"); mask.classList.remove("on");
     setTimeout(() => { el.remove(); mask.remove(); }, 280);
     try { if(opener && opener.isConnected && opener.focus) opener.focus({preventScroll:true}); } catch (_) {}
@@ -83,9 +86,11 @@ export function drawer({ title, body, foot }){
   el.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => close()));
   document.addEventListener("keydown", onKey);
   requestAnimationFrame(() => {
+    if(closed) return;
     mask.classList.add("on"); el.classList.add("on");
     const fb = el.querySelector("[data-close]");
-    try { if(fb) fb.focus({preventScroll:true}); } catch (_) {}
+    trap = trapFocus(el, { mask, opener, initial: fb });
+    try { if(fb && document.activeElement !== fb) fb.focus({preventScroll:true}); } catch (_) {}
   });
   return { el, close, body: el.querySelector(".dbody"), foot: el.querySelector(".dfoot") };
 }

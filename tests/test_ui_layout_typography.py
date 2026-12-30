@@ -32,8 +32,8 @@ class UiDesignSystemTests(unittest.TestCase):
         comp = (ASSETS / "components.css").read_text(encoding="utf-8")
         for needle in (".card-title{display:flex;align-items:center;gap:var(--sp-2);margin:0 0 14px;font-size:var(--fs-base)",
                        ".btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;",
-                       "min-height:38px;padding:8px 16px",
-                       ".btn.sm{min-height:32px;padding:5px 11px;font-size:13px}",
+                       "min-height:max(38px,var(--tap-min));padding:8px 16px",
+                       ".btn.sm{min-height:max(32px,var(--tap-min));padding:5px 11px;font-size:13px}",
                        ".kpi .k{font-size:var(--fs-sm)",
                        ".kpi .v{font:600 var(--fs-xl)/1.2 var(--mono)",
                        "@media (min-width:1260px) and (max-width:1400px)",
@@ -63,9 +63,9 @@ class UiDesignSystemTests(unittest.TestCase):
         for needle in ("scan-metrics", "scan-foot", "去检测中心"):
             self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261229h", "base.css?v=20261229h",
-                       "components.css?v=20261229h", "layout.css?v=20261229h",
-                       "pages.css?v=20261229h", "dashboard.js?v=20261229h"):
+        for needle in ("tokens.css?v=20261230p", "base.css?v=20261230p",
+                       "components.css?v=20261230p", "layout.css?v=20261230p",
+                       "pages.css?v=20261230p", "dashboard.js?v=20261230p"):
             self.assertIn(needle, app)
 
     def test_settings_devices_help_share_full_width_system(self):

@@ -80,8 +80,8 @@ class ApplePreviewTests(unittest.TestCase):
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         for needle in ('data-ui-theme="classic"', 'class="theme-switch"',
                        'data-ui-theme-set="classic"', 'data-ui-theme-set="apple"',
-                       'href="/assets/apple-theme.css?v=20261229h"',
-                       'src="/assets/theme.js?v=20261229h"', "tvbox.uiTheme",
+                       'href="/assets/apple-theme.css?v=20261230p"',
+                       'src="/assets/theme.js?v=20261230p"', "tvbox.uiTheme",
                        'class="help-theme"', "role=\"menuitemradio\"",
                        "apple-preview/index.html"):
             self.assertIn(needle, app)
