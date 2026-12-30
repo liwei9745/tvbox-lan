@@ -13,7 +13,7 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230u", "tv.css?v=20261231a"]
+        order = ["touch.css?v=20261231c", "tv.css?v=20261231a"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
         self.assertIn("tv.css?v=20261231a", app)
         tv = read("admin/assets/tv.css")

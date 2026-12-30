@@ -36,7 +36,14 @@ export function trapFocus(container, { mask = null, opener = null, initial = nul
   const isTop = () => stack[stack.length - 1] === trap;
   const inerted = [];
   const exempt = new Set([container, mask].filter(Boolean));
-  for(const el of [...document.body.children]){
+  // The phone sidebar lives inside .app. Include its siblings without disabling
+  // the ancestor that contains the dialog or the clickable mask.
+  const background = [];
+  for(let parent = container.parentElement; parent; parent = parent.parentElement){
+    background.push(...parent.children);
+    if(parent === document.body) break;
+  }
+  for(const el of background){
     if(exempt.has(el) || el.contains(container) || (mask && el.contains(mask))) continue;
     if(el.hasAttribute("inert") || el.getAttribute("aria-hidden") === "true") continue;
     if(/^(SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(el.tagName)) continue;
@@ -49,9 +56,9 @@ export function trapFocus(container, { mask = null, opener = null, initial = nul
     if(!list.length){ e.preventDefault(); focusEl(container); return; }
     const first = list[0], last = list[list.length - 1], active = document.activeElement;
     if(e.shiftKey){
-      if(active === first || !container.contains(active)){ e.preventDefault(); focusEl(last); }
+      if(active === first || !container.contains(active)){ e.preventDefault(); last.focus(); }
     }else if(active === last || !container.contains(active)){
-      e.preventDefault(); focusEl(first);
+      e.preventDefault(); first.focus();
     }
   };
   const onFocusIn = (e) => {

@@ -138,8 +138,8 @@ class P0StaticContractTests(unittest.TestCase):
         app = read("admin/app.html")
         order = [
             "tokens.css?v=20261230u", "base.css?v=20261230u", "components.css?v=20261230u",
-            "layout.css?v=20261230u", "pages.css?v=20261230u", "update.css?v=20261230u",
-            "apple-theme.css?v=20261230u", "touch.css?v=20261230u",
+            "layout.css?v=20261231c", "pages.css?v=20261230u", "update.css?v=20261230u",
+            "apple-theme.css?v=20261230u", "touch.css?v=20261231c",
         ]
         positions = [app.index(x) for x in order]
         self.assertEqual(positions, sorted(positions), "touch.css must load after apple-theme.css")

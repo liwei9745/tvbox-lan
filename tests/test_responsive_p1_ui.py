@@ -215,6 +215,137 @@ class ResponsiveP1UiTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
 
+    @staticmethod
+    def _scale_text(page, selector):
+        # Most controls have px sizes. Snapshot them first so nested spans scale once.
+        page.evaluate("""selector => {
+            const nodes = Array.from(document.querySelectorAll(selector));
+            const sizes = nodes.map(el => parseFloat(getComputedStyle(el).fontSize));
+            nodes.forEach((el, i) => el.style.fontSize = sizes[i] * 1.5 + "px");
+        }""", selector)
+
+    def test_short_windows_and_enlarged_navigation(self):
+        for theme in ("classic", "apple"):
+            for w, h in ((320, 568), (568, 320), (600, 360), (768, 360), (844, 390), (1024, 500)):
+                with self.subTest(theme=theme, width=w):
+                    page, errors, unexpected = self._open(w, h, True,
+                        init_script=f"localStorage.setItem('tvbox.uiTheme', '{theme}')")
+                    self.assertEqual(page.is_visible("#navOpen"), w < 600)
+                    page.evaluate("document.querySelector('#pageTitle').textContent = '客户端订阅'")
+                    self._scale_text(page, ".topbar *, .bottomnav *")
+                    page.tap("#btnHelp", timeout=3000)
+                    self.assertEqual(page.evaluate("innerWidth"), w)
+                    self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), w)
+                    if w < 600:
+                        self.assertTrue(page.evaluate("""() => {
+                            const deck = document.querySelector(".bottomnav");
+                            const padding = parseFloat(getComputedStyle(document.querySelector("#page")).paddingBottom);
+                            return padding >= deck.offsetHeight && [...deck.querySelectorAll("span")].every(el => {
+                                const b = el.getBoundingClientRect(), cell = el.parentElement.getBoundingClientRect();
+                                return b.left >= cell.left && b.right <= cell.right && b.bottom <= cell.bottom;
+                            });
+                        }"""))
+                    menu = page.locator("#helpMenu")
+                    self.assertTrue(menu.evaluate("""el => {
+                        const b = el.getBoundingClientRect(), deck = document.querySelector(".bottomnav");
+                        return b.left >= 0 && b.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1
+                            && b.bottom <= (deck.offsetHeight ? deck.getBoundingClientRect().top : innerHeight);
+                    }"""))
+                    update = menu.locator('a[href="#/update"]')
+                    update.tap(trial=True, timeout=3000)  # real hit testing, no update request
+                    page.keyboard.press("Escape")
+                    self.assertTrue(page.is_visible("#btnHelp:focus"))
+                    page.tap("#btnSearch")
+                    page.wait_for_selector("#gsInput:focus", timeout=3000)
+                    self._scale_text(page, ".gs-modal *")
+                    if w == 568:
+                        page.set_viewport_size({"width": w, "height": 210})
+                    for _ in range(5):
+                        page.keyboard.press("ArrowDown")
+                    self.assertTrue(page.locator("#gsModal").evaluate("""el => {
+                        const b = el.getBoundingClientRect(), list = el.querySelector("#gsList");
+                        const row = list.lastElementChild, rect = row.getBoundingClientRect();
+                        return b.top >= 0 && b.bottom <= innerHeight && list.scrollWidth <= list.clientWidth + 1
+                            && row.classList.contains("on") && row.contains(document.elementFromPoint(
+                                rect.left + rect.width / 2, rect.top + rect.height / 2));
+                    }"""))
+                    page.keyboard.press("Escape")
+                    page.wait_for_selector("#btnSearch:focus", timeout=3000)
+                    self.assertEqual(errors + unexpected, [])
+                    page.context.close()
+
+    def test_compact_drawer_focus_wrap_dismiss_and_resize(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(390, 640, True,
+                    init_script=f"localStorage.setItem('tvbox.uiTheme', '{theme}')")
+                for trigger in ("#navOpen", "#bnMore"):
+                    page.tap(trigger, timeout=3000)
+                    page.wait_for_selector("#navClose:focus", timeout=3000)
+                    self.assertEqual(page.locator(".main[inert], .bottomnav[inert]").count(), 2)
+                    self.assertEqual(page.get_attribute(trigger, "aria-expanded"), "true")
+                    self.assertEqual(page.evaluate("getComputedStyle(document.body).display"), "block")
+                    page.keyboard.press("Control+k")
+                    self.assertFalse(page.is_visible("#gsModal"))
+                    for key, target in (("Shift+Tab", page.locator("#sideNav .nav a").last),
+                                        ("Tab", page.locator("#navClose"))):
+                        page.keyboard.press(key)
+                        self.assertTrue(target.evaluate("""el => {
+                            const b = el.getBoundingClientRect();
+                            return el === document.activeElement && b.top >= 0 && b.bottom <= innerHeight;
+                        }"""))
+                    if trigger == "#bnMore":
+                        page.get_by_role("button", name="关闭菜单").tap(timeout=3000)
+                    else:
+                        page.keyboard.press("Escape")
+                    self.assertTrue(page.is_visible(trigger + ":focus"))
+                    self.assertEqual(page.get_attribute(trigger, "aria-expanded"), "false")
+                page.tap("#bnMore")
+                page.set_viewport_size({"width": 600, "height": 360})
+                page.wait_for_selector("#sideNav.rail:not(.open)", timeout=3000)
+                self.assertEqual(page.locator("[inert], body.nav-open, #navMask:not([hidden])").count(), 0)
+                self.assertFalse(page.is_visible("#navOpen"))
+                self.assertTrue(page.is_visible("#navToggle:focus"))
+                # Cover both a persistent link and the toggle that disappears at the breakpoint.
+                if theme == "apple":
+                    page.locator("#sideNav .nav a").first.focus()
+                page.set_viewport_size({"width": 390, "height": 640})
+                page.wait_for_selector("#navOpen:focus", timeout=3000)
+                page.wait_for_selector("#sideNav", state="hidden", timeout=3000)
+                self.assertEqual(errors + unexpected, [])
+
+    def test_deck_padding_change_and_animated_dismiss(self):
+        page, errors, unexpected = self._open(390, 640, True)
+        page.emulate_media(reduced_motion="no-preference")
+        page.wait_for_function("document.documentElement.style.getPropertyValue('--deck-space') !== ''")
+        for padding in (36, 0):
+            page.locator(".bottomnav").evaluate("(el, px) => el.style.paddingBottom = px + 'px'", padding)
+            page.wait_for_function("""() => {
+                const deck = document.querySelector(".bottomnav");
+                const bottom = parseFloat(getComputedStyle(document.querySelector("#page")).paddingBottom);
+                return bottom === deck.offsetHeight + 20;
+            }""", timeout=3000)
+        page.tap("#navOpen")
+        page.wait_for_selector("#navClose:focus")
+        page.keyboard.press("Escape")
+        page.locator("#sideNav .nav a").last.evaluate("el => el.focus()")
+        self.assertTrue(page.is_visible("#navOpen:focus"))
+        self.assertEqual(errors + unexpected, [])
+
+    def test_tv_identified_while_compact_drawer_open(self):
+        page, errors, unexpected = self._open(390, 640, True)
+        runtime = []
+        page.route(ORIGIN + "/api/runtime", lambda route: runtime.append(route))
+        page.goto(ORIGIN + "/?nav=open&nosse=1#/dashboard", wait_until="domcontentloaded")
+        page.wait_for_selector("#navClose:focus", timeout=5000)
+        self.assertTrue(runtime)
+        for route in runtime:
+            route.fulfill(json={"tvMode": True})
+        page.wait_for_selector("html.tv-mode #bnMore:focus", timeout=5000)
+        self.assertEqual(page.locator("[inert], body.nav-open, #navMask:not([hidden])").count(), 0)
+        self.assertFalse(page.is_visible("#sideNav"))
+        self.assertEqual(errors + unexpected, [])
+
     def test_compact_drawer_still_opens_and_closes(self):
         page, errors, unexpected = self._open(390, 900, True)
         page.click("#navOpen")

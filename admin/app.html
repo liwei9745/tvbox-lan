@@ -26,11 +26,11 @@
 <link rel="stylesheet" href="/assets/tokens.css?v=20261230u">
 <link rel="stylesheet" href="/assets/base.css?v=20261230u">
 <link rel="stylesheet" href="/assets/components.css?v=20261230u">
-<link rel="stylesheet" href="/assets/layout.css?v=20261230u">
+<link rel="stylesheet" href="/assets/layout.css?v=20261231c">
 <link rel="stylesheet" href="/assets/pages.css?v=20261230u">
 <link rel="stylesheet" href="/assets/update.css?v=20261230u">
 <link rel="stylesheet" href="/assets/apple-theme.css?v=20261230u">
-<link rel="stylesheet" href="/assets/touch.css?v=20261230u">
+<link rel="stylesheet" href="/assets/touch.css?v=20261231c">
 <link rel="stylesheet" href="/assets/tv.css?v=20261231a">
 <link rel="stylesheet" href="/assets/adb-panel.css?v=20261230y">
 </head>
@@ -64,6 +64,7 @@
     <div class="brand">
       <img class="logo" src="/assets/img/logo.svg" alt="TVBox-LAN" width="34" height="34">
       <div class="brand-text"><b>TVBox LAN</b><small>源管理台 · v2</small></div>
+      <button type="button" class="icon-btn" id="navClose" aria-label="关闭菜单">关闭</button>
       <button class="icon-btn nav-toggle" id="navToggle" aria-label="收起侧栏" aria-expanded="true">
         <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg>
       </button>
@@ -208,6 +209,7 @@ import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js?v=20261230z6";
 import updatePage from "/assets/pages/update.js?v=20261230z";
+import { trapFocus } from "/assets/focus-trap.js";
 import { initSearch } from "/assets/global-search.js?v=20261231a";
 import { initTvNav } from "/assets/tv-nav.js?v=20261231a";
 import { initPhonePerm } from "/assets/phone-perm.js";
@@ -322,7 +324,7 @@ if(btnHelp && helpMenu){
 const bnMore = $("#bnMore");
 if(bnMore) bnMore.addEventListener("click", () => {
   if(document.documentElement.classList.contains("tv-mode")){ openTvMore(); return; }
-  try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){}
+  try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(bnMore); }catch(e){}
 });
 /* TV 底部 deck 的“更多”：把隐藏侧栏的全部页面克隆进抽屉，作为唯一底部导航的完整入口。 */
 let tvMoreOpen = false;
@@ -415,6 +417,16 @@ window.refreshSourceMeta().catch(() => {});
 const sideNav = $("#sideNav"), navMask = $("#navMask"), navToggle = $("#navToggle"), navOpen = $("#navOpen");
 const mqCompact = window.matchMedia("(max-width: 599px)");
 const mqMedium = window.matchMedia("(min-width: 600px) and (max-width: 839px)");
+// Track wrapping labels and safe-area padding, not just the default 56px row.
+const deck = document.querySelector(".bottomnav");
+if(deck && window.ResizeObserver){
+  new ResizeObserver(() => {
+    const root = document.documentElement;
+    if(mqCompact.matches && !root.classList.contains("tv-mode") && deck.offsetHeight){
+      root.style.setProperty("--deck-space", deck.offsetHeight + "px");
+    }else root.style.removeProperty("--deck-space");
+  }).observe(deck, {box:"border-box"});
+}
 const NAV_KEY = "tvbox.nav";
 const NAV_MEDIUM_KEY = "tvbox.nav.medium";
 function navTier(){
@@ -442,6 +454,8 @@ function setRail(mode, { persist = false } = {}){
 function syncNavForViewport(){
   if(!sideNav) return;
   const tier = navTier();
+  // Hide off-canvas links only after the media-change handler has moved focus.
+  sideNav.classList.toggle("compact", tier === "compact");
   if(tier === "compact"){
     sideNav.classList.remove("rail");
     if(sideNav.classList.contains("open")) closeNav();
@@ -452,22 +466,29 @@ function syncNavForViewport(){
   try{ pref = tier === "medium" ? (localStorage.getItem(NAV_MEDIUM_KEY) || "rail") : (localStorage.getItem(NAV_KEY) || "expanded"); }catch(e){}
   setRail(pref === "rail" ? "rail" : "expanded");
 }
-function openNav(){
+let navTrap = null;
+function openNav(opener = navOpen){
   if(!sideNav || !mqCompact.matches) return;
+  if(navTrap || sideNav.closest("[inert]") || document.documentElement.classList.contains("tv-mode")) return;
   sideNav.classList.add("open");
   sideNav.scrollTop = 0;
   if(navMask) navMask.hidden = false;
   if(navOpen) navOpen.setAttribute("aria-expanded", "true");
+  if(bnMore) bnMore.setAttribute("aria-expanded", "true");
   document.body.classList.add("nav-open");
-  const first = sideNav.querySelector(".nav a");
-  if(first) setTimeout(() => first.focus(), 260);
+  navTrap = trapFocus(sideNav, {mask:navMask, opener, initial:$("#navClose")});
 }
 function closeNav(){
-  if(!sideNav) return;
+  if(!sideNav || !navTrap) return;
+  const toRail = !mqCompact.matches && document.activeElement === $("#navClose");
   sideNav.classList.remove("open");
   if(navMask) navMask.hidden = true;
   if(navOpen) navOpen.setAttribute("aria-expanded", "false");
+  if(bnMore) bnMore.setAttribute("aria-expanded", "false");
   document.body.classList.remove("nav-open");
+  navTrap.release({restore:mqCompact.matches && !document.documentElement.classList.contains("tv-mode")});
+  navTrap = null;
+  if(toRail) navToggle?.focus({preventScroll:true});
 }
 if(sideNav){
   document.documentElement.classList.remove("nav-auto-rail");
@@ -477,7 +498,8 @@ if(sideNav){
     setRail(sideNav.classList.contains("rail") ? "expanded" : "rail", { persist: true });
   });
 }
-if(navOpen) navOpen.addEventListener("click", openNav);
+if(navOpen) navOpen.addEventListener("click", () => openNav());
+$("#navClose").addEventListener("click", closeNav);
 if(navMask) navMask.addEventListener("click", closeNav);
 document.addEventListener("keydown", e => { if(e.key === "Escape" && sideNav && sideNav.classList.contains("open")) closeNav(); });
 document.addEventListener("click", e => {
@@ -486,6 +508,7 @@ document.addEventListener("click", e => {
 });
 const onNavMediaChange = () => {
   if(!mqCompact.matches) closeNav();
+  else if(sideNav?.contains(document.activeElement)) navOpen?.focus({preventScroll:true});
   if(sideNav){ document.documentElement.classList.remove("nav-auto-rail"); syncNavForViewport(); }
 };
 try{
@@ -494,6 +517,13 @@ try{
 }catch(e){
   try{ mqCompact.addListener(onNavMediaChange); mqMedium.addListener(onNavMediaChange); }catch(_){}
 }
+// A delayed TV runtime response can replace the compact shell while it is open.
+tvReady.then(() => {
+  if(navTrap && document.documentElement.classList.contains("tv-mode")){
+    closeNav();
+    bnMore?.focus({preventScroll:true});
+  }
+});
 const navPref = new URLSearchParams(location.search).get("nav");
 if(navPref === "open") openNav();
 if(navPref === "rail" && sideNav && !mqCompact.matches) setRail("rail");

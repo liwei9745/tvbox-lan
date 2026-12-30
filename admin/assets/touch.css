@@ -45,3 +45,49 @@ html:not(.tv-mode) :where(.content a[href], .content button, .content input, .co
   scroll-margin-block-start: 84px;
   scroll-margin-block-end: calc(80px + env(safe-area-inset-bottom));
 }
+
+/* 非电视外壳：底栏可随文字增高；帮助菜单以 sticky 顶栏为定位基准。 */
+html:not(.tv-mode) .topbar > div:not(.meta){min-width:0}
+html:not(.tv-mode) .topbar h1{white-space:normal;overflow-wrap:anywhere}
+html:not(.tv-mode) .topbar .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html:not(.tv-mode) .topbar .meta{flex-shrink:0;white-space:nowrap}
+html:not(.tv-mode) .help-wrap{position:static}
+html:not(.tv-mode) .help-menu{top:100%;right:12px;width:min(300px,calc(100vw - 24px));white-space:normal;
+  max-height:calc(100vh - 100% - var(--deck-space,0px) - 8px);
+  max-height:calc(100dvh - 100% - var(--deck-space,0px) - 8px);overflow:auto;overscroll-behavior:contain}
+html:not(.tv-mode) .help-theme{flex-wrap:wrap}
+html:not(.tv-mode) .help-theme-opts button{white-space:nowrap}
+html:not(.tv-mode) .gs-modal:not([hidden]){display:flex;flex-direction:column;max-height:82vh;max-height:82dvh}
+html:not(.tv-mode) .gs-list{min-height:0;overscroll-behavior:contain}
+html:not(.tv-mode) .gs-item{min-height:var(--tap-min)}
+html:not(.tv-mode) .gs-kind{flex-shrink:0}
+html:not(.tv-mode) .gs-label{min-width:0;overflow-wrap:anywhere}
+@media (max-height:480px){
+  html:not(.tv-mode) .topbar .eyebrow,html:not(.tv-mode) .topbar .sub{display:none}
+  html:not(.tv-mode) .gs-modal:not([hidden]){top:8px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
+  html:not(.tv-mode) .gs-list{max-height:none}
+  html:not(.tv-mode) .gs-foot{display:none}
+}
+@media (max-width:1023px){
+  html:not(.tv-mode) .topbar .theme-switch,html:not(.tv-mode) .topbar .kbd-hint,
+  html:not(.tv-mode) .topbar #metaSites{display:none}
+}
+#navClose{display:none}
+html:not(.tv-mode) .sidebar.open #navClose{display:inline-flex;flex-shrink:0;margin-left:auto}
+@media (min-width:600px){
+  html:not(.tv-mode) .topbar .nav-open{display:none}
+}
+@media (max-width:599px){
+  html:not(.tv-mode){--deck-space:calc(57px + env(safe-area-inset-bottom))}
+  html:not(.tv-mode) .sidebar.compact:not(.open){visibility:hidden;pointer-events:none}
+  html:not(.tv-mode) .bn-item span{white-space:normal;max-width:100%;line-height:1.25;text-align:center;text-wrap:balance}
+  html:not(.tv-mode) .content{padding-bottom:calc(var(--deck-space) + 20px)}
+  html:not(.tv-mode) .toast-wrap{bottom:calc(var(--deck-space) + 14px)}
+  html:not(.tv-mode){scroll-padding-bottom:var(--deck-space)}
+}
+@media (max-width:380px){
+  html:not(.tv-mode) .topbar{padding:8px;gap:4px}
+  html:not(.tv-mode) .topbar .nav-open{margin-right:0}
+  html:not(.tv-mode) .topbar .meta .icon-btn{padding-inline:5px}
+  html:not(.tv-mode) #btnHelp span{display:none}
+}

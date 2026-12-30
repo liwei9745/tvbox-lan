@@ -113,7 +113,7 @@
 .nav-toggle{display:grid;place-items:center;width:max(34px,var(--tap-min));height:max(34px,var(--tap-min));margin-left:auto;
   background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
 .nav-toggle:hover{color:var(--text);border-color:var(--line-2)}
-.nav-open{display:none;place-items:center;width:max(44px,var(--tap-min));height:max(44px,var(--tap-min));margin-right:6px;
+.icon-btn.nav-open{display:none;place-items:center;width:max(44px,var(--tap-min));height:max(44px,var(--tap-min));margin-right:6px;
   background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text-2)}
 /* Rail 命中区 64px：由 .rail 类（≥600），或首屏预判（600–839 且偏好非 expanded）触发。
    标签用视觉隐藏而非 display:none，保留链接可访问名称；并补 title 悬停提示（JS）。 */
@@ -138,7 +138,7 @@
 
 @media (max-width:599px){
   .sidebar{position:fixed;top:0;left:0;bottom:0;z-index:81;width:min(84vw,320px);
-    flex-direction:column;align-items:stretch;height:100dvh;overflow-y:auto;
+    flex-direction:column;align-items:stretch;height:100vh;height:100dvh;overflow-y:auto;
     transform:translateX(-102%);transition:transform var(--dur-3) var(--ease);
     border-right:1px solid var(--line);box-shadow:0 0 40px rgba(0,0,0,.5);padding:14px 12px}
   .sidebar.open{transform:translateX(0)}
@@ -149,8 +149,6 @@
   .sidebar .nav{flex-direction:column;gap:4px}
   .sidebar .nav a{min-height:max(44px,var(--tap-min));padding:10px 12px}
   .sidebar .nav a .ico{width:18px;height:18px}
-  .nav-toggle{display:none}
-  .nav-open{display:grid}
   .navdrawer-mask{display:block;position:fixed;inset:0;z-index:80;background:rgba(4,8,16,.55)}
   .navdrawer-mask[hidden]{display:none}
   body.nav-open{overflow:hidden}
@@ -167,7 +165,7 @@
 
 /* 移动端隐藏折叠按钮（覆盖 .icon-btn 的 display） */
 @media (max-width:599px){
-  .sidebar .nav-toggle{display:none!important}
+  .sidebar.compact .nav-toggle{display:none!important}
 }
 
 /* 桌面隐藏移动端菜单按钮 */

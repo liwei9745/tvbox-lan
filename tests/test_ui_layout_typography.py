@@ -64,7 +64,7 @@ class UiDesignSystemTests(unittest.TestCase):
             self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         for needle in ("tokens.css?v=20261230u", "base.css?v=20261230u",
-                       "components.css?v=20261230u", "layout.css?v=20261230u",
+                       "components.css?v=20261230u", "layout.css?v=20261231c",
                        "pages.css?v=20261230u", "dashboard.js?v=20261230u"):
             self.assertIn(needle, app)
 
