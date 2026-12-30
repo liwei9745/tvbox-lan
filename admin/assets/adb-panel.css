@@ -3,6 +3,8 @@
 #adbPanel .adb-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2)}
 #adbPanel .btn,#adbDevice{min-height:var(--tap-min)}
 #adbDevice{
+  /* Keep foreground and background in sync during theme changes. */
+  transition-property:border-color,box-shadow;
   min-width:0;flex:1 1 14rem;max-width:100%;text-overflow:ellipsis;
   background:var(--surface-2);color:var(--text);border:1px solid var(--line-2);
   border-radius:var(--r-sm);padding:var(--sp-2) var(--sp-3);

@@ -110,6 +110,7 @@ class AdbPanelTests(unittest.TestCase):
         expect(p.locator("#adbDevice option").nth(1)).to_have_text("Mock phone · USB-A")
         for theme in ("dark", "light"):
             p.evaluate("t => document.documentElement.dataset.theme = t", theme)
+            p.locator("#adbDevice").evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
             for selector in ("#adbDevice", "#adbDevice option:nth-child(2)"):
                 ratio = p.locator(selector).evaluate("""el => {
                     const style = getComputedStyle(el);

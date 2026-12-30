@@ -1,5 +1,8 @@
 """Secondary release workflows must ship and exercise their browser runtime."""
+import os
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -48,6 +51,15 @@ class SecondaryBrowserWorkflowTests(unittest.TestCase):
         self.assertGreater(unix, self.desktop.index("- name: Verify package contents (macOS/Linux)"))
         for marker in ("hdiutil attach", "dpkg-deb -x", "--appimage-extract", "Contents/Resources/server", "resources/server"):
             self.assertIn(marker, self.desktop)
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX shell syntax gate")
+    def test_each_browser_verification_script_parses(self):
+        for workflow in (self.server, self.desktop):
+            scripts = re.findall(r"^        run: [|]\n((?:          [^\n]*\n)+)", workflow, re.M)
+            checks = [s for s in scripts if "verify_bundled_probe.py" in s and "if [[" in s]
+            self.assertTrue(checks)
+            for script in checks:
+                subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
     def test_release_boundaries_and_permissions_are_unchanged(self):
         self.assertRegex(self.server, re.compile(r'tags:\n\s+- "server-standalone-v\*"'))

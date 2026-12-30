@@ -238,6 +238,7 @@ jobs:
             image=$(mktemp -d "$RUNNER_TEMP/tvbox-image.XXXXXXXX")
             (cd "$image" && "$out"/*.AppImage --appimage-extract >/dev/null)
             python scripts/verify_bundled_probe.py "$image/squashfs-root/resources/server"
+          fi
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
