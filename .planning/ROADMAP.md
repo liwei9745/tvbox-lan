@@ -118,10 +118,24 @@ Plans:
 Plans:
 - [x] 07-01: 三档导航 CSS/JS/防闪、容器查询设置/帮助、Android 系统栏桥接、P1 回归与文档
 
+### Phase 8: P2 TV 10-foot 字号、简化视图与单一导航
+**Goal**: 让 1080p 电视在 2.5–3.5m 观看下可读、可遥控：TV 10-foot 字号/字重/安全区、56–64px 目标、stage/library/clients/help 简化视图与显示全部、左侧栏作为唯一主导航；保持非 TV 页面与 P0/P1 不变。
+**Depends on**: Phase 7
+**Requirements**: RSP-08, RSP-09, RSP-10
+**Success Criteria** (what must be TRUE):
+  1. TV 1280×720（HK1 1920×1080 / density 240）正文 20px/500、按钮 19px、导航 18px、左右安全边距 40px；核心控件与侧栏项 ≥56px；TV 只保留左侧栏主导航，旧底部 deck/更多抽屉移除。
+  2. stage 默认 8 行（检测+更多）、library 默认 6 卡（详情+更多）、clients 默认 2 个客户端 + 主操作；更多展开聚焦首个可用次要操作；显示全部/收起在筛选/刷新/翻页后重置；帮助单列且表格完整适配；非 TV 不变。
+  3. 首屏焦点不把 KPI 卷到顶栏下；D-pad 可到检测/更多并展开；所有 TV 路由无页面横向滚动或 pageerror。
+  4. P2 静态 5 项 + 浏览器 3 项进 CI；全量 458 项与完整 stage/TV 冒烟通过；飞牛部署与 HK1 安装/截图；系统栏主题与 3 米人工观感的验证边界如实记录。
+**Plans**: 1 plan
+
+Plans:
+- [x] 08-01: tv.css 10-foot、单侧栏、页面精简与显示全部、P2 回归、文档/部署/HK1 验收
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -132,3 +146,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 5. P1-2 浏览器播放嗅探 | 1/1 | Complete | 2026-12-29 |
 | 6. P0 多端触控命中区与弹层可访问性基线 | 1/1 | Complete | 2026-12-30 |
 | 7. P1 平板自适应导航与 Android 系统栏主题同步 | 1/1 | Complete | 2026-12-30 |
+| 8. P2 TV 10-foot 字号、简化视图与单一导航 | 1/1 | Complete | 2026-12-30 |

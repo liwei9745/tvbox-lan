@@ -58,6 +58,12 @@
 - [x] **RSP-06**: `#page` 容器查询驱动设置/帮助布局：设置内容盒 ≥720px 两列（834/1024 两列，840 单列）；帮助 ≥940px 两列（834/1024 单列、1280 两列）；帮助表格 640px 在 834/1024 完整适配。
 - [x] **RSP-07**: Android 系统栏/图标外观与 Apple/经典主题同步：`TVBoxHost.setUiTheme` 桥接、`applySystemBarTheme`（bar 颜色、light 图标标志、safeRoot 背景、edge-to-edge 兼容）、meta theme-color 同步；P1 静态+浏览器回归进入 CI，APK 构建/安装验证。
 
+### TV 10-foot & Simplified Views (P2)
+
+- [x] **RSP-08**: TV 10-foot 层（`html.tv-mode`，`tv.css` 在 `touch.css` 之后）：正文 20px/500/1.55、按钮 19px、导航 18px/56px、卡片标题 22px、安全边距 40px、顶栏 12px 40px（高度 ≤110px）；核心控件（btn/seg/chip/subtab/switch/lib-check/输入）≥56px；TV 仅保留左侧永久侧栏主导航，移除底部 deck/更多抽屉；TV 下跳过全局 focusin 平滑滚动，`tv-nav` 按安全区接管并避免首屏 KPI 被顶栏遮挡。
+- [x] **RSP-09**: TV 精简视图与显示全部：stage 默认 8 行（检测+更多）、library 默认 6 卡（详情+更多）、clients 默认 2 个客户端（复制/预览/单链开关，首页包卡片主操作+更多）；次要操作由 `[data-tv-more]` 展开，同步 `aria-expanded`、文案与首个可用次操作焦点；显示全部/收起在筛选/刷新/翻页后重置；help 单列、hero 32px、正文 19px、表格 17px 完整适配；非 TV 完全不受影响。
+- [x] **RSP-10**: P2 回归与交付：5 项静态契约 + 3 项 Playwright 进 CI；更新 TV deck/Apple/版本断言与 stage smoke D-pad 路径；全量 458 项单测与完整 stage/TV 冒烟通过；1280×720 classic/Apple 截图与真页面审计；飞牛部署、HK1 安装/截图；Android 系统栏与 3 米人工观感的验证边界如实记录于 GSD Phase 8 与 docs §59。
+
 ## v2 Requirements
 
 - 直播源多维测速排序、循环广告识别、冻结/解冻回归
@@ -84,14 +90,15 @@
 | BRW-01..04 | Phase 5 | Complete |
 | RSP-01..04 | Phase 6 | Complete |
 | RSP-05..07 | Phase 7 | Complete |
+| RSP-08..10 | Phase 8 | Complete |
 
 **Coverage:**
 - v1 requirements: 12 total (all complete)
 - v0.5 requirements: 9 total (all complete)
-- v0.6 requirements: 7 total (all complete)
-- Mapped to phases: 28
+- v0.6 requirements: 10 total (all complete)
+- Mapped to phases: 31
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-30 — P0 + P1 多端响应式完成（44/48px 触控、弹层焦点、三档导航、容器查询布局、Android 系统栏主题、450 项测试通过）。*
+*Last updated: 2026-12-30 — P0 + P1 + P2 多端响应式完成（触控/焦点、三档导航、容器查询布局、Android 系统栏主题、TV 10-foot/单侧栏/精简视图与 458 项测试通过）。*
