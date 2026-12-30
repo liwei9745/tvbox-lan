@@ -34,7 +34,7 @@ requirements: [RSP-05, RSP-06, RSP-07]
 - **真页面 P1 探针**：390/599/600/768/769/834/839/840/1024/1280/1440 × dashboard/settings/help：无 pageerror、无页面横向滚动；600–839 Rail、840+ 侧栏 208、1280 Apple 260；设置 834/1024 两列、840 单列；帮助 834/1024 单列且表格 688/734px 完整适配；1280 帮助两列。
 - **全路由 P1 审计**：600/768/769/834/839/840/1024/1280（含 834/840/1024/1280 Apple 抽样）× 10 路由 = 100 页面：0 横向滚动、0 pageerror、导航模式稳定（Rail 64 / 侧栏 208 或 260）。
 - **截图目检**：600/834 Rail、834 Apple Rail、840 展开侧栏、834/1024 设置两列、834 帮助单列、1280 帮助两列。
-- **CI/真机**：以本次提交后的 GitHub Actions（Unit Tests / Build Server Image / Build Android App）与飞牛/HK1 更新记录为准（见 VERIFICATION 后续回填）。
+- **CI/真机**：push `1dd41e6` 后 Unit Tests（browser-smoke 跑 P0 3 + P1 5 + 完整 stage/TV 冒烟）、Build Server Image、Build Android App 全部成功；fnOS 已更新到 `?v=20261230q`（`@container page`、help-table 640、theme-color/nav-auto-rail 均已验证，浏览器探针 available=true）；P1 APK 已在 HK1 安装并启动。
 
 ## 限制与后续
 

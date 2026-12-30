@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-29; 多端设计/实现见 `docs/多�
 Phase: 7 of 7 (P1 平板自适应导航与 Android 系统栏主题同步)
 Plan: 1 of 1 in current phase
 Status: Complete / verified
-Last activity: 2026-12-30 — 三档导航、容器查询设置/帮助、Android 系统栏主题同步；450 项单测、P0/P1 浏览器回归、完整 stage/TV 冒烟与 100 页面全路由审计通过。
+Last activity: 2026-12-30 — 三档导航、容器查询设置/帮助、Android 系统栏主题同步；450 项单测、P0/P1 浏览器回归、完整 stage/TV 冒烟与 100 页面全路由审计通过；CI 全绿，飞牛已到 20261230q，P1 APK 已装 HK1。
 
 Progress: [██████████] 100%
 
