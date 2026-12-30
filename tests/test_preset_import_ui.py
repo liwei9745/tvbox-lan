@@ -159,6 +159,54 @@ class PresetImportUiTests(unittest.TestCase):
         self.assertEqual(js_import, {"urls": [SECRET_URL], "origin": "预设接口目录", "sourceName": "测试脚本"})
         self.assertTrue(page.locator("#presetCard").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
 
+    def test_tv_legacy_webview_imports_all_presets_and_survives_navigation(self):
+        presets = [{"id": str(i), "name": "电视预设 %d" % i, "format": "bundled-tvbox"} for i in range(1, 16)]
+        page = self.page(presets, width=1280, tv=True)
+        # HK1 WebView 83 predates Element.replaceChildren. No traffic leaves this fixture.
+        page.evaluate("delete Element.prototype.replaceChildren")
+        page.locator("#presetAll").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#presetCount")).to_have_text("已选 15 / 15")
+        page.keyboard.press("ArrowRight")
+        expect(page.locator("#presetImport")).to_be_focused()
+        page.keyboard.press("Enter")
+        bar = page.locator("#presetProgress")
+        expect(bar).to_be_visible(timeout=1500)
+        expect(bar).to_have_attribute("max", "15")
+        expect(bar).to_have_attribute("value", "0")
+        expect(page.locator("#presetMsg")).to_contain_text("电视预设 1")
+        expect(page.locator("#presetElapsed")).to_contain_text("已用 1 秒", timeout=3500)
+        self.assertEqual(page.evaluate("pending.length"), 1)
+        self.release(page, {"error": "HTTP Error 404"}, 404)
+        expect(bar).to_have_attribute("value", "1")
+        page.evaluate("async () => (await import('/assets/pages/import.js')).default(document.querySelector('#page'))")
+        expect(page.locator("#presetList input:checked")).to_have_count(15)
+        expect(page.locator("#presetImport")).to_be_disabled()
+        expect(bar).to_have_attribute("value", "1")
+        expect(page.locator("#presetLog")).to_contain_text("电视预设 1：失败")
+        for i in range(2, 16):
+            self.release(page, {"results": [{"status": "duplicate"}]})
+            expect(bar).to_have_attribute("value", str(i))
+        expect(page.locator("#presetMsg")).to_contain_text("重复 14 条，跳过 0 条，失败 1 条")
+        expect(page.locator("#presetImport")).to_be_enabled()
+        self.assertEqual(page.evaluate("requests.filter(x => x.path === '/api/import-preset').map(x => x.body.id)"),
+                         [str(i) for i in range(1, 16)])
+
+    def test_preset_unexpected_setup_failure_unlocks_retry(self):
+        page = self.page([{"id": "one", "name": "测试", "format": "bundled-tvbox"}])
+        page.locator("#presetAll").click()
+        page.evaluate("() => { document.querySelector('#presetLog ul').appendChild = () => { throw Error('fixture'); }; }")
+        page.locator("#presetImport").click()
+        expect(page.locator("#presetMsg")).to_contain_text("导入中断")
+        expect(page.locator("#presetImport")).to_be_enabled()
+        expect(page.locator("#presetAll")).to_be_enabled()
+        expect(page.locator("#presetList input")).to_be_enabled()
+        self.assertEqual(page.evaluate("pending.length"), 0)
+        page.evaluate("delete document.querySelector('#presetLog ul').appendChild")
+        page.locator("#presetImport").click()
+        self.release(page, {"results": []})
+        expect(page.locator("#presetMsg")).to_contain_text("预设接口处理完毕")
+
     def test_tv_remote_can_focus_and_toggle_preset_checkbox(self):
         presets = [{"id": "tv-1", "name": "电视预设", "format": "tvbox-json", "url": "https://fixture.invalid/tv"}]
         page = self.page(presets, width=1280, tv=True)

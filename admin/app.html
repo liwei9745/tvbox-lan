@@ -197,7 +197,7 @@ import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js";
 import devicesPage from "/assets/pages/devices.js";
-import importPage from "/assets/pages/import.js";
+import importPage from "/assets/pages/import.js?v=20261230x";
 import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
@@ -227,7 +227,7 @@ route("live", livePage);
 route("backup", backupPage);
 route("devices", devicesPage);
 const hostImport = makeHost({ defaultTab: "file", tabs: [
-  { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js") },
+  { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js?v=20261230x") },
   { id:"subscribe", label:"订阅识别", load: () => import("/assets/pages/subscribe.js") },
   { id:"web", label:"在线源", load: () => import("/assets/pages/web.js") }
 ]});

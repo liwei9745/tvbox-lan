@@ -3,6 +3,62 @@ import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 
 const PRESET_LOG_LIMIT = 40;
+// 同一工作台切换标签时只重建视图，不重发已提交的导入请求。
+let presetBatch = null;
+
+function lockPresets(running){
+  const button = $("#presetImport");
+  if(!button) return;
+  button.disabled = $("#presetAll").disabled = running;
+  button.textContent = running ? "正在导入…" : "导入选中接口";
+  document.querySelectorAll("#presetList [data-preset]").forEach(box => { box.disabled = running; });
+  $("#presetRun").classList.toggle("is-running", running);
+}
+
+function renderPresetBatch(batch, reset = false, line = null){
+  const panel = $("#presetRun");
+  if(!panel || batch !== presetBatch) return;
+  const progress = $("#presetProgress", panel), log = $("#presetLog", panel);
+  const list = $("ul", log);
+  const total = batch.ids.size;
+  const text = "已处理 " + batch.done + " / " + total + " 个接口";
+  progress.max = total;
+  progress.value = batch.done;
+  progress.hidden = false;
+  progress.setAttribute("aria-valuetext", text);
+  $("#presetProgressText", panel).textContent = text;
+  $("#presetMsg", panel).textContent = batch.message;
+  log.setAttribute("tabindex", "0");
+  if(reset){
+    // HK1 WebView 83 不支持 Element.replaceChildren。
+    list.textContent = "";
+    lockPresets(batch.running);
+  }
+  const following = log.scrollHeight - log.scrollTop - log.clientHeight <= 4;
+  const entries = reset ? batch.logs : (line ? [line] : []);
+  for(const entry of entries){
+    const item = document.createElement("li");
+    item.textContent = entry;
+    list.appendChild(item);
+    if(list.childElementCount > PRESET_LOG_LIMIT) list.firstElementChild.remove();
+  }
+  $("#presetLogLimit", panel).hidden = batch.logCount <= PRESET_LOG_LIMIT;
+  if(following || reset) log.scrollTop = log.scrollHeight;
+}
+
+function logPreset(batch, line){
+  batch.logs.push(line);
+  batch.logCount++;
+  if(batch.logs.length > PRESET_LOG_LIMIT) batch.logs.shift();
+  renderPresetBatch(batch, false, line);
+}
+
+function updatePresetTime(batch){
+  if(!batch.running || !batch.started) return;
+  const seconds = Math.floor((Date.now() - batch.started) / 1000);
+  const msg = $("#presetElapsed");
+  if(msg) msg.textContent = "已用 " + seconds + " 秒" + (seconds >= 15 ? " · 等待接口响应，请勿重复提交" : "");
+}
 const PRESET_TLS_DATE = /certificate is not yet valid|certificate has expired/i;
 function presetLabel(row, index){
   // Catalog names are display labels, never substitute the request URL.
@@ -129,6 +185,7 @@ export default async function importPage(root){
         '<div class="preset-run-head"><b id="presetProgressLabel">预设导入进度</b><span id="presetProgressText">等待开始</span></div>' +
         '<progress id="presetProgress" value="0" max="1" aria-labelledby="presetProgressLabel" hidden></progress>' +
         '<div id="presetMsg" role="status"></div>' +
+      '<span id="presetElapsed" class="hint" aria-live="off"></span>' +
         '<div id="presetLog" role="log" aria-label="预设导入日志" aria-relevant="additions"><ul></ul></div>' +
         '<div id="presetLogLimit" class="hint" hidden>仅保留最近 40 条日志。</div>' +
       '</section>' +
@@ -343,6 +400,9 @@ export default async function importPage(root){
       + '<span class="preset-check" aria-hidden="true"></span>'
       + '<span class="preset-text"><span class="preset-name">' + esc(presetLabel(x, i)) + '</span>'
       + '<span class="preset-fmt">' + presetFormat(x) + '</span></span></label>').join("") : '<div class="hint">预设接口目录为空</div>';
+    if(presetBatch?.running){
+      presetBoxes().forEach(box => { box.checked = presetBatch.ids.has(box.dataset.preset); box.disabled = true; });
+    }
     syncPresetAll();
   }).catch(() => { presetList.textContent = "接口目录读取失败，请刷新页面后重试。"; });
   async function sourcePackRequest(body){
@@ -358,31 +418,11 @@ export default async function importPage(root){
     try{const r=await sourcePackRequest({data:b64}); $("#sourcePackMsg").textContent="包含 "+(r.preview?.total||0)+" 个源；新增 "+(r.preview?.add?.length||0)+"，重复 "+(r.preview?.duplicate?.length||0)+"，冲突 "+(r.preview?.conflict?.length||0); $("#sourcePackApply").disabled=false;}catch(e){$("#sourcePackMsg").textContent="检查失败："+e.message; $("#sourcePackApply").disabled=true;}
   });
   $("#sourcePackApply").addEventListener("click",async()=>{if(!sourcePackData)return; if(!confirm("合并导入源包？新增源进入候选区，重复项跳过。"))return; try{const r=await sourcePackRequest({action:"apply",data:sourcePackData,confirm:true});$("#sourcePackMsg").textContent="已新增 "+r.added+" 个源"; }catch(e){toast(e.message,true)}});
-  const progress = $("#presetProgress"), progressText = $("#presetProgressText"), presetMsg = $("#presetMsg");
+  const progressText = $("#presetProgressText"), presetMsg = $("#presetMsg");
   const presetRun = $("#presetRun");
-  const presetLog = $("#presetLog"), presetLogList = presetLog.querySelector("ul"), presetLogLimit = $("#presetLogLimit");
-  const importResult = $("#impResult");
-  function logPreset(text){
-    const following = presetLog.scrollHeight - presetLog.scrollTop - presetLog.clientHeight <= 4;
-    const item = document.createElement("li");
-    item.textContent = text;
-    presetLogList.appendChild(item);
-    if(presetLogList.childElementCount > PRESET_LOG_LIMIT){
-      presetLogList.firstElementChild.remove();
-      presetLogLimit.hidden = false;
-    }
-    if(following) presetLog.scrollTop = presetLog.scrollHeight;
-    // 电视端用遥控器导入时让新增日志保持可见，而不是只在屏幕外滚动。
-    if(document.documentElement.classList.contains("tv-mode")){
-      try{ item.scrollIntoView({block:"nearest"}); }catch(_){}
-    }
-  }
-  function setPresetProgress(done, total){
-    const text = "已处理 " + done + " / " + total + " 个接口";
-    progress.max = total;
-    progress.value = done;
-    progress.setAttribute("aria-valuetext", text);
-    progressText.textContent = text;
+  if(presetBatch){
+    renderPresetBatch(presetBatch, true);
+    updatePresetTime(presetBatch);
   }
   async function importPreset(row, name){
     const isJs = row.format === "index-js-md5";
@@ -399,7 +439,7 @@ export default async function importPage(root){
       [{file:name, status:"skipped", reason:"接口没有返回可导入的内容"}];
   }
   presetImport.addEventListener("click", async () => {
-    if(presetImport.disabled) return;
+    if(presetImport.disabled || presetBatch?.running) return;
     const boxes = presetBoxes();
     const ids = new Set(boxes.filter(x => x.checked).map(x => x.dataset.preset));
     const rows = presetRows.map((row, index) => ({row, name:presetLabel(row, index)})).filter(x => ids.has(x.row.id));
@@ -409,23 +449,25 @@ export default async function importPage(root){
       try{ presetRun.scrollIntoView({block:"nearest"}); }catch(_){}
       return;
     }
-    presetImport.disabled = presetAll.disabled = true;
-    boxes.forEach(box => { box.disabled = true; });
-    presetImport.textContent = "正在导入…";
-    presetMsg.textContent = "";
-    presetLogList.replaceChildren();
-    presetLog.setAttribute("tabindex", "0");
-    presetLogLimit.hidden = true;
-    setPresetProgress(0, rows.length);
-    progress.hidden = false;
-    presetRun.classList.add("is-running");
-    try{ presetRun.scrollIntoView({block:"nearest", behavior:"smooth"}); }catch(_){}
+    const batch = {ids, done:0, running:true, started:0, message:"", logs:[], logCount:0};
+    presetBatch = batch;
     const results = [];
+    let timer;
     try{
+      renderPresetBatch(batch, true);
+      timer = setInterval(() => updatePresetTime(batch), 1000);
       for(let i=0; i<rows.length; i++){
         const {row, name} = rows[i];
         const prefix = (i+1) + "/" + rows.length + " " + name + "：";
-        logPreset(prefix + "开始导入");
+        batch.started = Date.now();
+        batch.message = "正在处理 " + (i+1) + " / " + rows.length + " · " + name;
+        updatePresetTime(batch);
+        logPreset(batch, prefix + "开始导入");
+        if(i === 0){
+          const tv = document.documentElement.classList.contains("tv-mode");
+          if(tv) $("#presetLog").focus({preventScroll:true});
+          try{ presetRun.scrollIntoView({block:tv ? "center" : "nearest"}); }catch(_){}
+        }
         let items;
         try{ items = await importPreset(row, name); }
         catch(e){ items = [{file:name, status:"invalid", reason:presetFailure(e?.message)}]; }
@@ -433,20 +475,24 @@ export default async function importPage(root){
         const c = presetCounts(items);
         const outcome = c.ok ? (c.skipped || c.failed ? "部分成功" : "成功") : c.failed ? "失败" : "已跳过";
         const detail = items.find(item => item.status === "invalid") || items.find(item => item.status === "skipped");
-        setPresetProgress(i+1, rows.length);
-        logPreset(prefix + outcome + "（" + presetCountText(c, false) + "）" + (detail ? "。" + detail.reason : ""));
+        batch.done = i+1;
+        logPreset(batch, prefix + outcome + "（" + presetCountText(c, false) + "）" + (detail ? "。" + detail.reason : ""));
       }
-      if(!presetImport.isConnected) return;
-      const counts = presetCounts(results);
-      presetMsg.textContent = "预设接口处理完毕：" + presetCountText(counts, true) + "。";
-      show(results, importResult);
-      autoCheck(results, {resultBox:importResult, safeErrors:true});
-    } finally {
-      presetRun.classList.remove("is-running");
-      presetImport.disabled = presetAll.disabled = false;
-      presetImport.textContent = "导入选中接口";
-      boxes.forEach(box => { box.disabled = false; });
+      batch.message = "预设接口处理完毕：" + presetCountText(presetCounts(results), true) + "。";
+    }catch(_){
+      batch.message = "导入中断，已处理 " + batch.done + " / " + rows.length + " 个接口。请先核对已导入的源再重试。";
+    }finally{
+      clearInterval(timer);
+      batch.running = false;
+      lockPresets(false);
+      const elapsed = $("#presetElapsed");
+      if(elapsed) elapsed.textContent = "";
+      renderPresetBatch(batch);
     }
+    const resultBox = $("#impResult");
+    if(!resultBox){ refreshSourceMeta(); return; }
+    if(results.length) show(results, resultBox);
+    if(batch.done === rows.length) autoCheck(results, {resultBox, safeErrors:true});
   });
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
   function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
