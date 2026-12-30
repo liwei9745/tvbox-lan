@@ -764,6 +764,40 @@ def _final_page_url(page, fallback=""):
         return ""
 
 
+def _launch_chromium(playwright, proxy_cfg, channel=None):
+    options = {"headless": True, "args": LAUNCH_ARGS, "proxy": proxy_cfg}
+    if channel:
+        options["channel"] = channel
+    return playwright.chromium.launch(**options)
+
+
+def _browser_context(browser, **options):
+    return browser.new_context(viewport={"width": 1280, "height": 800},
+                               user_agent=USER_AGENT, locale="zh-CN", **options)
+
+
+def _verify_managed_runtime():
+    """CI only: exercise the child process, validation proxy and bundled browser offline."""
+    from playwright.sync_api import sync_playwright
+
+    # Fail closed even if Chromium tries background traffic before the offline context.
+    proxy = _ProxyHandle(lambda _: (False, "URL_BLOCKED", "offline"), False, lambda *_: None)
+    try:
+        with sync_playwright() as pw:
+            browser = _launch_chromium(pw, {"server": "http://127.0.0.1:%d" % proxy.port})
+            try:
+                context = _browser_context(browser, offline=True, service_workers="block")
+                page = context.new_page()
+                page.set_default_timeout(5000)
+                page.set_content("<main id=proof></main><script>document.querySelector('#proof').textContent=6*7</script>")
+                if page.text_content("#proof") != "42":
+                    raise RuntimeError("Managed offline JS check failed")
+            finally:
+                browser.close()
+    finally:
+        proxy.close()
+
+
 def sniff_page(url, timeout=20, wait=8, allow_private=False, channel="", url_validator=None):
     """Load one page in headless Chromium and collect media evidence.
 
@@ -907,12 +941,7 @@ def sniff_page(url, timeout=20, wait=8, allow_private=False, channel="", url_val
             last_err = None
             for ch in channels:
                 try:
-                    if ch:
-                        browser = p.chromium.launch(headless=True, channel=ch, args=LAUNCH_ARGS,
-                                                   proxy=proxy_cfg)
-                    else:
-                        browser = p.chromium.launch(headless=True, args=LAUNCH_ARGS,
-                                                   proxy=proxy_cfg)
+                    browser = _launch_chromium(p, proxy_cfg, ch)
                     break
                 except Exception as e:
                     last_err = e
@@ -922,9 +951,7 @@ def sniff_page(url, timeout=20, wait=8, allow_private=False, channel="", url_val
                 return _make_result(False, [], {}, "", "", state["requests"], elapsed_ms(),
                                     "BROWSER_UNAVAILABLE", "无法启动 Chromium：" + _clean_error(last_err)[:120])
             try:
-                context = browser.new_context(viewport={"width": 1280, "height": 800},
-                                              user_agent=USER_AGENT, locale="zh-CN",
-                                              ignore_https_errors=True)
+                context = _browser_context(browser, ignore_https_errors=True)
                 try:
                     context.route("**/*", on_route)
                 except Exception:
@@ -1133,7 +1160,10 @@ class ProbeHandler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path == "/health":
-            return self._send(self.server.svc.health())
+            health = self.server.svc.health()
+            if self.server.svc.cfg.get("verified_runtime") and self._auth_ok(q):
+                health["verified_runtime"] = True
+            return self._send(health)
         if u.path == "/sniff":
             if not self._auth_ok(q):
                 return self._send({"ok": False, "error_code": "UNAUTHORIZED", "error": "token 无效"}, 401)
@@ -1199,6 +1229,11 @@ def main(argv=None):
         health = ProbeService(cfg).health()
         print(json.dumps(health, ensure_ascii=False))
         return 0 if health.get("ok") else 1
+    if os.environ.get("TVBOX_VERIFY_MANAGED_PROBE") == "1":
+        if not cfg["token"] or cfg["host"] != "127.0.0.1":
+            raise RuntimeError("Managed verification requires a private loopback probe")
+        _verify_managed_runtime()
+        cfg["verified_runtime"] = True
     srv = make_server(cfg["host"], cfg["port"], cfg)
     host, port = srv.server_address[:2]
     print("[browser-probe] listening on http://%s:%d (token %s, allow_private=%s, max_concurrent=%d)" % (

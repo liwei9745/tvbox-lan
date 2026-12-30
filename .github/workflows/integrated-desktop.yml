@@ -15,6 +15,8 @@ env:
 
 jobs:
   build:
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright
     strategy:
       fail-fast: false
       matrix:
@@ -52,10 +54,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r player/requirements.txt pyinstaller
+      - name: Install required browser runtime into the staging cache
+        shell: bash
+        run: |
+          python -m pip install -r tools/requirements-browser.txt
+          python -m playwright install --only-shell chromium
       - name: Build bundled server (PyInstaller)
         run: pyinstaller --clean --noconfirm server/pyinstaller.spec
         env:
           PYTHONIOENCODING: utf-8
+      - name: Verify frozen browser runtime without system Python or host cache
+        run: python scripts/verify_bundled_probe.py dist/tvbox-lan-server --stage
       - name: Copy server into desktop app
         shell: bash
         run: |
@@ -125,6 +134,8 @@ jobs:
           $srvExe  = Join-Path $srvDir "tvbox-lan-server.exe"
           if (-not (Test-Path $srvExe)) { throw "缺少内置服务端: $srvExe" }
           Write-Host "Server exe: $srvExe ($([math]::Round((Get-Item $srvExe).Length/1MB,1)) MB)"
+          python scripts/verify_bundled_probe.py "$srvDir"
+          if ($LASTEXITCODE) { throw "已安装的桌面端浏览器自检失败" }
           # 直接运行服务端，验证 /api/state 就绪（绕过 Electron GUI）
           $srvProc = Start-Process -FilePath $srvExe -ArgumentList "--no-browser","--port","18090","--player-port","18091" `
             -WorkingDirectory $srvDir -PassThru -NoNewWindow
@@ -208,6 +219,25 @@ jobs:
             test -f apps/tvbox-lan-desktop/dist/*.AppImage || (echo 'no AppImage'; exit 1)
             test -f apps/tvbox-lan-desktop/dist/*.deb || (echo 'no deb'; exit 1)
           fi
+      - name: Verify browser in packaged Unix desktop binaries
+        if: matrix.platform != 'win'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/apps/tvbox-lan-desktop/dist"
+          if [[ "$RUNNER_OS" = macOS ]]; then
+            mount="$RUNNER_TEMP/tvbox-dmg"
+            mkdir -p "$mount"
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$out"/*.dmg
+            trap 'hdiutil detach "$mount"' EXIT
+            python scripts/verify_bundled_probe.py "$mount"/*.app/Contents/Resources/server
+          else
+            deb=$(mktemp -d "$RUNNER_TEMP/tvbox-deb.XXXXXXXX")
+            dpkg-deb -x "$out"/*.deb "$deb"
+            python scripts/verify_bundled_probe.py "$deb"/opt/*/resources/server
+            image=$(mktemp -d "$RUNNER_TEMP/tvbox-image.XXXXXXXX")
+            (cd "$image" && "$out"/*.AppImage --appimage-extract >/dev/null)
+            python scripts/verify_bundled_probe.py "$image/squashfs-root/resources/server"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

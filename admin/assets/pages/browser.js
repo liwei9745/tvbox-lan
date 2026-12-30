@@ -24,7 +24,8 @@ const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退�
 
 export default async function browserPage(root){
   const box = document.createElement("div");
-  root.replaceChildren(box);
+  root.textContent = "";
+  root.appendChild(box);
   let status = null;
   let sites = {};
   let parseData = null;

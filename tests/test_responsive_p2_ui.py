@@ -74,6 +74,10 @@ class ResponsiveP2UiTests(unittest.TestCase):
         responses["/api/cfg/check"] = {"clients": []}
         responses["/api/bundles"] = {"bundles": [], "items": [], "list": []}
         responses["/api/catpaw/status"] = {}
+        responses["/api/browser/status"] = {"ok": True, "platform": "android", "available": False}
+        responses["/api/parsecheck"] = {"running": False, "results": {}}
+        responses["/api/health/trend"] = {"ok": True, "days": []}
+        responses["/api/update/backups"] = {"ok": True, "items": []}
 
         def handle(route):
             req = route.request
@@ -113,6 +117,22 @@ class ResponsiveP2UiTests(unittest.TestCase):
     def _assert_clean(self, errors, unexpected):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
+
+    def test_legacy_webview_browser_trends_and_update_failure(self):
+        page, errors, unexpected = self._open("classic")
+        page.evaluate("delete Element.prototype.replaceChildren")
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_selector("#browserStatus", timeout=5000)
+        self.assertIn("Android 端未内置浏览器", page.locator("#browserStatus").inner_text())
+        self.assertTrue(page.locator("#btnSniff").is_disabled())
+        page.evaluate("location.hash = '#/trends'")
+        page.wait_for_selector("[data-range]", timeout=5000)
+        self.assertIn("还没有健康趋势数据", page.locator("#page").inner_text())
+        # Metadata without an asset exercises the unavailable-update cleanup.
+        page.evaluate("location.hash = '#/update'")
+        page.wait_for_function("document.querySelector('#updInfo')?.textContent === '未能确认最新版本'", timeout=5000)
+        self.assertIn("暂无安装包", page.locator("#updAsset").inner_text())
+        self._assert_clean(errors, unexpected)
 
     def test_tv_10foot_tokens_single_nav_targets_and_help(self):
         TARGETS = ".content .btn, .content .seg-btn, .content select, .content .chip, .content .subtab, .content .switch, .content .lib-check, .topbar .icon-btn, .bottomnav .bn-item, .content .tv-action-more, .content input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])"

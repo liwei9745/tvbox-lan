@@ -251,7 +251,7 @@ export default async function updatePage(root){
       const r = await api("/api/update/check" + (qs.toString() ? "?" + qs : ""));
       if(!center.isConnected) return;
       if(!r?.ok || !r.asset) throw new Error(r?.error || "没有找到适用的安装包");
-      if(!dlBusy && last && last.asset !== r.asset){ box.replaceChildren(); last = null; activeNative = false; }
+      if(!dlBusy && last && last.asset !== r.asset){ box.textContent = ""; last = null; activeNative = false; }
       S = r; render();
       if(typeof window.__setUpdateNotice === "function") window.__setUpdateNotice({hasUpdate: r.hasUpdate, latest: r.latest});
       try{ if(r.hasUpdate) localStorage.setItem("tvbox.updateToast", r.latest || ""); }catch(e){}
@@ -259,7 +259,7 @@ export default async function updatePage(root){
       if(!center.isConnected) return;
       S = null;
       summary.innerHTML = '<div role="alert">检测失败：' + esc(e.message) + '。请重新检测，或查看 <a href="' + releases + '" target="_blank" rel="noopener">GitHub 发布页</a>。</div>';
-      $("#updSources").replaceChildren();
+      $("#updSources").textContent = "";
       $("#updInfo").textContent = "未能确认最新版本";
       $("#updAsset").innerHTML = '<option value="">暂无安装包</option>';
     }finally{ busy = false; syncButtons(); }
@@ -450,7 +450,7 @@ export default async function updatePage(root){
   $("#updLine").addEventListener("change", e => {
     preferred = e.target.value || "auto";
     try{ localStorage.setItem(LS_LINE, preferred); }catch(e){}
-    if(!dlBusy && (!activeNative || !$("#updInstall",box) || $("#updInstall",box).hidden)) box.replaceChildren();
+    if(!dlBusy && (!activeNative || !$("#updInstall",box) || $("#updInstall",box).hidden)) box.textContent = "";
     render();
   });
   center.addEventListener("click", e => {

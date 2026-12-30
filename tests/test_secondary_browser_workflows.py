@@ -1,0 +1,62 @@
+"""Secondary release workflows must ship and exercise their browser runtime."""
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SecondaryBrowserWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.server = (ROOT / ".github/workflows/server-standalone.yml").read_text(encoding="utf-8")
+        self.desktop = (ROOT / ".github/workflows/integrated-desktop.yml").read_text(encoding="utf-8")
+        self.client = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+
+    def test_desktop_workflow_remains_client_only(self):
+        for marker in (
+            "setup-python",
+            "pyinstaller",
+            "requirements-browser.txt",
+            "playwright install",
+            "verify_bundled_probe.py",
+        ):
+            self.assertNotIn(marker, self.client)
+
+    def test_standalone_stages_and_verifies_every_zip(self):
+        self.assertIn("PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright", self.server)
+        install = self.server.index("python -m playwright install --only-shell chromium")
+        stage = self.server.index("verify_bundled_probe.py dist/tvbox-lan-server --stage")
+        zip_step = self.server.index("- name: Verify extracted standalone ZIP")
+        self.assertLess(install, stage)
+        self.assertLess(stage, zip_step)
+        self.assertIn("python -m zipfile -e dist/tvbox-lan-server-*.zip", self.server)
+        self.assertIn("unzip -q dist/tvbox-lan-server-*.zip", self.server)
+        self.assertIn('python scripts/verify_bundled_probe.py "$folder/tvbox-lan-server"', self.server)
+        self.assertIn('platform: windows', self.server)
+        self.assertIn('platform: macos', self.server)
+        self.assertIn('platform: linux', self.server)
+
+    def test_integrated_stages_and_checks_installed_products(self):
+        self.assertIn("PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright", self.desktop)
+        install = self.desktop.index("python -m playwright install --only-shell chromium")
+        stage = self.desktop.index("verify_bundled_probe.py dist/tvbox-lan-server --stage")
+        self.assertLess(install, stage)
+        win = self.desktop.index('python scripts/verify_bundled_probe.py "$srvDir"')
+        self.assertLess(stage, win)
+        unix = self.desktop.index("- name: Verify browser in packaged Unix desktop binaries")
+        self.assertGreater(unix, self.desktop.index("- name: Verify package contents (macOS/Linux)"))
+        for marker in ("hdiutil attach", "dpkg-deb -x", "--appimage-extract", "Contents/Resources/server", "resources/server"):
+            self.assertIn(marker, self.desktop)
+
+    def test_release_boundaries_and_permissions_are_unchanged(self):
+        self.assertRegex(self.server, re.compile(r'tags:\n\s+- "server-standalone-v\*"'))
+        self.assertRegex(self.desktop, re.compile(r'tags:\n\s+- "app-v\*"'))
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/server-standalone-v')", self.server)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/app-v')", self.desktop)
+        self.assertEqual(self.server.count("permissions:\n  contents: write"), 1)
+        self.assertEqual(self.desktop.count("permissions:\n  contents: write"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

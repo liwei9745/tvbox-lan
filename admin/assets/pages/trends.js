@@ -156,7 +156,8 @@ async function openSource(key, name){
 
 export default async function trendsPage(root){
   const box = document.createElement("div");
-  root.replaceChildren(box);
+  root.textContent = "";
+  root.appendChild(box);
   let data = null;
 
   box.addEventListener("click", async (ev) => {

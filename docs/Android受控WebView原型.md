@@ -1,6 +1,10 @@
 # Phase 10A：Android 离线 WebView 能力实验
 
-**状态：已编译，未做设备验证。** 本次仅验证打包可行性，不能据此宣称 Android 11 / WebView 83 已支持请求回调或媒体加载。
+**状态：已通过一次性 Android 11 模拟器受控实验，尚未集成正式应用。** [CI 运行 52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 使用 x86_64 API 30、Google WebView 83.0.4103.106。结果 `page=true`、`request=true`、`status=pass`、`INSTRUMENTATION_CODE: -1`。它与 HK1 的 WebView 83.0.4103.120 同主版本，但不是同设备、同架构或完全相同的提供程序，不能替代 HK1 实测。
+
+### 重跑验收
+
+在功能分支手动调度 `tests.yml`。`android-webview-offline` 仅允许一次性 GitHub 托管 Linux runner；使用临时签名、独立包和空白 AVD，拒绝使用已有 ADB 设备。读取 API、模拟器标志、飞行模式和 WebView provider；未声明任何权限的夹具在禁用网络加载的条件下验证本地静音音频。脚本 `scripts/check_android_webview.sh` 严格检查上述四个结果并在退出时关闭模拟器。普通 push 不执行模拟器，不能将跳过当成通过。
 
 ## 范围与判据
 
@@ -28,6 +32,6 @@ jar uf build/probe.apk -C build classes.dex
 & "$b/aapt2.exe" dump xmltree build/aligned.apk --file AndroidManifest.xml
 ```
 
-本次使用已有的 tvbox-apk-verifier-sdk 中的 android-35/android.jar 与 SDK Build Tools 35.0.0。JDK 25 提示 Java 8 目标过时；编译、链接、DEX、对齐检查成功。清单反查包名与 targetPackage 均为 `org.example.offlineprobe`，没有 uses-permission。未签名、未安装。`Get-Command emulator -ErrorAction SilentlyContinue` 无结果，`Test-Path "$env:USERPROFILE/.android/avd"` 为 False，未发现可用隔离模拟器。
+早期 Windows 本地编译使用已有的 tvbox-apk-verifier-sdk 中的 android-35/android.jar 与 SDK Build Tools 35.0.0。JDK 25 提示 Java 8 目标过时；编译、链接、DEX、对齐检查成功。清单反查包名与 targetPackage 均为 `org.example.offlineprobe`，没有 uses-permission。未签名、未安装。`Get-Command emulator -ErrorAction SilentlyContinue` 无结果，`Test-Path "$env:USERPROFILE/.android/avd"` 为 False，未发现可用隔离模拟器。
 
-后续仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及三个返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
+如需本地复验，仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及三个返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。

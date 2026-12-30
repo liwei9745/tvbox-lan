@@ -12,6 +12,20 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 
+def verify_runtime_proof(state):
+    # During packaging, health must carry the authenticated child's offline proof.
+    # A regular health response or a different service bound to the same port cannot pass.
+    if state.get("verifiedRuntime") is not True:
+        raise RuntimeError("Managed probe did not return authenticated offline proof")
+    url = urlsplit(state["base"])
+    if url.hostname != "127.0.0.1" or not url.port:
+        raise RuntimeError("Expected an owned loopback probe")
+    with urlopen(f"http://127.0.0.1:{url.port}/health", timeout=3) as reply:
+        if "verified_runtime" in json.load(reply):
+            raise RuntimeError("Verification proof should require the managed credential")
+    return url.port
+
+
 def check_managed_probe(exe, work, env):
     """Exercise the actual packaged admin on disposable loopback ports and data."""
     with socket.socket() as admin, socket.socket() as player:
@@ -19,6 +33,7 @@ def check_managed_probe(exe, work, env):
         player.bind(("127.0.0.1", 0))
         port, player_port = admin.getsockname()[1], player.getsockname()[1]
     env = dict(env, HOST="127.0.0.1", JS_DEV="", HOME=work, USERPROFILE=work,
+               TVBOX_VERIFY_MANAGED_PROBE="1",
                APPDATA=work, LOCALAPPDATA=work, NO_PROXY="127.0.0.1,localhost")
     endpoint = f"http://127.0.0.1:{port}/api/browser/status"
     cmd = [str(exe), "--no-browser", "--data", work, "--port", str(port), "--player-port", str(player_port)]
@@ -33,10 +48,8 @@ def check_managed_probe(exe, work, env):
                     with urlopen(endpoint, timeout=3) as reply:
                         state = json.load(reply)
                     if state.get("available") and state.get("playwright"):
-                        url = urlsplit(state["base"])
-                        if url.hostname != "127.0.0.1" or not url.port:
-                            raise RuntimeError("Expected an owned loopback probe")
-                        probe_port = url.port
+                        probe_port = verify_runtime_proof(state)
+                        print("Bundled browser: managed proxy, offline DOM and authenticated handoff passed")
                         break
                 except OSError:
                     pass

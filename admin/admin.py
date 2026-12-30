@@ -4273,6 +4273,8 @@ def browser_probe_status():
         info["error"] = "浏览器嗅探服务返回格式异常"
         return info
     info["available"] = bool(d.get("ok"))
+    if _BUNDLED_PROBE and os.environ.get("TVBOX_VERIFY_MANAGED_PROBE") == "1":
+        info["verifiedRuntime"] = d.get("verified_runtime") is True
     info["playwright"] = bool(d.get("playwright"))
     info["browser"] = str(d.get("browser") or "chromium")[:20]
     info["version"] = str(d.get("version") or "")[:24]
