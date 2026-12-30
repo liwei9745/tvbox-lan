@@ -50,6 +50,7 @@ import service_policy
 import service_state
 import service_sync
 import device_links
+import lan_capability
 import adb_console
 import player_clients
 import validation_evidence
@@ -141,6 +142,7 @@ BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
 # 开箱即用：BROWSER_PROBE_AUTOSTART=1（默认）时，若探针不可达且本机存在
 # tools/browser-probe.py + playwright，admin 会以子进程方式拉起它（仅回环）。
 BROWSER_PROBE_AUTOSTART = os.environ.get("BROWSER_PROBE_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off", "")
+LAN_CAPABILITY = lan_capability.CapabilityGrant()
 _BROWSER_PROBE_PROC = {"proc": None, "ts": 0.0}
 _BROWSER_PROBE_PROC_LOCK = threading.Lock()
 BROWSER_PROBE_CODES = ("OK", "NO_MEDIA", "NAVIGATION_TIMEOUT", "INVALID_URL", "URL_BLOCKED",
@@ -6124,6 +6126,13 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return api_subscription_policy(self, body)
             if path == "/api/import":
                 return self.api_import(body)
+            if path == "/api/browser/lan-capability":
+                if not lan_capability.local_request(self.headers, self.client_address[0]):
+                    return self.send_json({"ok": False, "error": "只允许本机工作台管理协同授权。"}, 403)
+                try:
+                    return self.send_json(LAN_CAPABILITY.apply(body))
+                except ValueError as exc:
+                    return self.send_json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/import-pair":
                 return self.api_import_pair(body)
             if path == "/api/split":

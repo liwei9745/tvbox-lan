@@ -2,6 +2,7 @@
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 import { bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z2";
+import { mountLanCapability } from "../lan-capability.js?v=20261230z3";
 
 const ERR_LABEL = {
   OK: "成功",
@@ -198,7 +199,7 @@ export default async function browserPage(root){
 
   function shell(){
     const dis = !(status && status.available);
-    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="nativeMediaCheck"></div>',
+    return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="nativeMediaCheck"></div><div id="lanCapability"></div>',
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
       card("自动检测源",
         '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
@@ -382,6 +383,7 @@ export default async function browserPage(root){
   await Promise.all([refreshStatus(), loadParsecheck(), loadSites()]);
   if(!box.isConnected) return;
   box.innerHTML = shell();
+  mountLanCapability(box);
   if(status?.platform === "android") bindMediaCheck(box.querySelector("#nativeMediaCheck"));
   paintParseLog();
   syncParseControls();

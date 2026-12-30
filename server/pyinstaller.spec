@@ -40,7 +40,7 @@ if os.path.exists(_probe_req):
 hidden = [
     "admin", "data_location", "shells", "player", "runner", "base", "base.spider",
     "source_network", "runtime_checks", "source_catalog", "portable_backup",
-    "adb_console", "adb_packages",
+    "adb_console", "adb_packages", "lan_capability",
 ]
 hidden += collect_submodules("requests")
 # Include imports of the probe data script, not just the standalone entry point.
