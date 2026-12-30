@@ -20,6 +20,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -27,6 +28,7 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private lateinit var safeRoot: android.widget.FrameLayout
     private var updates: UpdateBridge? = null
     private var panel: ServicePanel? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -34,6 +36,23 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val FILE_CHOOSER_REQUEST = 4101
+    }
+
+    /**
+     * 让 WebView 外的系统栏/挖孔区域与当前 UI 主题一致：
+     * classic 使用深色 #0F172A + 浅色图标；apple 使用浅色 #F2F2F7 + 深色图标。
+     * Edge-to-edge（Android 15+ 强制）下系统栏颜色可能被忽略，因此同时给 safeRoot 设背景色，padding 区域即安全区。
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarTheme(theme: String) {
+        val apple = theme == "apple"
+        val barColor = android.graphics.Color.parseColor(if (apple) "#F2F2F7" else "#0F172A")
+        safeRoot.setBackgroundColor(barColor)
+        window.statusBarColor = barColor
+        window.navigationBarColor = barColor
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = apple
+        controller.isAppearanceLightNavigationBars = apple
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -45,7 +64,7 @@ class MainActivity : AppCompatActivity() {
         web = WebView(this)
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
         // WebView ignores its own padding for CSS layout, so system-bar insets must live on a parent container.
-        val safeRoot = android.widget.FrameLayout(this)
+        safeRoot = android.widget.FrameLayout(this)
         safeRoot.addView(web, android.widget.FrameLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(safeRoot)
@@ -279,6 +298,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 return true
             }
+
+            @android.webkit.JavascriptInterface
+            fun setUiTheme(theme: String) {
+                val t = if (theme == "apple") "apple" else "classic"
+                runOnUiThread { applySystemBarTheme(t) }
+            }
         }, "TVBoxHost")
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(safeRoot) { view, insets ->
@@ -287,6 +312,7 @@ class MainActivity : AppCompatActivity() {
             insets
         }
         ViewCompat.requestApplyInsets(safeRoot)
+        applySystemBarTheme("classic")
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false

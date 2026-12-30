@@ -4,6 +4,18 @@ const root = document.documentElement;
 
 function normalize(theme){ return theme === "apple" ? "apple" : "classic"; }
 
+/* 浏览器/PWA 的 theme-color 与 Android 宿主的系统栏同步（Apple 浅色 / 经典深色）。 */
+function syncHostTheme(theme){
+  const apple = theme === "apple";
+  try {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if(meta) meta.setAttribute("content", apple ? "#F2F2F7" : "#0F172A");
+  } catch(_) {}
+  try {
+    if(window.TVBoxHost && typeof window.TVBoxHost.setUiTheme === "function") window.TVBoxHost.setUiTheme(theme);
+  } catch(_) {}
+}
+
 function syncButtons(theme){
   document.querySelectorAll("[data-ui-theme-set]").forEach((btn) => {
     const on = btn.getAttribute("data-ui-theme-set") === theme;
@@ -18,6 +30,7 @@ export function applyUiTheme(theme, persist = true){
   root.setAttribute("data-theme", theme === "apple" ? "light" : "dark");
   if(persist){ try { localStorage.setItem(STORAGE_KEY, theme); } catch(_) {} }
   syncButtons(theme);
+  syncHostTheme(theme);
   try { document.dispatchEvent(new CustomEvent("ui-theme-change", { detail: { theme } })); } catch(_) {}
   return theme;
 }

@@ -52,6 +52,12 @@
 - [x] **RSP-03**: 卡片/磁贴 hover 抬升与阴影只在 `(hover: hover) and (pointer: fine)` 生效；`.card-hover`、`.lib-card`、`.adv-tile`、Apple `.quick-link.card` 提供 focus-visible/focus-within 等价反馈；TV `tv-mode` 几何与 D-pad 路径不变（P2 再处理）。
 - [x] **RSP-04**: 新增静态契约测试（6 项）与 Playwright 回归（3 项：390/600/768/834/1024 coarse 48px、1440 fine 44px、320/844×390 无横向滚动、抽屉/搜索 30 次 Tab 循环）；纳入 CI browser-smoke；既有全量单测与 stage/TV 冒烟通过；补文档与 GSD 记录。
 
+### Tablet Navigation & System Bars (P1)
+
+- [x] **RSP-05**: 三档导航：<600 底部导航+抽屉；600–839 默认 64px Rail（可展开 208px，`tvbox.nav.medium` 偏好）；≥840 207–244px 侧栏（`tvbox.nav` 偏好）；768→769 不再跨档；首屏预判避免 Rail 闪动；Rail 链接保留可访问名称与 title，`nav-toggle` aria 状态同步。
+- [x] **RSP-06**: `#page` 容器查询驱动设置/帮助布局：设置内容盒 ≥720px 两列（834/1024 两列，840 单列）；帮助 ≥940px 两列（834/1024 单列、1280 两列）；帮助表格 640px 在 834/1024 完整适配。
+- [x] **RSP-07**: Android 系统栏/图标外观与 Apple/经典主题同步：`TVBoxHost.setUiTheme` 桥接、`applySystemBarTheme`（bar 颜色、light 图标标志、safeRoot 背景、edge-to-edge 兼容）、meta theme-color 同步；P1 静态+浏览器回归进入 CI，APK 构建/安装验证。
+
 ## v2 Requirements
 
 - 直播源多维测速排序、循环广告识别、冻结/解冻回归
@@ -77,14 +83,15 @@
 | HTR-01..05 | Phase 4 | Complete |
 | BRW-01..04 | Phase 5 | Complete |
 | RSP-01..04 | Phase 6 | Complete |
+| RSP-05..07 | Phase 7 | Complete |
 
 **Coverage:**
 - v1 requirements: 12 total (all complete)
 - v0.5 requirements: 9 total (all complete)
-- v0.6 requirements: 4 total (all complete)
-- Mapped to phases: 25
+- v0.6 requirements: 7 total (all complete)
+- Mapped to phases: 28
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-30 — P0 多端响应式与可访问性基线完成（触控 44/48px、弹层焦点、hover/focus、440 项测试通过）。*
+*Last updated: 2026-12-30 — P0 + P1 多端响应式完成（44/48px 触控、弹层焦点、三档导航、容器查询布局、Android 系统栏主题、450 项测试通过）。*

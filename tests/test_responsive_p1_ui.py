@@ -1,0 +1,288 @@
+# -*- coding: utf-8 -*-
+"""P1 browser regressions: three-tier navigation, rail accessibility, container-driven tablet layouts, host theme hooks.
+
+Uses the real admin/app.html + CSS/JS with offline mocked API responses (same fixtures as the P0 browser test).
+Run locally:  python -B -m unittest discover -s tests -p "test_responsive_p1_ui.py" -v
+"""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_responsive_p0_ui as base  # noqa: E402  (shared mock API fixtures)
+
+try:
+    from playwright.sync_api import Error, sync_playwright
+except ImportError:
+    if os.environ.get("TVBOX_REQUIRE_BROWSER_TESTS") == "1":
+        raise
+    sync_playwright = None
+
+ADMIN = base.ADMIN
+ASSETS = base.ASSETS
+ORIGIN = base.ORIGIN
+RESPONSES = base.RESPONSES
+
+SETTINGS_FIXTURE = """<div id="p1-set-fixture"><div class="set-group on">
+  <div id="cNet"><div class="card">网络卡片</div></div>
+  <div id="cJsDev"><div class="card">Node 卡片</div></div>
+  <div class="card set-strip">通栏信息条</div>
+</div></div>"""
+
+NAV_MEASURE = """() => {
+  const v = (e) => { if(!e) return false; const c=getComputedStyle(e), r=e.getBoundingClientRect();
+    return c.display!=="none" && c.visibility!=="hidden" && r.width>0 && r.height>0; };
+  const s = document.querySelector("#sideNav"); const sr = s.getBoundingClientRect(); const c = document.querySelector(".content").getBoundingClientRect();
+  const t = document.querySelector("#navToggle"); const a = document.querySelector("#sideNav .nav a");
+  return {innerW: innerWidth, sw: document.documentElement.scrollWidth, side: {left: Math.round(sr.left), right: Math.round(sr.right), width: Math.round(sr.width)},
+    rail: s.classList.contains("rail"), bottom: v(document.querySelector(".bottomnav")), navOpen: v(document.querySelector("#navOpen")),
+    toggleVis: v(t), toggleLabel: t ? t.getAttribute("aria-label") : null, toggleExpanded: t ? t.getAttribute("aria-expanded") : null,
+    contentW: Math.round(c.width), firstLinkTitle: a ? a.getAttribute("title") : null, auto: document.documentElement.classList.contains("nav-auto-rail")};
+}"""
+
+LAYOUT_MEASURE = """() => {
+  const g = document.querySelector("#p1-set-fixture .set-group"); if(!g) return {missing: true};
+  const cs = getComputedStyle(g); const cards = ["#cNet", "#cJsDev"].map(sel => { const r = document.querySelector("#p1-set-fixture " + sel).getBoundingClientRect(); return {x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width)}; });
+  return {tracks: cs.gridTemplateColumns.split(" ").length, cards, setW: Math.round(g.getBoundingClientRect().width), sw: document.documentElement.scrollWidth};
+}"""
+
+HELP_MEASURE = """() => {
+  const g = document.querySelector(".help-grid"); const t = document.querySelector(".help-table"); const sc = t && t.closest(".scroll");
+  return {grid: g ? getComputedStyle(g).gridTemplateColumns.split(" ").length : 0, tableW: t ? Math.round(t.getBoundingClientRect().width) : 0, tableClient: sc ? sc.clientWidth : 0, tableScroll: sc ? sc.scrollWidth : 0, sw: document.documentElement.scrollWidth};
+}"""
+
+
+@unittest.skipUnless(sync_playwright, "Playwright is required for responsive browser tests")
+class ResponsiveP1UiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        p = sync_playwright().start()
+        cls.addClassCleanup(p.stop)
+        if os.environ.get("TVBOX_REQUIRE_BROWSER_TESTS") == "1":
+            cls.browser = p.chromium.launch()
+            cls.addClassCleanup(cls.browser.close)
+            return
+        for channel in (None, "chrome", "msedge"):
+            try:
+                cls.browser = p.chromium.launch(channel=channel)
+                break
+            except Error:
+                continue
+        else:
+            raise unittest.SkipTest("No local Chromium browser is available")
+        cls.addClassCleanup(cls.browser.close)
+
+    def _open(self, width, height, touch, init_script=None):
+        context = self.browser.new_context(viewport={"width": width, "height": height},
+                                          is_mobile=touch, has_touch=touch, reduced_motion="reduce")
+        self.addCleanup(context.close)
+        errors, unexpected = [], []
+
+        def handle(route):
+            req = route.request
+            url = urlsplit(req.url)
+            path = url.path
+            if url.netloc != "p0.test":
+                unexpected.append(req.method + " " + req.url)
+                return route.abort()
+            if path in ("/", "/app"):
+                return route.fulfill(path=ADMIN / "app.html", content_type="text/html; charset=utf-8")
+            if path.startswith("/assets/"):
+                file = (ADMIN / path[1:]).resolve()
+                if ASSETS in file.parents and file.is_file():
+                    mime = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                            ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png",
+                            ".json": "application/json; charset=utf-8"}.get(file.suffix, "application/octet-stream")
+                    return route.fulfill(path=file, content_type=mime)
+            if path in RESPONSES:
+                return route.fulfill(status=200, content_type="application/json; charset=utf-8",
+                                     body=json.dumps(RESPONSES[path], ensure_ascii=False))
+            if path.startswith("/api/"):
+                unexpected.append(req.method + " " + path)
+                return route.fulfill(status=200, content_type="application/json; charset=utf-8", body="{}")
+            unexpected.append(req.method + " " + path)
+            return route.fulfill(status=404, content_type="text/plain", body="not found")
+
+        context.route("**/*", handle)
+        page = context.new_page()
+        self.addCleanup(page.close)
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        if init_script:
+            page.add_init_script(init_script)
+        page.goto(ORIGIN + "/?nosse=1#/dashboard", wait_until="domcontentloaded", timeout=20000)
+        page.wait_for_selector("#page .quick-link", timeout=15000)
+        page.wait_for_timeout(300)
+        return page, errors, unexpected
+
+    def test_three_tier_navigation_and_rail_accessibility(self):
+        cases = [
+            (390, True, "compact"), (599, True, "compact"),
+            (600, True, "medium"), (768, True, "medium"), (769, True, "medium"),
+            (834, True, "medium"), (839, True, "medium"),
+            (840, True, "expanded"), (1024, True, "expanded"), (1280, False, "expanded"),
+        ]
+        for width, touch, tier in cases:
+            with self.subTest(width=width, tier=tier):
+                page, errors, unexpected = self._open(width, 900, touch)
+                m = page.evaluate(NAV_MEASURE)
+                self.assertEqual(m["sw"], width, "page overflow at %dpx" % width)
+                self.assertEqual(errors, [])
+                self.assertEqual(unexpected, [])
+                if tier == "compact":
+                    self.assertLess(m["side"]["left"], 0, "compact sidebar must be off-canvas")
+                    self.assertLessEqual(m["side"]["right"], 0)
+                    self.assertFalse(m["rail"])
+                    self.assertTrue(m["bottom"] and m["navOpen"], "bottom bar + menu button expected at %d" % width)
+                    self.assertFalse(m["toggleVis"])
+                    self.assertGreaterEqual(m["contentW"], width - 1)
+                elif tier == "medium":
+                    self.assertEqual(m["side"]["left"], 0)
+                    self.assertEqual(m["side"]["width"], 64, "medium tier must be 64px rail at %d" % width)
+                    self.assertTrue(m["rail"])
+                    self.assertFalse(m["bottom"], "bottom bar must be hidden in medium tier")
+                    self.assertFalse(m["navOpen"])
+                    self.assertTrue(m["toggleVis"])
+                    self.assertEqual(m["toggleLabel"], "展开侧栏")
+                    self.assertEqual(m["toggleExpanded"], "false")
+                    self.assertEqual(m["firstLinkTitle"], "概览", "rail links need title/tooltip")
+                    self.assertGreaterEqual(m["contentW"], width - 65)
+                    self.assertLessEqual(m["contentW"], width - 63)
+                    # Visually hidden label must remain the link accessible name.
+                    self.assertEqual(page.get_by_role("link", name="概览", exact=True).count(), 1)
+                else:
+                    self.assertEqual(m["side"]["left"], 0)
+                    self.assertGreaterEqual(m["side"]["width"], 208)
+                    self.assertFalse(m["rail"])
+                    self.assertFalse(m["bottom"])
+                    self.assertFalse(m["navOpen"])
+                    self.assertTrue(m["toggleVis"])
+                    self.assertEqual(m["toggleLabel"], "收起侧栏")
+                    self.assertEqual(m["toggleExpanded"], "true")
+                    self.assertEqual(m["contentW"], width - m["side"]["width"])
+                    self.assertIsNone(m["firstLinkTitle"])
+        # 768 → 769 no longer jumps from phone shell to full sidebar: both are 64px rails with +1px content.
+        p768, _, _ = self._open(768, 900, True)
+        m768 = p768.evaluate(NAV_MEASURE)
+        p769, _, _ = self._open(769, 900, True)
+        m769 = p769.evaluate(NAV_MEASURE)
+        self.assertTrue(m768["rail"] and m769["rail"])
+        self.assertEqual(m768["side"]["width"], 64)
+        self.assertEqual(m769["side"]["width"], 64)
+        self.assertEqual(m769["contentW"] - m768["contentW"], 1)
+
+    def test_rail_expand_collapse_and_persistence(self):
+        page, errors, unexpected = self._open(834, 900, True)
+        self.assertEqual(page.evaluate(NAV_MEASURE)["side"]["width"], 64)
+        page.click("#navToggle")
+        page.wait_for_timeout(200)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertFalse(m["rail"])
+        self.assertEqual(m["side"]["width"], 208)
+        self.assertEqual(m["toggleLabel"], "收起侧栏")
+        self.assertEqual(m["toggleExpanded"], "true")
+        self.assertTrue(page.locator('#sideNav .nav a[data-route="dashboard"] span').is_visible())
+        self.assertIsNone(m["firstLinkTitle"])
+        self.assertEqual(m["contentW"], 834 - 208)
+        # Medium preference persists after reload (expanded), but never leaks into desktop preference.
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#page .quick-link", timeout=15000)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate(NAV_MEASURE)["side"]["width"], 208)
+        page.click("#navToggle")
+        page.wait_for_timeout(200)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertEqual(m["side"]["width"], 64)
+        self.assertTrue(m["rail"])
+        self.assertEqual(m["toggleLabel"], "展开侧栏")
+        self.assertEqual(m["firstLinkTitle"], "概览")
+        # Crossing into desktop tier uses the desktop preference (fresh context → expanded).
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.wait_for_timeout(350)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertFalse(m["rail"])
+        self.assertEqual(m["side"]["width"], 244)
+        self.assertEqual(m["contentW"], 1280 - 244)
+        # Crossing into compact closes the drawer/mask and hides rail semantics.
+        page.set_viewport_size({"width": 390, "height": 900})
+        page.wait_for_timeout(350)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertEqual(m["side"]["width"], 320)
+        self.assertTrue(m["bottom"])
+        self.assertFalse(m["rail"])
+        self.assertEqual(errors, [])
+        self.assertEqual(unexpected, [])
+
+    def test_compact_drawer_still_opens_and_closes(self):
+        page, errors, unexpected = self._open(390, 900, True)
+        page.click("#navOpen")
+        page.wait_for_timeout(350)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertEqual(m["side"]["left"], 0)
+        self.assertTrue(page.locator("body.nav-open").count() == 1)
+        page.mouse.click(380, 450)  # mask area to the right of the 320px drawer
+        page.wait_for_timeout(350)
+        m = page.evaluate(NAV_MEASURE)
+        self.assertLess(m["side"]["left"], 0)
+        self.assertEqual(page.locator("body.nav-open").count(), 0)
+        self.assertEqual(errors, [])
+        self.assertEqual(unexpected, [])
+
+    def test_settings_and_help_layouts_are_content_driven(self):
+        # content width follows nav tier (rail/sidebar), so the layout must respond to content, not just viewport.
+        settings_cases = {600: 1, 768: 1, 834: 12, 840: 1, 1024: 12, 1280: 12}
+        help_cases = {600: 1, 768: 1, 834: 1, 840: 1, 1024: 1, 1280: 2}
+        for width, expected_tracks in settings_cases.items():
+            with self.subTest(width=width, page="settings"):
+                page, errors, unexpected = self._open(width, 950, width < 1024)
+                page.evaluate("(html) => document.querySelector('#page').insertAdjacentHTML('beforeend', html)", SETTINGS_FIXTURE)
+                page.wait_for_timeout(150)
+                m = page.evaluate(LAYOUT_MEASURE)
+                self.assertEqual(m["tracks"], expected_tracks, "settings tracks at %d" % width)
+                self.assertEqual(m["sw"], width, "page overflow at %d" % width)
+                if expected_tracks == 12:
+                    self.assertEqual(m["cards"][0]["y"], m["cards"][1]["y"], "settings cards should share a row at %d" % width)
+                    self.assertNotEqual(m["cards"][0]["x"], m["cards"][1]["x"])
+                    self.assertGreaterEqual(m["cards"][0]["w"], 300)
+                else:
+                    self.assertNotEqual(m["cards"][0]["y"], m["cards"][1]["y"], "settings cards should stack at %d" % width)
+                self.assertEqual(errors, [])
+                self.assertEqual(unexpected, [])
+        for width, expected_cols in help_cases.items():
+            with self.subTest(width=width, page="help"):
+                page, errors, unexpected = self._open(width, 950, width < 1024)
+                page.evaluate("location.hash = '#/help'")
+                page.wait_for_selector(".help-grid", timeout=8000)
+                page.wait_for_timeout(300)
+                h = page.evaluate(HELP_MEASURE)
+                self.assertEqual(h["grid"], expected_cols, "help grid columns at %d" % width)
+                self.assertEqual(h["sw"], width, "page overflow at %d" % width)
+                if width in (834, 1024):
+                    self.assertLessEqual(h["tableScroll"], h["tableClient"] + 1, "help table should fit its card at %d" % width)
+                if width == 1280:
+                    self.assertGreaterEqual(h["tableW"], 640)
+                self.assertEqual(errors, [])
+                self.assertEqual(unexpected, [])
+
+    def test_theme_switch_notifies_android_host_and_updates_theme_color(self):
+        init = "window.__hostThemes = []; window.TVBoxHost = { setUiTheme: function(t){ window.__hostThemes.push(t); } };"
+        page, errors, unexpected = self._open(1280, 900, False, init_script=init)
+        self.assertEqual(page.evaluate("window.__hostThemes"), ["classic"])
+        self.assertEqual(page.get_attribute('meta[name="theme-color"]', "content"), "#0F172A")
+        page.click('.theme-switch [data-ui-theme-set="apple"]')
+        page.wait_for_timeout(250)
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-ui-theme')"), "apple")
+        self.assertEqual(page.evaluate("window.__hostThemes[window.__hostThemes.length - 1]"), "apple")
+        self.assertEqual(page.get_attribute('meta[name="theme-color"]', "content"), "#F2F2F7")
+        page.click('.theme-switch [data-ui-theme-set="classic"]')
+        page.wait_for_timeout(250)
+        self.assertEqual(page.evaluate("window.__hostThemes[window.__hostThemes.length - 1]"), "classic")
+        self.assertEqual(page.get_attribute('meta[name="theme-color"]', "content"), "#0F172A")
+        self.assertEqual(errors, [])
+        self.assertEqual(unexpected, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

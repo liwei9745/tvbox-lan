@@ -1,10 +1,10 @@
-# Roadmap: TVBox-LAN — 检测质量 P0 → P1 观测与嗅探 + 多端 P0 体验
+# Roadmap: TVBox-LAN — 检测质量 P0 → P1 观测与嗅探 + 多端 P0 → P1 体验
 
 ## Overview
 
 在 v0.3.53 稳定基线上，按 P0-1 → P0-2 → P0-3 的顺序提升检测的可信度与可解释性：先把现有 evidence 汇总成可排序的健康分（影子模式），再补强媒体真解码与错误分类，最后加固网络层的抗误判与 DoH 复验。每个阶段独立可发布、可回滚，不改变现有发布与更新流程。
 
-Phase 6 起进入多端响应式与可访问性系列（v0.6）：P0 先落非 TV 触控命中区与弹层焦点基线；P1 平板导航档位/Android 系统栏与 P2 TV 10-foot 另行规划。
+Phase 6 起进入多端响应式与可访问性系列（v0.6）：P0 落非 TV 触控命中区与弹层焦点基线；P1 落三档导航（手机抽屉 / 平板 Rail / 桌面侧栏）、内容驱动的设置/帮助布局与 Android 系统栏主题同步；P2 TV 10-foot 另行规划。
 
 ## Phases
 
@@ -14,6 +14,7 @@ Phase 6 起进入多端响应式与可访问性系列（v0.6）：P0 先落非 T
 - [x] **Phase 4: P1-1 健康趋势面板** — 每日健康快照、趋势 API、趋势页与资源库 sparkline
 - [x] **Phase 5: P1-2 浏览器播放嗅探** — 可选 Playwright 嗅探 sidecar、分享页媒体嗅探、解析检查回退与 UI
 - [x] **Phase 6: P0 多端触控命中区与弹层可访问性基线** — 非 TV 44/48px 触控、抽屉/搜索焦点陷阱与返回键、hover/focus 分级、回归测试
+- [x] **Phase 7: P1 平板自适应导航与 Android 系统栏主题同步** — 600–839 Rail / ≥840 侧栏、内容容器查询（设置/帮助）、Android 系统栏跟随主题、回归与 CI
 
 ## Phase Details
 
@@ -102,10 +103,25 @@ Plans:
 Plans:
 - [x] 06-01: 触控 floor（tokens/touch/max）、focus-trap 与抽屉/搜索接入、hover 守卫、静态+Playwright 回归、CI/文档
 
+### Phase 7: P1 平板自适应导航与 Android 系统栏主题同步
+**Goal**: 消除手机/平板/桌面的外壳悬崖：<600 保留底部导航+抽屉，600–839 默认 64px Rail（可展开），≥840 永久侧栏；设置/帮助按内容宽度分栏；Android 系统栏与 Apple/经典主题同步。
+**Depends on**: Phase 6
+**Requirements**: RSP-05, RSP-06, RSP-07
+**Success Criteria** (what must be TRUE):
+  1. 390/599 手机抽屉、600/768/769/834/839 Rail 64px、840/1024/1280 侧栏；768→769 内容宽差 1px；无横向滚动。
+  2. Rail 链接保留可访问名称/title；`nav-toggle` 的 aria-label/aria-expanded 同步；medium 偏好与桌面偏好分离并跨刷新/跨档生效。
+  3. 834/1024 设置两列、帮助单列且表格完整适配；840 设置单列；1280 帮助两列；无页面横向滚动。
+  4. Android 系统栏颜色/图标与 theme-color 随主题切换；`TVBoxHost.setUiTheme` 桥接；APK 编译通过。
+  5. P0 触控/焦点、TV D-pad 与既有单测/浏览器冒烟保持通过；P1 静态+浏览器回归进入 CI。
+**Plans**: 1 plan
+
+Plans:
+- [x] 07-01: 三档导航 CSS/JS/防闪、容器查询设置/帮助、Android 系统栏桥接、P1 回归与文档
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
@@ -115,3 +131,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 4. P1-1 健康趋势面板 | 1/1 | Complete | 2026-12-29 |
 | 5. P1-2 浏览器播放嗅探 | 1/1 | Complete | 2026-12-29 |
 | 6. P0 多端触控命中区与弹层可访问性基线 | 1/1 | Complete | 2026-12-30 |
+| 7. P1 平板自适应导航与 Android 系统栏主题同步 | 1/1 | Complete | 2026-12-30 |

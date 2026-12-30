@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" id="themeColor" content="#0F172A">
 <title>TVBox LAN · 源管理台</title>
 <script>
 (function(){
@@ -13,19 +14,23 @@
     var t = localStorage.getItem(key) || "classic";
     if(t === "apple"){ root.setAttribute("data-ui-theme", "apple"); root.setAttribute("data-theme", "light"); }
     else { root.setAttribute("data-ui-theme", "classic"); root.setAttribute("data-theme", "dark"); }
+    var meta = document.getElementById("themeColor");
+    if(meta) meta.setAttribute("content", t === "apple" ? "#F2F2F7" : "#0F172A");
+    // 平板中档（600–839）在 CSS 首次绘制前就默认 Rail，避免整页侧栏展开后再跳到 64px。
+    if(window.innerWidth >= 600 && window.innerWidth < 840 && localStorage.getItem("tvbox.nav.medium") !== "expanded") root.classList.add("nav-auto-rail");
   }catch(e){}
 })();
 </script>
 <link rel="icon" type="image/svg+xml" href="/assets/img/logo.svg">
 <link rel="alternate icon" type="image/x-icon" href="/assets/img/favicon.ico">
-<link rel="stylesheet" href="/assets/tokens.css?v=20261230p">
-<link rel="stylesheet" href="/assets/base.css?v=20261230p">
-<link rel="stylesheet" href="/assets/components.css?v=20261230p">
-<link rel="stylesheet" href="/assets/layout.css?v=20261230p">
-<link rel="stylesheet" href="/assets/pages.css?v=20261230p">
-<link rel="stylesheet" href="/assets/update.css?v=20261230p">
-<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230p">
-<link rel="stylesheet" href="/assets/touch.css?v=20261230p">
+<link rel="stylesheet" href="/assets/tokens.css?v=20261230q">
+<link rel="stylesheet" href="/assets/base.css?v=20261230q">
+<link rel="stylesheet" href="/assets/components.css?v=20261230q">
+<link rel="stylesheet" href="/assets/layout.css?v=20261230q">
+<link rel="stylesheet" href="/assets/pages.css?v=20261230q">
+<link rel="stylesheet" href="/assets/update.css?v=20261230q">
+<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230q">
+<link rel="stylesheet" href="/assets/touch.css?v=20261230q">
 </head>
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
@@ -176,8 +181,8 @@
 
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
-import dashboard from "/assets/pages/dashboard.js?v=20261230p";
-import stagePage from "/assets/pages/stage.js?v=20261230p";
+import dashboard from "/assets/pages/dashboard.js?v=20261230q";
+import stagePage from "/assets/pages/stage.js?v=20261230q";
 import libraryPage from "/assets/pages/library.js";
 import trendsPage from "/assets/pages/trends.js";
 import browserPage from "/assets/pages/browser.js";
@@ -200,7 +205,7 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
-import updatePage from "/assets/pages/update.js?v=20261230p";
+import updatePage from "/assets/pages/update.js?v=20261230q";
 import { initSearch } from "/assets/global-search.js";
 import { initTvNav } from "/assets/tv-nav.js";
 import { initPhonePerm } from "/assets/phone-perm.js";
@@ -372,26 +377,49 @@ window.refreshSourceMeta = async function(){
 };
 window.refreshSourceMeta().catch(() => {});
 
-/* ---- 侧栏折叠（桌面）与抽屉（移动端） ---- */
+/* ---- 三档导航：手机抽屉（<600）/ 平板 Rail（600–839）/ 桌面侧栏（≥840） ---- */
 const sideNav = $("#sideNav"), navMask = $("#navMask"), navToggle = $("#navToggle"), navOpen = $("#navOpen");
-const mqMobile = window.matchMedia("(max-width: 768px)");
+const mqCompact = window.matchMedia("(max-width: 599px)");
+const mqMedium = window.matchMedia("(min-width: 600px) and (max-width: 839px)");
 const NAV_KEY = "tvbox.nav";
-function applyRail(mode){
-  if(!sideNav) return;
-  sideNav.classList.toggle("rail", mode === "rail");
-  if(navToggle) navToggle.setAttribute("aria-expanded", mode === "rail" ? "false" : "true");
-  try{ localStorage.setItem(NAV_KEY, mode); }catch(e){}
+const NAV_MEDIUM_KEY = "tvbox.nav.medium";
+function navTier(){
+  if(mqCompact.matches) return "compact";
+  if(mqMedium.matches) return "medium";
+  return "expanded";
 }
-if(sideNav){
-  let saved = "expanded";
-  try{ saved = localStorage.getItem(NAV_KEY) || "expanded"; }catch(e){}
-  if(saved === "rail") sideNav.classList.add("rail");
-  if(navToggle) navToggle.addEventListener("click", () => {
-    applyRail(sideNav.classList.contains("rail") ? "expanded" : "rail");
+function setRail(mode, { persist = false } = {}){
+  if(!sideNav) return;
+  const rail = mode === "rail";
+  sideNav.classList.toggle("rail", rail);
+  if(navToggle){
+    navToggle.setAttribute("aria-expanded", rail ? "false" : "true");
+    navToggle.setAttribute("aria-label", rail ? "展开侧栏" : "收起侧栏");
+  }
+  sideNav.querySelectorAll(".nav a").forEach(a => {
+    const label = a.querySelector("span:not(.ico):not(.nav-badge)")?.textContent?.trim() || "";
+    if(rail && label) a.setAttribute("title", label);
+    else a.removeAttribute("title");
   });
+  if(persist){
+    try{ localStorage.setItem(mqMedium.matches ? NAV_MEDIUM_KEY : NAV_KEY, mode); }catch(e){}
+  }
+}
+function syncNavForViewport(){
+  if(!sideNav) return;
+  const tier = navTier();
+  if(tier === "compact"){
+    sideNav.classList.remove("rail");
+    if(sideNav.classList.contains("open")) closeNav();
+    if(navToggle){ navToggle.setAttribute("aria-expanded", "true"); navToggle.setAttribute("aria-label", "展开侧栏"); }
+    return;
+  }
+  let pref = "expanded";
+  try{ pref = tier === "medium" ? (localStorage.getItem(NAV_MEDIUM_KEY) || "rail") : (localStorage.getItem(NAV_KEY) || "expanded"); }catch(e){}
+  setRail(pref === "rail" ? "rail" : "expanded");
 }
 function openNav(){
-  if(!sideNav) return;
+  if(!sideNav || !mqCompact.matches) return;
   sideNav.classList.add("open");
   sideNav.scrollTop = 0;
   if(navMask) navMask.hidden = false;
@@ -407,16 +435,34 @@ function closeNav(){
   if(navOpen) navOpen.setAttribute("aria-expanded", "false");
   document.body.classList.remove("nav-open");
 }
+if(sideNav){
+  document.documentElement.classList.remove("nav-auto-rail");
+  syncNavForViewport();
+  if(navToggle) navToggle.addEventListener("click", () => {
+    if(navTier() === "compact") return;
+    setRail(sideNav.classList.contains("rail") ? "expanded" : "rail", { persist: true });
+  });
+}
 if(navOpen) navOpen.addEventListener("click", openNav);
 if(navMask) navMask.addEventListener("click", closeNav);
 document.addEventListener("keydown", e => { if(e.key === "Escape" && sideNav && sideNav.classList.contains("open")) closeNav(); });
 document.addEventListener("click", e => {
-  if(!sideNav || !mqMobile.matches || !sideNav.classList.contains("open")) return;
+  if(!sideNav || !mqCompact.matches || !sideNav.classList.contains("open")) return;
   if(e.target.closest(".nav a")) closeNav();
 });
+const onNavMediaChange = () => {
+  if(!mqCompact.matches) closeNav();
+  if(sideNav){ document.documentElement.classList.remove("nav-auto-rail"); syncNavForViewport(); }
+};
+try{
+  mqCompact.addEventListener("change", onNavMediaChange);
+  mqMedium.addEventListener("change", onNavMediaChange);
+}catch(e){
+  try{ mqCompact.addListener(onNavMediaChange); mqMedium.addListener(onNavMediaChange); }catch(_){}
+}
 const navPref = new URLSearchParams(location.search).get("nav");
 if(navPref === "open") openNav();
-if(navPref === "rail" && sideNav){ sideNav.classList.add("rail"); if(navToggle) navToggle.setAttribute("aria-expanded", "false"); }
+if(navPref === "rail" && sideNav && !mqCompact.matches) setRail("rail");
 
 /* SSE：底部状态灯（?nosse=1 用于截图/无长连接场景） */
 if(new URLSearchParams(location.search).get("nosse") !== "1") connectEvents((d) => {
@@ -467,6 +513,6 @@ async function pollUpdateNotice(){
 }
 setTimeout(pollUpdateNotice, 1500);
 </script>
-<script type="module" src="/assets/theme.js?v=20261230p"></script>
+<script type="module" src="/assets/theme.js?v=20261230q"></script>
 </body>
 </html>

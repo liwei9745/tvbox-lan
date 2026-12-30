@@ -63,9 +63,9 @@ class UiDesignSystemTests(unittest.TestCase):
         for needle in ("scan-metrics", "scan-foot", "去检测中心"):
             self.assertIn(needle, dash)
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
-        for needle in ("tokens.css?v=20261230p", "base.css?v=20261230p",
-                       "components.css?v=20261230p", "layout.css?v=20261230p",
-                       "pages.css?v=20261230p", "dashboard.js?v=20261230p"):
+        for needle in ("tokens.css?v=20261230q", "base.css?v=20261230q",
+                       "components.css?v=20261230q", "layout.css?v=20261230q",
+                       "pages.css?v=20261230q", "dashboard.js?v=20261230q"):
             self.assertIn(needle, app)
 
     def test_settings_devices_help_share_full_width_system(self):
@@ -74,13 +74,16 @@ class UiDesignSystemTests(unittest.TestCase):
                        ".settings-grid>*{min-width:0}",
                        ".settings-grid>div>.card{height:100%}",
                        "#setGrid{display:block}",
-                       ".set-group{display:none;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:stretch}",
+                       ".set-group{display:none;grid-template-columns:minmax(0,1fr);gap:20px;align-items:stretch}",
                        "#cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}",
                        ".set-group>div>.card,.set-group>.card{height:100%;min-width:0;display:flex;flex-direction:column}",
                        ".set-strip{display:flex;flex-direction:row;align-items:center;justify-content:space-between",
                        ".qr-stage{display:flex;flex-direction:column;align-items:center;justify-content:center",
                        ".task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))",
-                       ".help-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:20px;align-items:start}",
+                       ".help-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}",
+                       "@container page (min-width:940px)",
+                       "grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr)",
+                       "@container page (min-width:720px)",
                        ".help-hero{display:flex;align-items:flex-start;gap:16px}",
                        "#devList>.card{display:flex;flex-direction:column}",
                        "#devList .empty{flex:1;justify-content:center}"):

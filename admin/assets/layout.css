@@ -33,6 +33,7 @@
 .topbar .sub{color:var(--muted);font-size:var(--fs-sm);margin-top:2px}
 .topbar .meta{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--muted);font-size:var(--fs-sm)}
 .content{padding:24px 28px 44px;display:flex;flex-direction:column;gap:20px;width:100%;min-width:0}
+#page{container-type:inline-size;container-name:page}
 
 /* 页面基础布局 */
 .page-head{display:flex;align-items:flex-end;gap:var(--sp-3);flex-wrap:wrap}
@@ -43,7 +44,11 @@
   :root{--sidebar:208px}
   .content{padding:18px 20px 36px}
 }
-@media (max-width:768px){
+/* 平板中档（Rail）：顶栏略收紧，避免 600px 时标题与工具条拥挤 */
+@media (min-width:600px) and (max-width:839px){
+  .topbar{padding:14px 20px}
+}
+@media (max-width:599px){
   .app{flex-direction:column}
   .sidebar{width:100%;flex:0 0 auto;height:auto;position:static;flex-direction:row;align-items:center;
     overflow-x:auto;padding:8px 10px;border-right:0;border-bottom:1px solid var(--line)}
@@ -83,7 +88,7 @@
   color:var(--muted);margin-bottom:3px}
 .sidebar-foot .foot-legacy{display:inline-block;margin-right:10px}
 
-@media (max-width:768px){
+@media (max-width:599px){
   .nav a .ico{width:16px;height:16px}
   .nav a{min-height:max(44px,var(--tap-min))}
   .nav a.ext::after{display:none}
@@ -91,7 +96,7 @@
 }
 
 /* 移动端：六域合并为单行横滚，避免多行堆叠 */
-@media (max-width:768px){
+@media (max-width:599px){
   .nav-root{flex-direction:row;align-items:center;gap:4px;overflow-x:auto;flex:1;min-width:0;
     scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .nav-root::-webkit-scrollbar{display:none}
@@ -110,19 +115,28 @@
 .nav-toggle:hover{color:var(--text);border-color:var(--line-2)}
 .nav-open{display:none;place-items:center;width:max(44px,var(--tap-min));height:max(44px,var(--tap-min));margin-right:6px;
   background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--text-2)}
-.sidebar.rail{width:64px;flex:0 0 64px;padding-left:8px;padding-right:8px}
-.sidebar.rail .brand-text{display:none}
-.sidebar.rail .nav-group .lbl{display:none}
-.sidebar.rail .nav a .nav-text,
-.sidebar.rail .nav a span:not(.ico){display:none}
-.sidebar.rail .nav a{justify-content:center;padding:8px 0;min-height:max(40px,var(--tap-min))}
-.sidebar.rail .nav a.on::before{left:-8px}
-.sidebar.rail .nav-toggle{margin:0 auto}
-.sidebar.rail .sidebar-foot{display:none}
+/* Rail 命中区 64px：由 .rail 类（≥600），或首屏预判（600–839 且偏好非 expanded）触发。
+   标签用视觉隐藏而非 display:none，保留链接可访问名称；并补 title 悬停提示（JS）。 */
+@media (min-width:600px){
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar){width:64px;flex:0 0 64px;padding-left:6px;padding-right:6px}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .brand{flex-direction:column;align-items:center;gap:8px;padding:0 0 12px}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .brand .logo{width:32px;height:32px}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .brand-text{display:none}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav-group .lbl{display:none}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav-group+.nav-group{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav a .nav-text,
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav a > span:not(.ico):not(.nav-badge){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav a{justify-content:center;padding:8px 0;min-height:max(40px,var(--tap-min))}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav a.on::before{left:-8px}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav-toggle{margin:0 auto}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav-toggle .ico{width:18px;height:18px}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .nav-badge{display:none}
+  :is(.sidebar.rail, html.nav-auto-rail .sidebar) .sidebar-foot{display:none}
+}
 
 .navdrawer-mask{display:none}
 
-@media (max-width:768px){
+@media (max-width:599px){
   .sidebar{position:fixed;top:0;left:0;bottom:0;z-index:81;width:min(84vw,320px);
     flex-direction:column;align-items:stretch;height:100dvh;overflow-y:auto;
     transform:translateX(-102%);transition:transform var(--dur-3) var(--ease);
@@ -152,19 +166,19 @@
 .nav-toggle .ico{width:16px;height:16px}
 
 /* 移动端隐藏折叠按钮（覆盖 .icon-btn 的 display） */
-@media (max-width:768px){
+@media (max-width:599px){
   .sidebar .nav-toggle{display:none!important}
 }
 
 /* 桌面隐藏移动端菜单按钮 */
 .topbar .nav-open{display:none}
-@media (max-width:768px){
+@media (max-width:599px){
   .topbar .nav-open{display:grid}
 }
 
 /* 移动端底部快捷栏 */
 .bottomnav{display:none}
-@media (max-width:768px){
+@media (max-width:599px){
   .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;
     z-index:60;background:var(--bg-deep);border-top:1px solid var(--line);
     padding-bottom:env(safe-area-inset-bottom)}
@@ -178,13 +192,13 @@
   .toast-wrap{bottom:calc(56px + 14px + env(safe-area-inset-bottom))}
 }
 
-@media (max-width:768px){
+@media (max-width:599px){
   .bottomnav{grid-template-columns:repeat(5,minmax(0,1fr));width:100%;box-sizing:border-box;overflow:hidden}
   .bn-item{min-width:0;padding:0 2px}
   .bn-item span{font-size:12px;white-space:nowrap}
 }
 
-@media (max-width:768px){
+@media (max-width:599px){
   .bottomnav{display:flex;flex-direction:row;align-items:stretch}
   .bn-item{flex:1 1 0;min-width:0}
 }
@@ -198,7 +212,7 @@
 .help-about{border-top:1px solid var(--line);margin-top:4px;padding:8px 10px 4px;font-size:12px;color:var(--muted);line-height:1.55}
 
 @media (max-width:360px){.topbar .sub{display:none}}
-@media (max-width:600px){
+@media (max-width:599px){
   .topbar{gap:8px}
   .topbar h1{font-size:18px;white-space:nowrap}
   .topbar .sub{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}

@@ -56,7 +56,7 @@ class ApplePreviewTests(unittest.TestCase):
             self.assertIn(needle, settings)
         self.assertNotIn("jsdev-setup", settings)
         css = (ROOT / "admin" / "assets" / "pages.css").read_text(encoding="utf-8")
-        for needle in (".set-group{display:none;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:stretch}",
+        for needle in (".set-group{display:none;grid-template-columns:minmax(0,1fr);gap:20px;align-items:stretch}",
                        "#cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}",
                        ".set-group>div>.card,.set-group>.card{height:100%;min-width:0;display:flex;flex-direction:column}",
                        ".set-strip{display:flex;flex-direction:row",
@@ -80,8 +80,8 @@ class ApplePreviewTests(unittest.TestCase):
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         for needle in ('data-ui-theme="classic"', 'class="theme-switch"',
                        'data-ui-theme-set="classic"', 'data-ui-theme-set="apple"',
-                       'href="/assets/apple-theme.css?v=20261230p"',
-                       'src="/assets/theme.js?v=20261230p"', "tvbox.uiTheme",
+                       'href="/assets/apple-theme.css?v=20261230q"',
+                       'src="/assets/theme.js?v=20261230q"', "tvbox.uiTheme",
                        'class="help-theme"', "role=\"menuitemradio\"",
                        "apple-preview/index.html"):
             self.assertIn(needle, app)

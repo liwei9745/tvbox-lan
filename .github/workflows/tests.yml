@@ -50,6 +50,10 @@ jobs:
         env:
           TVBOX_REQUIRE_BROWSER_TESTS: "1"
         run: python -B -m unittest discover -s tests -p test_responsive_p0_ui.py -v
+      - name: Verify tablet navigation and layout tiers
+        env:
+          TVBOX_REQUIRE_BROWSER_TESTS: "1"
+        run: python -B -m unittest discover -s tests -p test_responsive_p1_ui.py -v
       - name: Verify Android Node settings and detection center
         run: python -B tests/stage_mobile_smoke.py --bundled-chromium
   js-syntax:

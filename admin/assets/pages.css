@@ -41,7 +41,7 @@ body{overflow-x:hidden}
 .help-hero .eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:4px}
 .help-hero h2{margin:0 0 6px;font-size:22px;line-height:1.35}
 .help-hero p{margin:0;color:var(--text-2);max-width:820px;line-height:1.65}
-.help-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr);gap:20px;align-items:start}
+.help-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
 .help-col{display:flex;flex-direction:column;gap:20px;min-width:0}
 .help-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px;counter-reset:help-step}
 .help-steps li{counter-increment:help-step;position:relative;padding-left:38px;line-height:1.65;color:var(--text-2)}
@@ -55,8 +55,12 @@ body{overflow-x:hidden}
 .help-download-ico .ico{width:17px;height:17px}
 .help-download p{margin:0;color:var(--muted);font-size:14px;line-height:1.6}
 .help-table{min-width:640px}
+.scroll table.tbl.help-table{min-width:640px}
 .help-table th{position:static}
-@media (max-width:1100px){.help-grid{grid-template-columns:minmax(0,1fr)}}
+/* 内容宽 ≥940px（约 1280 端）才分两栏；834/1024 单栏，表格用 640px 适配不再被 780px 兜底规则撑宽 */
+@container page (min-width:940px){
+  .help-grid{grid-template-columns:minmax(0,1.45fr) minmax(0,.9fr)}
+}
 @media (max-width:600px){.help-hero{flex-direction:column;gap:12px}.help-hero-icon{width:40px;height:40px}}
 
 /* 资源库卡片网格 */
@@ -142,14 +146,18 @@ body{overflow-x:hidden}
   border-radius:2px;background:var(--accent)}
 
 /* 设置页分组（Tab） */
-/* 设置页：统一 12 栏栅格 —— 所有常规卡片占 6 栏（两列等宽），通栏信息条占 12 栏；同排等高 */
+/* 设置页：容器查询驱动 —— 内容足够宽（≥720px）才启用 12 栏 / 6+6 两列，避免 840px 侧栏切换后卡片过窄；
+   窄内容单列。手机上内容宽度始终 <720，仍为单列。 */
 #setGrid{display:block}
-.set-group{display:none;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px;align-items:stretch}
+.set-group{display:none;grid-template-columns:minmax(0,1fr);gap:20px;align-items:stretch}
 .set-group.on{display:grid}
-.set-group>*{min-width:0;grid-column:span 12}
+.set-group>*{min-width:0;grid-column:1/-1}
 .set-group>[hidden]{display:none!important}
-#cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}
-#cNode:not([hidden]) + #cNet{grid-column:span 12}
+@container page (min-width:720px){
+  .set-group{grid-template-columns:repeat(12,minmax(0,1fr))}
+  #cNet,#cJsDev,#cScan,#cTv,#cPublish,#cNotify,#cCreds,#cQr,#cService,#cDataDir{grid-column:span 6}
+  #cNode:not([hidden]) + #cNet{grid-column:span 12}
+}
 .set-group>div>.card,.set-group>.card{height:100%;min-width:0;display:flex;flex-direction:column}
 .set-group .card:not(.set-strip)>.row:last-child,.set-group .card:not(.set-strip)>.hint:last-child{margin-top:auto!important}
 .set-strip{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap;padding:18px 20px}
@@ -160,10 +168,6 @@ body{overflow-x:hidden}
 .set-strip-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
 .qr-stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;min-height:150px;margin-top:12px;padding:14px;border:1px dashed var(--line-2);border-radius:12px;background:var(--surface-2);font-size:13.5px;line-height:1.55;color:var(--muted);flex:1;overflow-wrap:anywhere}
 .qr-stage a{font-weight:600}
-@media (max-width:1100px){
-  .set-group{grid-template-columns:minmax(0,1fr)}
-  .set-group>*{grid-column:1/-1!important}
-}
 
 /* 全局搜索 */
 .gs-mask{position:fixed;inset:0;background:rgba(4,8,16,.55);z-index:120}
