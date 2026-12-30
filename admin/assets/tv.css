@@ -1,0 +1,185 @@
+/* ============ P2：TV 10-foot 设计层（只在 html.tv-mode 下生效） ============
+   目标：正文 19–20px、按钮/目标 56px、侧栏一级导航唯一化、内容安全边距 40px，
+   并对 stage/library/clients/help 做 TV 精简视图。非 TV 页面完全不受影响。 */
+html.tv-mode{
+  --tap-min:56px;
+  --tv-fs-body:20px;
+  --tv-fs-sm:16.5px;
+  --tv-fs-btn:19px;
+  --tv-fs-title:22px;
+  --tv-fs-h2:30px;
+  --tv-tap:56px;
+  --tv-pad:40px;
+}
+
+/* 基准字号/字重/行高：距离 2.5–3.5m 观看，正文不低于 19px，次要文字不低于 16px。 */
+html.tv-mode body{font-size:var(--tv-fs-body);font-weight:500;line-height:1.55}
+html.tv-mode .content{padding:24px var(--tv-pad) 56px;gap:24px;font-size:var(--tv-fs-body);line-height:1.55}
+html.tv-mode .topbar{padding:12px var(--tv-pad);gap:16px;min-height:76px}
+html.tv-mode .topbar h1{font-size:28px;line-height:1.2}
+html.tv-mode .topbar .sub{font-size:16px;margin-top:2px}
+html.tv-mode .topbar .eyebrow{display:none}
+html.tv-mode .topbar .meta{font-size:17px;gap:14px}
+html.tv-mode .topbar .meta .kbd-hint{display:none}
+html.tv-mode .topbar .icon-btn{font-size:18px;padding:10px 16px}
+html.tv-mode .topbar .meta .icon-btn{font-size:18px}
+html.tv-mode .topbar .nav-open{display:none}
+html.tv-mode .theme-switch{gap:4px;padding:4px;border-radius:16px}
+html.tv-mode .theme-switch button{font-size:16px;padding:6px 16px;border-radius:12px}
+html.tv-mode .help-menu{min-width:260px;padding:8px;border-radius:16px}
+html.tv-mode .help-menu a{min-height:56px;font-size:18px}
+html.tv-mode .help-menu .ext{font-size:15px}
+html.tv-mode .help-about{font-size:15px}
+
+/* 统一主导航：TV 只保留左侧永久侧栏；底部 deck 与“更多页面”抽屉已移除。 */
+html.tv-mode .bottomnav{display:none!important}
+html.tv-mode .sidebar{padding:20px 16px 24px;width:var(--sidebar);flex-basis:var(--sidebar)}
+html.tv-mode .brand{padding:0 8px 18px;gap:12px}
+html.tv-mode .brand b{font-size:20px}
+html.tv-mode .brand small{font-size:14px}
+html.tv-mode .sidebar .nav-group .lbl{font-size:14px;padding:16px 10px 8px}
+html.tv-mode .sidebar .nav a{min-height:56px;padding:10px 12px;font-size:18px;gap:12px;border-radius:12px}
+html.tv-mode .sidebar .nav a .ico{width:22px;height:22px}
+html.tv-mode .sidebar .nav a.on::before{top:10px;bottom:10px;width:3px;left:-10px}
+html.tv-mode .sidebar .nav a .nav-badge{font-size:13px}
+html.tv-mode .sidebar-foot{font-size:14px;padding-top:14px}
+html.tv-mode .sidebar-foot .gh-foot{min-height:48px}
+html.tv-mode .nav-toggle{font-size:16px}
+
+/* 10-foot 目标：所有按钮/图标/分段/标签/输入至少 56px；视觉轨道与复选框保持原尺寸。 */
+html.tv-mode .btn{font-size:var(--tv-fs-btn);min-width:56px;min-height:56px;padding:12px 22px;gap:8px;border-radius:12px}
+html.tv-mode .btn.sm{font-size:var(--tv-fs-btn);min-height:56px;padding:10px 18px}
+html.tv-mode .btn .ico{width:20px;height:20px}
+html.tv-mode .icon-btn{font-size:18px;min-height:56px;padding:10px 16px}
+html.tv-mode .seg-btn{min-height:56px;font-size:18px;padding:10px 22px}
+html.tv-mode .chip{min-height:56px;min-width:56px;font-size:17px;padding:10px 18px}
+html.tv-mode #libChips .chip{min-height:56px;font-size:16px;padding:8px 12px}
+html.tv-mode #healthChips .chip{min-height:76px;font-size:17px;padding:10px 6px}
+html.tv-mode #healthChips .chip b{font-size:23px}
+html.tv-mode .subtab{font-size:18px;min-height:56px;padding:12px 20px}
+html.tv-mode .field{gap:8px;font-size:16px}
+html.tv-mode .field input,html.tv-mode .field select,html.tv-mode .field textarea,
+html.tv-mode .content input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="range"]),
+html.tv-mode .content select,html.tv-mode .content textarea{min-height:56px;font-size:19px}
+html.tv-mode #provFilters summary{min-height:56px;display:flex;align-items:center;gap:8px;font-size:18px}
+html.tv-mode #provFilters label{font-size:16px}
+html.tv-mode #resQ{min-height:56px;font-size:19px}
+html.tv-mode #provReset{min-height:56px;font-size:19px}
+
+/* checkbox / switch：可见框/轨道不变，命中区 56px；整行 label 同高。 */
+html.tv-mode .switch{width:56px;height:56px;align-items:center;justify-content:center}
+html.tv-mode .switch i{inset:auto;top:50%;left:50%;width:40px;height:22px;transform:translate(-50%,-50%)}
+html[data-ui-theme="apple"].tv-mode .switch{width:56px;min-width:56px}
+html[data-ui-theme="apple"].tv-mode .switch i{width:51px;height:31px}
+html.tv-mode .lib-check{top:0;right:0;width:56px;height:56px;display:flex;align-items:center;justify-content:center}
+html.tv-mode .lib-card .lib-head{padding-right:48px}
+html.tv-mode label.row:has(input[type="checkbox"]:not(.lib-cb)),
+html.tv-mode label.row:has(input[type="radio"]){min-height:56px}
+
+/* 卡片/标题/说明/Tag 的 10-foot 层级。 */
+html.tv-mode .card{padding:24px;border-radius:18px}
+html.tv-mode .card-title{font-size:var(--tv-fs-title);margin-bottom:18px;gap:10px}
+html.tv-mode .hint{font-size:var(--tv-fs-sm);line-height:1.55}
+html.tv-mode .page-head h2{font-size:var(--tv-fs-h2)}
+html.tv-mode .page-head .hint{font-size:17px}
+html.tv-mode .tag{font-size:15px;padding:4px 10px;gap:6px}
+html.tv-mode .empty .t{font-size:24px}
+html.tv-mode .empty .d{font-size:18px}
+
+/* KPI：7 个仍保持单行（1260–1400 规则保留），仅抬升字号/内边距。 */
+html.tv-mode .kpi-strip{gap:10px}
+html.tv-mode .kpi{padding:16px 14px}
+html.tv-mode .kpi .k{font-size:15px}
+html.tv-mode .kpi .v{font-size:32px}
+html.tv-mode .kpi .sub{font-size:14px}
+
+/* 表格：18px 正文、行高更舒展；阶段表只保留两列可见操作。 */
+html.tv-mode table.tbl{font-size:18px}
+html.tv-mode table.tbl th{font-size:16px;padding:12px 14px}
+html.tv-mode table.tbl td{padding:14px}
+html.tv-mode #resCard table.tbl td{font-size:17px}
+html.tv-mode #resCard table.tbl td:first-child .hint{font-size:15px!important;line-height:1.5}
+html.tv-mode #resBody .tag{font-size:15px}
+html.tv-mode #resBody td:nth-child(4) .btn{min-height:56px;font-size:19px}
+html.tv-mode #resBody td:nth-child(4) .btn.sm{padding:10px 16px}
+
+/* 检测中心：筛选与选项更宽松，高密度操作折叠。 */
+html.tv-mode .quick-head-actions .btn,html.tv-mode .import-actions .btn,html.tv-mode .preset-actions .btn{min-height:60px;font-size:19px;padding:12px 24px}
+html.tv-mode .quick-opt{min-height:112px;padding:18px 20px}
+html.tv-mode .quick-opt input{width:28px;height:28px;margin-top:3px}
+html.tv-mode .quick-opt-text b{font-size:20px}
+html.tv-mode .quick-opt-desc,html.tv-mode .quick-opt-state{font-size:16.5px}
+html.tv-mode .quick-heading b{font-size:20px}
+html.tv-mode .quick-heading span{font-size:16px}
+html.tv-mode .preset-item{min-height:88px;padding:16px 18px}
+html.tv-mode .preset-name{font-size:20px}
+html.tv-mode .preset-fmt{font-size:15px}
+html.tv-mode .preset-grid{grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+html.tv-mode .adv-tile{min-height:96px;padding:18px 20px}
+html.tv-mode .adv-tile-title{font-size:20px}
+html.tv-mode .adv-tile-desc{font-size:16px}
+html.tv-mode .adv-heading b{font-size:20px}
+html.tv-mode .adv-heading span{font-size:16px}
+
+/* 资源库：3 列卡片，默认只展示前 6 张，可展开本页全部；次要操作折叠。 */
+html.tv-mode .lib-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+html.tv-mode #libGrid .lib-card:nth-child(n+7){display:none}
+html.tv-mode #libGrid.tv-show-all .lib-card{display:flex}
+html.tv-mode .lib-card{padding:22px}
+html.tv-mode .lib-head{align-items:flex-start}
+html.tv-mode .lib-head b{font-size:20px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+html.tv-mode .lib-key{font-size:15px}
+html.tv-mode .lib-err{font-size:16px}
+html.tv-mode .lib-acts{gap:10px!important;margin-top:14px}
+
+/* TV 精简操作：默认只显示主操作 + “更多”；展开后次要操作可见。 */
+.tv-action-more{display:none}
+.tv-only{display:none}
+html.tv-mode .tv-action-more{display:inline-flex}
+html.tv-mode .tv-secondary{display:none}
+html.tv-mode .tv-actions-open .tv-secondary{display:inline-flex}
+html.tv-mode .tv-only{display:flex}
+html.tv-mode .tv-list-tools{align-items:center;justify-content:center;gap:16px;margin-top:20px;flex-wrap:wrap}
+html.tv-mode .tv-list-tools .hint{font-size:16px}
+html.tv-mode .tv-list-tools .btn{min-height:56px;font-size:19px}
+
+/* 检测中心：默认显示前 8 行；点击“显示全部”展开，再点收起。 */
+html.tv-mode #resBody>tr:nth-child(n+9){display:none}
+html.tv-mode #resCard.tv-show-all #resBody>tr{display:table-row}
+
+/* 客户端订阅：行/卡片更宽松；首页包次要操作折叠。 */
+html.tv-mode #cliRows>div:nth-child(n+3){display:none}
+html.tv-mode #cliRows.tv-show-all>div{display:block}
+html.tv-mode #cliRows>div,html.tv-mode #bList>.card{padding-top:16px!important;padding-bottom:16px}
+html.tv-mode #cliRows .row,html.tv-mode #bList .row{gap:10px}
+html.tv-mode #cliRows a.mono{font-size:16px;line-height:1.5}
+html.tv-mode .clients .row,html.tv-mode #bList .row{gap:10px}
+
+/* 帮助：TV 单列、更大字号；4 行接口表仍保持表格（不强制卡片化）。 */
+html.tv-mode .help-grid{grid-template-columns:minmax(0,1fr);gap:24px}
+html.tv-mode .help-layout{gap:24px}
+html.tv-mode .help-hero{gap:20px}
+html.tv-mode .help-hero-icon{width:56px;height:56px;border-radius:16px}
+html.tv-mode .help-hero h2{font-size:32px}
+html.tv-mode .help-hero p{font-size:19px;line-height:1.65;max-width:900px}
+html.tv-mode .help-hero .row{gap:12px!important}
+html.tv-mode .help-steps{gap:18px}
+html.tv-mode .help-steps li{font-size:19px;line-height:1.65;padding-left:48px}
+html.tv-mode .help-steps li::before{width:34px;height:34px;font-size:16px}
+html.tv-mode .help-downloads{gap:16px}
+html.tv-mode .help-download{padding:20px 22px;gap:10px}
+html.tv-mode .help-download-head{font-size:21px}
+html.tv-mode .help-download p{font-size:18px;line-height:1.65}
+html.tv-mode .help-table{min-width:0}
+html.tv-mode .help-table th{font-size:17px;padding:14px}
+html.tv-mode .help-table td{font-size:17px;padding:14px}
+html.tv-mode .help-table code{font-size:16px}
+
+/* 设置/设备/其他页面的表单与卡片在 TV 上的可读性。 */
+html.tv-mode .settings-grid,html.tv-mode .set-group{gap:24px}
+html.tv-mode .set-strip{padding:22px 24px;gap:16px 24px}
+html.tv-mode .set-strip-title{font-size:20px}
+html.tv-mode .qr-stage{font-size:16px}
+html.tv-mode .subtab{min-height:56px}
+
+/* TV 仍使用既有焦点光晕与 reduced-motion；这里不重复。 */

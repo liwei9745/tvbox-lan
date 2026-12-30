@@ -363,6 +363,7 @@ export default async function stagePage(root){
         '<span class="hint" id="resCount"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
+      '<div class="tv-list-tools tv-only"><span class="hint" id="tvRowsHint"></span><button class="btn ghost" type="button" id="tvShowAllRows" aria-expanded="false">显示全部</button></div>' +
       '<div class="scroll">' +
         '<table class="tbl" aria-label="检测结果"><thead><tr><th scope="col">源</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">操作</th></tr></thead>' +
         '<tbody id="resBody"></tbody></table>' +
@@ -698,6 +699,16 @@ export default async function stagePage(root){
   $("#fltLocation").addEventListener("change", () => { FLT_LOCATION = $("#fltLocation").value; writeState(); paintRows(); });
   $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; FLT_LOCATION = ""; $("#fltLocation").value = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
 
+  const tvShowRows = $("#tvShowAllRows");
+  if(tvShowRows) tvShowRows.addEventListener("click", () => {
+    const card = $("#resCard"); if(!card) return;
+    const open = card.classList.toggle("tv-show-all");
+    const n = tvShowRows.dataset.count || "";
+    tvShowRows.setAttribute("aria-expanded", open ? "true" : "false");
+    tvShowRows.textContent = open ? "收起列表" : "显示全部（" + n + "）";
+    const hint = $("#tvRowsHint");
+    if(hint) hint.textContent = open ? "已显示全部 " + n + " 个" : "TV 精简视图：默认显示前 8 个，共 " + n + " 个";
+  });
   $("#capRefresh").addEventListener("click", () => refreshCapabilities());
   await refreshCapabilities(true);
   if(!root.querySelector("#capInfo")) return;
@@ -943,6 +954,17 @@ async function runOne(button){
   finally{ button.disabled = false; }
 }
 
+/* TV 精简视图：默认显示前 8 行；可展开全部（非 TV 下工具条被隐藏，不影响原列表）。 */
+function syncTvRowTools(n){
+  const card = $("#resCard"), btn = $("#tvShowAllRows"), hint = $("#tvRowsHint");
+  if(card) card.classList.remove("tv-show-all");
+  if(!btn) return;
+  btn.dataset.count = String(n);
+  btn.setAttribute("aria-expanded", "false");
+  btn.textContent = "显示全部（" + n + "）";
+  btn.style.display = n > 8 ? "" : "none";
+  if(hint) hint.textContent = n > 8 ? "TV 精简视图：默认显示前 8 个，共 " + n + " 个" : "";
+}
 function paintRows(){
   const items = filtered();
   const pc = $("#provCount");
@@ -950,6 +972,7 @@ function paintRows(){
   const body = $("#resBody");
   if(!items.length){
     body.innerHTML = '<tr><td colspan="4">' + empty("没有匹配的源", "换个筛选或搜索词试试") + "</td></tr>";
+    syncTvRowTools(0);
     return;
   }
   body.innerHTML = items.slice(0, 400).map(x => {
@@ -962,14 +985,16 @@ function paintRows(){
         (x.importName ? " · " + esc(x.importName) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
       '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
-      '<td><div class="row">' +
+      '<td><div class="row tv-actions">' +
         '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (x.sourceType === "js" ? ' data-js-precheck style="min-height:max(44px,var(--tap-min))"' : '') + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
-        '<button class="btn ghost sm" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
-        (x.hasPlaybackCandidate && runtime.capabilities?.localPlaybackTest ? '<button class="btn ghost sm" data-playback="' + esc(x.key) + '">本机实播</button>' : "") +
-        '<button class="btn ghost sm" data-shot="' + esc(x.key) + '">详情</button>' +
-        (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm" data-promote="' + esc(x.key) + '">转正</button>' : "") +
+        '<button class="btn ghost sm tv-secondary" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
+        (x.hasPlaybackCandidate && runtime.capabilities?.localPlaybackTest ? '<button class="btn ghost sm tv-secondary" data-playback="' + esc(x.key) + '">本机实播</button>' : "") +
+        '<button class="btn ghost sm tv-secondary" data-shot="' + esc(x.key) + '">详情</button>' +
+        (x.status === "ok" && x.stage !== "promoted" ? '<button class="btn primary sm tv-secondary" data-promote="' + esc(x.key) + '">转正</button>' : "") +
+        '<button class="btn ghost sm tv-action-more" type="button" data-tv-more aria-expanded="false">更多</button>' +
       "</div>" + (x.sourceType === "js" ? '<div class="hint"><span data-js-status role="status"></span><span data-js-elapsed aria-hidden="true"></span></div>' : "") + "</td></tr>";
   }).join("");
+  syncTvRowTools(items.length);
   body.querySelectorAll("[data-network]").forEach(b => b.addEventListener("click", () => networkCheck(b)));
   body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", () => runOne(b)));
   for(const key of JS_PRECHECKS.keys()) updateJsPrecheck(key);

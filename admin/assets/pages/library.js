@@ -84,6 +84,7 @@ export default async function libraryPage(root){
       "</div>" +
       '<div id="libChips" style="margin-top:10px"></div>' +
     "</div>" +
+    '<div class="tv-list-tools tv-only"><span class="hint" id="tvLibHint"></span><button class="btn ghost" type="button" id="tvShowAllLib" aria-expanded="false">显示本页全部</button></div>' +
     '<div id="libGrid" class="lib-grid"></div>' +
     '<div class="row" id="libPager" style="justify-content:center"></div>' +
     '<div class="row" id="libBatch" style="display:none;position:sticky;bottom:12px;background:var(--surface-3);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px">' +
@@ -104,6 +105,16 @@ export default async function libraryPage(root){
   q.addEventListener("keydown", (e) => { if(e.key === "Enter"){ P.q = q.value.trim(); P.page = 1; writeState(); load(); } });
   $("#libSort").addEventListener("change", (e) => { P.sort = e.target.value; P.page = 1; writeState(); load(); });
   $("#libRefresh").addEventListener("click", () => load());
+  const tvShowLib = $("#tvShowAllLib");
+  if(tvShowLib) tvShowLib.addEventListener("click", () => {
+    const gridEl = $("#libGrid"); if(!gridEl) return;
+    const open = gridEl.classList.toggle("tv-show-all");
+    const n = tvShowLib.dataset.count || "";
+    tvShowLib.setAttribute("aria-expanded", open ? "true" : "false");
+    tvShowLib.textContent = open ? "收起列表" : "显示本页全部（" + n + "）";
+    const hint = $("#tvLibHint");
+    if(hint) hint.textContent = open ? "已显示本页全部 " + n + " 个" : "TV 精简视图：默认显示前 6 个，共 " + n + " 个";
+  });
   $("#libJs").addEventListener("change", (e) => { P.js = e.target.value; P.page = 1; writeState(); load(); });
   $("#libMn").addEventListener("change", (e) => { P.mn = e.target.value; P.page = 1; writeState(); load(); });
   $("#libSelClear").addEventListener("click", () => { SEL = new Set(); renderSel(); });
@@ -227,6 +238,7 @@ export default async function libraryPage(root){
       pager(d);
     }catch(e){
       grid.innerHTML = '<div class="card" style="grid-column:1/-1">' + empty("加载失败", e.message) + "</div>";
+      syncTvLibTools(0);
     }
     renderSel();
   }
@@ -255,11 +267,12 @@ export default async function libraryPage(root){
       (it.error ? '<div class="hint lib-err" title="' + esc(it.error) + '">' + esc(it.error) + "</div>" : "") +
       '<div class="row lib-acts" style="gap:4px;margin-top:10px">' +
         '<button class="btn ghost sm" data-detail="' + esc(it.key) + '">详情</button>' +
-        '<button class="btn ghost sm" data-edit="' + esc(it.key) + '">编辑</button>' +
-        '<button class="btn ghost sm" data-copy="' + esc(it.url || "") + '">复制接口</button>' +
-        '<button class="btn ghost sm" data-mn="' + esc(it.key) + '" title="用 Globalping 从中国/香港/日本/美国节点拨测">拨测</button>' +
-        '<button class="btn ghost sm" data-del="' + esc(it.key) + '" title="删除这个源">删除</button>' +
-        '<button class="btn sm" data-promo="' + esc(it.key) + '" style="margin-left:auto">' + (it.stage === "promoted" ? "已转正" : "转正") + "</button>" +
+        '<button class="btn ghost sm tv-secondary" data-edit="' + esc(it.key) + '">编辑</button>' +
+        '<button class="btn ghost sm tv-secondary" data-copy="' + esc(it.url || "") + '">复制接口</button>' +
+        '<button class="btn ghost sm tv-secondary" data-mn="' + esc(it.key) + '" title="用 Globalping 从中国/香港/日本/美国节点拨测">拨测</button>' +
+        '<button class="btn ghost sm tv-secondary" data-del="' + esc(it.key) + '" title="删除这个源">删除</button>' +
+        '<button class="btn sm tv-secondary" data-promo="' + esc(it.key) + '" style="margin-left:auto">' + (it.stage === "promoted" ? "已转正" : "转正") + "</button>" +
+        '<button class="btn ghost sm tv-action-more" type="button" data-tv-more aria-expanded="false">更多</button>' +
       "</div></article>";
   }
 
@@ -267,7 +280,19 @@ export default async function libraryPage(root){
     return { ok:"可用", client:"可解析", pan:"网盘", dead:"失效", untested:"未检测" }[st] || st;
   }
 
+  /* TV 精简视图：每页默认显示前 6 张卡，可展开本页全部；非 TV 下工具条被隐藏。 */
+  function syncTvLibTools(n){
+    const grid = $("#libGrid"), btn = $("#tvShowAllLib"), hint = $("#tvLibHint");
+    if(grid) grid.classList.remove("tv-show-all");
+    if(!btn) return;
+    btn.dataset.count = String(n);
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = "显示本页全部（" + n + "）";
+    btn.style.display = n > 6 ? "" : "none";
+    if(hint) hint.textContent = n > 6 ? "TV 精简视图：默认显示前 6 个，共 " + n + " 个" : "";
+  }
   function wire(items){
+    syncTvLibTools(items.length);
     const byKey = {};
     items.forEach(it => byKey[it.key] = it);
     $("#libGrid").querySelectorAll("[data-detail]").forEach(b => b.addEventListener("click", () => openDetail(byKey[b.dataset.detail])));

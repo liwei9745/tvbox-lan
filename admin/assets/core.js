@@ -65,7 +65,9 @@ export function toast(msg, isErr){
 export const state = { nav:null, gov:null, job:null, shells:[] };
 
 // 电视遥控器 / 键盘导航：当元素获得焦点时自动平滑滚动到视口中心，方便大屏浏览
+// TV 10-foot 下滚动由 tv-nav.js 按安全区统一接管；这里跳过，避免 smooth 滚动打断点击/首屏焦点。
 document.addEventListener("focusin", (e) => {
+  if (document.documentElement.classList.contains("tv-mode")) return;
   if (e.target && typeof e.target.scrollIntoView === "function") {
     try {
       e.target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });

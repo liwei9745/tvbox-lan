@@ -57,6 +57,7 @@ export default async function clientsPage(root){
         '</div>' +
         '<div class="hint" style="margin-top:4px">总闸控制含成人源的「全面」链接：关闭时全部暂停（即使单链开着也会返回 403）；总闸开启后按单链开关生效。绿色链接始终不受影响。</div>' +
       '</div>' +
+      '<div class="tv-list-tools tv-only"><span class="hint" id="tvClientsHint"></span><button class="btn ghost" type="button" id="tvShowAllClients" aria-expanded="false">显示全部客户端</button></div>' +
       '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">复制到客户端，或预览站点列表</span>') +
     card("客户端兼容矩阵",
@@ -159,6 +160,26 @@ export default async function clientsPage(root){
     }catch(e){ toast(e.message, true); }
   });
 
+  /* TV 精简视图：默认显示前 2 个客户端，可展开全部；非 TV 下控件被 CSS 隐藏。 */
+  function syncTvClientsTools(n){
+    const rows = $("#cliRows"), btn = $("#tvShowAllClients"), hint = $("#tvClientsHint");
+    if(rows) rows.classList.remove("tv-show-all");
+    if(!btn) return;
+    btn.dataset.count = String(n);
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = "显示全部客户端（" + n + "）";
+    btn.style.display = n > 2 ? "" : "none";
+    if(hint) hint.textContent = n > 2 ? "TV 精简视图：默认显示前 2 个客户端，共 " + n + " 个" : "";
+  }
+  const tvAllClients = $("#tvShowAllClients"), tvClientsRows = $("#cliRows");
+  if(tvAllClients && tvClientsRows) tvAllClients.addEventListener("click", () => {
+    const open = tvClientsRows.classList.toggle("tv-show-all");
+    const n = tvAllClients.dataset.count || "";
+    tvAllClients.setAttribute("aria-expanded", open ? "true" : "false");
+    tvAllClients.textContent = open ? "收起列表" : "显示全部客户端（" + n + "）";
+    const hint = $("#tvClientsHint");
+    if(hint) hint.textContent = open ? "已显示全部 " + n + " 个客户端" : "TV 精简视图：默认显示前 2 个客户端，共 " + n + " 个";
+  });
   loadAll();
 
   async function loadAll(){
@@ -254,6 +275,7 @@ export default async function clientsPage(root){
           '</div>';
       };
       box.innerHTML = rows.length ? rows.map(renderRow).join("") : empty("没有订阅地址");
+      syncTvClientsTools(rows.length);
       box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
         copyText(b.dataset.copy); toast("已复制");
       }));
@@ -267,7 +289,7 @@ export default async function clientsPage(root){
           await loadGuide();
         }catch(e){ chk.checked = !want; chk.disabled = false; toast(e.message, true); }
       }));
-    }catch(e){ box.innerHTML = empty("读取失败", e.message); }
+    }catch(e){ box.innerHTML = empty("读取失败", e.message); syncTvClientsTools(0); }
   }
 
   function paintLanShare(){
@@ -306,17 +328,18 @@ export default async function clientsPage(root){
         const st = b.stats || {};
         const md5 = b.md5_ok === true ? tag("MD5 校验通过", "ok") : b.md5_ok === false ? tag("MD5 不匹配", "bad") : tag("无 MD5");
         const wh = b.webhome ? tag("WebHome 插件首页", "warn") : tag("配置包", "");
-        return '<div class="card flat" style="margin-bottom:10px">' +
+        return '<div class="card flat" data-tv-actions style="margin-bottom:10px">' +
           '<div class="row"><b>' + esc(b.name) + "</b>" + md5 + wh +
             '<span class="hint">' + (b.size ? (Math.round(b.size / 1048576 * 10) / 10) + " MB" : "") + " · " + (b.urls || 0) + " 个链接</span>" +
             '<span style="margin-left:auto"></span>' +
             '<button class="btn ghost sm" data-imp="' + esc(b.id) + '">导入包内 CMS</button>' +
-            '<button class="btn ghost sm" data-impjs="' + esc(b.id) + '">导入 JS 源</button>' +
-            '<button class="btn ghost sm" data-ref="' + esc(b.id) + '">刷新</button>' +
-            '<button class="btn ghost sm" data-del="' + esc(b.id) + '">删除</button></div>' +
+            '<button class="btn ghost sm tv-secondary" data-impjs="' + esc(b.id) + '">导入 JS 源</button>' +
+            '<button class="btn ghost sm tv-secondary" data-ref="' + esc(b.id) + '">刷新</button>' +
+            '<button class="btn ghost sm tv-secondary" data-del="' + esc(b.id) + '">删除</button>' +
+            '<button class="btn ghost sm tv-action-more" type="button" data-tv-more aria-expanded="false">更多</button></div>' +
           '<div class="row" style="margin-top:6px">' +
-            '<button class="btn ghost sm" data-copy="' + esc(b.url) + '">复制 md5 地址</button>' +
-            '<button class="btn ghost sm" data-copy="' + esc(b.js_url) + '">复制 JS 地址</button>' +
+            '<button class="btn ghost sm tv-secondary" data-copy="' + esc(b.url) + '">复制 md5 地址</button>' +
+            '<button class="btn ghost sm tv-secondary" data-copy="' + esc(b.js_url) + '">复制 JS 地址</button>' +
             '<span class="hint mono">' + esc((b.md5 || "").slice(0, 20)) + "</span></div>" +
           '<div class="row" style="margin-top:8px;gap:6px">' +
             tag("网盘 " + (st.pan || 0)) + tag("CMS " + (st.cms || 0)) + tag("API " + (st.api || 0)) +

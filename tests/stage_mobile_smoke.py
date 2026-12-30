@@ -290,15 +290,15 @@ def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
     expect(page.locator('#page [data-mode=engine]')).to_be_focused()
     # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
-    # Zone-aware D-pad: content Down enters status chips → 清除分类 (3rd stop),
-    # then Right walks the filter selects (导入方式 → 导入来源 → 源类型) to #fltKind.
-    # (Sidebar no longer steals content focus; larger type changed the wrap order.)
-    for key in ((['ArrowDown'] * 3) + (['ArrowRight'] * 3)):
-        page.keyboard.press(key)
-    expect(page.locator('#fltKind')).to_be_focused()
-    page.keyboard.press('ArrowDown')
-    expect(page.locator('[data-shot=other]')).to_be_focused()
-    page.keyboard.press('ArrowLeft')
+    # P2 10-foot: content Down enters status chips → filters → search → first row “检测”;
+    # row secondary actions (网络/详情/转正) are collapsed behind “更多”.
+    reached = False
+    for _ in range(10):
+        page.keyboard.press('ArrowDown')
+        if button.evaluate('el => el === document.activeElement'):
+            reached = True
+            break
+    assert reached, 'D-pad could not reach the first row 检测 button'
     expect(button).to_be_focused()
     expect(button).to_be_in_viewport()
     assert button.evaluate('el => getComputedStyle(el).boxShadow !== "none"'), (

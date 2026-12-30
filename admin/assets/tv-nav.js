@@ -175,6 +175,15 @@ export async function initTvNav(){
         return;
       }
       if(zone === 'bottomnav') return;
+      // P2 10-foot：元素已在顶栏下方安全区内时不滚动，避免进入页面就把首屏 KPI/标题卷走。
+      if(zone === 'page'){
+        const r = el.getBoundingClientRect();
+        const tb = document.querySelector('.topbar');
+        const safeTop = (tb ? tb.getBoundingClientRect().bottom : 0) + 16;
+        if(r.top >= safeTop && r.bottom <= innerHeight - 24) return;
+        el.scrollIntoView({block:'center', inline:'nearest', behavior:'auto'});
+        return;
+      }
       el.scrollIntoView({block: zone === 'topbar' ? 'nearest' : 'center', inline:'nearest', behavior:'auto'});
     }catch(_){}
   }

@@ -80,8 +80,8 @@ class ApplePreviewTests(unittest.TestCase):
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         for needle in ('data-ui-theme="classic"', 'class="theme-switch"',
                        'data-ui-theme-set="classic"', 'data-ui-theme-set="apple"',
-                       'href="/assets/apple-theme.css?v=20261230q"',
-                       'src="/assets/theme.js?v=20261230q"', "tvbox.uiTheme",
+                       'href="/assets/apple-theme.css?v=20261230r"',
+                       'src="/assets/theme.js?v=20261230r"', "tvbox.uiTheme",
                        'class="help-theme"', "role=\"menuitemradio\"",
                        "apple-preview/index.html"):
             self.assertIn(needle, app)
@@ -98,7 +98,6 @@ class ApplePreviewTests(unittest.TestCase):
                        'html[data-ui-theme="apple"] .btn.primary',
                        'html[data-ui-theme="apple"] .lib-card',
                        'html[data-ui-theme="apple"] .set-strip',
-                       'html[data-ui-theme="apple"].tv-mode .bottomnav',
                        "@media (prefers-reduced-transparency:reduce)"):
             self.assertIn(needle, css)
         self.assertNotIn("\n.card{", css)

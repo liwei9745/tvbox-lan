@@ -23,14 +23,15 @@
 </script>
 <link rel="icon" type="image/svg+xml" href="/assets/img/logo.svg">
 <link rel="alternate icon" type="image/x-icon" href="/assets/img/favicon.ico">
-<link rel="stylesheet" href="/assets/tokens.css?v=20261230q">
-<link rel="stylesheet" href="/assets/base.css?v=20261230q">
-<link rel="stylesheet" href="/assets/components.css?v=20261230q">
-<link rel="stylesheet" href="/assets/layout.css?v=20261230q">
-<link rel="stylesheet" href="/assets/pages.css?v=20261230q">
-<link rel="stylesheet" href="/assets/update.css?v=20261230q">
-<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230q">
-<link rel="stylesheet" href="/assets/touch.css?v=20261230q">
+<link rel="stylesheet" href="/assets/tokens.css?v=20261230r">
+<link rel="stylesheet" href="/assets/base.css?v=20261230r">
+<link rel="stylesheet" href="/assets/components.css?v=20261230r">
+<link rel="stylesheet" href="/assets/layout.css?v=20261230r">
+<link rel="stylesheet" href="/assets/pages.css?v=20261230r">
+<link rel="stylesheet" href="/assets/update.css?v=20261230r">
+<link rel="stylesheet" href="/assets/apple-theme.css?v=20261230r">
+<link rel="stylesheet" href="/assets/touch.css?v=20261230r">
+<link rel="stylesheet" href="/assets/tv.css?v=20261230r">
 </head>
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
@@ -181,8 +182,8 @@
 
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
-import dashboard from "/assets/pages/dashboard.js?v=20261230q";
-import stagePage from "/assets/pages/stage.js?v=20261230q";
+import dashboard from "/assets/pages/dashboard.js?v=20261230r";
+import stagePage from "/assets/pages/stage.js?v=20261230r";
 import libraryPage from "/assets/pages/library.js";
 import trendsPage from "/assets/pages/trends.js";
 import browserPage from "/assets/pages/browser.js";
@@ -205,7 +206,7 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
-import updatePage from "/assets/pages/update.js?v=20261230q";
+import updatePage from "/assets/pages/update.js?v=20261230r";
 import { initSearch } from "/assets/global-search.js";
 import { initTvNav } from "/assets/tv-nav.js";
 import { initPhonePerm } from "/assets/phone-perm.js";
@@ -319,41 +320,23 @@ if(btnHelp && helpMenu){
 
 const bnMore = $("#bnMore");
 if(bnMore) bnMore.addEventListener("click", () => {
-  if(document.documentElement.classList.contains("tv-mode")){ openTvMore(); return; }
   try{ if(sideNav && sideNav.classList.contains("open")) closeNav(); else openNav(); }catch(e){}
 });
-async function openTvMore(){
-  try{
-    const { drawer } = await import("/assets/ui.js");
-    const links = Array.from(sideNav.querySelectorAll(".nav a"));
-    if(!links.length) return;
-    const grid = document.createElement("div");
-    grid.className = "tv-more-grid";
-    for(const a of links){
-      const c = a.cloneNode(true);
-      c.className = "tv-more-item" + (a.classList.contains("on") ? " on" : "");
-      c.removeAttribute("aria-current");
-      grid.appendChild(c);
-    }
-    const d = drawer({ title: "更多页面", body: grid.outerHTML });
-    d.el.classList.add("tv-more-drawer");
-    d.body.addEventListener("click", (ev) => {
-      const a = ev.target.closest("a[href]");
-      if(!a) return;
-      ev.preventDefault();
-      const href = a.getAttribute("href") || "";
-      let went = false;
-      const go = () => { if(went) return; went = true; try{ location.hash = href; }catch(_){} };
-      window.addEventListener("popstate", go, { once: true });
-      d.close();
-      setTimeout(go, 500);
-    });
-    requestAnimationFrame(() => {
-      const first = d.body.querySelector(".tv-more-item.on") || d.body.querySelector("a[href]");
-      if(first) try{ first.focus({preventScroll:true}); }catch(_){}
-    });
-  }catch(e){ toast("更多页面打开失败：" + e.message, true); }
-}
+
+/* TV 精简视图：把次要操作收进“更多”（按钮仅 TV 模式可见，其他端被 CSS 隐藏）。 */
+document.addEventListener("click", (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest("[data-tv-more]") : null;
+  if(!btn) return;
+  const scope = btn.closest("[data-tv-actions]") || btn.closest(".row") || btn.parentElement;
+  if(!scope) return;
+  const open = scope.classList.toggle("tv-actions-open");
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  btn.textContent = open ? "收起" : "更多";
+  if(open){
+    const first = [...scope.querySelectorAll(".tv-secondary")].find(el => !el.disabled && !el.hidden && getComputedStyle(el).display !== "none");
+    if(first) setTimeout(() => { try{ first.focus({preventScroll:true}); }catch(_){} }, 40);
+  }
+});
 function syncBottomNav(){
   const name = (location.hash || "").replace(/^#\/?/, "").split("?")[0] || "dashboard";
   const active = ({shell:"clients", subscribe:"import", web:"import"})[name] || name;
@@ -513,6 +496,6 @@ async function pollUpdateNotice(){
 }
 setTimeout(pollUpdateNotice, 1500);
 </script>
-<script type="module" src="/assets/theme.js?v=20261230q"></script>
+<script type="module" src="/assets/theme.js?v=20261230r"></script>
 </body>
 </html>
