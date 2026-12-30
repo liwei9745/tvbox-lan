@@ -8,18 +8,48 @@ const PAGES = [
   ["设置", "settings"], ["设备连接", "devices"], ["备份与回滚", "backup"], ["兼容与回滚", "compat"]
 ];
 
-export function initSearch(){
+export function initSearch(tvReady){
   if(document.getElementById("gsModal")) return;
   document.body.insertAdjacentHTML("beforeend",
     '<div class="gs-mask" id="gsMask" hidden></div>' +
     '<div class="gs-modal" id="gsModal" role="dialog" aria-modal="true" aria-label="全局搜索" hidden>' +
-      '<input id="gsInput" placeholder="搜索页面或源名…（Esc 关闭）" autocomplete="off">' +
+      '<div class="gs-controls"><input id="gsInput" aria-label="搜索页面或源名" placeholder="搜索页面或源名…（Esc 关闭）" autocomplete="off">' +
+        '<button class="btn ghost sm" type="button" id="gsClear" hidden>清空</button>' +
+        '<button class="btn ghost sm" type="button" id="gsForget" hidden>清除最近</button>' +
+        '<button class="btn ghost sm" type="button" id="gsClose" hidden>关闭</button></div>' +
       '<div id="gsList" class="gs-list"></div>' +
       '<div class="gs-foot hint">Ctrl/⌘ + K 打开 · ↑↓ 选择 · Enter 打开</div>' +
     "</div>");
   const mask = $("#gsMask"), modal = $("#gsModal"), input = $("#gsInput"), list = $("#gsList");
   let rows = [], idx = 0, timer = null;
   let trap = null, opener = null, searchToken = "", historyArmed = false;
+
+  const tv = () => document.documentElement.classList.contains("tv-mode");
+  const clear = $("#gsClear"), forget = $("#gsForget"), dismiss = $("#gsClose");
+  let recent = [], sequence = 0;
+  // Keep only page IDs chosen through this dialog, in memory for this tab.
+  function pages(){
+    const links = Array.from(document.querySelectorAll("#sideNav .nav a[data-route]"));
+    if(!links.length) return PAGES;
+    return links.map(a => [a.querySelector("span")?.textContent.trim() || a.dataset.route, a.dataset.route]);
+  }
+  function invalidate(){
+    clearTimeout(timer);
+    sequence++;
+  }
+  function focusItem(el){
+    if(!el) return;
+    el.focus({preventScroll:true});
+    if(list.contains(el)) el.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
+  function clearSearch(){
+    input.value = "";
+    render("");
+    focusItem(input);
+  }
+  clear.onclick = clearSearch;
+  forget.onclick = () => { recent = []; clearSearch(); };
+  dismiss.onclick = () => close();
 
   const isOpen = () => !modal.hidden;
   function onPop(){
@@ -29,10 +59,27 @@ export function initSearch(){
   }
   window.addEventListener("popstate", onPop);
 
+  function configureMode(){
+    const remote = tv();
+    if(remote) modal.setAttribute("data-tv-modal", "search");
+    dismiss.hidden = !remote;
+    input.placeholder = remote ? "按确认输入，或按 ↓ 直接选页面" : "搜索页面或源名…（Esc 关闭）";
+    modal.querySelector(".gs-foot").textContent = remote
+      ? "↑↓ 选择 · 确认打开 · ← 回搜索 · 返回关闭 · 最近仅记本次选过的页面"
+      : "Ctrl/⌘ + K 打开 · ↑↓ 选择 · Enter 打开";
+  }
+  // The runtime may identify a TV after the user has opened the dialog.
+  tvReady?.then(() => {
+    if(!isOpen() || !tv() || modal.hasAttribute("data-tv-modal")) return;
+    configureMode();
+    render(input.value);
+  });
+
   function open(){
-    if(isOpen()) return;
+    if(isOpen() || modal.closest("[inert]") || document.querySelector("[data-tv-modal]")) return;
     opener = document.activeElement;
     mask.hidden = false; modal.hidden = false;
+    configureMode();
     input.value = ""; render("");
     document.body.classList.add("gs-open");
     searchToken = "tvbox-search-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
@@ -48,6 +95,11 @@ export function initSearch(){
   function close(fromHistory = false, { restoreFocus = true } = {}){
     if(!isOpen()) return;
     const armed = historyArmed && history.state && history.state.__tvboxSearch === searchToken;
+    invalidate();
+    modal.removeAttribute("data-tv-modal");
+    input.value = "";
+    list.textContent = "";
+    rows = [];
     mask.hidden = true; modal.hidden = true;
     document.body.classList.remove("gs-open");
     if(trap){ trap.release({ restore: restoreFocus }); trap = null; }
@@ -58,45 +110,62 @@ export function initSearch(){
   }
 
   function render(q){
-    const ql = (q || "").trim().toLowerCase();
-    const pageHits = PAGES.filter(([name]) => !ql || name.toLowerCase().includes(ql))
-      .slice(0, 6).map(([name, route]) => ({ kind:"页面", label:name, sub:"#/" + route, href:"#/" + route }));
-    rows = pageHits;
-    paint(rows);
-    if(ql){
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        try{
-          const d = await api("/api/library?q=" + encodeURIComponent(ql) + "&size=8");
-          const src = (d.items || []).map(it => ({
-            kind:"源", label: it.name, sub: it.key + " · " + (it.status || ""),
-            href: "#/library?q=" + encodeURIComponent(it.name)
-          }));
-          rows = pageHits.concat(src);
-          idx = 0;
-          paint(rows);
-        }catch(e){}
-      }, 220);
-    }
+    invalidate();
+    const current = sequence;
+    const ql = q.trim().toLowerCase();
+    const catalog = pages();
+    const ordered = tv() && !ql
+      ? [...recent.map(id => catalog.find(([, route]) => id === route)).filter(Boolean),
+         ...catalog.filter(([, route]) => !recent.includes(route))] : catalog;
+    const matches = ordered.filter(([name, route]) => !ql || name.toLowerCase().includes(ql) || route.includes(ql));
+    rows = matches.slice(0, tv() ? matches.length : 6).map(([label, route]) => ({
+      label, route, kind:tv() && !ql && recent.includes(route) ? "最近" : "页面",
+      sub:"#/" + route, href:"#/" + route
+    }));
+    idx = 0;
+    clear.hidden = !tv() || !q;
+    forget.hidden = !tv() || !recent.length || !!q;
+    paint();
+    list.scrollTop = 0;
+    if(!ql) return;
+    timer = setTimeout(async () => {
+      try{
+        const d = await api("/api/library?q=" + encodeURIComponent(ql) + "&size=8");
+        if(current !== sequence || !isOpen()) return;
+        const src = (d.items || []).map(it => ({
+          kind:"源", label:it.name, sub:it.key + " · " + (it.status || ""),
+          href:"#/library?q=" + encodeURIComponent(it.name)
+        }));
+        const start = rows.length;
+        rows = rows.concat(src);
+        if(start && src.length) list.insertAdjacentHTML("beforeend", src.map((row, i) => itemHtml(row, start+i)).join(""));
+        else if(!start) paint();
+      }catch(_){
+        if(current === sequence && isOpen() && !rows.length) list.textContent = "源搜索暂不可用，请重试";
+      }
+    }, 220);
   }
-  function paint(rows){
-    idx = Math.min(idx, Math.max(0, rows.length - 1));
-    list.innerHTML = rows.length ? rows.map((r, i) =>
-      '<div class="gs-item' + (i === idx ? " on" : "") + '" data-i="' + i + '">' +
-        '<span class="gs-kind">' + esc(r.kind) + "</span>" +
-        '<span class="gs-label">' + esc(r.label) + "</span>" +
-        '<span class="hint gs-sub">' + esc(r.sub) + "</span></div>").join("")
+  function itemHtml(r, i){
+    const element = tv() ? "button" : "div";
+    const selected = !tv() && i === idx ? " on" : "";
+    return `<${element} class="gs-item${selected}" data-i="${i}">` +
+      '<span class="gs-kind">' + esc(r.kind) + "</span>" +
+      '<span class="gs-label">' + esc(r.label) + "</span>" +
+      '<span class="hint gs-sub">' + esc(r.sub) + `</span></${element}>`;
+  }
+  function paint(){
+    list.innerHTML = rows.length ? rows.map(itemHtml).join("")
       : '<div class="hint" style="padding:14px">没有匹配项</div>';
-    list.querySelectorAll(".gs-item").forEach(el => el.addEventListener("click", () => go(+el.dataset.i)));
   }
+  list.addEventListener("click", e => {
+    const item = e.target.closest(".gs-item");
+    if(item) go(Number(item.dataset.i));
+  });
 
   // 选择搜索结果：把本次搜索的 history 条目就地替换成目标路由，避免 Back 又回到空搜索层。
   function navigate(href){
     const wasArmed = historyArmed && history.state && history.state.__tvboxSearch === searchToken;
-    mask.hidden = true; modal.hidden = true;
-    document.body.classList.remove("gs-open");
-    if(trap){ trap.release({ restore: false }); trap = null; }
-    historyArmed = false; searchToken = "";
+    close(true, {restoreFocus:false});
     if(wasArmed){
       try {
         const clean = Object.assign({}, history.state || {});
@@ -111,13 +180,37 @@ export function initSearch(){
   }
   function go(i){
     const r = rows[i]; if(!r) return;
+    if(tv() && r.route) recent = [r.route, ...recent.filter(id => id !== r.route)].slice(0, 4);
     navigate(r.href);
   }
   input.addEventListener("input", () => render(input.value));
-  input.addEventListener("keydown", e => {
+  modal.addEventListener("keydown", e => {
+    if(e.isComposing || e.keyCode === 229) return;
     if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); return close(); }
-    if(e.key === "ArrowDown"){ e.preventDefault(); idx = Math.min(rows.length - 1, idx + 1); paint(rows); }
-    if(e.key === "ArrowUp"){ e.preventDefault(); idx = Math.max(0, idx - 1); paint(rows); }
+    const active = document.activeElement;
+    if(tv() && e.key?.startsWith("Arrow")){
+      const vertical = e.key === "ArrowDown" || e.key === "ArrowUp";
+      if(active === input && !input.readOnly && !vertical) return;
+      e.preventDefault();
+      if(list.contains(active)){
+        if(e.key === "ArrowUp") focusItem(active.previousElementSibling || input);
+        else if(e.key === "ArrowDown") focusItem(active.nextElementSibling);
+        else if(e.key === "ArrowLeft") focusItem(input);
+        else focusItem(dismiss);
+      }else if(e.key === "ArrowDown") focusItem(list.querySelector("button") || (clear.hidden ? dismiss : clear));
+      else if(!vertical){
+        const controls = [input, clear, forget, dismiss].filter(el => !el.hidden);
+        focusItem(controls[controls.indexOf(active) + (e.key === "ArrowRight" ? 1 : -1)]);
+      }
+      return;
+    }
+    if(active !== input) return;
+    if(e.key === "ArrowDown" || e.key === "ArrowUp"){
+      e.preventDefault();
+      idx = Math.max(0, Math.min(rows.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)));
+      paint();
+      list.querySelector(".on")?.scrollIntoView({block:"nearest"});
+    }
     if(e.key === "Enter"){ e.preventDefault(); go(idx); }
   });
   mask.addEventListener("click", () => close());

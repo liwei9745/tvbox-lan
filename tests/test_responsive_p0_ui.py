@@ -281,6 +281,8 @@ class ResponsiveP0UiTests(unittest.TestCase):
         page.wait_for_timeout(150)
         self.assertTrue(page.evaluate("document.querySelector('.app').inert"))
         self.assertEqual(page.evaluate("document.activeElement.id"), "gsInput")
+        self.assertEqual(page.locator("#gsModal button:visible").count(), 0)
+        self.assertEqual(page.locator("#gsList .gs-item").count(), 6)
         self._assert_inside(page, "#gsModal", "search")
         page.keyboard.press("Escape")
         page.wait_for_selector("#gsModal[hidden]", state="attached", timeout=5000)

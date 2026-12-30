@@ -242,6 +242,7 @@ export async function initTvNav(){
     el.dataset.tvEditing = '1';
     if(el.dataset.tvLocked) el.readOnly = false;
     setTimeout(() => {
+      if(!el.isConnected || document.activeElement !== el || !el.dataset.tvEditing) return;
       try{ el.focus({preventScroll:true}); }catch(_){}
       try{ if(window.TVBoxHost && window.TVBoxHost.showKeyboard) window.TVBoxHost.showKeyboard(); }catch(_){}
     }, 30);
@@ -274,6 +275,8 @@ export async function initTvNav(){
       return;
     }
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+    // The search dialog controls its own list order, including the read-only input.
+    if(ae?.closest('[data-tv-modal=search]')) return;
     const guided = focusGuide(ae, e.key);
     if(guided){ e.preventDefault(); e.stopPropagation(); focusEl(guided); return; }
     const next = pick(e.key);

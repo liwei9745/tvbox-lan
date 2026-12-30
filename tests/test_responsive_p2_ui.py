@@ -422,6 +422,120 @@ class ResponsiveP2UiTests(unittest.TestCase):
                         "the focused row's 更多 must be expanded after OK")
         self._assert_clean(errors, unexpected)
 
+    def test_tv_search_all_pages_recents_and_return(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(theme)
+                def press(key):
+                    page.keyboard.press(key)
+                def open_search():
+                    page.locator("#btnSearch").press("Enter")
+                    page.wait_for_selector("#gsInput:focus", timeout=3000)
+                    self.assertEqual(page.locator("#gsModal[data-tv-modal=search]").count(), 1)
+                open_search()
+                items = page.locator("#gsList button")
+                self.assertEqual(items.count(), 18)
+                self.assertEqual(items.locator(".gs-label").all_text_contents(),
+                                 page.locator("#sideNav .nav a span:first-of-type").all_text_contents())
+                for i in range(18):
+                    press("ArrowDown")
+                    self.assertTrue(items.nth(i).evaluate("el => el === document.activeElement"))
+                self.assertTrue(items.last.evaluate("""el => {
+                    const r = el.getBoundingClientRect(), b = el.parentNode.getBoundingClientRect();
+                    return r.height >= 56 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1;
+                }"""))
+                press("ArrowLeft")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "gsInput")
+                press("ArrowDown")
+                press("ArrowDown")
+                press("Enter")
+                page.wait_for_selector("#page .help-grid")
+                self.assertEqual(page.evaluate("location.hash"), "#/help")
+                self.assertIsNone(page.evaluate("history.state?.__tvboxSearch || null"))
+                open_search()
+                self.assertEqual(items.count(), 18)
+                self.assertEqual(items.first.locator(".gs-kind").inner_text(), "最近")
+                self.assertEqual(items.first.locator(".gs-sub").inner_text(), "#/help")
+                press("ArrowRight")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "gsForget")
+                press("Enter")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "gsInput")
+                self.assertFalse(page.is_visible("#gsForget"))
+                self.assertEqual(items.first.locator(".gs-sub").inner_text(), "#/dashboard")
+                page.evaluate("history.back()")
+                page.wait_for_selector("#btnSearch:focus", timeout=4000)
+                self.assertEqual(page.locator("[data-tv-modal]").count(), 0)
+                self._assert_clean(errors, unexpected)
+
+    def test_tv_search_empty_results_recovery_and_delayed_runtime(self):
+        page, errors, unexpected = self._open("classic")
+        requests = []
+        page.route(ORIGIN + "/api/runtime", lambda r: requests.append(r))
+        page.route("**/api/library?*", lambda r: r.fulfill(json={"items":[]}))
+        page.goto(ORIGIN + "/?nosse=1&gs=open#/dashboard", wait_until="domcontentloaded")
+        page.wait_for_selector("#gsInput:focus", timeout=5000)
+        self.assertFalse(page.is_visible("#gsClose"))
+        self.assertTrue(requests)
+        for req in requests:
+            req.fulfill(json=TV_RUNTIME)
+        page.wait_for_selector("#gsModal[data-tv-modal=search] #gsClose", timeout=5000)
+        self.assertEqual(page.locator("#gsList button").count(), 18)
+        page.keyboard.press("Enter")
+        with page.expect_response("**/api/library?*", timeout=5000):
+            page.fill("#gsInput", "no-matching-page")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "gsClear")
+        page.keyboard.press("Enter")
+        self.assertEqual(page.locator("#gsList button").count(), 18)
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "gsClose")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#gsModal[hidden]", state="attached")
+        self.assertFalse(page.evaluate("document.querySelector('.app').inert"))
+        self._assert_clean(errors, unexpected)
+
+    def test_search_late_results_cannot_replace_new_query_or_reopen_dialog(self):
+        page, errors, unexpected = self._open("classic")
+        pending = []
+        page.route("**/api/library?*", lambda r: pending.append(r))
+        page.locator("#btnSearch").press("Enter")
+        page.keyboard.press("Enter")
+        field = page.locator("#gsInput")
+        page.wait_for_function("!document.getElementById('gsInput').readOnly")
+        for query in ("first-query", "second-query"):
+            with page.expect_request("**/api/library?*", timeout=4000):
+                field.fill(query)
+        def settle(i, name):
+            # A request event can precede its route callback. Drain events until it is queued.
+            for _ in range(100):
+                if len(pending) > i:
+                    break
+                page.wait_for_timeout(20)
+            self.assertGreater(len(pending), i)
+            with page.expect_response("**/api/library?*", timeout=4000):
+                pending[i].fulfill(json={"items":[{"name":name,"key":"test","status":"ok"}]})
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        settle(1,"正确结果")
+        page.wait_for_selector("#gsList button")
+        page.keyboard.press("ArrowDown")
+        settle(0,"旧结果")
+        self.assertEqual(page.locator("#gsList button:focus .gs-label").inner_text(), "正确结果")
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
+        self.assertEqual(field.input_value(), "")
+        self.assertEqual(page.locator("#gsList button").count(), 18)
+        field.press("Enter")
+        with page.expect_request("**/api/library?*", timeout=4000):
+            field.fill("last-query")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#btnSearch:focus")
+        settle(2,"迟到结果")
+        self.assertEqual(page.locator("#gsList").text_content(), "")
+        self.assertEqual(field.input_value(), "")
+        self.assertNotIn("last-query", page.evaluate("JSON.stringify([localStorage,sessionStorage])"))
+        self._assert_clean(errors, unexpected)
+
     def test_direct_toggle_route_with_delayed_tv_identification(self):
         page, errors, unexpected = self._open("classic")
         requests = []
