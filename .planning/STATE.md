@@ -11,7 +11,7 @@ progress:
   total_plans: 8
   completed_plans: 8
   percent: 100
-stopped_at: "P0 + P1 + P2 (final C: bottom deck sole nav + More drawer) complete; follow-ups: C-scheme HK1 screenshot/final APK reinstall, phone/tablet system-bar visual, 3m manual viewing, P2-4 remote text input."
+stopped_at: "P2 C + HK1 focus checks complete; follow-ups: long-list navigation, mobile system bars, 3m viewing, P2-4 remote text input."
 milestone: null
 ---
 
@@ -22,14 +22,14 @@ milestone: null
 See: .planning/PROJECT.md (updated 2026-12-29; 多端设计/实现见 `docs/多端响应式设计审查.md`、`docs/源测试体系.md` §57/§58/§59).
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** P0 + P1 + P2 多端响应式已完成（2026-12-30）；TV 10-foot、页面精简与**最终 C 方案底部 deck 唯一导航**已上线并部署飞牛，1280×720 全路由验证通过。后续：C 方案 HK1 真机截图/最终 APK 复装、手机/平板系统栏视觉、3 米人工观感、P2-4 遥控长文本输入。
+**Current focus:** TV 使用底部 5 项唯一导航与 18 页抽屉。HK1 已保留数据安装 `0cc9d1f`，真机截图与 ADB 方向键确认检测中心默认“一键检测”、高级工具/刷新能力往返及底栏不透字；未启动检测。 飞牛独立服务仍为 `b284207`，运行健康。
 
 ## Current Position
 
 Phase: 8 of 8 (P2 TV 10-foot 字号、精简视图与底部 deck 唯一导航)
 Plan: 1 of 1 in current phase
-Status: Complete / verified（C 方案 1280×720 + 飞牛真实资源 + 459 项测试；HK1 C 画面/复装与系统栏/3 米为明确待现场项）
-Last activity: 2026-12-30 — 导航由 A（单侧栏）修订为 C（底部 5 项 deck + 更多页面抽屉、隐藏侧栏）；459 项单测、P2 静态 5 + 浏览器 4、完整 stage/TV 冒烟、36 次全路由 TV 审计、飞牛 00f0e6e 部署通过。
+Status: P2 C 关键路径已验证；长列表、手机/平板系统栏、3 米人工观感、P2-4 输入待后续。
+Last activity: 2026-12-30 — 462 项测试通过；classic / Apple 各 18 页 719 个焦点位置，初始状态无不可达，256 个位置仍超过 8 步。见 `docs/源测试体系.md` §59。
 
 Progress: [██████████] 100%
 

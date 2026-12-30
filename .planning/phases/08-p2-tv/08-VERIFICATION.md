@@ -7,6 +7,8 @@ verified: 2026-12-30
 
 # Phase 8 Verification（最终 C 方案：底部 deck 唯一导航）
 
+> 2026-12-30 复核（`0cc9d1f`，以下早期记录为 `00f0e6e` 基线）：462 项测试通过；P2 静态 6 + 浏览器 6。两种主题各 18 页、719 个焦点位置，初始状态都可达且可回导航；256 个位置仍超过 8 步。飞牛独立容器为 `b284207`，未同步本轮 APK 资源。详见 `docs/源测试体系.md` §59。 HK1 已保留数据安装 `0cc9d1f`，真机截图与 ADB 方向键确认检测中心默认“一键检测”、高级工具/刷新能力往返及底栏不透字；未启动检测。
+
 - Full unit suite: `Ran 459 tests ... OK` local Edge (includes P0/P1/P2/preset browser tests).
 - P2 browser: `test_responsive_p2_ui.py` — 4 tests OK (10-foot + deck targets + help; stage/library simplification; initial focus + stage D-pad; **bottom deck/More drawer/D-pad/route**); P2 static 5 OK; P1 5 OK; P0 3 OK; preset 4 OK.
 - Full `stage_mobile_smoke.py` (Edge local) — passed (TV D-pad, cold JS, 320–1280 status grids, Android/Docker smoke).
