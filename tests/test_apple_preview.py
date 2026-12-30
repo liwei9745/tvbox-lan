@@ -22,8 +22,8 @@ class ApplePreviewTests(unittest.TestCase):
                        "prefers-reduced" if "prefers-reduced" in css else "@media (max-width:640px)"):
             self.assertIn(needle, css)
         html = (PREVIEW / "index.html").read_text(encoding="utf-8")
-        for needle in ('data-theme="light"', "apple-style.css", "preview.css?v=20261230b",
-                       "apple.js?v=20261230b", "preview-sidebar", "preview-toolbar",
+        for needle in ('data-theme="light"', "apple-style.css", "preview.css?v=20261230c",
+                       "apple.js?v=20261230c", "preview-sidebar", "preview-toolbar",
                        "preview-tabbar", 'id="i-overview"', 'id="i-folder"',
                        'data-appearance="light"', 'data-appearance="dark"'):
             self.assertIn(needle, html)
@@ -75,6 +75,40 @@ class ApplePreviewTests(unittest.TestCase):
         self.assertIn("12 栏", docs)
         self.assertIn("apple-preview", docs)
 
+
+    def test_dual_theme_switch_in_real_app(self):
+        app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
+        for needle in ('data-ui-theme="classic"', 'class="theme-switch"',
+                       'data-ui-theme-set="classic"', 'data-ui-theme-set="apple"',
+                       'href="/assets/apple-theme.css?v=20261229h"',
+                       'src="/assets/theme.js?v=20261229h"', "tvbox.uiTheme",
+                       'class="help-theme"', "role=\"menuitemradio\"",
+                       "apple-preview/index.html"):
+            self.assertIn(needle, app)
+        theme = (ROOT / "admin" / "assets" / "theme.js").read_text(encoding="utf-8")
+        for needle in ("tvbox.uiTheme", "applyUiTheme", "data-ui-theme",
+                       'theme === "apple" ? "light" : "dark"', "localStorage.setItem",
+                       'addEventListener("storage"', "aria-checked", "ui-theme-change"):
+            self.assertIn(needle, theme)
+        css = (ROOT / "admin" / "assets" / "apple-theme.css").read_text(encoding="utf-8")
+        for needle in ('html[data-ui-theme="apple"]', "--bg:#f2f2f7", "--sidebar:260px",
+                       "backdrop-filter:blur(24px)", 'html[data-ui-theme="apple"] .theme-switch',
+                       'html[data-ui-theme="apple"] .help-theme',
+                       'html[data-ui-theme="apple"] .card{background:#fff',
+                       'html[data-ui-theme="apple"] .btn.primary',
+                       'html[data-ui-theme="apple"] .lib-card',
+                       'html[data-ui-theme="apple"] .set-strip',
+                       'html[data-ui-theme="apple"].tv-mode .bottomnav',
+                       "@media (prefers-reduced-transparency:reduce)"):
+            self.assertIn(needle, css)
+        self.assertNotIn("\n.card{", css)
+        self.assertIn("--accent:#0062ce", css)
+        preview = (PREVIEW / "index.html").read_text(encoding="utf-8")
+        for needle in ("/app?ui=apple", "/app?ui=classic", "已接入正式界面"):
+            self.assertIn(needle, preview)
+        docs = (ROOT / "docs" / "源测试体系.md").read_text(encoding="utf-8")
+        self.assertIn("## 56.", docs)
+        self.assertIn("经典 / Apple", docs)
 
 if __name__ == "__main__":
     unittest.main()

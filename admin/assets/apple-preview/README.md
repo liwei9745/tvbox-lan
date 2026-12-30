@@ -2,6 +2,8 @@
 
 这是一套独立于当前深色控制台的 Apple Human Interface Guidelines 风格提案，只读预览、不写入配置、不启动任务。
 
+> **正式应用已支持双主题**：顶栏「经典 / Apple」可在经典深色控制台与 Apple 主题之间即时切换并记住选择；Apple 主题复用全部现有功能（入口 `/app?ui=apple`）。本目录是只读的高保真设计参照，展示更完整的 Apple 布局模式（健康色带、分组列表等）。
+
 ## 查看方式
 
 - 本地 / 飞牛：`http://<后台地址>/assets/apple-preview/index.html`

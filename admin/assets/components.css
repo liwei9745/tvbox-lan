@@ -1,3 +1,15 @@
+/* 界面主题切换（经典深色 / Apple 风格） */
+.theme-switch{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);flex:0 0 auto}
+.theme-switch button{position:relative;min-height:28px;padding:3px 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
+.theme-switch button:hover{color:var(--text)}
+.theme-switch button[aria-pressed="true"]{background:var(--surface-3);color:var(--text);font-weight:600}
+.help-theme{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+.help-theme-label{font-size:11.5px;color:var(--muted)}
+.help-theme-opts{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2)}
+.help-theme-opts button{min-height:28px;padding:3px 9px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:11.5px}
+.help-theme-opts button[aria-checked="true"]{background:var(--surface-3);color:var(--text);font-weight:600}
+@media (max-width:768px){.theme-switch{display:none}}
+
 /* ============ 基础组件 ============ */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   min-height:38px;padding:8px 16px;border-radius:var(--r-sm);border:1px solid var(--line);

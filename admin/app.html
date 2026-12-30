@@ -1,17 +1,30 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-ui-theme="classic">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TVBox LAN · 源管理台</title>
+<script>
+(function(){
+  try{
+    var root = document.documentElement, key = "tvbox.uiTheme";
+    var q = new URLSearchParams(location.search).get("ui");
+    if(q === "apple" || q === "classic"){ localStorage.setItem(key, q); }
+    var t = localStorage.getItem(key) || "classic";
+    if(t === "apple"){ root.setAttribute("data-ui-theme", "apple"); root.setAttribute("data-theme", "light"); }
+    else { root.setAttribute("data-ui-theme", "classic"); root.setAttribute("data-theme", "dark"); }
+  }catch(e){}
+})();
+</script>
 <link rel="icon" type="image/svg+xml" href="/assets/img/logo.svg">
 <link rel="alternate icon" type="image/x-icon" href="/assets/img/favicon.ico">
-<link rel="stylesheet" href="/assets/tokens.css?v=20261229g">
-<link rel="stylesheet" href="/assets/base.css?v=20261229g">
-<link rel="stylesheet" href="/assets/components.css?v=20261229g">
-<link rel="stylesheet" href="/assets/layout.css?v=20261229g">
-<link rel="stylesheet" href="/assets/pages.css?v=20261229g">
-<link rel="stylesheet" href="/assets/update.css?v=20261229g">
+<link rel="stylesheet" href="/assets/tokens.css?v=20261229h">
+<link rel="stylesheet" href="/assets/base.css?v=20261229h">
+<link rel="stylesheet" href="/assets/components.css?v=20261229h">
+<link rel="stylesheet" href="/assets/layout.css?v=20261229h">
+<link rel="stylesheet" href="/assets/pages.css?v=20261229h">
+<link rel="stylesheet" href="/assets/update.css?v=20261229h">
+<link rel="stylesheet" href="/assets/apple-theme.css?v=20261229h">
 </head>
 <body>
 <a class="skip-link" href="#page">跳到内容</a>
@@ -130,12 +143,24 @@
         <div class="sub" id="pageSub">源质量、任务与系统状态</div>
       </div>
       <div class="meta">
+        <div class="theme-switch" role="group" aria-label="界面主题">
+          <button type="button" data-ui-theme-set="classic" aria-pressed="true" title="经典深色控制台">经典</button>
+          <button type="button" data-ui-theme-set="apple" aria-pressed="false" title="Apple 风格浅色界面">Apple</button>
+        </div>
         <button class="icon-btn" id="btnSearch" type="button" aria-label="搜索（Ctrl+K）">搜索<span class="kbd-hint"> ⌘K</span></button>
         <span id="metaSites">… 源</span>
         <div class="help-wrap">
           <button class="icon-btn" id="btnHelp" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="helpMenu" aria-label="帮助与关于">帮助 <span aria-hidden="true">⌄</span></button>
           <div class="help-menu" id="helpMenu" role="menu" aria-label="帮助与关于" hidden>
             <a role="menuitem" href="#/help">使用指南</a>
+            <div class="help-theme" role="group" aria-label="界面主题">
+              <span class="help-theme-label">界面主题</span>
+              <div class="help-theme-opts">
+                <button type="button" role="menuitemradio" data-ui-theme-set="classic" aria-checked="true">经典</button>
+                <button type="button" role="menuitemradio" data-ui-theme-set="apple" aria-checked="false">Apple</button>
+              </div>
+            </div>
+            <a role="menuitem" href="/assets/apple-preview/index.html" target="_blank" rel="noopener">Apple 风格方案预览 <span class="ext" aria-label="外部链接">↗</span></a>
             <a role="menuitem" href="https://github.com/liwei9745/tvbox-lan" target="_blank" rel="noopener">GitHub 仓库 <span class="ext" aria-label="外部链接">↗</span></a>
             <a role="menuitem" href="#/update">检查更新</a>
             <div class="help-about" role="note">TVBox-LAN · 局域网 Python 源服务<br>管理台 v2</div>
@@ -150,8 +175,8 @@
 
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
-import dashboard from "/assets/pages/dashboard.js?v=20261229g";
-import stagePage from "/assets/pages/stage.js?v=20261229g";
+import dashboard from "/assets/pages/dashboard.js?v=20261229h";
+import stagePage from "/assets/pages/stage.js?v=20261229h";
 import libraryPage from "/assets/pages/library.js";
 import trendsPage from "/assets/pages/trends.js";
 import browserPage from "/assets/pages/browser.js";
@@ -174,7 +199,7 @@ import compatPage from "/assets/pages/compat.js";
 import githubPage from "/assets/pages/github.js";
 import helpPage from "/assets/pages/help.js";
 import togglesPage from "/assets/pages/toggles.js";
-import updatePage from "/assets/pages/update.js?v=20261229g";
+import updatePage from "/assets/pages/update.js?v=20261229h";
 import { initSearch } from "/assets/global-search.js";
 import { initTvNav } from "/assets/tv-nav.js";
 import { initPhonePerm } from "/assets/phone-perm.js";
@@ -283,7 +308,7 @@ if(btnHelp && helpMenu){
   document.addEventListener("keydown", (e) => {
     if(e.key === "Escape" && !helpMenu.hidden){ setHelp(false); btnHelp.focus(); }
   });
-  helpMenu.addEventListener("click", (e) => { if(e.target.closest("a")) setHelp(false); });
+  helpMenu.addEventListener("click", (e) => { if(e.target.closest("a,button")) setHelp(false); });
 }
 
 const bnMore = $("#bnMore");
@@ -441,5 +466,6 @@ async function pollUpdateNotice(){
 }
 setTimeout(pollUpdateNotice, 1500);
 </script>
+<script type="module" src="/assets/theme.js?v=20261229h"></script>
 </body>
 </html>
