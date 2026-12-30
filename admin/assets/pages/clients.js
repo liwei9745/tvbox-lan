@@ -57,7 +57,7 @@ export default async function clientsPage(root){
         '</div>' +
         '<div class="hint" style="margin-top:4px">总闸控制含成人源的「全面」链接：关闭时全部暂停（即使单链开着也会返回 403）；总闸开启后按单链开关生效。绿色链接始终不受影响。</div>' +
       '</div>' +
-      '<div class="tv-list-tools tv-only"><span class="hint" id="tvClientsHint"></span><button class="btn ghost" type="button" id="tvShowAllClients" aria-expanded="false">显示全部客户端</button></div>' +
+      '<div class="tv-list-tools tv-only"><span class="hint" id="tvClientsHint"></span><button class="btn ghost" type="button" id="tvShowAllClients" aria-expanded="false" style="display:none">显示全部客户端</button></div>' +
       '<div id="cliRows"><div class="hint">读取中…</div></div>',
       '<span class="hint">复制到客户端，或预览站点列表</span>') +
     card("客户端兼容矩阵",
@@ -276,6 +276,9 @@ export default async function clientsPage(root){
       };
       box.innerHTML = rows.length ? rows.map(renderRow).join("") : empty("没有订阅地址");
       syncTvClientsTools(rows.length);
+      // TV 主任务：复制第一条订阅地址；加载完成后默认聚焦第一个“复制”（FOCUS-06）。
+      const firstCopy = box.querySelector("[data-copy]");
+      if(firstCopy) firstCopy.setAttribute("data-tv-autofocus", "");
       box.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
         copyText(b.dataset.copy); toast("已复制");
       }));

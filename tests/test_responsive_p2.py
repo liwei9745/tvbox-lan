@@ -13,18 +13,19 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261230s", "tv.css?v=20261230s"]
+        order = ["touch.css?v=20261230t", "tv.css?v=20261230t"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261230s", app)
+        self.assertIn("tv.css?v=20261230t", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",
             "html.tv-mode body{font-size:var(--tv-fs-body);font-weight:500;line-height:1.55}",
             "html.tv-mode .content{padding:24px var(--tv-pad) calc(120px + env(safe-area-inset-bottom))",
-            "html.tv-mode .topbar{padding:12px var(--tv-pad)",
+            "html.tv-mode .topbar{background:var(--bg);background:color-mix(in srgb, var(--bg) 86%, transparent);padding:12px var(--tv-pad)",
             "html.tv-mode .topbar .eyebrow{display:none}",
             "html.tv-mode .sidebar{display:none!important}",
             "html.tv-mode .bottomnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;position:fixed",
+            "background:var(--bg-deep);\n  background:linear-gradient(180deg, color-mix",
             "html.tv-mode .bottomnav .bn-item{position:relative;display:flex;flex-direction:row",
             "html.tv-mode .bottomnav .bn-item .ico{width:24px;height:24px}",
             "min-height:64px",
@@ -92,6 +93,45 @@ class P2StaticContractTests(unittest.TestCase):
         for needle in ("#libGrid .lib-card:nth-child(n+7)", "#resBody>tr:nth-child(n+9)", "#cliRows>div:nth-child(n+3)"):
             self.assertIn(needle, tv)
 
+    def test_tv_focus_guidance_primary_actions_and_clients_autofocus(self):
+        tv = read("admin/assets/tv.css")
+        for needle in (
+            "html.tv-mode #btnQuick{min-width:200px;min-height:64px;font-size:21px",
+            "html.tv-mode #btnAdv{min-height:64px}",
+            "html.tv-mode .quick-opt-count{border:0;background:transparent",
+        ):
+            self.assertIn(needle, tv)
+        stage = read("admin/assets/pages/stage.js")
+        for needle in (
+            'data-tv-autofocus',
+            'data-tv-right="#btnAdv"',
+            'data-tv-left="#btnQuick"',
+            'data-tv-up="[data-mode].on"',
+            'data-tv-up="#capRefresh"',
+            'data-tv-down="#btnQuick"',
+            'data-tv-down=".quick-opt input:not(:disabled)"',
+            "function syncAdvNav()",
+            'href="#i-play"',
+        ):
+            self.assertIn(needle, stage)
+        nav = read("admin/assets/tv-nav.js")
+        for needle in (
+            "function focusGuide(ae, dir)",
+            "const sel = ae.dataset[key];",
+            "[data-tv-autofocus]",
+            "let userMoved = false;",
+            "const waiting = !list.length || (auto && !list.includes(auto) && auto.disabled);",
+            "if(overlap <= 0 && perp > Math.max(100, primary * 1.35)) continue;",
+            "return sbVisible ? targetZone('sidebar') : targetZone('bottomnav');",
+        ):
+            self.assertIn(needle, nav)
+        clients = read("admin/assets/pages/clients.js")
+        for needle in (
+            'firstCopy.setAttribute("data-tv-autofocus", "")',
+            'id="tvShowAllClients" aria-expanded="false" style="display:none"',
+        ):
+            self.assertIn(needle, clients)
+
     def test_tv_nav_safe_scroll_and_deck_dpad(self):
         nav = read("admin/assets/tv-nav.js")
         for needle in ("zone === 'page'", "const safeTop = (tb ? tb.getBoundingClientRect().bottom : 0) + 16",
@@ -106,7 +146,7 @@ class P2StaticContractTests(unittest.TestCase):
 
     def test_versions_and_p0_p1_preserved(self):
         for rel in ("tests/test_apple_preview.py", "tests/test_data_location.py", "tests/test_ui_layout_typography.py", "tests/test_responsive_p0.py", "tests/test_responsive_p1.py"):
-            self.assertIn("20261230s", read(rel), rel)
+            self.assertIn("20261230t", read(rel), rel)
         self.assertIn("--tap-min:44px", read("admin/assets/tokens.css"))
         self.assertIn("html.tv-mode{--tap-min:0px}", read("admin/assets/touch.css"))
         self.assertNotIn("tv-mode .bottomnav", read("tests/test_apple_preview.py"))

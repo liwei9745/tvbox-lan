@@ -232,12 +232,12 @@ export default async function stagePage(root){
   root.innerHTML =
     '<div class="row" style="gap:10px;flex-wrap:wrap">' +
       '<div class="seg" id="modeSeg">' +
-        '<button class="seg-btn" data-mode="engine">源检测</button>' +
-        '<button class="seg-btn" data-mode="adb" disabled>真机测试</button>' +
+        '<button class="seg-btn" data-mode="engine" data-tv-down="#btnQuick">源检测</button>' +
+        '<button class="seg-btn" data-mode="adb" disabled data-tv-down="#btnQuick">真机测试</button>' +
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
-    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:max(44px,var(--tap-min))" id="capRefresh">刷新能力</button></div>' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:max(44px,var(--tap-min))" id="capRefresh" data-tv-down="#btnQuick" data-tv-left="[data-mode].on">刷新能力</button></div>' +
       '<div class="row" id="quickBar" role="status" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
         '<span class="spin" id="quickSpin"></span>' +
         '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
@@ -247,16 +247,16 @@ export default async function stagePage(root){
       '<div class="quick-head">' +
         '<div class="quick-heading"><b>一键检测</b><span class="hint" id="healthMsg">读取中…</span></div>' +
         '<div class="quick-head-actions">' +
-          '<button class="btn primary" id="btnQuick" disabled>一键检测</button>' +
-          '<button class="btn ghost" id="btnAdv" aria-expanded="false" aria-controls="advCard"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级工具</button>' +
+          '<button class="btn primary" id="btnQuick" disabled data-tv-autofocus data-tv-up="#capRefresh" data-tv-left="[data-mode].on" data-tv-right="#btnAdv" data-tv-down=".quick-opt input:not(:disabled)"><svg class="ico" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#i-play"/></svg>一键检测</button>' +
+          '<button class="btn ghost" id="btnAdv" aria-expanded="false" aria-controls="advCard" data-tv-left="#btnQuick" data-tv-up="[data-mode].on"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级工具</button>' +
         '</div>' +
       '</div>' +
       '<div class="quick-opts" role="group" aria-labelledby="quickOptsTitle" aria-describedby="quickOptsHelp">' +
         '<div class="quick-opts-head"><b id="quickOptsTitle">可选检测项</b><span class="hint">可多选，互不影响</span><span class="quick-opt-count" id="quickOptCount">已勾选 1 项</span></div>' +
         '<p class="hint quick-opts-help" id="quickOptsHelp">点「一键检测」时，基础 CMS 直连始终执行；下面各项按需勾选、可多选且互不影响。灰色项表示当前缺少条件，不可用原因写在对应卡片里。</p>' +
         '<div class="quick-opt-grid">' +
-          '<label class="quick-opt" id="optDeepWrap" for="optDeep"><input type="checkbox" id="optDeep" disabled><span class="quick-opt-text"><b>深度复核</b><span class="quick-opt-desc">对未通过的源补查分类 / 详情 / 播放</span><span class="quick-opt-state" id="optDeepState">读取中…</span></span></label>' +
-          '<label class="quick-opt" id="optAutoWrap" for="optAuto"><input type="checkbox" id="optAuto" checked><span class="quick-opt-text"><b>自动转正</b><span class="quick-opt-desc">检测通过的候选源自动发布</span><span class="quick-opt-state" id="optAutoState">可用：可取消，仅检测则不发布</span></span></label>' +
+          '<label class="quick-opt" id="optDeepWrap" for="optDeep"><input type="checkbox" id="optDeep" disabled data-tv-up="#btnQuick"><span class="quick-opt-text"><b>深度复核</b><span class="quick-opt-desc">对未通过的源补查分类 / 详情 / 播放</span><span class="quick-opt-state" id="optDeepState">读取中…</span></span></label>' +
+          '<label class="quick-opt" id="optAutoWrap" for="optAuto"><input type="checkbox" id="optAuto" checked data-tv-up="#btnQuick"><span class="quick-opt-text"><b>自动转正</b><span class="quick-opt-desc">检测通过的候选源自动发布</span><span class="quick-opt-state" id="optAutoState">可用：可取消，仅检测则不发布</span></span></label>' +
           '<label class="quick-opt" id="optTvWrap" for="optTv"><input type="checkbox" id="optTv" disabled><span class="quick-opt-text"><b>真机实测</b><span class="quick-opt-desc">逐源推送真实播放（较慢）</span><span class="quick-opt-state" id="optTvState">读取中…</span></span></label>' +
           '<label class="quick-opt" id="optJsWrap" for="optJs"><input type="checkbox" id="optJs" disabled><span class="quick-opt-text"><b>JS 预检</b><span class="quick-opt-desc">运行 JS / Conflux 源首页测试</span><span class="quick-opt-state" id="optJsState">读取中…</span></span></label>' +
         '</div>' +
@@ -401,9 +401,15 @@ export default async function stagePage(root){
   wireAdb();
   $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false");
   if(ADV_OPEN){ $("#advCard").style.display = ""; }
+  function syncAdvNav(){
+    const b = $("#btnAdv"); if(!b) return;
+    // 展开时 ↓ 直接进入高级工具首项；收起时 ↓ 回到可选检测项。
+    b.dataset.tvDown = ADV_OPEN ? "#btnScanAll" : ".quick-opt input:not(:disabled)";
+  }
+  syncAdvNav();
   $("#btnAdv").addEventListener("click", () => {
     ADV_OPEN = !ADV_OPEN; $("#advCard").style.display = ADV_OPEN ? "" : "none";
-    $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false"); writeState();
+    $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false"); syncAdvNav(); writeState();
   });
   $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
     MODE = b.dataset.mode; writeState(); paintMode();

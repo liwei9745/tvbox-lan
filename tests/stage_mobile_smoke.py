@@ -288,12 +288,25 @@ def smoke(browser, width, kind):
 
 def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
-    expect(page.locator('#page [data-mode=engine]')).to_be_focused()
-    # Navigate real page geometry with the TV listener: no Tab, click or locator.focus().
-    # P2 10-foot: content Down enters status chips → filters → search → first row “检测”;
+    # P2 TV focus model (C design): the primary CTA is focused by default (tvOS FOCUS-06);
+    # explicit focus guides make the top task cluster predictable.
+    expect(page.locator('#btnQuick')).to_be_focused()
+    expect(page.locator('#btnQuick')).to_be_enabled()
+    page.keyboard.press('ArrowRight')
+    expect(page.locator('#btnAdv')).to_be_focused()
+    page.keyboard.press('ArrowLeft')
+    expect(page.locator('#btnQuick')).to_be_focused()
+    page.keyboard.press('ArrowUp')
+    expect(page.locator('#capRefresh')).to_be_focused()
+    page.keyboard.press('ArrowLeft')
+    expect(page.locator('#page [data-mode].on')).to_be_focused()
+    page.keyboard.press('ArrowDown')
+    expect(page.locator('#btnQuick')).to_be_focused()
+    # Then real page geometry via the TV listener: no Tab, click or locator.focus().
+    # CTA Down → enabled optional checks → health chips → filters → search → first row “检测”;
     # row secondary actions (网络/详情/转正) are collapsed behind “更多”.
     reached = False
-    for _ in range(10):
+    for _ in range(20):
         page.keyboard.press('ArrowDown')
         if button.evaluate('el => el === document.activeElement'):
             reached = True

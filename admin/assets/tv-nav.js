@@ -47,6 +47,7 @@ export async function initTvNav(){
   }
 
   const lastByZone = {};
+  let userMoved = false;
   function remember(el){
     const z = zoneOf(el);
     if(z && z !== 'modal' && z !== 'other') lastByZone[z] = el;
@@ -108,10 +109,28 @@ export async function initTvNav(){
       const overlap = vertical
         ? Math.max(0, Math.min(ar.right, r.right) - Math.max(ar.left, r.left))
         : Math.max(0, Math.min(ar.bottom, r.bottom) - Math.max(ar.top, r.top));
+      // P2 焦点可预测性：没有轴向重叠的候选若偏离方向轴过大则跳过，
+      // 避免“按左键跳到另一行/另一个面板”这类反向或斜向跳跃（tvOS FOCUS-02）。
+      if(overlap <= 0 && perp > Math.max(100, primary * 1.35)) continue;
       const score = primary + perp * (overlap > 0 ? 0.6 : 1.6) - Math.min(overlap, 80) * 0.15;
       if(score < bestScore){ bestScore = score; best = el; }
     }
     return best;
+  }
+
+  // 显式焦点引导（data-tv-up/down/left/right）：用于消除不对称布局里的几何歧义，
+  // 让 TV 遥控焦点按任务顺序移动（如 标签 → 一键检测 → 高级工具 / 可选检测项）。
+  function focusGuide(ae, dir){
+    if(document.querySelector("[data-tv-modal]")) return null;
+    if(!ae || !ae.dataset) return null;
+    const key = ({ArrowUp:'tvUp',ArrowDown:'tvDown',ArrowLeft:'tvLeft',ArrowRight:'tvRight'})[dir];
+    if(!key) return null;
+    const sel = ae.dataset[key];
+    if(!sel) return null;
+    let target = null;
+    try{ target = document.querySelector(sel); }catch(_){ return null; }
+    if(!target) return null;
+    return focusables().includes(target) ? target : null;
   }
 
   function pick(dir){
@@ -156,7 +175,13 @@ export async function initTvNav(){
       if(geom) return geom;
       if(dir === 'ArrowDown') return targetZone('bottomnav');
       if(dir === 'ArrowUp') return targetZone('topbar');
-      if(dir === 'ArrowLeft') return targetZone('sidebar');
+      if(dir === 'ArrowLeft'){
+        // C 方案无侧栏：页面左边界按 ← 回到唯一主导航（底部 deck），保留“向左回导航”的手感，
+        // 也避免长页面必须按几十次 ↓ 才能到达 deck。
+        const sb = document.querySelector('#sideNav');
+        const sbVisible = sb && getComputedStyle(sb).display !== 'none';
+        return sbVisible ? targetZone('sidebar') : targetZone('bottomnav');
+      }
       return null;
     }
     return pickIn(all, dir);
@@ -229,6 +254,7 @@ export async function initTvNav(){
     const ae = document.activeElement;
     const editing = !!(ae && ae.matches && ae.matches(TEXT_INPUTS) && !ae.readOnly);
     if((editing || (ae && ae.isContentEditable)) && e.key !== 'Escape') return;
+    if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select' || ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) userMoved = true;
     if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select'){
       if(ae && ae.matches && ae.matches(TEXT_INPUTS) && ae.readOnly){
         e.preventDefault(); e.stopPropagation(); unlockInput(ae);
@@ -248,6 +274,8 @@ export async function initTvNav(){
       return;
     }
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+    const guided = focusGuide(ae, e.key);
+    if(guided){ e.preventDefault(); e.stopPropagation(); focusEl(guided); return; }
     const next = pick(e.key);
     if(next){ e.preventDefault(); e.stopPropagation(); focusEl(next); return; }
     // 页面内容区已到尽头：上下键滚动整页，避免长导入页停在某个卡片后无法继续看。
@@ -263,6 +291,16 @@ export async function initTvNav(){
       delete t.dataset.tvEditing;
       if(t.dataset.tvLocked) t.readOnly = true;
     }
+    // 异步刷新/禁用可能把当前焦点控件移除，焦点掉到 body；用户尚未操作时自动恢复默认焦点。
+    if(!userMoved && !document.querySelector("[data-tv-modal]")){
+      setTimeout(() => {
+        if(userMoved || document.querySelector("[data-tv-modal]")) return;
+        const ae = document.activeElement;
+        if(ae && ae !== document.body && ae !== document.documentElement) return;
+        clearTimeout(routeTimer);
+        focusPageStart(0);
+      }, 300);
+    }
   }, true);
 
   let scanQueued = false;
@@ -274,16 +312,29 @@ export async function initTvNav(){
   enhance();
 
   let routeTimer = 0;
-  function focusPageStart(){
+  function focusPageStart(tries){
+    tries = tries || 0;
     if(document.querySelector("[data-tv-modal]")) return;
+    if(userMoved) return;
     const page = document.querySelector('#page');
     if(!page) return;
     if(document.activeElement && page.contains(document.activeElement)) return;
+    const auto = page.querySelector("[data-tv-autofocus]");
     const list = focusables(page).filter(inViewport);
-    if(list.length) focusEl(list[0]);
+    // 异步页面（更新/浏览器嗅探/能力探测）内容与主操作可能稍后才出现或启用：
+    // 短重试等待；用户已经操作过（userMoved）则不抢焦点。
+    const waiting = !list.length || (auto && !list.includes(auto) && auto.disabled);
+    if(waiting && tries < 14){
+      clearTimeout(routeTimer);
+      routeTimer = setTimeout(() => focusPageStart(tries + 1), 350);
+      return;
+    }
+    // 页面暂时没有可用控件时，回退到第一个可见焦点（通常是底部 deck），保证屏幕始终有焦点。
+    const target = auto && list.includes(auto) ? auto : (list[0] || focusables(document).filter(inViewport)[0]);
+    if(target) focusEl(target);
   }
-  window.addEventListener('hashchange', () => { clearTimeout(routeTimer); routeTimer = setTimeout(focusPageStart, 650); });
-  setTimeout(focusPageStart, 1000);
+  window.addEventListener('hashchange', () => { userMoved = false; clearTimeout(routeTimer); routeTimer = setTimeout(() => focusPageStart(0), 650); });
+  setTimeout(() => focusPageStart(0), 1000);
 
   window.__tvNav.focusInfo = () => {
     const a = document.activeElement;

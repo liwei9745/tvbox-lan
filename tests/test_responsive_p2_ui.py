@@ -34,6 +34,11 @@ LIB_ITEMS = [{"key": "lib%d" % i, "name": "TV 演示资源 %02d" % (i + 1), "sta
               "stage": "candidate" if i % 2 else "promoted", "rate": 90 - i, "sourceType": "cms",
               "url": "http://demo.invalid/api.php/provide/vod/?ac=list&id=%d" % i, "health": 80 - i}
              for i in range(8)]
+GUIDE_ROW = {"id": "tvbox", "app": "TVBox / FongMi", "note": "通用客户端", "primary": True, "sites": 131,
+             "green_sites": 131, "adult_sites": 0, "unknown_sites": 0, "adult": False, "enabled": True,
+             "green_url": "http://demo.invalid/tvbox.json?view=green",
+             "full_url": "http://demo.invalid/tvbox.json?view=full",
+             "url": "http://demo.invalid/tvbox.json"}
 
 
 @unittest.skipUnless(sync_playwright, "Playwright is required for responsive browser tests")
@@ -65,6 +70,10 @@ class ResponsiveP2UiTests(unittest.TestCase):
         responses["/api/health/summary"] = {"items": STAGE_ITEMS, "total": len(STAGE_ITEMS), "counts": STAGE_COUNTS}
         responses["/api/library"] = {"items": LIB_ITEMS, "total": len(LIB_ITEMS), "page": 1, "pageCount": 1,
                                      "pageSize": 24, "js_counts": {}, "mn_counts": {}, "tag_counts": {}}
+        responses["/api/guide"] = {"rows": [GUIDE_ROW], "adult_master_enabled": False}
+        responses["/api/cfg/check"] = {"clients": []}
+        responses["/api/bundles"] = {"bundles": [], "items": [], "list": []}
+        responses["/api/catpaw/status"] = {}
 
         def handle(route):
             req = route.request
@@ -215,9 +224,10 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.evaluate("location.hash = '#/stage'")
         page.wait_for_selector("#resBody tr", timeout=8000)
         page.wait_for_timeout(1000)
-        self.assertTrue(page.locator("[data-mode=engine]").evaluate("el => el === document.activeElement"))
+        self.assertTrue(page.locator("#btnQuick").evaluate("el => el === document.activeElement"),
+                        "stage should autofocus the primary 一键检测 action on TV")
         reached = False
-        for _ in range(10):
+        for _ in range(12):
             page.keyboard.press("ArrowDown")
             page.wait_for_timeout(120)
             if page.evaluate("document.activeElement && document.activeElement.matches('[data-check]')"):
@@ -231,7 +241,65 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.keyboard.press("Enter")
         page.wait_for_timeout(250)
         self.assertTrue(page.evaluate("document.activeElement && document.activeElement.classList.contains('tv-secondary')"), "OK on 更多 should focus the first revealed action")
-        self.assertEqual(page.locator("#resBody .tv-action-more").first.get_attribute("aria-expanded"), "true")
+        self.assertTrue(page.evaluate("document.activeElement && document.activeElement.closest('tr').querySelector('.tv-action-more').getAttribute('aria-expanded') === 'true'"),
+                        "the focused row's 更多 must be expanded after OK")
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_primary_focus_guides_and_clients_autofocus(self):
+        page, errors, unexpected = self._open("classic")
+        page.evaluate("location.hash = '#/stage'")
+        page.wait_for_selector("#resBody tr", timeout=8000)
+        page.wait_for_timeout(1000)
+        self.assertTrue(page.locator("#btnQuick").evaluate("el => el === document.activeElement"),
+                        "stage should autofocus 一键检测")
+        self.assertTrue(page.locator("#btnQuick").is_enabled())
+        self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#btnQuick')).fontSize"), "21px")
+        self.assertGreaterEqual(page.evaluate("Math.round(document.querySelector('#btnQuick').getBoundingClientRect().height)"), 64)
+        # Primary action cluster: CTA ↔ 高级工具; CTA ↑/↓ ↔ mode tab.
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnAdv")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+        page.keyboard.press("ArrowUp")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "capRefresh")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(160)
+        self.assertTrue(page.evaluate("document.activeElement && document.activeElement.matches('[data-mode].on')"))
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(160)
+        self.assertTrue(page.evaluate("document.activeElement && document.activeElement.matches('.quick-opt input:not(:disabled)')"))
+        page.keyboard.press("ArrowUp")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+        # Left edge of the page returns to the single bottom deck (replaces old sidebar exit); Up returns to page.
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(160)
+        self.assertTrue(page.evaluate("document.activeElement && document.activeElement.matches('[data-mode].on')"))
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(160)
+        self.assertTrue(page.evaluate("document.activeElement && !!document.activeElement.closest('.bottomnav')"),
+                        "Left at page edge should return to the bottom deck")
+        page.keyboard.press("ArrowUp")
+        page.wait_for_timeout(160)
+        self.assertTrue(page.evaluate("document.activeElement && !!document.activeElement.closest('#page')"),
+                        "Up from the deck should return to page content")
+        # Clients: after async load, the first Copy action is focused (not 显示全部客户端).
+        page.evaluate("location.hash = '#/clients'")
+        page.wait_for_selector("#cliRows [data-copy]", timeout=8000)
+        page.wait_for_timeout(1000)
+        info = page.evaluate("""() => {
+          const a=document.activeElement, copy=document.querySelector('#cliRows [data-copy]');
+          return {isCopy:a===copy, text:(a&&a.textContent||'').trim().slice(0,8), showAll:getComputedStyle(document.querySelector('#tvShowAllClients')).display};
+        }""")
+        self.assertTrue(info["isCopy"], "clients should autofocus the first Copy action")
+        self.assertEqual(info["text"], "复制")
+        self.assertEqual(info["showAll"], "none", "a single-client guide must not show 显示全部")
         self._assert_clean(errors, unexpected)
 
     def test_tv_bottom_deck_more_drawer_and_dpad(self):
