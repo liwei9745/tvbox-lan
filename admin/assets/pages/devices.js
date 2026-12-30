@@ -6,7 +6,10 @@ import { ensurePlayerClient, bindPlayerClient, forgetPlayerClient, setPlayerClie
 function stamp(ts){ try{ return new Date(Number(ts || 0) * 1000).toLocaleString(); }catch(_){ return ""; } }
 
 export default async function devicesPage(root){
-  root.innerHTML = '<div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div><div id="playerClients" style="margin-top:16px"></div>';
+  root.innerHTML = '<div id="adbPanel"></div><div class="settings-grid"><div id="devList"></div><div id="devForm"></div></div><div id="playerClients" style="margin-top:16px"></div>';
+  const panel = root.querySelector("#adbPanel");
+  let adb = null;
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   let profiles = [];
   let editing = null;
   let allowed = false;
@@ -43,7 +46,7 @@ export default async function devicesPage(root){
         mismatchBlock +
         '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
           (mismatch ? '<button class="btn ghost sm" data-dev-trust="' + esc(p.id) + '" type="button">我已确认指纹，更新主机密钥并重试</button>' : '') +
-          '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试这条连接</button>' +
+          '<button class="btn ghost sm" data-dev-test="' + esc(p.id) + '" type="button">测试这条连接' + (p.kind === "adb" ? "并预览" : "") + '</button>' +
           '<button class="btn ghost sm" data-dev-edit="' + esc(p.id) + '" type="button">编辑</button>' +
           '<button class="btn ghost sm" data-dev-del="' + esc(p.id) + '" type="button">' + (pending ? "取消删除" : "删除") + '</button>' +
         '</div>' +
@@ -51,11 +54,19 @@ export default async function devicesPage(root){
         '</div>';
     }).join("");
     $("#devList").innerHTML = card("设备连接测试（仅本机）" + (profiles.length ? " · 已保存 " + profiles.length + " 条" : ""),
-      '<div class="hint" style="line-height:1.6">只在运行管理台的 Windows 本机打开：<code>' + esc(location.origin + "/#/devices") + '</code>。已保存的连接逐条显示，每条都有独立“测试这条连接”按钮；凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；测试仅运行固定只读诊断命令。</div>' +
-      (rows || empty("还没有连接", "在下方表单中添加第一条，保存后会出现在这里")));
+      '<div class="hint" style="line-height:1.6">只在运行管理台的 电脑上打开：<code>' + esc(location.origin + "/app#/devices") + '</code>。已保存的连接逐条显示，每条都有独立“测试这条连接”按钮；凭据保存在本机 <code>.private</code>，不进备份、不进 Git、不在页面回显；ADB 测试成功后会显示设备画面。安装或更新应用需要单独确认。</div>' +
+      (rows || empty("还没有保存的连接", "已授权的 USB 或网络 ADB 设备可直接在上方预览，无需重复添加。")));
     root.querySelectorAll("[data-dev-test]").forEach(b => b.addEventListener("click", async () => {
       const old = b.textContent; b.disabled = true; b.textContent = "测试中…";
-      try{ const r = await api("/api/device-connections/test", {id:b.dataset.devTest}); toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
+      const profile = profiles.find(p => p.id === b.dataset.devTest);
+      const showTarget = profile?.kind === "adb" && adb?.beginTest();
+      try{
+        const r = await api("/api/device-connections/test", {id:b.dataset.devTest});
+        if(!panel.isConnected) return;
+        toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok);
+        if(r.ok && showTarget) showTarget(r.details?.target);
+        await load();
+      }
       catch(e){ toast(e.message, true); b.disabled = false; b.textContent = old; }
     }));
     root.querySelectorAll("[data-dev-trust]").forEach(b => b.addEventListener("click", async () => {
@@ -158,8 +169,20 @@ export default async function devicesPage(root){
   }
 
   async function load(){
-    try{ const r = await api("/api/device-connections"); profiles = r.profiles || []; allowed = true; renderList(); }
-    catch(e){ allowed = false; $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc(location.origin + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = ""; }
+    if(!panel.isConnected) return;
+    try{
+      if(!local) throw new Error("设备连接页只允许在本机访问");
+      const r = await api("/api/device-connections");
+      if(!panel.isConnected) return;
+      if(!r.ok) throw new Error(r.error || "无法读取设备连接");
+      profiles = r.profiles || []; allowed = true; renderList();
+    }
+    catch(e){
+      if(!panel.isConnected) return;
+      adb?.dispose(); adb = null; panel.textContent = "";
+      allowed = false;
+      $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc("http://127.0.0.1" + (location.port ? ":" + location.port : "") + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = "";
+    }
   }
 
   let pcClients = [];
@@ -268,6 +291,12 @@ export default async function devicesPage(root){
   }
 
   await load();
+  if(!panel.isConnected) return;
   if(allowed) renderForm(null);
   renderPlayerClients();
+  if(!allowed) return;
+  try{
+    const { mountAdbPanel } = await import("./adb-panel.js");
+    if(panel.isConnected && allowed) adb = mountAdbPanel(panel);
+  }catch(e){ if(panel.isConnected) toast("无法加载 ADB 预览：" + e.message, true); }
 }

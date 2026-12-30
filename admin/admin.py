@@ -50,6 +50,7 @@ import service_policy
 import service_state
 import service_sync
 import device_links
+import adb_console
 import player_clients
 import validation_evidence
 import source_agent
@@ -6644,6 +6645,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 return self.send_json(r)
             if path == "/api/source/network":
                 return self.api_source_network(body)
+            if path.startswith("/api/device-connections/adb/"):
+                return self.api_adb_console(path[len("/api/device-connections/adb/"):], body)
             if path == "/api/device-connections/save":
                 return self.api_device_connections("save", body)
             if path == "/api/device-connections/test":
@@ -7477,6 +7480,50 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
         try: host = str(self.client_address[0])
         except Exception: return False
         return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def api_adb_console(self, action, body):
+        # Screen pixels and installs stay on the local console, not LAN clients,
+        # reverse proxies or cross-site form submissions to a local port.
+        host = self.headers.get("Host", "").lower()
+        origin = self.headers.get("Origin", "").lower()
+        if (not self.device_connection_allowed()
+                or not re.fullmatch(r"(?:127[.]0[.]0[.]1|localhost|\[::1\])(?::[0-9]{1,5})?", host)
+                or origin not in ("http://" + host, "https://" + host)
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+                or any(h in self.headers for h in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))):
+            return self.send_json({"ok": False, "error": "设备画面和推送仅允许本机管理台同源访问。"}, 403)
+        if self.headers.get_content_type() != "application/json" or not isinstance(body, dict):
+            return self.send_json({"ok": False, "error": "请求格式错误"}, 400)
+        try:
+            if action == "list":
+                return self.send_json({"ok": True, "devices": adb_console.devices()})
+            if action == "info":
+                return self.send_json({"ok": True, "device": adb_console.info(body)})
+            if action == "screen":
+                png = adb_console.screen(body)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png)))
+                self.send_header("Cache-Control", "no-store, private")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.end_headers()
+                self.wfile.write(png)
+                return
+            if action == "plan":
+                latest = lambda: _up_try_latest(UPDATE_MIRRORS[0])
+                return self.send_json({"ok": True, "plan": adb_console.plan(body, latest)})
+            if action == "install":
+                return self.send_json(adb_console.install(body))
+            return self.send_json({"ok": False, "error": "未知设备操作"}, 404)
+        except adb_console.DeviceError as e:
+            return self.send_json({"ok": False, "error": str(e)}, e.status)
+        except ValueError as e:
+            return self.send_json({"ok": False, "error": str(e)}, 400)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return  # Switched device or left the page.
+        except Exception:
+            return self.send_json({"ok": False, "error": "操作未完成，请检查 ADB、设备授权及安装包来源。"}, 502)
 
     def api_device_connections(self, action, body):
         if not self.device_connection_allowed():

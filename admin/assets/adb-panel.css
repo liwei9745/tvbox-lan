@@ -1,0 +1,30 @@
+#adbPanel:not(:empty){margin-bottom:var(--sp-4);container-type:inline-size;overflow-wrap:anywhere}
+#adbPanel [hidden]{display:none!important}
+#adbPanel .adb-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2)}
+#adbPanel .btn,#adbDevice{min-height:var(--tap-min)}
+#adbDevice{
+  min-width:0;flex:1 1 14rem;max-width:100%;text-overflow:ellipsis;
+  background:var(--surface-2);color:var(--text);border:1px solid var(--line-2);
+  border-radius:var(--r-sm);padding:var(--sp-2) var(--sp-3);
+}
+#adbDevice option{background:var(--surface-2);color:var(--text)}
+#adbPanel .adb-body{display:grid;gap:var(--sp-4);margin-top:var(--sp-4)}
+#adbPanel .adb-body>div{min-width:0}
+#adbPanel .hint{margin-top:var(--sp-2);color:var(--text-2)}
+#adbPanel .adb-screen{position:relative;background:var(--bg-deep);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-bottom:var(--sp-3);aspect-ratio:16/9;min-height:12rem;max-height:60vh}
+#adbBlank,#adbFrame{position:absolute;inset:0}
+#adbBlank{display:grid;place-items:center;align-content:center;gap:var(--sp-3);color:var(--text-2)}
+#adbBlank .ico{width:2rem;height:2rem}
+#adbFrame img{display:block;width:100%;height:100%;object-fit:contain;background:#080a0c}
+#adbStamp{font-variant-numeric:tabular-nums}
+#adbPanel .adb-meta{border-top:1px solid var(--line);padding-top:var(--sp-4)}
+#adbPanel .adb-meta .adb-row{justify-content:space-between}
+#adbPanel dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sp-2) var(--sp-3);margin:var(--sp-3) 0;font-size:var(--fs-sm)}
+#adbPanel dt,#adbPlan{color:var(--text-2)}
+#adbPanel dd{margin:0;color:var(--text)}
+#adbPlan,#adbConfirm .adb-row{margin-top:var(--sp-2)}
+#adbConfirm{padding:var(--sp-3);background:var(--surface-2);border-radius:var(--r);border-inline-start:3px solid var(--accent)}
+@container (min-width:46rem){
+  #adbPanel .adb-body{grid-template-columns:minmax(0,1.65fr) minmax(17rem,1fr)}
+  #adbPanel .adb-meta{border-top:0;padding-top:0;border-inline-start:1px solid var(--line);padding-inline-start:var(--sp-4)}
+}
