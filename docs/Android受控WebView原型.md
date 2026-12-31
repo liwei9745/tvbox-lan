@@ -124,11 +124,13 @@ jar uf build/probe.apk -C build classes.dex
 
 ## 随包 GeckoView 独立实验（不并入正式包）
 
-为评估系统 WebView 旧版或在低内存设备上的替代方案，另建独立 x86_64 GeckoView 128.0.3 调试 APK 与手动 GitHub 托管模拟器验证，不改正式 Gradle 依赖。空白断网 Android 11 模拟器上独立引擎实际执行同一类固定动态请求：HLS / DASH 结构、HLS MIME 的 HTML 伪媒体、403 拒绝和五条预期请求均通过，页面渲染「GeckoView fixture: PASS」，observed UA 为 Firefox 128（系统仍安装 WebView 83）。[运行 52903474199](https://github.com/liwei9745/tvbox-lan/actions/runs/52903474199) 通过，同提交 Python 645 项、跳过 71，JS / 浏览器 / 离线仪器通过。
+为评估系统 WebView 旧版或缺失时的替代方案，另建独立 x86_64 GeckoView 128.0.3 调试 APK 与手动 GitHub 托管模拟器验证，不改正式 Gradle 依赖。前一轮 [52903474199](https://github.com/liwei9745/tvbox-lan/actions/runs/52903474199) 已用独立引擎通过 HLS / DASH、HTML 伪媒体、403 和五条固定请求，页面渲染「GeckoView fixture: PASS」，observed UA 为 Firefox 128（系统仍安装 WebView 83）。
 
-这是**独立引擎固定样例**证据，不是正式工作台、HK1 / ARM、在线网页或真实播放验收。实验 APK 仅 x86_64、86.65 MiB，包含内核但不含正式应用的 Python / Node / 多架构资源；一次采样主进程、`:tab11`、`:gpu` 合计 PSS 269.6 MiB、RSS 654.4 MiB。最新版 162 要求 compileSdk 37.2，当前选用 128 仅为工具链兼容实验；不能把该旧版直接作为长期在线内核。
+[请求白名单实验 52905227584](https://github.com/liwei9745/tvbox-lan/actions/runs/52905227584) 在同一实验 APK 内加入随包 Manifest V2 WebExtension，以 `webRequest.onBeforeRequest` 的阻塞模式仅允许五个精确回环 URL。页面主动请求同源但未授权的 `/blocked.m3u8`，扩展在网络栈前取消并回传路径；回环服务器本来会对该路径返回 200 HLS，但实际未收到它（`unexpected=0`），页面、服务器与扩展三方证据一致。最终截图可见 `policy blocked: true`，结果为 `policyReady=true`、`policyBlocked=true`、`status=pass`，单次 2756 ms，同提交 Python 646 项、跳过 71。
 
-完整复现、权限、体积、内存数据和限制见 [GeckoView 随包引擎实验](../.planning/spikes/002-geckoview-probe/README.md)。该实验由 `tests.yml` 的手动 `gecko_spike` 输入按需调用，普通推送与正式构建不启用；下一步若推进在线模式，仍需请求级出口策略、DNS / 重定向防绕过、会话隔离与证据脱敏。
+这是**独立引擎固定样例和硬编码白名单**证据，不是正式工作台、HK1 / ARM、公网页面或真实播放验收，也没有证明重定向链、其他协议、扩展崩溃/禁用与用户授权后的完整在线隔离。实验 APK 仅 x86_64、86.65 MiB，包含内核但不含正式应用的 Python / Node / 多架构资源；带扩展运行一次采样主进程、`:tab21`、`:gpu` 合计 PSS 284.1 MiB、RSS 670.1 MiB（无扩展基线的 PSS 为 269.6 MiB）。最新版 162 要求 compileSdk 37.2，当前选用 128 仅为工具链兼容实验；不能把该旧版直接作为长期在线内核。
+
+完整复现、权限、体积、内存数据和限制见 [GeckoView 随包引擎实验](../.planning/spikes/002-geckoview-probe/README.md)。该实验由 `tests.yml` 的手动 `gecko_spike` 输入按需调用，普通推送与正式构建不启用；下一步若推进在线模式，仍需当前维护内核、用户授权/撤销、DNS 与重定向复核、所有通道的取消和证据脱敏。
 
 ## 解析检测证据（Phase 11 首批）
 

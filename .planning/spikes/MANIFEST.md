@@ -17,4 +17,4 @@
 | # | Idea | Name | Type | Validates | Verdict | Tags |
 |---|---|---|---|---|---|---|
 | 001 | android-local-probe | [Android 内置浏览器探针](001-android-probe/README.md) | standard | 离线自检能否直接承担 Android 解析回退？ | 不能直接替代；断网复现默认外部请求构造 | Android, WebView |
-| 002 | android-local-probe | [GeckoView 128 随包引擎实验](002-geckoview-probe/README.md) | standard | 独立内核能否在断网模拟器执行固定动态清单检查？ | 通过固定回环样例；独立调试 APK 86.65 MiB、三进程合计 PSS 269.6 MiB；不能直接并入正式包 | Android, GeckoView, x86_64 |
+| 002 | android-local-probe | [GeckoView 128 随包引擎实验](002-geckoview-probe/README.md) | standard | 独立内核能否在断网模拟器执行固定动态清单检查？ | 通过固定回环样例与内置扩展精确白名单；独立调试 APK 86.65 MiB、策略运行 PSS 约 284 MiB；未并入正式包 | Android, GeckoView, WebExtension, x86_64 |
