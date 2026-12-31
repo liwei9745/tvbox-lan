@@ -704,6 +704,96 @@ class ResponsiveP2UiTests(unittest.TestCase):
                 self.assertEqual(page.locator("[data-tv-modal]").count(), 0)
                 self._assert_clean(errors, unexpected)
 
+    def test_tv_recent_queries_are_reused_cleared_and_not_stored_on_escape(self):
+        page, errors, unexpected = self._open("classic")
+        page.route("**/api/library?*", lambda r: r.fulfill(json={"items":[{"name":"结果甲","key":"recent","status":"ok"}]}))
+        def open_search():
+            page.locator("#btnSearch").press("Enter")
+            page.wait_for_selector("#gsInput:focus", timeout=3000)
+        def type_query(q):
+            page.keyboard.press("Enter")
+            page.wait_for_function("!document.getElementById('gsInput').readOnly")
+            with page.expect_response("**/api/library?*", timeout=5000):
+                page.fill("#gsInput", q)
+            page.wait_for_selector("#gsList button", timeout=5000)
+        open_search()
+        self.assertFalse(page.is_visible("#gsRecent"))
+        self.assertFalse(page.is_visible("#gsForget"))
+        type_query("庆余年 测试")
+        self.assertFalse(page.is_visible("#gsRecent"))
+        self.assertEqual(page.locator("#gsList button").count(), 1)
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.locator("#gsList button:focus .gs-label").inner_text(), "结果甲")
+        page.keyboard.press("Enter")
+        page.wait_for_function("location.hash.startsWith('#/library')")
+        self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), ["庆余年 测试"])
+        open_search()
+        self.assertTrue(page.is_visible("#gsRecent"))
+        geometry = page.evaluate("""() => {
+            const modal = document.getElementById("gsModal").getBoundingClientRect();
+            const chip = document.querySelector("#gsRecent button").getBoundingClientRect();
+            return {chipHeight: chip.height, modalBottom: modal.bottom, viewport: innerHeight};
+        }""")
+        self.assertGreaterEqual(geometry["chipHeight"], 56)
+        self.assertLessEqual(geometry["modalBottom"], geometry["viewport"] + 1)
+        chips = page.locator("#gsRecent button")
+        self.assertEqual(chips.count(), 1)
+        self.assertEqual(chips.first.inner_text(), "庆余年 测试")
+        page.keyboard.press("ArrowDown")
+        self.assertTrue(chips.first.evaluate("el => el === document.activeElement"))
+        with page.expect_response("**/api/library?*", timeout=5000):
+            page.keyboard.press("Enter")
+        self.assertEqual(page.input_value("#gsInput"), "庆余年 测试")
+        self.assertFalse(page.is_visible("#gsRecent"))
+        page.wait_for_selector("#gsList button", timeout=5000)
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        page.wait_for_function("location.hash.startsWith('#/library')")
+        self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), ["庆余年 测试"])
+        open_search()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "gsForget")
+        page.keyboard.press("Enter")
+        self.assertFalse(page.is_visible("#gsRecent"))
+        self.assertFalse(page.is_visible("#gsForget"))
+        self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), [])
+        type_query("未提交的查询")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#btnSearch:focus", timeout=3000)
+        self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), [])
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_recent_queries_are_capped_escaped_and_keyboard_scrollable(self):
+        page, errors, unexpected = self._open("classic")
+        seed = ["<img src=x onerror=window.__recentXss=1>"] + ["很长的最近查询%02d" % i + "·" * 40 for i in range(8)]
+        page.evaluate("qs => localStorage.setItem('tvbox.search.recentQueries', JSON.stringify(qs))", seed)
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#page .quick-link", timeout=15000)
+        page.wait_for_selector("html.tv-mode", timeout=8000)
+        page.wait_for_timeout(1000)
+        page.locator("#btnSearch").press("Enter")
+        page.wait_for_selector("#gsInput:focus", timeout=3000)
+        chips = page.locator("#gsRecent button")
+        self.assertEqual(chips.count(), 6)
+        self.assertEqual(chips.first.inner_text(), seed[0])
+        self.assertIsNone(page.evaluate("window.__recentXss || null"))
+        self.assertEqual(page.locator("#gsRecent img").count(), 0)
+        page.keyboard.press("ArrowDown")
+        self.assertTrue(chips.first.evaluate("el => el === document.activeElement"))
+        for _ in range(5):
+            page.keyboard.press("ArrowRight")
+        self.assertEqual(page.evaluate("document.activeElement.textContent"), seed[5])
+        visible = page.evaluate("""() => {
+            const box = document.getElementById("gsRecent");
+            const r = document.activeElement.getBoundingClientRect();
+            const b = box.getBoundingClientRect();
+            return {left: r.left, right: r.right, boxLeft: b.left, boxRight: b.right, scrollLeft: box.scrollLeft};
+        }""")
+        self.assertGreater(visible["scrollLeft"], 0)
+        self.assertGreaterEqual(visible["left"], visible["boxLeft"] - 1)
+        self.assertLessEqual(visible["right"], visible["boxRight"] + 1)
+        self._assert_clean(errors, unexpected)
+
     def test_tv_search_empty_results_recovery_and_delayed_runtime(self):
         page, errors, unexpected = self._open("classic")
         requests = []

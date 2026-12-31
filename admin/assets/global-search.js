@@ -17,16 +17,29 @@ export function initSearch(tvReady){
         '<button class="btn ghost sm" type="button" id="gsClear" hidden>清空</button>' +
         '<button class="btn ghost sm" type="button" id="gsForget" hidden>清除最近</button>' +
         '<button class="btn ghost sm" type="button" id="gsClose" hidden>关闭</button></div>' +
+      '<div id="gsRecent" class="gs-recents" role="group" aria-label="最近查询" hidden></div>' +
       '<div id="gsList" class="gs-list"></div>' +
       '<div class="gs-foot hint">Ctrl/⌘ + K 打开 · ↑↓ 选择 · Enter 打开</div>' +
     "</div>");
-  const mask = $("#gsMask"), modal = $("#gsModal"), input = $("#gsInput"), list = $("#gsList");
+  const mask = $("#gsMask"), modal = $("#gsModal"), input = $("#gsInput"), list = $("#gsList"), recentBox = $("#gsRecent");
+  const QUERY_KEY = "tvbox.search.recentQueries";
   let rows = [], idx = 0, timer = null;
   let trap = null, opener = null, searchToken = "", historyArmed = false;
 
   const tv = () => document.documentElement.classList.contains("tv-mode");
   const clear = $("#gsClear"), forget = $("#gsForget"), dismiss = $("#gsClose");
   let recent = [], sequence = 0;
+  let recentQueries = loadRecentQueries();
+  function loadRecentQueries(){
+    try{
+      const parsed = JSON.parse(localStorage.getItem(QUERY_KEY) || "[]");
+      if(!Array.isArray(parsed)) return [];
+      return parsed.filter(q => typeof q === "string" && q.trim()).map(q => q.trim().slice(0,64)).slice(0,6);
+    }catch(_){ return []; }
+  }
+  function saveRecentQueries(){
+    try{ localStorage.setItem(QUERY_KEY, JSON.stringify(recentQueries)); }catch(_){}
+  }
   // Keep only page IDs chosen through this dialog, in memory for this tab.
   function pages(){
     const links = Array.from(document.querySelectorAll("#sideNav .nav a[data-route]"));
@@ -40,7 +53,7 @@ export function initSearch(tvReady){
   function focusItem(el){
     if(!el) return;
     el.focus({preventScroll:true});
-    if(list.contains(el)) el.scrollIntoView({block:"nearest", inline:"nearest"});
+    if(list.contains(el) || recentBox.contains(el)) el.scrollIntoView({block:"nearest", inline:"nearest"});
   }
   function clearSearch(){
     input.value = "";
@@ -48,7 +61,7 @@ export function initSearch(tvReady){
     focusItem(input);
   }
   clear.onclick = clearSearch;
-  forget.onclick = () => { recent = []; clearSearch(); };
+  forget.onclick = () => { recent = []; recentQueries = []; saveRecentQueries(); clearSearch(); };
   dismiss.onclick = () => close();
 
   const isOpen = () => !modal.hidden;
@@ -63,9 +76,9 @@ export function initSearch(tvReady){
     const remote = tv();
     if(remote) modal.setAttribute("data-tv-modal", "search");
     dismiss.hidden = !remote;
-    input.placeholder = remote ? "按确认输入，或按 ↓ 直接选页面" : "搜索页面或源名…（Esc 关闭）";
+    input.placeholder = remote ? "按确认输入，或按 ↓ 选择最近查询/页面" : "搜索页面或源名…（Esc 关闭）";
     modal.querySelector(".gs-foot").textContent = remote
-      ? "↑↓ 选择 · 确认打开 · ← 回搜索 · 返回关闭 · 最近仅记本次选过的页面"
+      ? "↑↓ 选择 · 确认打开 · ← 回搜索 · 返回关闭 · 最近记录本机查询与已选页面"
       : "Ctrl/⌘ + K 打开 · ↑↓ 选择 · Enter 打开";
   }
   // The runtime may identify a TV after the user has opened the dialog.
@@ -98,6 +111,7 @@ export function initSearch(tvReady){
     invalidate();
     modal.removeAttribute("data-tv-modal");
     input.value = "";
+    recentBox.innerHTML = "";
     list.textContent = "";
     rows = [];
     mask.hidden = true; modal.hidden = true;
@@ -109,6 +123,20 @@ export function initSearch(tvReady){
     }
   }
 
+  function paintRecent(){
+    const visible = tv() && !input.value.trim() && recentQueries.length > 0;
+    recentBox.hidden = !visible;
+    if(!visible){ recentBox.innerHTML = ""; return; }
+    recentBox.innerHTML = '<span class="hint">最近查询</span>' + recentQueries.map(q =>
+      '<button type="button" class="chip" data-q="' + esc(q) + '" aria-label="最近查询：' + esc(q) + '">' + esc(q) + '</button>').join("");
+  }
+  recentBox.addEventListener("click", e => {
+    const button = e.target.closest("button[data-q]");
+    if(!button) return;
+    input.value = button.dataset.q || "";
+    render(input.value);
+    focusItem(input);
+  });
   function render(q){
     invalidate();
     const current = sequence;
@@ -124,7 +152,8 @@ export function initSearch(tvReady){
     }));
     idx = 0;
     clear.hidden = !tv() || !q;
-    forget.hidden = !tv() || !recent.length || !!q;
+    forget.hidden = !tv() || (!recent.length && !recentQueries.length) || !!q;
+    paintRecent();
     paint();
     list.scrollTop = 0;
     if(!ql) return;
@@ -180,7 +209,14 @@ export function initSearch(tvReady){
   }
   function go(i){
     const r = rows[i]; if(!r) return;
-    if(tv() && r.route) recent = [r.route, ...recent.filter(id => id !== r.route)].slice(0, 4);
+    if(tv()){
+      const query = input.value.trim().slice(0, 64);
+      if(query){
+        recentQueries = [query, ...recentQueries.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 6);
+        saveRecentQueries();
+      }
+      if(r.route) recent = [r.route, ...recent.filter(id => id !== r.route)].slice(0, 4);
+    }
     navigate(r.href);
   }
   input.addEventListener("input", () => render(input.value));
@@ -192,13 +228,25 @@ export function initSearch(tvReady){
       const vertical = e.key === "ArrowDown" || e.key === "ArrowUp";
       if(active === input && !input.readOnly && !vertical) return;
       e.preventDefault();
-      if(list.contains(active)){
-        if(e.key === "ArrowUp") focusItem(active.previousElementSibling || input);
+      if(recentBox.contains(active)){
+        const chips = Array.from(recentBox.querySelectorAll("button"));
+        const pos = chips.indexOf(active);
+        if(e.key === "ArrowRight" && pos < chips.length - 1) focusItem(chips[pos + 1]);
+        else if(e.key === "ArrowLeft") focusItem(pos > 0 ? chips[pos - 1] : input);
+        else if(e.key === "ArrowUp") focusItem(input);
+        else if(e.key === "ArrowDown") focusItem(list.querySelector("button") || (clear.hidden ? dismiss : clear));
+      }else if(list.contains(active)){
+        if(e.key === "ArrowUp"){
+          const chips = recentBox.querySelectorAll("button");
+          focusItem(active.previousElementSibling || (chips.length ? chips[chips.length - 1] : input));
+        }
         else if(e.key === "ArrowDown") focusItem(active.nextElementSibling);
         else if(e.key === "ArrowLeft") focusItem(input);
         else focusItem(dismiss);
-      }else if(e.key === "ArrowDown") focusItem(list.querySelector("button") || (clear.hidden ? dismiss : clear));
-      else if(!vertical){
+      }else if(e.key === "ArrowDown"){
+        const chips = recentBox.querySelectorAll("button");
+        focusItem((chips.length ? chips[0] : null) || list.querySelector("button") || (clear.hidden ? dismiss : clear));
+      }else if(!vertical){
         const controls = [input, clear, forget, dismiss].filter(el => !el.hidden);
         focusItem(controls[controls.indexOf(active) + (e.key === "ArrowRight" ? 1 : -1)]);
       }

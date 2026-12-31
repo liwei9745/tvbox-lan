@@ -177,6 +177,10 @@ body{overflow-x:hidden}
 .gs-modal[hidden],.gs-mask[hidden]{display:none}
 #gsInput{width:100%;padding:14px 16px;border:0;border-bottom:1px solid var(--line);
   background:transparent;color:var(--text);font-size:var(--fs-base);outline:none}
+.gs-recents{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:0 16px 8px;scrollbar-width:none}
+.gs-recents[hidden]{display:none}
+.gs-recents::-webkit-scrollbar{display:none}
+.gs-recents .hint,.gs-recents .chip{flex:0 0 auto}
 .gs-list{max-height:46vh;overflow:auto}
 .gs-item{display:flex;align-items:center;gap:10px;padding:10px 16px;cursor:pointer}
 .gs-item:hover,.gs-item.on{background:var(--surface-2)}
