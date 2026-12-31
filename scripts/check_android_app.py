@@ -48,6 +48,25 @@ def verify_screen(image, edition):
     return f"{width}x{height}"
 
 
+def orient_tv(device):
+    # API 30 images differ in command naming. Never infer orientation from settings alone.
+    for command in ("set-user-rotation", "user-rotation"):
+        try:
+            device("shell", "wm", command, "lock", "1")
+        except subprocess.CalledProcessError:
+            continue
+        for _ in range(6):
+            try:
+                verify_screen(device("exec-out", "screencap", "-p", binary=True), "tv")
+                return
+            except ValueError:
+                time.sleep(0.5)
+    # Some phone profiles ignore rotation locks. Tilt only the disposable virtual device.
+    device("shell", "settings", "put", "system", "accelerometer_rotation", "1")
+    device("emu", "sensor", "set", "acceleration", "9.77622:0.812348:0.503848")
+    # The dashboard loop still requires a real landscape screenshot.
+
+
 def products(root):
     # Only the two exact, checksum-verified x86_64 splits, never user-provided paths.
     sums = (root / "SHA256SUMS").read_text(encoding="ascii").splitlines()
@@ -109,10 +128,6 @@ def main():
             sys.exit("Expected clean emulator with no TVBox installation")
         if edition == "tv":
             device("shell", "wm", "density", "240")
-            # The launcher can overwrite Settings.System before the activity is resumed.
-            # Lock via WindowManager itself, using the command advertised by this API.
-            help_text = device("shell", "wm", "help")
-            rotation = "set-user-rotation" if "set-user-rotation" in help_text else "user-rotation"
             device("shell", "settings", "put", "system", "accelerometer_rotation", "0")
         print(f"Installing verified {edition} split on empty AVD", flush=True)
         if "Success" not in device("install", str(apks[edition])):
@@ -125,8 +140,7 @@ def main():
                 if "Status: ok" not in start:
                     raise RuntimeError(f"Activity launch failed: {edition}")
                 if edition == "tv":
-                    device("shell", "wm", rotation, "lock", "1")
-                    device("shell", "settings", "put", "system", "user_rotation", "1")
+                    orient_tv(device)
                 deadline = time.monotonic() + 70
                 try:
                     while True:

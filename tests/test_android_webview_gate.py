@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_android_app import products, verify_screen
+from check_android_app import orient_tv, products, verify_screen
 SRC = ROOT / "apps/tvbox-lan-android/app/src/androidTest/standalone"
 SCRIPT = ROOT / "scripts/check_android_webview.sh"
 A = "{http://schemas.android.com/apk/res/android}"
@@ -67,6 +67,21 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
         self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
         self.assertIn("calls[0] == 1", probe)
+
+    def test_rotation_uses_actual_capture_not_help_or_settings(self):
+        calls = []
+        def simulated(*args, **kwargs):
+            calls.append(args)
+            if args == ("shell", "wm", "set-user-rotation", "lock", "1"):
+                raise subprocess.CalledProcessError(255, "wm")
+            if args == ("exec-out", "screencap", "-p"):
+                self.assertTrue(kwargs["binary"])
+                return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1920, 1080)
+            return ""
+        orient_tv(simulated)
+        self.assertEqual(calls, [("shell", "wm", "set-user-rotation", "lock", "1"),
+                                 ("shell", "wm", "user-rotation", "lock", "1"),
+                                 ("exec-out", "screencap", "-p")])
 
     def test_tv_mode_alone_is_not_landscape_evidence(self):
         def header(width, height):
