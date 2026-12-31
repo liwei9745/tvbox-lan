@@ -41,7 +41,7 @@ class P0StaticContractTests(unittest.TestCase):
             self.assertIn(needle, layout)
         pages = read("admin/assets/pages.css")
         for needle in (
-            ".subtab{position:relative;min-height:max(44px,var(--tap-min))",
+            ".subtab{position:relative;flex:0 0 auto;min-height:max(44px,var(--tap-min))",
             "min-height:max(42px,var(--tap-min));padding:8px 10px",
             "#healthChips .chip{flex:none;min-width:0;min-height:max(40px,var(--tap-min))",
             "#resBody td:nth-child(4) .btn{min-width:max(44px,var(--tap-min));min-height:max(36px,var(--tap-min))",
