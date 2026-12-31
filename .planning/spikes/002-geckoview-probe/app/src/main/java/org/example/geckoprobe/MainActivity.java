@@ -22,6 +22,8 @@ import org.mozilla.geckoview.WebExtension;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Standalone experiment: bundled GeckoView plus a fixed allowlist extension. */
 public final class MainActivity extends Activity {
@@ -29,6 +31,8 @@ public final class MainActivity extends Activity {
     private static final String RESULT = "result.txt";
     private static final String EXTENSION_LOCATION = "resource://android/assets/probe-extension/";
     private static final String EXTENSION_ID = "probe-policy@example.com";
+    private static final String BLOCKED_DIRECT = "/blocked.m3u8";
+    private static final String BLOCKED_REDIRECT = "/blocked-redirect.m3u8";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object gate = new Object();
@@ -41,7 +45,7 @@ public final class MainActivity extends Activity {
     private volatile long startedAt;
     private volatile boolean finished;
     private volatile boolean policyReady;
-    private volatile boolean blockedReported;
+    private final Set<String> blockedPaths = new HashSet<>();
     private volatile boolean pageStarted;
     private volatile boolean pagePassed;
     private volatile String pageUserAgent = "";
@@ -129,9 +133,10 @@ public final class MainActivity extends Activity {
             String host = data.optString("host", "");
             String port = data.optString("port", "");
             String path = data.optString("path", "");
-            if ("127.0.0.1".equals(host) && "46761".equals(port) && "/blocked.m3u8".equals(path)) {
-                blockedReported = true;
-                Log.i(TAG, "policy blocked path=/blocked.m3u8 via webRequest");
+            if ("127.0.0.1".equals(host) && "46761".equals(port)
+                    && (BLOCKED_DIRECT.equals(path) || BLOCKED_REDIRECT.equals(path))) {
+                synchronized (policyGate) { blockedPaths.add(path); }
+                Log.i(TAG, "policy blocked path=" + path + " via webRequest");
                 maybeComplete();
             }
         }
@@ -151,7 +156,8 @@ public final class MainActivity extends Activity {
 
     private void maybeComplete() {
         synchronized (policyGate) {
-            if (finished || !pageStarted || !pagePassed || !blockedReported) return;
+            if (finished || !pageStarted || !pagePassed
+                    || !blockedPaths.contains(BLOCKED_DIRECT) || !blockedPaths.contains(BLOCKED_REDIRECT)) return;
         }
         finishProbe("pass", pageUserAgent);
     }
@@ -163,7 +169,12 @@ public final class MainActivity extends Activity {
         }
         main.removeCallbacks(timeout);
         boolean requestsOk = server != null && server.complete();
-        boolean policyOk = blockedReported;
+        boolean policyOk;
+        int policyCount;
+        synchronized (policyGate) {
+            policyOk = blockedPaths.contains(BLOCKED_DIRECT) && blockedPaths.contains(BLOCKED_REDIRECT);
+            policyCount = blockedPaths.size();
+        }
         String outcome = "pass".equals(manifest) ? (requestsOk && policyOk ? "pass" : "evidence-mismatch") : manifest;
         String ua = userAgent == null ? "" : userAgent.replace('\r', ' ').replace('\n', ' ');
         String requested = server == null ? "" : server.summary();
@@ -172,6 +183,7 @@ public final class MainActivity extends Activity {
         String text = "engine=geckoview\nversion=" + version() + "\nstatus=" + outcome
                 + "\nmanifest=" + manifest + "\nrequestsOk=" + requestsOk
                 + "\npolicyReady=" + policyReady + "\npolicyBlocked=" + policyOk
+                + "\npolicyBlockedPaths=" + policyCount
                 + "\nunexpected=" + unexpected + "\nrequested=" + requested
                 + "\nelapsedMs=" + elapsed + "\nuserAgent=" + ua + "\n";
         // Publish the UI update before exposing the result file to the host test.

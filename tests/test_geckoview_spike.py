@@ -51,8 +51,10 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn('state.manifestState.toUpperCase()', script)
         self.assertIn("redirect: \"error\"", script)
         self.assertIn("credentials: \"omit\"", script)
+        self.assertIn("redirect: \"follow\"", script)
+        self.assertIn("redirectBlocked &&", script)
         self.assertIn("document.title = \"gecko-\" + state.manifestState", script)
-        for target in ("/index.m3u8", "/manifest.mpd", "/fake.m3u8", "/denied.m3u8"):
+        for target in ("/index.m3u8", "/manifest.mpd", "/fake.m3u8", "/denied.m3u8", "/redirect.m3u8", "/blocked.m3u8"):
             self.assertIn(target, script)
 
     def test_builtin_extension_pins_exact_loopback_paths(self):
@@ -70,10 +72,15 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn('send({type: "blocked"', background)
         self.assertIn('send({type: "ready"})', background)
         self.assertIn("/blocked.m3u8", (SPIKE / "app/src/main/assets/probe.html").read_text(encoding="utf8"))
+        self.assertIn('ORIGIN + "/redirect.m3u8"', background)
         self.assertNotIn('ORIGIN + "/blocked.m3u8"', background)
+        self.assertNotIn('ORIGIN + "/blocked-redirect.m3u8"', background)
         native = (SPIKE / "app/src/main/java/org/example/geckoprobe/MainActivity.java").read_text(encoding="utf8")
         self.assertIn("ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)", native)
-        self.assertIn('"/blocked.m3u8".equals(path)', native)
+        self.assertIn("BLOCKED_DIRECT.equals(path)", native)
+        self.assertIn("BLOCKED_REDIRECT.equals(path)", native)
+        self.assertIn("blockedPaths.contains(BLOCKED_DIRECT)", native)
+        self.assertIn("blockedPaths.contains(BLOCKED_REDIRECT)", native)
         self.assertIn("requestsOk && policyOk", native)
 
     def test_native_experiment_uses_a_private_gecko_session_and_fixed_resources(self):
@@ -85,6 +92,8 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("InetAddress.getByName(\"127.0.0.1\")", fixture)
         self.assertIn("new ServerSocket(PORT, 16,", fixture)
         self.assertIn("private static final int PORT = 46761;", fixture)
+        self.assertIn('"redirect.m3u8"', fixture)
+        self.assertIn('/blocked-redirect.m3u8', fixture)
         for forbidden in ("addJavascriptInterface(", "setWebContentsDebuggingEnabled(", "loadUrl(",
                            "WebView", "getIntent().getData"):
             self.assertNotIn(forbidden, java.split("public final class MainActivity", 1)[1])
@@ -108,6 +117,8 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("package: name='org.example.geckoprobe'", script)
         self.assertIn("policyReady=true", script)
         self.assertIn("policyBlocked=true", script)
+        self.assertIn("policyBlockedPaths=2", script)
+        self.assertIn("policy blocked path=/blocked-redirect.m3u8 via webRequest", script)
         self.assertIn("policy=blocked-unlisted", script)
         self.assertIn("uiautomator dump", script)
         self.assertIn("sleep 3", script)

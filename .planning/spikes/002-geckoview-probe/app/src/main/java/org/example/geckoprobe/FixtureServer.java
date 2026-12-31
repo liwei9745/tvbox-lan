@@ -23,7 +23,7 @@ final class FixtureServer {
             + "<Period><AdaptationSet><Representation id=\"sample\" bandwidth=\"8000\">"
             + "<BaseURL>segment.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>";
     private static final String HTML_ERROR = "<!doctype html><html><body>Not a playlist</body></html>";
-    private static final String[] REQUIRED = {"probe.html", "index.m3u8", "manifest.mpd", "fake.m3u8", "denied.m3u8"};
+    private static final String[] REQUIRED = {"probe.html", "index.m3u8", "manifest.mpd", "fake.m3u8", "denied.m3u8", "redirect.m3u8"};
     private static final int PORT = 46761;
 
     private final byte[] html;
@@ -112,7 +112,7 @@ final class FixtureServer {
             respond(output, 204, "No Content", "text/plain", new byte[0]);
             return;
         }
-        if ("blocked.m3u8".equals(path)) {
+        if ("blocked.m3u8".equals(path) || "blocked-redirect.m3u8".equals(path)) {
             // Reachable over loopback but intentionally absent from the extension allowlist.
             // Returning valid HLS exposes a missing policy without relying on DNS failure.
             synchronized (this) { unexpected++; }
@@ -131,6 +131,9 @@ final class FixtureServer {
             respond(output, 200, "OK", "application/vnd.apple.mpegurl", HLS.getBytes(StandardCharsets.UTF_8));
         } else if ("manifest.mpd".equals(path)) {
             respond(output, 200, "OK", "application/dash+xml", DASH.getBytes(StandardCharsets.UTF_8));
+        } else if ("redirect.m3u8".equals(path)) {
+            // The first hop is allowed; the destination is not. Policy must inspect the redirect.
+            respondRedirect(output, "/blocked-redirect.m3u8");
         } else if ("fake.m3u8".equals(path)) {
             // Deliberately misleading MIME: the browser must still detect HTML.
             respond(output, 200, "OK", "application/vnd.apple.mpegurl", HTML_ERROR.getBytes(StandardCharsets.UTF_8));
@@ -142,6 +145,14 @@ final class FixtureServer {
     private static boolean isRequired(String path) {
         for (String item : REQUIRED) if (item.equals(path)) return true;
         return false;
+    }
+
+    private static void respondRedirect(OutputStream output, String path) throws IOException {
+        String header = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" + PORT + path
+                + "\r\nContent-Type: text/plain\r\nContent-Length: 8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        output.write(header.getBytes(StandardCharsets.US_ASCII));
+        output.write("Redirect".getBytes(StandardCharsets.US_ASCII));
+        output.flush();
     }
 
     private static void respond(OutputStream output, int code, String reason, String type, byte[] body) throws IOException {

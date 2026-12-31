@@ -5,7 +5,8 @@ const ALLOWED = new Set([
   ORIGIN + "/index.m3u8",
   ORIGIN + "/manifest.mpd",
   ORIGIN + "/fake.m3u8",
-  ORIGIN + "/denied.m3u8"
+  ORIGIN + "/denied.m3u8",
+  ORIGIN + "/redirect.m3u8"
 ]);
 
 function send(message) {
