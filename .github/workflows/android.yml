@@ -22,18 +22,17 @@ on:
 permissions:
   contents: write
 
-env:
-  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-  ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-  NODE_RUNTIME: ${{ inputs.node_runtime || 'full' }}
-  TVBOX_JSDEV_ON_DEMAND: ${{ github.ref == 'refs/heads/experiment/jsdev-on-demand' && inputs.jsdev_on_demand == true && '1' || '0' }}
-  TVBOX_SOURCE_COMMIT: ${{ github.sha }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      NODE_RUNTIME: ${{ inputs.node_runtime || 'full' }}
+      TVBOX_JSDEV_ON_DEMAND: ${{ github.ref == 'refs/heads/experiment/jsdev-on-demand' && inputs.jsdev_on_demand == true && '1' || '0' }}
+      TVBOX_SOURCE_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -144,6 +143,41 @@ jobs:
             apps/tvbox-lan-android/app/build/outputs/apk/**/*.apk
             apps/tvbox-lan-android/app/build/outputs/apk/SHA256SUMS
           if-no-files-found: error
+
+  app-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tvbox-lan-android
+          path: verified-apks
+      - name: Allow the runner user to use hardware acceleration
+        run: sudo setfacl -m "u:$USER:rw" /dev/kvm
+      - name: Verify both packaged dashboards on a disposable offline AVD
+        run: bash scripts/check_android_webview.sh --apps
+      - name: Save isolated dashboard screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-offline-dashboards
+          path: app-smoke/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
   release:
     needs: build

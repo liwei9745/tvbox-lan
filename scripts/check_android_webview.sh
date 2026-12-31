@@ -65,3 +65,9 @@ for line in "INSTRUMENTATION_RESULT: firstStatus=cancelled" "INSTRUMENTATION_RES
 done
 grep -Eq '^INSTRUMENTATION_RESULT: elapsedMs=[0-9]+$' <<< "$report" || exit 1
 echo "PASS: isolated Android 11 WebView cancelled exactly once, retried, requested the local media fixture and read its metadata"
+
+# Opt-in only after all emulator identity and isolation checks have passed.
+if [[ ${1:-} == --apps ]]; then
+  kill -0 "$emulator_pid"
+  python3 -B scripts/check_android_app.py
+fi

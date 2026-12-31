@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -61,6 +62,23 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
         self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
         self.assertIn("calls[0] == 1", probe)
+
+    def test_packaged_app_smoke_is_manual_read_only_and_rejects_local_devices(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf8")
+        job = workflow.split("\n  app-smoke:\n", 1)[1].split("\n  release:\n", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", job)
+        self.assertIn("contents: read", job)
+        self.assertIn("needs: build", job)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn("secrets.", workflow.split("jobs:", 1)[0])
+        self.assertIn("name: tvbox-lan-android", job)
+        self.assertIn("bash scripts/check_android_webview.sh --apps", job)
+        script = SCRIPT.read_text(encoding="utf8")
+        self.assertLess(script.index("airplane_mode_on"), script.index("check_android_app.py"))
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/check_android_app.py")],
+                                env={}, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("disposable", result.stderr)
 
     @unittest.skipIf(os.name == "nt", "No POSIX command requirement for the Windows test suite")
     def test_script_fails_closed_outside_the_hosted_runner(self):
