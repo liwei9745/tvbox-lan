@@ -42,7 +42,7 @@ class TvDeckImportLayoutTests(unittest.TestCase):
                        'html.tv-mode .help-grid{grid-template-columns:minmax(0,1fr)'):
             self.assertIn(needle, tv)
         app = (ROOT / 'admin/app.html').read_text(encoding='utf-8')
-        self.assertIn('tv.css?v=20261231c', app)
+        self.assertIn('tv.css?v=20261231d', app)
         self.assertIn('[data-tv-more]', app)
 
     def test_import_primary_actions_are_left_and_presets_are_uniform_grid(self):

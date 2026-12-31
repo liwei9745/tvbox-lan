@@ -4,7 +4,10 @@ import { card, tag, empty } from "../ui.js";
 
 const STTXT = v => ({promoted:"已转正", candidate:"候选", rejected:"已拒绝", plain:"普通"}[v] || v || "普通");
 
-export default async function dedupePage(root){
+export default async function dedupePage(root, tvReady){
+  const isTv = () => document.documentElement.classList.contains("tv-mode");
+  const DD_PAGE = 3;
+  let ddPage = 0;
   root.innerHTML =
     card("去重",
       '<div class="row" style="flex-wrap:wrap;gap:8px"><span class="hint">① 接口地址规范化后相同 → 自动合并（停用可恢复）；② 同主机/相近名称 → 人工确认合并；③ 内容/名称相同 → 删除（有备份）</span>' +
@@ -35,6 +38,29 @@ export default async function dedupePage(root){
     }catch(e){ toast(e.message, true); }
   }
 
+  function pageFor(action, page, pages){
+    const last = pages - 1;
+    if(action === "first") return 0;
+    if(action === "last") return last;
+    return Math.max(0, Math.min(last, page + Number(action)));
+  }
+  function applyDdPage(){
+    const pager = $("#ddPager");
+    if(!pager) return;
+    const groups = Array.from(document.querySelectorAll("#ddOut .dd-group"));
+    const pages = Math.max(1, Math.ceil(groups.length / DD_PAGE));
+    ddPage = Math.min(ddPage, pages - 1);
+    groups.forEach((g, i) => g.classList.toggle("dd-page-current", Math.floor(i / DD_PAGE) === ddPage));
+    pager.hidden = pages <= 1;
+    const range = $("#ddRange");
+    if(pages <= 1){ if(range) range.textContent = ""; return; }
+    if(range){
+      const start = ddPage * DD_PAGE + 1, end = Math.min(groups.length, (ddPage + 1) * DD_PAGE);
+      range.textContent = "第 " + (ddPage + 1) + " / " + pages + " 页 · " + start + "–" + end + " / " + groups.length + " 组";
+    }
+    pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, ddPage, pages) === ddPage)));
+  }
+
   async function check(){
     try{
       const d = await api("/api/dedupe", {});
@@ -42,21 +68,45 @@ export default async function dedupePage(root){
       const drops = content.reduce((n,g) => n + (g.drop || []).length, 0) +
                     names.reduce((n,g) => n + (g.drop || []).length, 0) +
                     apiG.reduce((n,g) => n + (g.drop || []).length, 0);
-      $("#ddOut").innerHTML =
+      const topTags =
         '<div class="row" style="gap:6px;flex-wrap:wrap">' +
           tag("接口相同 " + apiG.length + " 组", apiG.length ? "warn" : "ok") +
           tag("同主机/同名候选 " + sim.length + " 组", sim.length ? "warn" : "ok") +
           tag("内容重复 " + content.length + " 组", content.length ? "warn" : "ok") +
           tag("名称重复 " + names.length + " 组", names.length ? "warn" : "ok") +
-          tag("自动可处理 " + drops + " 条", drops ? "bad" : "ok") + "</div>" +
-        (apiG.length ? '<div style="margin-top:14px"><b>接口相同（自动）</b>' +
-          apiG.map((g, i) => groupHtml("接口相同", Object.assign({ _i: i }, g), "停用", true)).join("") + "</div>" : "") +
-        (sim.length ? '<div style="margin-top:14px"><b>同主机 / 同名候选（人工确认）</b>' +
-          sim.map((g, i) => simHtml(g, i)).join("") + "</div>" : "") +
-        ((content.length || names.length) ? '<div style="margin-top:14px"><b>内容 / 名称相同（删除，有备份）</b>' +
-          content.map(g => groupHtml("内容相同", g, "删除", false)).join("") +
-          names.map(g => groupHtml("名称相同", g, "删除", false)).join("") + "</div>" : "") +
-        (!apiG.length && !sim.length && !content.length && !names.length ? empty("没有发现重复", "源库很干净") : "");
+          tag("自动可处理 " + drops + " 条", drops ? "bad" : "ok") + "</div>";
+      const infoHtml = (content.length || names.length) ? '<div style="margin-top:14px"><b>内容 / 名称相同（删除，有备份）</b>' +
+        content.map(g => groupHtml("内容相同", g, "删除", false)).join("") +
+        names.map(g => groupHtml("名称相同", g, "删除", false)).join("") + "</div>" : "";
+      let html;
+      if(isTv()){
+        const pending = [
+          ...apiG.map((g, i) => ({ type:"api", g, i })),
+          ...sim.map((g, i) => ({ type:"sim", g, i }))
+        ];
+        const groups = pending.map((p, idx) => '<div class="dd-group' + (Math.floor(idx / DD_PAGE) === ddPage ? ' dd-page-current' : '') + '">' +
+          (p.type === "api" ? groupHtml("接口相同", Object.assign({ _i: p.i }, p.g), "停用", true) : simHtml(p.g, p.i)) + '</div>').join("");
+        const pager = '<div id="ddPager" class="tv-only bk-pager" role="group" aria-label="待处理组翻页" ' + (pending.length > DD_PAGE ? '' : 'hidden') + '>' +
+          '<span id="ddRange" role="status"></span>' +
+          '<button class="btn ghost sm" type="button" data-page="first" data-tv-up="#ddCheck" data-tv-down="#ddOut .dd-group.dd-page-current button, #ddOut .dd-group.dd-page-current select">首页</button>' +
+          '<button class="btn ghost sm" type="button" data-page="-1" data-tv-up="#ddCheck" data-tv-down="#ddOut .dd-group.dd-page-current button, #ddOut .dd-group.dd-page-current select">上一页</button>' +
+          '<button class="btn ghost sm" type="button" data-page="1" data-tv-up="#ddCheck" data-tv-down="#ddOut .dd-group.dd-page-current button, #ddOut .dd-group.dd-page-current select">下一页</button>' +
+          '<button class="btn ghost sm" type="button" data-page="last" data-tv-up="#ddCheck" data-tv-down="#ddOut .dd-group.dd-page-current button, #ddOut .dd-group.dd-page-current select">末页</button>' +
+          '</div>';
+        html = topTags +
+          (pending.length ? '<div style="margin-top:14px"><b>待处理组（接口相同 / 同主机或同名）</b>' + pager + groups + '</div>' : '') +
+          infoHtml +
+          (!pending.length && !content.length && !names.length ? empty("没有发现重复", "源库很干净") : "");
+      }else{
+        html = topTags +
+          (apiG.length ? '<div style="margin-top:14px"><b>接口相同（自动）</b>' +
+            apiG.map((g, i) => groupHtml("接口相同", Object.assign({ _i: i }, g), "停用", true)).join("") + "</div>" : "") +
+          (sim.length ? '<div style="margin-top:14px"><b>同主机 / 同名候选（人工确认）</b>' +
+            sim.map((g, i) => simHtml(g, i)).join("") + "</div>" : "") +
+          infoHtml +
+          (!apiG.length && !sim.length && !content.length && !names.length ? empty("没有发现重复", "源库很干净") : "");
+      }
+      $("#ddOut").innerHTML = html;
       // 绑定自动组的合并按钮
       $("#ddOut").querySelectorAll("[data-auto-merge]").forEach(b => b.addEventListener("click", () => {
         const g = apiG[+b.dataset.autoMerge];
@@ -76,6 +126,17 @@ export default async function dedupePage(root){
         }
         merge(keep.key, drops);
       }));
+      const ddPager = $("#ddPager");
+      if(ddPager) ddPager.addEventListener("click", e => {
+        const b = e.target.closest("[data-page]");
+        if(!b || ddPager.hidden) return;
+        const pages = Math.max(1, Math.ceil(document.querySelectorAll("#ddOut .dd-group").length / DD_PAGE));
+        const next = pageFor(b.dataset.page, ddPage, pages);
+        if(next === ddPage) return;
+        ddPage = next;
+        applyDdPage();
+      });
+      applyDdPage();
     }catch(e){ $("#ddOut").innerHTML = empty("检查失败", e.message); }
   }
 
@@ -106,4 +167,5 @@ export default async function dedupePage(root){
       '<div class="hint" style="margin-top:6px">' +
         items.map(x => esc(x.name) + ' <span class="mono">' + esc(x.key) + "</span> · " + esc((x.api || "").slice(0, 70))).join("<br>") + "</div></div>";
   }
+  if(!isTv()) tvReady?.then(() => { if(isTv()) check(); });
 }

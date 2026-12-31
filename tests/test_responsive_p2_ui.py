@@ -1272,6 +1272,48 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(page.locator("#presetList input[data-preset]:checked").count(), 15)
         self._assert_clean(errors, unexpected)
 
+    def test_tv_dedupe_groups_paginate_and_keep_selection(self):
+        page, errors, unexpected = self._open("classic")
+        api_groups = [{"api": "https://a%d.invalid/api.php/provide/vod" % i,
+                       "keep": {"key": "a%d" % i, "name": "接口组%d" % i, "stage": "promoted"},
+                       "drop": [{"key": "b%d" % i, "name": "重复源%d" % i, "stage": "plain"}]} for i in range(1, 5)]
+        sim_groups = [{"kind": "host", "host": "h%d.invalid" % i,
+                       "items": [{"key": "h%da" % i, "name": "主机%d A" % i, "api": "https://h%d.invalid/a" % i, "stage": "plain"},
+                                 {"key": "h%db" % i, "name": "主机%d B" % i, "api": "https://h%d.invalid/b" % i, "stage": "plain"}]} for i in range(1, 5)]
+        page.route("**/api/dedupe", lambda r: r.fulfill(json={"api": api_groups, "similar": sim_groups, "content": [], "name": []}))
+        page.evaluate("location.hash = '#/dedupe'")
+        page.wait_for_selector("#ddOut .dd-group", timeout=5000)
+        self.assertEqual(page.locator("#ddOut .dd-group").count(), 8)
+        self.assertEqual(page.locator("#ddOut .dd-group:visible").count(), 3)
+        self.assertTrue(page.is_visible("#ddPager"))
+        self.assertEqual(page.inner_text("#ddRange"), "第 1 / 3 页 · 1–3 / 8 组")
+        self.assertIn("接口相同 4 组", page.inner_text("#ddOut"))
+        self.assertIn("同主机/同名候选 4 组", page.inner_text("#ddOut"))
+        nxt = page.locator('#ddPager [data-page="1"]')
+        nxt.click()
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator("#ddOut .dd-group:visible").count(), 3)
+        self.assertEqual(page.inner_text("#ddRange"), "第 2 / 3 页 · 4–6 / 8 组")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.page"), "1")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.autoMerge"), "3")
+        sel = page.locator('#ddOut [data-sim="0"]')
+        sel.select_option(index=1)
+        chosen = sel.input_value()
+        self.assertTrue(chosen)
+        page.locator('#ddPager [data-page="last"]').click()
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator("#ddOut .dd-group:visible").count(), 2)
+        self.assertEqual(page.inner_text("#ddRange"), "第 3 / 3 页 · 7–8 / 8 组")
+        self.assertEqual(page.get_attribute('#ddPager [data-page="last"]', "aria-disabled"), "true")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.sim"), "2")
+        page.locator('#ddPager [data-page="-1"]').click()
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator('#ddOut [data-sim="0"]').input_value(), chosen)
+        self.assertEqual(page.locator('#ddOut [data-sim="0"] option').nth(1).get_attribute("value"), chosen)
+        self._assert_clean(errors, unexpected)
+
     def test_tv_back_blur_and_search_close_help_without_stale_overlay(self):
         page, errors, unexpected = self._open("classic")
         def open_help():

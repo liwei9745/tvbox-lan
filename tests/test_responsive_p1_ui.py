@@ -360,6 +360,25 @@ class ResponsiveP1UiTests(unittest.TestCase):
         self.assertFalse(page.is_visible("#bPager"))
         self.assertEqual(errors + unexpected, [])
 
+    def test_dedupe_groups_show_all_outside_tv(self):
+        page, errors, unexpected = self._open(1280, 900, False)
+        api_groups = [{"api": "https://a%d.invalid/api.php/provide/vod" % i,
+                       "keep": {"key": "a%d" % i, "name": "接口组%d" % i, "stage": "promoted"},
+                       "drop": [{"key": "b%d" % i, "name": "重复源%d" % i, "stage": "plain"}]} for i in range(1, 5)]
+        sim_groups = [{"kind": "host", "host": "h%d.invalid" % i,
+                       "items": [{"key": "h%da" % i, "name": "主机%d A" % i, "api": "https://h%d.invalid/a" % i, "stage": "plain"},
+                                 {"key": "h%db" % i, "name": "主机%d B" % i, "api": "https://h%d.invalid/b" % i, "stage": "plain"}]} for i in range(1, 5)]
+        page.route("**/api/dedupe", lambda r: r.fulfill(json={"api": api_groups, "similar": sim_groups, "content": [], "name": []}))
+        page.evaluate("location.hash = '#/dedupe'")
+        page.wait_for_selector("#ddOut [data-auto-merge]", timeout=5000)
+        self.assertEqual(page.locator("#ddOut [data-auto-merge]").count(), 4)
+        self.assertEqual(page.locator("#ddOut [data-man-merge]").count(), 4)
+        self.assertEqual(page.locator("#ddOut .dd-group").count(), 0)
+        self.assertEqual(page.locator("#ddPager").count(), 0)
+        self.assertTrue(page.locator("#ddOut [data-auto-merge]").first.is_visible())
+        self.assertTrue(page.locator("#ddOut [data-man-merge]").last.is_visible())
+        self.assertEqual(errors + unexpected, [])
+
     def test_deck_padding_change_and_animated_dismiss(self):
         page, errors, unexpected = self._open(390, 640, True)
         page.emulate_media(reduced_motion="no-preference")

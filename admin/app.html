@@ -31,7 +31,7 @@
 <link rel="stylesheet" href="/assets/update.css?v=20261230u">
 <link rel="stylesheet" href="/assets/apple-theme.css?v=20261230u">
 <link rel="stylesheet" href="/assets/touch.css?v=20261231c">
-<link rel="stylesheet" href="/assets/tv.css?v=20261231c">
+<link rel="stylesheet" href="/assets/tv.css?v=20261231d">
 <link rel="stylesheet" href="/assets/adb-panel.css?v=20261230y">
 </head>
 <body>
@@ -200,7 +200,7 @@ import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js?v=20261231a";
 import devicesPage from "/assets/pages/devices.js?v=20261230y";
 import importPage from "/assets/pages/import.js?v=20261231a";
-import dedupePage from "/assets/pages/dedupe.js";
+import dedupePage from "/assets/pages/dedupe.js?v=20261231a";
 import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
 import { makeHost } from "/assets/pages/host.js";
@@ -256,7 +256,7 @@ route("ops", (root) => hostOps(root));
 route("records", (root) => hostOps(root, "records"));
 route("tasks", (root) => hostOps(root, "tasks"));
 route("logs", (root) => hostOps(root, "logs"));
-route("dedupe", dedupePage);
+route("dedupe", root => dedupePage(root, tvReady));
 
 const TITLES = {
   dashboard: ["概览", "源质量、任务与系统状态", "概览"],
