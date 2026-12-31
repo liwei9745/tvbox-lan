@@ -305,20 +305,37 @@ const btnSearch = $("#btnSearch");
 if(btnSearch) btnSearch.addEventListener("click", () => { if(window.__gsOpen) window.__gsOpen(); });
 const btnHelp = $("#btnHelp"), helpMenu = $("#helpMenu");
 if(btnHelp && helpMenu){
-  const setHelp = (open) => { helpMenu.hidden = !open; btnHelp.setAttribute("aria-expanded", open ? "true" : "false"); };
+  const setHelp = (open, restoreFocus = false) => {
+    const wasOpen = !helpMenu.hidden;
+    helpMenu.hidden = !open;
+    btnHelp.setAttribute("aria-expanded", open ? "true" : "false");
+    if(!open && wasOpen && restoreFocus) btnHelp.focus();
+  };
   btnHelp.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = helpMenu.hidden;
-    setHelp(open);
+    setHelp(open, true);
     if(open){ const first = helpMenu.querySelector("a"); if(first) first.focus(); }
   });
   document.addEventListener("click", (e) => {
     if(!helpMenu.hidden && !e.target.closest(".help-wrap")) setHelp(false);
   });
   document.addEventListener("keydown", (e) => {
-    if(e.key === "Escape" && !helpMenu.hidden){ setHelp(false); btnHelp.focus(); }
+    if(e.key === "Escape" && !helpMenu.hidden){ setHelp(false, true); }
   });
-  helpMenu.addEventListener("click", (e) => { if(e.target.closest("a,button")) setHelp(false); });
+  // 帮助菜单不是模态层：Android Back 会走 WebView 历史或宿主面板，路由切换与窗口失焦时也必须收起，避免残留。
+  window.addEventListener("popstate", () => setHelp(false, true));
+  window.addEventListener("hashchange", () => setHelp(false, true));
+  window.addEventListener("blur", () => setHelp(false));
+  document.addEventListener("keydown", (e) => {
+    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !helpMenu.hidden) setHelp(false, true);
+  }, true);
+  helpMenu.addEventListener("click", (e) => {
+    const hit = e.target.closest("a,button");
+    if(!hit) return;
+    // 内部路由链接由目标页面接管焦点；按钮、外部链接与未跳转项归还到帮助按钮。
+    setHelp(false, !(hit.matches("a[href]") && hit.getAttribute("target") !== "_blank"));
+  });
 }
 
 const bnMore = $("#bnMore");
