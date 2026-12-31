@@ -315,12 +315,36 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(button.count(), 1)
         self._assert_clean(errors, unexpected)
 
+    def test_android_bridge_and_probe_are_independent(self):
+        page, errors, unexpected = self._open("classic")
+        self.assertIn("只检查能否取得播放地址", page.inner_text("#healthBox"))
+        state = {"ok": True, "platform": "android", "available": False,
+                 "configured": False, "parseBridgeConfigured": False}
+        page.route("**/api/browser/status", lambda route: route.fulfill(json=state))
+        page.evaluate("location.hash = '#/stage?br=1'")
+        page.wait_for_function("document.querySelector('#brProbeNote')?.innerText.includes('未配置解析桥')")
+        self.assertIn("仅用于离线自检", page.inner_text("#brProbeNote"))
+        state["parseBridgeConfigured"] = True
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_function("document.querySelector('#browserStatus')?.innerText.includes('已配置的解析桥')")
+        self.assertNotIn("只检查能否取得播放地址", page.inner_text("#browserStatus"))
+        self.assertTrue(page.locator("#btnSniff").is_disabled())
+        state.update(parseBridgeConfigured=False, configured=True, available=True, playwright=True)
+        page.locator("[data-refresh-status]").click()
+        page.wait_for_function("document.querySelector('#browserStatus').innerText.includes('探针已连接')")
+        self.assertNotIn("解析桥", page.inner_text("#browserStatus"))
+        self.assertTrue(page.locator("#btnSniff").is_enabled())
+        self._assert_clean(errors, unexpected)
+
     def test_legacy_webview_browser_trends_and_update_failure(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("delete Element.prototype.replaceChildren")
         page.evaluate("location.hash = '#/browser'")
         page.wait_for_selector("#browserStatus", timeout=5000)
-        self.assertIn("Android 端未内置浏览器", page.locator("#browserStatus").inner_text())
+        text = page.inner_text("#browserStatus")
+        self.assertIn("在线探针未启用", text)
+        self.assertIn("未配置解析桥", text)
+        self.assertIn("不验证实播", text)
         self.assertTrue(page.locator("#btnSniff").is_disabled())
         page.evaluate("location.hash = '#/trends'")
         page.wait_for_selector("[data-range]", timeout=5000)

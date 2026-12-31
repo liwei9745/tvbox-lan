@@ -93,7 +93,7 @@ export default async function dashboard(root){
   probeRow.innerHTML =
     '<span class="row" style="gap:8px"><span class="led idle"></span>浏览器嗅探（可选）</span>' +
     '<span class="row" style="gap:8px"><span class="hint">检测中…</span>' +
-    '<a class="btn ghost sm" href="#/browser" title="自动检测源 / 浏览器回退">打开</a></span>';
+    '<a class="btn ghost sm" href="#/browser" title="查看探针状态 / 自动检测源">打开</a></span>';
   hb.appendChild(probeRow);
   api("/api/browser/status").then(s => {
     if(!probeRow.isConnected) return;
@@ -105,10 +105,11 @@ export default async function dashboard(root){
       stateEl.textContent = "探针已连接 · Playwright " + (s.playwright ? "就绪" : "未就绪");
     }else if(s.platform === "android"){
       ledEl.className = "led idle";
-      stateEl.textContent = "Android 端未内置浏览器探针（解析桥不受影响）";
+      const probe = s.configured ? "外部探针未连接" : "在线探针未启用";
+      stateEl.textContent = probe + (s.parseBridgeConfigured ? " · 已配置解析桥" : " · 只检查能否取得播放地址，不验证实播");
     }else if(s.configured){
       ledEl.className = "led idle";
-      stateEl.textContent = "已配置但未连接（解析桥不受影响）";
+      stateEl.textContent = "已配置但未连接";
     }else{
       ledEl.className = "led idle";
       stateEl.textContent = "未启用（可选组件）";

@@ -133,15 +133,23 @@ AUDIT = os.path.join(DATA, "audit.log")
 UIFILE = os.path.join(ADMIN_DIR, "ui.html")
 APP_VERSION = os.environ.get("APP_VERSION", "2026.12.07")
 REPO_URL = "https://github.com/liwei9745/tvbox-lan"
-PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "http://172.17.0.1:18092").rstrip("/")
+
+
+# Android embeds the service; Docker host defaults must never become device destinations.
+def _is_android_runtime():
+    return os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel")
+
+
+_ANDROID = _is_android_runtime()
+PARSE_BRIDGE = os.environ.get("PARSE_BRIDGE", "" if _ANDROID else "http://172.17.0.1:18092").strip().rstrip("/")
 # Only packaged standalone servers own a private probe by default. Explicit remote
 # URLs and an explicitly empty value remain administrator-controlled.
-_BUNDLED_PROBE = bool(getattr(sys, "frozen", False) and os.environ.get("TVBOX_STANDALONE") == "1")
-BROWSER_PROBE = os.environ.get("BROWSER_PROBE", "http://172.17.0.1:18093").rstrip("/")
+_BUNDLED_PROBE = not _ANDROID and bool(getattr(sys, "frozen", False) and os.environ.get("TVBOX_STANDALONE") == "1")
+BROWSER_PROBE = os.environ.get("BROWSER_PROBE", "" if _ANDROID else "http://172.17.0.1:18093").strip().rstrip("/")
 BROWSER_PROBE_TOKEN = os.environ.get("BROWSER_PROBE_TOKEN", "").strip()
 # 开箱即用：BROWSER_PROBE_AUTOSTART=1（默认）时，若探针不可达且本机存在
 # tools/browser-probe.py + playwright，admin 会以子进程方式拉起它（仅回环）。
-BROWSER_PROBE_AUTOSTART = os.environ.get("BROWSER_PROBE_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off", "")
+BROWSER_PROBE_AUTOSTART = not _ANDROID and os.environ.get("BROWSER_PROBE_AUTOSTART", "1").strip().lower() not in ("0", "false", "no", "off", "")
 LAN_CAPABILITY = lan_capability.CapabilityGrant()
 LAN_OFFER = lan_capability.OfflineOffer()
 _BROWSER_PROBE_PROC = {"proc": None, "ts": 0.0}
@@ -4048,11 +4056,15 @@ def _parsecheck_evidence(row):
     code = str(browser.get("error_code") or row.get("probe_error_code") or "")
     media = row.get("media")
     has_media = isinstance(media, str) and media.strip() not in ("", "[url]")
-    if status == "bridged" and has_media:
+    # Android stores the observation instead of media URLs, only after full validation.
+    recorded = (_ANDROID and row.get("media_observed") is True
+                and "media" not in row and "media" not in browser)
+    candidates = browser.get("media")
+    browser_media = isinstance(candidates, list) and any(
+        isinstance(m, str) and m.strip() not in ("", "[url]") for m in candidates)
+    if status == "bridged" and (has_media or recorded):
         level, reason = "media_found", "bridge_media"
-    elif (status == "browser" and has_media and browser.get("ok") is True
-          and isinstance(browser.get("media"), list)
-          and any(isinstance(m, str) and m.strip() not in ("", "[url]") for m in browser["media"])):
+    elif status == "browser" and browser.get("ok") is True and (recorded or (has_media and browser_media)):
         level, reason = "media_found", "browser_media"
     elif status == "skip":
         level, reason = "unsupported", "unsupported_source"
@@ -4067,8 +4079,81 @@ def _parsecheck_evidence(row):
     return {"level": level, "reason": reason, "playbackVerified": False}
 
 
+def _android_parse_row(row):
+    """Keep observations, never upstream text, URLs, player headers or bridge payloads."""
+    row = row if isinstance(row, dict) else {}
+    status, step = row.get("status"), row.get("step")
+    if status not in ("fail", "skip", "weak", "bridged", "browser"):
+        status = "fail"
+    if step not in ("home", "detail", "play", "browser"):
+        step = ""
+    result = {"status": status, "step": step}
+    observation = _parsecheck_evidence(row)
+    if observation["level"] == "media_found":
+        result["media_observed"] = True
+    elif row.get("error"):
+        result["error"] = {"fail": "检测未完成", "skip": "不支持此检测"}.get(status, "未确认媒体")
+    if row.get("probe_error_code") in BROWSER_PROBE_CODES:
+        result["probe_error_code"] = row["probe_error_code"]
+    browser = row.get("browser")
+    if isinstance(browser, dict):
+        summary = {"ok": browser.get("ok") is True}
+        if browser.get("error_code") in BROWSER_PROBE_CODES:
+            summary["error_code"] = browser["error_code"]
+        if type(browser.get("elapsed_ms")) is int and browser["elapsed_ms"] >= 0:
+            summary["elapsed_ms"] = browser["elapsed_ms"]
+        result["browser"] = summary
+    return result
+
+
+def _android_parse_key(value):
+    # Imported source IDs can themselves be URLs. Keep ordinary IDs usable by the UI.
+    key = str(value)
+    if re.fullmatch(r"[\w.-]{1,160}", key):
+        return key
+    return "source-" + hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _android_parse_snapshot(snapshot):
+    """Project both live and legacy histories without mutating the stored original."""
+    rows = {_android_parse_key(k): _android_parse_row(v) for k, v in snapshot["results"].items()}
+    out = {"running": snapshot.get("running") is True, "cancelled": snapshot.get("cancelled") is True,
+           "results": rows, "events": [], "error": "未能完成解析检测" if snapshot.get("error") else ""}
+    keys = snapshot.get("keys")
+    out["keys"] = [_android_parse_key(k) for k in keys] if isinstance(keys, list) else []
+    for field in ("total", "done", "updated"):
+        if type(snapshot.get(field)) is int:
+            out[field] = snapshot[field]
+    for field in ("started", "finished"):
+        stamp = snapshot.get(field)
+        out[field] = stamp if isinstance(stamp, str) and re.fullmatch(r"[0-9]{8}-[0-9]{6}", stamp) else None
+    scope, selected = snapshot.get("scope"), snapshot.get("selected_by")
+    out["scope"] = scope if scope in ("auto", "all", "custom") else ""
+    out["selected_by"] = selected if isinstance(selected, str) and selected in PARSE_BY_LABEL else ""
+    messages = {"start": "开始检测", "done": "检测完成", "cancelled": "已停止检测", "error": "未能完成解析检测"}
+    events = snapshot.get("events")
+    for ev in events[-500:] if isinstance(events, list) else []:
+        if not isinstance(ev, dict) or not isinstance(ev.get("kind"), str):
+            continue
+        kind = ev["kind"]
+        event = {"kind": kind, "ts": ev.get("ts") if type(ev.get("ts")) is int else 0}
+        if kind == "result":
+            key = _android_parse_key(ev.get("key", ""))
+            if key not in rows:
+                continue
+            event.update(key=key, status=rows[key]["status"], step=rows[key]["step"])
+        elif kind in messages:
+            event["message"] = messages[kind]
+        else:
+            continue
+        out["events"].append(event)
+    return out
+
+
 def load_parsecheck():
     snapshot = _load_parsecheck_snapshot()
+    if _ANDROID:
+        snapshot = _android_parse_snapshot(snapshot)
     # Never annotate shared worker rows or write derived evidence into history.
     results = {}
     for key, row in snapshot["results"].items():
@@ -4105,6 +4190,8 @@ def save_parsecheck():
                    "error": PARSECHECK.get("error") or "",
                    "events": list(PARSECHECK.get("events") or []),
                    "results": dict(PARSECHECK["results"]), "updated": int(time.time())}
+    if _ANDROID:
+        payload = _android_parse_snapshot(payload)
     try:
         atomic_write(PARSECHECK_FILE, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     except Exception:
@@ -4292,6 +4379,7 @@ def _browser_probe_ensure_running():
 def browser_probe_status():
     """Check the optional browser-probe sidecar (short timeout, never raises)."""
     info = {"configured": bool(BROWSER_PROBE), "available": False, "service": "tvbox-browser-probe",
+            "parseBridgeConfigured": bool(PARSE_BRIDGE),
             "playwright": False, "browser": "chromium", "version": "", "active": 0,
             "max_concurrent": 0, "base": _redact_probe_url(BROWSER_PROBE) if BROWSER_PROBE else "", "error": ""}
     try:
@@ -4489,6 +4577,11 @@ def _parsecheck_browser_fallback(out, page_url):
 
 
 def _parsecheck_one(key):
+    row = _parsecheck_one_raw(key)
+    return _android_parse_row(row) if _ANDROID else row
+
+
+def _parsecheck_one_raw(key):
     """home -> detail -> play -> 交给解析桥，看能不能出媒体"""
     out = {"status": "fail", "step": "", "error": "", "play_url": "", "parse": {}}
     try:
@@ -4530,6 +4623,12 @@ def _parsecheck_one(key):
         if not url:
             out["error"] = str(p.get("error") or "播放地址为空")[:100]
             return out
+        if not PARSE_BRIDGE:
+            out.update(status="weak", error="未配置解析桥")
+            if not BROWSER_PROBE:
+                out["probe_error_code"] = "PROBE_UNAVAILABLE"
+                return out
+            return _parsecheck_browser_fallback(out, url)
         try:
             req = Request(PARSE_BRIDGE + "/parse?url=" + quote(url, safe=""),
                           headers={"User-Agent": "tvbox-parsecheck"})
@@ -4713,6 +4812,8 @@ def start_parsecheck(keys, scope="auto"):
                     except Exception as e:
                         res = {"status": "fail", "step": "", "play_url": "", "parse": {},
                                "error": "%s: %s" % (type(e).__name__, str(e)[:90])}
+                        if _ANDROID:
+                            res = _android_parse_row(res)
                     with PARSECHECK_LOCK:
                         if PARSECHECK.get("cancelled"):
                             continue
@@ -12315,12 +12416,13 @@ def about_info(self):
     probe_ok = sum(1 for v in probe.values() if v.get("status") == "ok")
     base = self.client_base()
     pb = self.player_public()
-    bridge = ""
-    try:
-        with urlopen(Request(PARSE_BRIDGE + "/health", headers={"User-Agent": "tvbox-about"}), timeout=3) as r:
-            bridge = "up" if r.status == 200 else "err"
-    except Exception:
-        bridge = "unknown"
+    bridge = "disabled"
+    if PARSE_BRIDGE:
+        try:
+            with urlopen(Request(PARSE_BRIDGE + "/health", headers={"User-Agent": "tvbox-about"}), timeout=3) as r:
+                bridge = "up" if r.status == 200 else "err"
+        except Exception:
+            bridge = "unknown"
     return {
         "name": "TVBox-LAN",
         "version": APP_VERSION,
@@ -12609,7 +12711,7 @@ def update_runtime():
     except Exception:
         arch = ""
     edition = abi = ""
-    if os.environ.get("TVBOX_INPROC") == "1" or hasattr(sys, "getandroidapilevel"):
+    if _is_android_runtime():
         kind = "android"
         edition = "tv" if os.environ.get("TVBOX_ANDROID_TV") == "1" else "mobile"
         abi = _android_abi()

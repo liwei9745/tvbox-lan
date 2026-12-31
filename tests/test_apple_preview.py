@@ -23,7 +23,7 @@ class ApplePreviewTests(unittest.TestCase):
             self.assertIn(needle, css)
         html = (PREVIEW / "index.html").read_text(encoding="utf-8")
         for needle in ('data-theme="light"', "apple-style.css", "preview.css?v=20261230c",
-                       "apple.js?v=20261230c", "preview-sidebar", "preview-toolbar",
+                       "apple.js?v=20261231g", "preview-sidebar", "preview-toolbar",
                        "preview-tabbar", 'id="i-overview"', 'id="i-folder"',
                        'data-appearance="light"', 'data-appearance="dark"'):
             self.assertIn(needle, html)

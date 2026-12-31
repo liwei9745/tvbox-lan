@@ -2,7 +2,7 @@
 import { api, esc, fmtTime, toast, $ } from "../core.js";
 import { ensurePlayerClient } from "../player-clients.js";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
-import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231f";
+import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231g";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },
@@ -297,9 +297,9 @@ export default async function stagePage(root){
             '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-broadcast"/></svg></span>' +
             '<span class="adv-tile-text"><span class="adv-tile-title">外部拨测（故障源）</span><span class="adv-tile-desc">多地区节点探测，判断网络/地区限制</span></span>' +
           "</button>" +
-          '<button type="button" class="adv-tile adv-tile-accent" id="btnBrowser" title="自动检测源：解析桥未出媒体时用无头浏览器发现媒体（无需填写地址）">' +
+          '<button type="button" class="adv-tile adv-tile-accent" id="btnBrowser" title="自动检测本地 Python 源，无需填写地址，不验证实播">' +
             '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-panel"/></svg></span>' +
-            '<span class="adv-tile-text"><span class="adv-tile-title">浏览器嗅探 <span class="adv-badge">自动检测</span></span><span class="adv-tile-desc">无需填地址；解析桥无媒体时用浏览器发现</span></span>' +
+            '<span class="adv-tile-text"><span class="adv-tile-title">浏览器嗅探 <span class="adv-badge">自动检测</span></span><span class="adv-tile-desc">自动检查首页、详情和播放页</span></span>' +
           "</button>" +
           '<button type="button" class="adv-tile" id="btnLive" title="重新测活全部站点（更新存活结果）">' +
             '<span class="adv-tile-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><use href="#i-clock"/></svg></span>' +
@@ -335,7 +335,7 @@ export default async function stagePage(root){
         '<span style="margin-left:auto"></span>' +
         '<button class="btn ghost sm" id="brStatus">打开嗅探页</button>' +
         '<button class="btn ghost sm" id="brClose">收起</button></div>' +
-      '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析的本地 Python 源，按 首页 → 详情 → 播放 → 解析桥 逐个检测；解析桥没出媒体时用无头浏览器加载播放页发现媒体（结果标记「浏览器发现」）。只做检测，不改变转正/发布。仅支持本地 Python 源，CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」。' +
+      '<div class="hint" style="margin-top:8px">不用填写地址：点「自动检测待解析源」会自动挑选可解析的本地 Python 源，逐个检查首页、详情和播放页。不改变转正或发布状态，发现媒体也不代表实播成功。仅支持本地 Python 源，CMS 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」。' +
         '<span id="brProbeNote"></span></div>' +
       '<div id="brProbeCheck"></div><div id="brMediaCheck"></div>' +
       '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">' +
@@ -488,7 +488,6 @@ export default async function stagePage(root){
   $("#btnMulti").addEventListener("click", runMultinode);
 
   /* ---- 浏览器嗅探 / 自动检测源 ---- */
-  let browserAvailable = null;
   let brParseData = null;
   let brParseTimer = null;
   const mediaHolder = $("#brMediaCheck");
@@ -502,17 +501,22 @@ export default async function stagePage(root){
       const s = await api("/api/browser/status");
       if(seq !== statusSeq || !browserCard.isConnected) return;
       bindProbeCheck(probeHolder, s, refreshBrowserStatus);
-      browserAvailable = !!s.available;
-      if(s.platform === "android") bindMediaCheck(mediaHolder);
-      if(msg) msg.textContent = browserAvailable
+      const android = s.platform === "android";
+      if(android) bindMediaCheck(mediaHolder);
+      const offline = s.configured ? "外部探针已配置但未连接" : (android ? "在线探针未启用" : "未启用");
+      if(msg) msg.textContent = s.available
         ? "探针已连接 · Playwright " + (s.playwright ? "就绪" : "未就绪") + " · 并发 " + (Number(s.active) || 0) + "/" + (Number(s.max_concurrent) || 0)
-        : (s.platform === "android" ? "Android 端未内置浏览器探针（自动检测只做解析桥步骤）"
-          : (s.configured ? "已配置但未连接（自动检测只做解析桥步骤，无浏览器回退）" : "未启用（自动检测只做解析桥步骤，无浏览器回退）"));
-      if(note) note.textContent = browserAvailable ? " 发现媒体不代表实播成功。" : " 未连接浏览器探针时只检查解析桥，不据此判定源失效。";
+        : offline;
+      if(note){
+        const scan = s.parseBridgeConfigured
+          ? "可尝试通过已配置的解析桥查找媒体候选。"
+          : (android && !s.available ? "未配置解析桥，自动检测只检查能否取得播放地址，不验证实播。" : "");
+        const probe = s.available ? "可用外部探针查找媒体候选。" : "未连接外部探针，不据此判定源失效。";
+        note.textContent = scan + probe + (android ? "本机 WebView 仅用于离线自检。" : "");
+      }
     }catch(e2){
       if(seq !== statusSeq || !browserCard.isConnected) return;
       bindProbeCheck(probeHolder, null, refreshBrowserStatus);
-      browserAvailable = false;
       if(msg) msg.textContent = "状态读取失败：" + e2.message;
       if(note) note.textContent = "";
     }
@@ -526,7 +530,7 @@ export default async function stagePage(root){
     return s || "-";
   }
   function brScopeLabel(d){
-    return ({auto:"自动挑选", "auto-all":"自动挑选（回退全部非网盘）", all:"全部源", custom:"指定源"})[d.scope] || "";
+    return ({auto:"自动挑选", "auto-all":"自动挑选（全部本地源）", all:"全部源", custom:"指定源"})[d.scope] || "";
   }
 
   function brParseInfo(){
@@ -692,10 +696,10 @@ export default async function stagePage(root){
     await brRefreshParse();
   });
   $("#brAll").addEventListener("click", async () => {
-    if(!confirm("将逐个检测全部源（首页/详情/播放/解析桥，必要时浏览器回退），可能耗时较长；运行中可随时点「停止」。继续？")) return;
+    if(!confirm("将逐个检测全部本地 Python 源，不验证实播。检测可能耗时较长，可随时点「停止」。继续？")) return;
     try{
       const r = await api("/api/parsecheck", { scope: "all" });
-      if(r.started) toast("已开始检测全部源（" + (Number(r.total) || 0) + " 个）");
+      if(r.started) toast("已开始检测全部本地源（" + (Number(r.total) || 0) + " 个）");
       else toast(r.error || "已有解析检查在运行，请稍候", true);
     }catch(e2){ toast("启动检测失败：" + e2.message, true); }
     await brRefreshParse();

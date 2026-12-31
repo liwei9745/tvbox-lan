@@ -1,7 +1,7 @@
 /* ============ pages/browser.js：浏览器嗅探（自动检测源为主，手动 URL 仅高级调试） ============ */
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
-import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231f";
+import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231g";
 import { mountLanCapability } from "../lan-capability.js?v=20261231d";
 
 const ERR_LABEL = {
@@ -16,7 +16,7 @@ const ERR_LABEL = {
   BUSY: "服务繁忙，请稍后重试"
 };
 
-const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（回退全部非网盘）", all: "全部源", custom: "指定源" };
+const SCOPE_LABEL = { auto: "自动挑选", "auto-all": "自动挑选（全部本地源）", all: "全部源", custom: "指定源" };
 
 export default async function browserPage(root){
   const box = document.createElement("div");
@@ -34,22 +34,31 @@ export default async function browserPage(root){
 
   function statusHtml(){
     if(!status) return '<div class="hint">读取中…</div>';
+    const android = status.platform === "android";
+    const localNote = android ? "本机 WebView 仅用于离线自检。" : "";
     if(status.available){
+      const scan = status.parseBridgeConfigured
+        ? "解析桥未发现媒体时，可用外部探针查找媒体候选。"
+        : "可用外部探针在播放页查找媒体候选。";
       return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("探针已连接", "info") +
         tag("Playwright " + (status.playwright ? "就绪" : "未就绪")) +
         tag((status.browser || "chromium") + (status.version ? " · 探针版本 " + status.version : "")) +
         tag("并发 " + (Number(status.active) || 0) + "/" + (Number(status.max_concurrent) || 0)) +
-        '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。自动检测时，解析桥没出媒体的源会交给无头浏览器回退；只保存脱敏证据，不自动改变转正/发布。</div>';
+        '</div><div class="hint" style="margin-top:8px">已连接：<span class="mono">' + esc(status.base || "") + '</span>。' + scan + localNote + '发现媒体候选不代表实播成功。</div>';
     }
-    if(status.platform === "android"){
-      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("Android 端未内置浏览器探针", "warn") + '</div>' +
-        '<div class="hint" style="margin-top:8px">当前没有桌面 Chromium 探针。自动检测仍可使用解析桥；本机 WebView 自检仅验证离线样例，不替代浏览器回退。</div>';
+    if(android){
+      const probe = status.configured ? "外部探针已配置但未连接。" : "未配置外部探针。";
+      const scan = status.parseBridgeConfigured
+        ? "自动检测可尝试通过已配置的解析桥查找媒体候选，不验证实播。"
+        : "未配置解析桥，自动检测只检查能否取得播放地址，不验证实播。";
+      return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(status.configured ? "外部探针未连接" : "在线探针未启用", "warn") + '</div>' +
+        '<div class="hint" style="margin-top:8px">' + probe + scan + localNote + '</div>';
     }
     const base = status.base || "未配置 BROWSER_PROBE";
     const err = status.error ? "：" + esc(status.error) : "";
     const probeUrl = esc("http://<NAS>:18093");
     return '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag("未连接", "warn") + '</div>' +
-      '<div class="hint" style="margin-top:8px">未检测到浏览器嗅探服务（<span class="mono">' + esc(base) + '</span>）' + err + '。自动检测仍可运行（只做解析桥检查，没有浏览器回退）；主服务不受影响。</div>' +
+      '<div class="hint" style="margin-top:8px">未检测到浏览器嗅探服务（<span class="mono">' + esc(base) + '</span>）' + err + '。仍可自动检测源，但不会用浏览器查找媒体；主服务不受影响。</div>' +
       '<div class="hint" style="margin-top:10px">可选安装/启动探针：</div>' +
       '<pre class="mono" style="background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;margin:6px 0;font-size:12px">pip install -r tools/requirements-browser.txt' + String.fromCharCode(10) + 'playwright install chromium' + String.fromCharCode(10) + 'BROWSER_PROBE_TOKEN=... python tools/browser-probe.py</pre>' +
       '<div class="hint" style="margin-top:6px">然后在主服务环境设置 <span class="mono">BROWSER_PROBE=' + probeUrl + '</span> 与相同的 <span class="mono">BROWSER_PROBE_TOKEN</span>，重启主服务后点「刷新状态」。Docker / 独立 zip / 桌面一体版已内置，通常无需手动安装。</div>';
@@ -202,7 +211,7 @@ export default async function browserPage(root){
     return card("浏览器嗅探服务", '<div id="browserStatus">' + statusHtml() + '</div><div id="probeRuntimeCheck"></div><div id="nativeMediaCheck"></div><div id="lanCapability"></div>',
         '<button type="button" class="btn ghost sm" data-refresh-status>刷新状态</button>') +
       card("自动检测源",
-        '<div class="hint" style="margin-bottom:8px">不用填写地址：点一下自动挑选候选源，按「首页 → 详情 → 播放 → 解析桥」逐个检测；解析桥没出媒体时，用无头浏览器加载播放页寻找 m3u8/mp4 等媒体并标记「浏览器发现」。只做检测，不改变转正/发布。</div>' +
+        '<div class="hint" style="margin-bottom:8px">不用填写地址：自动挑选候选源，逐个检查首页、详情和播放页。能否继续查找媒体候选取决于解析桥和外部探针的状态。检测不改变转正或发布状态。</div>' +
         '<div class="hint">自动检测只覆盖<b>本地 Python 源</b>（CMS/远程 API 源请用「CMS 直连检测」，JS 源请用「JS 源本地测试」）。默认挑选状态为「可解析」的本地 Python 源和常见分享页候选；没有匹配时会检测全部本地 Python 源。每个源最长约 1–2 分钟，可随时停止。</div>' +
         '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">' +
           '<button type="button" class="btn primary" id="btnParseScan" data-parse-auto>自动检测待解析源</button>' +
@@ -227,7 +236,7 @@ export default async function browserPage(root){
           '<button type="button" class="btn" id="btnSniff" data-sniff' + (dis ? ' disabled' : '') + '>开始嗅探</button>' +
         '</div>' +
         '<div id="sniffDisabledHint" style="margin-top:8px">' +
-          (dis ? '<div class="hint">服务未连接，手动嗅探已禁用。启动 browser-probe 后点「刷新状态」。</div>'
+          (dis ? '<div class="hint">手动嗅探需要外部探针。连接后请点「刷新状态」。</div>'
                : '<div class="hint">真实加载页面并自动尝试点击播放；只保存脱敏后的媒体地址（host/path），不保存 query token、Cookie 或请求头。</div>') +
         '</div>' +
         '<div id="sniffResult" style="margin-top:12px">' + sniffResultHtml() + '</div>' +
@@ -277,7 +286,7 @@ export default async function browserPage(root){
     const hint = box.querySelector("#sniffDisabledHint");
     if(hint) hint.innerHTML = avail
       ? '<div class="hint">真实加载页面并自动尝试点击播放；只保存脱敏后的媒体地址（host/path），不保存 query token、Cookie 或请求头。</div>'
-      : '<div class="hint">服务未连接，手动嗅探已禁用。启动 browser-probe 后点「刷新状态」。</div>';
+      : '<div class="hint">手动嗅探需要外部探针。连接后请点「刷新状态」。</div>';
   }
 
   function syncParseControls(){
@@ -348,11 +357,11 @@ export default async function browserPage(root){
   }
 
   async function startParseScan(scope){
-    if(scope === "all" && !confirm("将逐个检测全部源（首页/详情/播放/解析桥，必要时浏览器回退），可能耗时较长；运行中可随时点「停止」。继续？")) return;
+    if(scope === "all" && !confirm("将逐个检测全部本地 Python 源，不验证实播。检测可能耗时较长，可随时点「停止」。继续？")) return;
     try{
       const r = await api("/api/parsecheck", { scope });
       if(r.started){
-        toast(scope === "all" ? "已开始检测全部源（" + (Number(r.total) || 0) + " 个）" : "已开始自动检测（" + (Number(r.total) || 0) + " 个源）");
+        toast(scope === "all" ? "已开始检测全部本地源（" + (Number(r.total) || 0) + " 个）" : "已开始自动检测（" + (Number(r.total) || 0) + " 个源）");
       } else {
         toast(r.error || "已有解析检查在运行，请稍候", true);
       }

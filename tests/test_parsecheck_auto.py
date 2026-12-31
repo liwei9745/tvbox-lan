@@ -257,11 +257,11 @@ class ParsecheckAutoTests(unittest.TestCase):
                        "a[href], button, summary", "Android TV WebView", "lastByZone"):
             self.assertIn(needle, nav)
         dash = (ROOT / "admin" / "assets" / "pages" / "dashboard.js").read_text(encoding="utf-8")
-        self.assertIn("Android 端未内置浏览器", dash)
+        self.assertIn("在线探针未启用", dash)
         page_js = (ROOT / "admin" / "assets" / "pages" / "browser.js").read_text(encoding="utf-8")
-        self.assertIn("Android 端未内置浏览器", page_js)
+        self.assertIn("在线探针未启用", page_js)
         stage_js = (ROOT / "admin" / "assets" / "pages" / "stage.js").read_text(encoding="utf-8")
-        self.assertIn("Android 端未内置浏览器", stage_js)
+        self.assertIn("在线探针未启用", stage_js)
         docker = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8")
         self.assertLess(docker.index("PLAYWRIGHT_BROWSERS_PATH"), docker.index("playwright install"))
         self.assertIn("/opt/tvbox/browser-probe.py", docker)
@@ -302,7 +302,7 @@ class ParsecheckAutoTests(unittest.TestCase):
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         self.assertIn("pages.css?v=20261230", app)
         # Both routes must load the same versioned module: it owns the active check.
-        version = "20261231f"
+        version = "20261231g"
         for route in ("stage", "browser"):
             self.assertIn(f'/assets/pages/{route}.js?v={version}"', app)
             page = (ROOT / "admin" / "assets" / "pages" / f"{route}.js").read_text(encoding="utf-8")

@@ -202,6 +202,9 @@ function renderOverview(el){
   const splitTs = st.stats && st.stats.splitTs;
   const published = Number((st.publish && st.publish.published) ?? (d.publish && d.publish.published) ?? 0) || 0;
   const browserOn = !!browser.available;
+  const browserNote = browser.platform === 'android' && !browserOn
+    ? (browser.parseBridgeConfigured ? '已配置解析桥' : '只检查能否取得播放地址，不验证实播') + ' · WebView 仅离线自检'
+    : '可选组件 · 媒体候选不代表实播成功';
   const sysBase = [
     { label:'管理服务', value: location.host, dot:'ok' },
     { label:'引擎配置', value: `${Number((st.stats && st.stats.sites) ?? total) || 0} 个站`, dot:'ok' },
@@ -209,7 +212,7 @@ function renderOverview(el){
     { label:'分流数据', value: splitTs ? fmtTime(splitTs) : '未同步', dot: splitTs ? 'ok' : 'warn' },
   ];
   let sysHtml = sysBase.map(r => `<div class='list-row preview-row static'><span class='row-text'><span class='row-title' style='display:flex;align-items:center;gap:9px'><i class='status-dot ${r.dot}'></i>${esc(r.label)}</span></span><span class='row-trailing'>${esc(r.value)}</span></div>`).join('');
-  sysHtml += `<div class='list-row preview-row static'><span class='row-text'><span class='row-title'>浏览器嗅探</span><span class='row-sub'>可选组件 · 解析桥不受影响</span></span><span class='row-trailing'><span class='status-pill'><i class='status-dot ${browserOn ? 'ok' : 'idle'}'></i>${browserOn ? '可用' : (browser.configured ? '未连接' : '未启用')}</span><button class='link-action' type='button' data-preview-toast='设计预览：浏览器嗅探页面未展开。'>打开${chev()}</button></span></div>`;
+  sysHtml += `<div class='list-row preview-row static'><span class='row-text'><span class='row-title'>浏览器嗅探</span><span class='row-sub'>${browserNote}</span></span><span class='row-trailing'><span class='status-pill'><i class='status-dot ${browserOn ? 'ok' : 'idle'}'></i>${browserOn ? '可用' : (browser.configured ? '未连接' : '未启用')}</span><button class='link-action' type='button' data-preview-toast='设计预览：浏览器嗅探页面未展开。'>打开${chev()}</button></span></div>`;
   const pending = [];
   if(gov.untested) pending.push({ title:`未检测源 ${gov.untested} 个`, sub:'去检测中心批量检测', screen:'stage' });
   if(gov.searchbad) pending.push({ title:`搜索异常源 ${gov.searchbad} 个`, sub:'搜索污染 / 搜不到，已隔离可恢复', screen:'stage' });
@@ -311,7 +314,7 @@ function renderStage(el){
       `<div class='scan-metric'><span class='label'>扫描总数</span><b class='value'>${Number(sum.total || 0)}</b></div>` +
       `<div class='scan-metric'><span class='label'>已检测源</span><b class='value'>${Number(gov.tested || 0)}</b></div>` +
     `</div>` +
-    `<div class='scan-foot'><span class='t-footnote'>${scan.updated ? '最近更新 ' + fmtTime(scan.updated) : '尚未扫描'}</span><span class='preview-note'>${browser.available ? '浏览器嗅探可用' : '浏览器嗅探未启用'}</span></div>` +
+    `<div class='scan-foot'><span class='t-footnote'>${scan.updated ? '最近更新 ' + fmtTime(scan.updated) : '尚未扫描'}</span><span class='preview-note'>浏览器嗅探${browser.available ? '可用' : (browser.configured ? '未连接' : '未启用')}</span></div>` +
   `</section>`;
   let body = '';
   if(state.stageMode === 'source'){
@@ -517,4 +520,3 @@ function init(){
   if(state.screen !== 'library' && !state.data && !state.dataLoading) loadData();
 }
 init();
-

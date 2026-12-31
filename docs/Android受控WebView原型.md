@@ -2,6 +2,16 @@
 
 **状态：共享自检已接入 Android 手机和 TV 开发版，未验证真实来源播放。** 原型 [52769875242](https://github.com/liwei9745/tvbox-lan/actions/runs/52769875242) 与共享实现 [52772975758](https://github.com/liwei9745/tvbox-lan/actions/runs/52772975758) 均在 x86_64 API 30、Google WebView 83.0.4103.106 收到 `page=true`、`request=true`、`status=pass`、`INSTRUMENTATION_CODE: -1`。与 HK1 的 83.0.4103.120 同主版本，但不能替代 HK1 实测。
 
+## Android 解析与浏览器服务的默认边界
+
+手机与 TV 内置服务默认不配置 `PARSE_BRIDGE` 或 `BROWSER_PROBE`，也不尝试拉起桌面探针。状态页将 `parseBridgeConfigured`（有配置，不等于能连接）与 `available`（外部浏览器探针就绪）分开；没有解析桥时关于页不构造健康请求。桌面及 Docker 原有默认值不变。
+
+- 未配置两项服务时，自动检测到本地播放器返回播放地址为止；不把这个地址发往 Docker 默认主机。已有地址但无探针时记为 `environment_unavailable`，不据此判定源失效。用户发起的源检测本身仍可能联网；这不是全应用禁网。
+- 仍支持管理员在启动环境中显式指定服务。只指定探针时跳过解析桥；两者均配置且解析桥已发现媒体时不再请求探针。外部服务会收到完成任务所需的地址，仅应配置可信目标。固定离线自检与局域网配对均不会自动配置这些目标。
+- Android 新解析记录及旧记录的 API 回读仅保留必要字段。剔除播放页和媒体地址、原始解析响应、Cookie、请求头、自由文本错误和事件消息；普通源标识保留，URL 等非标准标识以摘要代替。查询旧记录不改写原文件，已有文件未清理。发现媒体仅保留观察标志，`playbackVerified` 始终为 `false`。
+
+复验：从仓库根目录运行 `python -B .planning/spikes/001-android-probe/observe.py`，对照[原始研究基线](../.planning/spikes/001-android-probe/README.md)。手机和 TV 合成运行结果均为状态及解析请求列表为空、不保留原始页面、无空地址异常、未调用 DNS 或 socket connect。另见 [服务配置测试](../tests/test_android_probe_defaults.py) 和 [历史与显式服务测试](../tests/test_android_parse_privacy.py)。这些是 Python 合成环境与浏览器页面验证，不是新版 APK 网络抓包、HK1 或真实播放验收。
+
 ## 入口与边界
 
 在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」或「检测中心 → 高级工具 → 浏览器嗅探 → 本机 WebView 自检」。仅这两个本机顶层工作台路由可在前台启动，离开、切后台或按取消时停止；固定 1 秒静音样例，15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
