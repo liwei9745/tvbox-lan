@@ -1,17 +1,17 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 8
-current_phase_name: P2 TV 10-foot 字号、精简视图与底部 deck 唯一导航
-status: complete
-last_updated: "2026-12-31T11:10:00.000Z"
+current_phase: 16
+current_phase_name: 候选回归与交付
+status: verifying
+last_updated: "2026-12-31T15:06:00.000Z"
 last_activity: 2026-12-31
 progress:
-  total_phases: 8
-  completed_phases: 8
+  total_phases: 16
+  completed_phases: 3
   total_plans: 8
   completed_plans: 8
-  percent: 100
-stopped_at: "v0.6 development on feat/browser-runtime-gates: phases 9-16 delivered with CI and records (see docs/v0.6.0-交付状态.md); HK1 new-UI/system-bar/3m field checks and optional voice remain; release/deploy not done."
+  percent: 19
+stopped_at: "fc935f3666 candidate evidence recorded; field checks and release approval outstanding. No deployment."
 milestone: null
 ---
 
@@ -22,16 +22,16 @@ milestone: null
 See: .planning/PROJECT.md (updated 2026-12-29; 多端设计/实现见 `docs/多端响应式设计审查.md`、`docs/源测试体系.md` §57/§58/§59).
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** 开发分支 `feat/browser-runtime-gates` 已推进全平台浏览器运行时、Android 离线自检、局域网协同与检测证据分级；本轮完成状态诊断、TV 源开关分页（197 条模拟、两主题、6 键到末项）、TV 备份页分页、TV 检测中心分页、TV 导入预设分页、TV 去重分组分页、TV 搜索最近查询、TV 返回键/帮助菜单浮层复核、手机紧凑导航抽屉返回键与 Phase 16 工作台脚本语法门禁。尚未安装 HK1 或更新飞牛；飞牛为 `b284207`。
+**Current focus:** 开发分支候选 `fc935f3666` 优先核对手机 APK；包内保留 0.5.1，不是正式 v0.6.0。[候选验收矩阵](../docs/v0.6.0-候选验收-fc935f3666.md) 分列五级证据，后续仅文档提交不替换候选 SHA。
 
 ## Current Position
 
-Phase: 8 of 8 (P2 TV 10-foot 字号、精简视图与底部 deck 唯一导航)
-Plan: 1 of 1 in current phase
-Status: P2 C 关键路径已验证；v0.6 开发分支已实现源开关分页、备份页分页、检测中心分页、导入预设分页、去重分组分页、电视搜索最近页面与最近查询、TV 返回键/帮助菜单浮层复核、手机紧凑导航抽屉返回键与 Phase 16 工作台脚本语法门禁。电视新功能真机、手机/平板系统栏、3 米人工观感及其他输入替代方案仍待验收。
-Last activity: 2026-12-31 — TV 源开关分页 `a277a54` 与工具栏遥控引导 `657e152` 已提交，文档完整性在 `05a9797` 恢复。两主题复测各 18 页，初始状态无不可达，详细结果见 `docs/源测试体系.md` §61。 电视全局搜索的双主题、返回与异步保护见 §62；最近查询见 §63；返回键与帮助菜单浮层复核见 §64；手机紧凑导航抽屉返回键见 §65；导入页手机扫码填写/上传复核见 §66；工作台脚本语法门禁见 §67；返回键焦点复核补强见 §68；质量门禁顺序收紧见 §69；TV 备份页分页见 §70；检测中心分页见 §71；导入预设分页见 §72；去重分组分页见 §73。
+Phase: 16 of 16 (候选回归与交付)
+Plan: 9–16 为交付复核，未补造执行计划。
+Status: 等待现场检查与试用反馈；未发布、未部署。
+Last activity: 2026-12-31 — 复核扫码先预览、依赖冲突留箱、电视方向键和本机证据；v0.7 仅做独立离线研究。
 
-Progress: [██████████] 100%
+Progress: 历史计划 8/8 已执行，但仅 3/16 个阶段（6–8）有完整的旧计划、摘要及验证记录；候选按分级矩阵记录，百分比不是放行标准。
 
 ## Performance Metrics
 
@@ -78,17 +78,17 @@ Progress: [██████████] 100%
 
 ### Pending Todos
 
-- **HK1 C 方案真机**：Wi-Fi adb 在 force-stop/截屏/install 时反复离线/挂起，未抓取 C 方案真机画面/未复装 `00f0e6e` APK；已产出并下载 APK（run 52719073177），待稳定 adb 后复装与截图。
+- **HK1**：旧 C 方案和旧版局部记录均不代表当前候选；新包的安装、遥控、三米观感另待授权。
 - **现场/真机**：Android 手机/平板系统栏颜色与图标深浅目检（HK1 TV 全屏下系统栏不可见）；HK1 3 米观看距离/过扫描人工确认。
-- **P2-4**：最近查询、TV 返回键/浮层与手机扫码填写/上传已落地并验证（`docs/源测试体系.md` §63/§64/§66）；仅语音输入待做。
-- **TV 长路径续作**：备份页（每页 5 条）、检测中心（每页 4 行）、导入预设（每页 6 项）与去重分组（每页 3 组）已分页；仍需用真实管理台重跑双主题焦点审计，确认剩余长位置与内容/名称信息组。
+- **P2-4**：最近查询和返回已落地；§66 仅旧记录，扫码预览确认及冲突处理见本次候选矩阵。真实手机扫码待验，语音可选。
+- **TV 长路径**：新候选离线矩阵按页面状态计数，备份和导入仍有长路径；现场须另获许可，不运行依赖用户管理台的审计。
 - **P3**：容器查询扩展/移动优先重构、逻辑属性/RTL、横屏/折叠屏/分屏、PWA、系统字号；Android/iPad 真机矩阵。
 - 旧阶段（1–5）部分缺少 VERIFICATION 记录；若严格里程碑审计需补验证或归档。
 
 ### Blockers/Concerns
 
-- 无阻塞项；HK1 Wi-Fi adb 不稳定是 C 方案真机抓屏/复装的唯一实际阻塞，C 方案已在与 HK1 一致的 1280×720 CSS 视口 + 飞牛真实资源上验证。
+- 未放行：同版本号安装风险、HK1 与手机系统栏等现场证据、正式版本升级和发布批准均未解决。旧 UI 记录不可外推。
 - 840 档位侧栏使内容盒约 592px，设置页按内容阈值退回单列（有意；非 TV）。
 - HK1 为 TV 宿主、系统栏隐藏：系统栏颜色/图标与 3 米人工观感仍待真机/现场；P1 桥接/CI 编译通过。
 - clients 行内 URL 链接（默认 4 个，高约 24px）为 56px 统计例外；如要求所有可聚焦元素 ≥56px 需另行调整。
-- 本地浏览器为 Edge；CI browser-smoke 使用 bundled Chromium；部署/真机以 Actions、飞牛与 HK1 记录为准。
+- 当前候选：隔离 Chromium 148；CI 使用固定 Playwright。现场测试与正式升级另待授权。

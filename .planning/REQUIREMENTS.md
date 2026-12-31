@@ -64,6 +64,19 @@
 - [x] **RSP-09**: TV 精简视图与显示全部：stage 默认 8 行（检测+更多）、library 默认 6 卡（详情+更多）、clients 默认 2 个客户端（复制/预览/单链开关，首页包卡片主操作+更多）；次要操作由 `[data-tv-more]` 展开，同步 `aria-expanded`、文案与首个可用次操作焦点；显示全部/收起在筛选/刷新/翻页后重置；help 单列、hero 32px、正文 19px、表格 17px 完整适配；非 TV 完全不受影响。
 - [x] **RSP-10**: P2 回归与交付：5 项静态契约 + 4 项 Playwright（含底部 deck/More 抽屉/D-pad）进 CI；更新 TV deck/Apple/版本断言与 stage smoke D-pad 路径；全量 459 项单测与完整 stage/TV 冒烟通过；1280×720 classic/Apple 36 次全路由审计/截图与 deck/More 真实交互；飞牛部署到最终 `00f0e6e` 镜像；C 方案 HK1 真机/最终 APK 复装、Android 系统栏与 3 米人工观感的验证边界如实记录于 GSD Phase 8 与 docs §59。
 
+## v0.6 候选验收（不改正式版本）
+
+以下按整体验收勾选，分层结果见 [候选验收矩阵](../docs/v0.6.0-候选验收-fc935f3666.md)。
+
+- [ ] **RC-09**: 桌面安装/提取、独立服务端下载复验、Docker 双架构断网浏览器；缺一个平台就分列待验。
+- [ ] **RC-10**: 核对手机与 TV 各四包的来源、签名及校验和；模拟器只证明受测 ABI 与离线样例。
+- [ ] **RC-11**: 本机执行器、清单发现与播放分级；缺失、过期或取消不得写成播放成功。
+- [ ] **RC-12**: 空键和重复分开；不扫描源、不启额外探针、不改配置，摘要脱敏。
+- [ ] **RC-13**: 文件先暂存、预览、单批确认；冲突包不落脚本或直播；双主题分页、回填、返回后保焦。
+- [ ] **RC-14**: 连续三天可比才作趋势解释；缺天或回退标证据不足，不自动转正或治理。
+- [ ] **RC-15**: 触控、短屏、放大、底栏、遥控和减少动效分验；系统栏、三米观感与过扫描须现场检查。
+- [ ] **RC-16**: 同一 SHA 记录离线全量、脚本、强制浏览器、成品和未验项；构建不等于发布许可。
+
 ## v2 Requirements
 
 - 直播源多维测速排序、循环广告识别、冻结/解冻回归
@@ -91,14 +104,22 @@
 | RSP-01..04 | Phase 6 | Complete |
 | RSP-05..07 | Phase 7 | Complete |
 | RSP-08..10 | Phase 8 | Complete |
+| RC-09 | Phase 9 | 分级复核 |
+| RC-10 | Phase 10 | 分级复核 |
+| RC-11 | Phase 11 | 分级复核 |
+| RC-12 | Phase 12 | 分级复核 |
+| RC-13 | Phase 13 | 分级复核 |
+| RC-14 | Phase 14 | 分级复核 |
+| RC-15 | Phase 15 | 分级复核 |
+| RC-16 | Phase 16 | 分级复核 |
 
 **Coverage:**
 - v1 requirements: 12 total (all complete)
 - v0.5 requirements: 9 total (all complete)
-- v0.6 requirements: 10 total (all complete)
-- Mapped to phases: 31
+- v0.6 原多端要求：10 项历史计划完成；候选新增 8 项分级复核，待整体验收。
+- Mapped to phases: 39
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2026-12-30 — P0 + P1 + P2 多端响应式完成（触控/焦点、三档导航、容器查询布局、Android 系统栏主题、TV 10-foot/底部 deck 唯一导航/精简视图与 459 项测试通过；TV 导航最终 C 方案）。*
+*Last updated: 2026-12-31 — Phase 9–16 补充可追溯的候选要求；旧的 31 项记录不代表新包验收。*
