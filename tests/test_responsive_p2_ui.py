@@ -118,6 +118,49 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
 
+    def test_settings_diagnostics_tab_renders_only_local_report(self):
+        page, errors, unexpected = self._open("classic")
+        report = {
+            "summary": {"status": "warn", "counts": {"ok": 2, "warn": 1, "info": 2, "error": 0}},
+            "runtime": {"kind": "android", "label": "Android 手机 / 平板"}, "sources": {"total": 3},
+            "generatedText": "2026-12-31 14:00:00", "appVersion": "0.5.1",
+            "checks": [
+                {"id": "data", "title": "数据目录", "status": "ok", "detail": "目录可写"},
+                {"id": "sources", "title": "源配置", "status": "warn", "detail": "发现缺失 API 1 个"},
+                {"id": "browser", "title": "浏览器探针", "status": "info", "detail": "未配置外部探针"},
+            ],
+            "text": "TVBox-LAN 诊断摘要\n[需关注] 源配置：发现缺失 API 1 个\n",
+        }
+        calls = []
+        defaults = {
+            "/api/settings": {}, "/api/publish": {}, "/api/creds": {"items": []},
+            "/api/rollout": {"config": {}},
+            "/api/data-location": {"ok": True, "current": "/data", "editable": False, "reason": "test"},
+            "/api/service/status": {"ok": True, "health": {"admin": True, "player": True}, "uptime_ms": 0, "restarts": 0},
+        }
+        def respond(route):
+            path = urlsplit(route.request.url).path
+            if path == "/api/diagnostics":
+                calls.append(path)
+                return route.fulfill(json=report)
+            if path in base.RESPONSES:
+                return route.fulfill(json=base.RESPONSES[path])
+            return route.fulfill(json=defaults.get(path, {}))
+        page.route("**/api/**", respond)
+        page.evaluate("location.hash = '#/settings?tab=diag'")
+        page.wait_for_selector("#cDiagnostics .diag-report", timeout=10000)
+        text = page.inner_text("#cDiagnostics")
+        self.assertIn("需关注", text)
+        self.assertIn("运行端 Android 手机 / 平板", text)
+        self.assertIn("源 3", text)
+        self.assertIn("发现缺失 API 1 个", text)
+        self.assertNotIn("SECRET", text)
+        self.assertEqual(calls, ["/api/diagnostics"])
+        page.locator("#btnRefreshDiag").click()
+        page.wait_for_timeout(400)
+        self.assertGreaterEqual(len(calls), 2)
+        self._assert_clean(errors, unexpected)
+
     def test_stage_close_drops_late_results_and_restores_remote_focus(self):
         page, errors, unexpected = self._open("classic")
         pending = []

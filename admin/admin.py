@@ -5873,6 +5873,8 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                     return self.send_json({"error": "hls.js 未安装"}, 404)
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
+            if path == "/api/diagnostics":
+                return self.send_json(diagnostics_report())
             if path == "/api/js/diagnostics":
                 return self.send_json(js_diagnostics())
             if path == "/api/runtime":
@@ -11035,6 +11037,95 @@ _JS_JOB_ROUTES = {}
 _JS_JOB_LOCK = threading.Lock()
 _JS_BUSY_CODES = {"queue_full", "queue_timeout"}
 
+
+def diagnostics_report():
+    """Local state summary for support; no outbound requests and no URLs or source names."""
+    runtime = update_runtime()
+    checks = []
+
+    def add(check_id, title, status, detail):
+        checks.append({"id": check_id, "title": title, "status": status, "detail": str(detail)[:200]})
+
+    data_writable = os.path.isdir(DATA) and os.access(DATA, os.W_OK)
+    free_bytes = None
+    try:
+        free_bytes = int(shutil.disk_usage(DATA).free)
+    except Exception:
+        pass
+    if not data_writable:
+        add("data", "数据目录", "error", "当前运行用户无法写入数据目录")
+    elif free_bytes is not None and free_bytes < 200 * 1024 * 1024:
+        add("data", "数据目录", "warn", "磁盘余量不足 200 MiB")
+    elif free_bytes is not None:
+        add("data", "数据目录", "ok", "目录可写，磁盘余量约 %d MiB" % (free_bytes // 1048576))
+    else:
+        add("data", "数据目录", "ok", "目录可写，磁盘余量暂不可读")
+
+    cfg = None
+    try:
+        with LOCK:
+            cfg = load_cfg()
+    except Exception:
+        cfg = None
+    sources = {"total": 0, "missingApi": 0, "duplicateKeys": 0, "emptyKeys": 0}
+    if not isinstance(cfg, dict):
+        add("sources", "源配置", "error", "配置暂时无法读取")
+    else:
+        sites = [s for s in (cfg.get("sites") or []) if isinstance(s, dict)]
+        keys = [str(s.get("key") or "").strip() for s in sites]
+        sources["total"] = len(sites)
+        sources["missingApi"] = sum(1 for s in sites if not str(s.get("api") or "").strip())
+        sources["duplicateKeys"] = len(keys) - len(set(k for k in keys if k))
+        sources["emptyKeys"] = sum(1 for k in keys if not k)
+        if not sites:
+            add("sources", "源配置", "warn", "配置中还没有源")
+        elif sources["missingApi"] or sources["duplicateKeys"] or sources["emptyKeys"]:
+            add("sources", "源配置", "warn", "发现缺失 API %d 个、重复 key %d 个、空 key %d 个" % (sources["missingApi"], sources["duplicateKeys"], sources["emptyKeys"]))
+        else:
+            add("sources", "源配置", "ok", "%d 个源均具备 key 与 API" % len(sites))
+
+    try:
+        player_ready = bool(runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player"))
+    except Exception:
+        player_ready = False
+    add("player", "本机播放端", "ok" if player_ready else "warn",
+        "本机播放与解析服务可连接" if player_ready else "本机播放端暂不可连接，播放/解析检测可能不可用")
+
+    parse_running, parse_results = False, 0
+    try:
+        pc = load_parsecheck()
+        parse_running = pc.get("running") is True
+        parse_results = len(pc.get("results") or {})
+        if parse_running:
+            add("parse", "解析检测", "info", "检测进行中（%s / %s）" % (int(pc.get("done") or 0), int(pc.get("total") or 0)))
+        elif pc.get("error") and not parse_results:
+            add("parse", "解析检测", "warn", "最近一次解析检测未完成")
+        elif parse_results:
+            add("parse", "解析检测", "info", "已有 %d 条解析检测记录" % parse_results)
+        else:
+            add("parse", "解析检测", "info", "尚未运行解析检测")
+    except Exception:
+        add("parse", "解析检测", "warn", "解析检测记录暂不可读")
+
+    add("browser", "浏览器探针", "info",
+        "已配置外部探针（本报告不发起联网检查）" if BROWSER_PROBE else "未配置外部探针；本报告不检查在线能力")
+
+    counts = {key: sum(1 for c in checks if c["status"] == key) for key in ("ok", "warn", "info", "error")}
+    overall = "error" if counts["error"] else ("warn" if counts["warn"] else "ok")
+    generated_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    label = {"ok": "正常", "warn": "需关注", "info": "提示", "error": "异常"}
+    lines = ["TVBox-LAN 诊断摘要", "生成时间：%s" % generated_text, "运行端：%s（%s）" % (str(runtime.get("label") or runtime.get("kind") or "unknown"), str(runtime.get("kind") or "")), "版本：%s / 服务 %s" % (RELEASE_VERSION, APP_VERSION), "范围：仅本机状态；未访问真实源或外部探针。"]
+    lines += ["[%s] %s：%s" % (label[c["status"]], c["title"], c["detail"]) for c in checks]
+    return {"schemaVersion": 1, "generatedAt": int(time.time() * 1000), "generatedText": generated_text,
+            "appVersion": RELEASE_VERSION, "serviceVersion": APP_VERSION,
+            "runtime": {"kind": str(runtime.get("kind") or ""), "label": str(runtime.get("label") or ""),
+                        "edition": str(runtime.get("edition") or ""), "abi": str(runtime.get("abi") or ""),
+                        "python": sys.version.split()[0], "platform": sys.platform},
+            "summary": {"status": overall, "counts": counts}, "sources": sources,
+            "data": {"writable": bool(data_writable), "freeBytes": free_bytes},
+            "parse": {"running": parse_running, "results": parse_results},
+            "browserProbe": {"configured": bool(BROWSER_PROBE)}, "checks": checks,
+            "text": "\n".join(lines) + "\n"}
 
 def js_job_status(result):
     code = result.get("code")
