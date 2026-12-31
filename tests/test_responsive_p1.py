@@ -88,7 +88,7 @@ class P1StaticContractTests(unittest.TestCase):
 
     def test_assets_version_and_touch_token_preserved(self):
         app = read("admin/app.html")
-        for needle in ("tokens.css?v=20261230u", "layout.css?v=20261231c", "pages.css?v=20261230u", "touch.css?v=20261231c", "theme.js?v=20261230u", "dashboard.js?v=20261230u"):
+        for needle in ("tokens.css?v=20261230u", "layout.css?v=20261231c", "pages.css?v=20261230u", "touch.css?v=20261231c", "theme.js?v=20261230u", "dashboard.js?v=20261231g"):
             self.assertIn(needle, app)
         self.assertIn("--tap-min:44px", read("admin/assets/tokens.css"))
         self.assertIn("html.tv-mode{--tap-min:0px}", read("admin/assets/touch.css"))

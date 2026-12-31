@@ -65,7 +65,7 @@ class UiDesignSystemTests(unittest.TestCase):
         app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
         for needle in ("tokens.css?v=20261230u", "base.css?v=20261230u",
                        "components.css?v=20261230u", "layout.css?v=20261231c",
-                       "pages.css?v=20261230u", "dashboard.js?v=20261230u"):
+                       "pages.css?v=20261230u", "dashboard.js?v=20261231g"):
             self.assertIn(needle, app)
 
     def test_settings_devices_help_share_full_width_system(self):

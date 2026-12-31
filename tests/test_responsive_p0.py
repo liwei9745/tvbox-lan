@@ -144,7 +144,7 @@ class P0StaticContractTests(unittest.TestCase):
         positions = [app.index(x) for x in order]
         self.assertEqual(positions, sorted(positions), "touch.css must load after apple-theme.css")
         self.assertIn("theme.js?v=20261230u", app)
-        self.assertIn("dashboard.js?v=20261230u", app)
+        self.assertIn("dashboard.js?v=20261231g", app)
 
 
 if __name__ == "__main__":
