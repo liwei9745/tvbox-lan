@@ -160,16 +160,15 @@ class ResponsiveP2UiTests(unittest.TestCase):
         refresh = page.locator("#btnRefreshDiag")
         refresh.focus()
         refresh.click()
-        page.wait_for_timeout(400)
+        page.wait_for_function("document.activeElement && document.activeElement.id === 'btnRefreshDiag'", timeout=4000)
         self.assertGreaterEqual(len(calls), 2)
-        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnRefreshDiag")
         for malformed in (None, {"checks": {}}, {"checks": [None]}, {"checks": [], "text": ""}):
             with self.subTest(malformed=malformed):
                 current[0] = malformed
                 refresh.click()
                 page.wait_for_function("document.querySelector('#cDiagnostics').innerText.includes('诊断摘要暂不可用')")
                 self.assertNotIn("读取中", page.inner_text("#cDiagnostics"))
-                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnRefreshDiag")
+                page.wait_for_function("document.activeElement && document.activeElement.id === 'btnRefreshDiag'", timeout=4000)
         current[0] = report
         refresh.click()
         page.wait_for_selector("#cDiagnostics .diag-report", timeout=4000)
