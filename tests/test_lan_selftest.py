@@ -26,6 +26,52 @@ HTTP = http.client.HTTPConnection
 
 
 class OfflineConsent(unittest.TestCase):
+    def test_old_page_cannot_cancel_or_observe_replacement(self):
+        offers = lan.OfflineOffer()
+        old = offers.manage(CREATE, True)
+        def manage(action, grant):
+            return offers.manage({"action": action, "offerId": grant["offerId"]}, False)
+        self.assertEqual(manage("status", old), {"ok": True, "state": "pending"})
+        self.assertTrue(manage("revoke", old)["revoked"])
+        new = offers.manage(CREATE, True)
+        self.assertNotEqual(old["offerId"], new["offerId"])
+        self.assertFalse(manage("revoke", old)["revoked"])
+        self.assertEqual(manage("status", old), {"ok": True, "state": "inactive"})
+        self.assertEqual(manage("status", new), {"ok": True, "state": "pending"})
+        self.assertEqual(offers.redeem({"code": new["code"]}, lan._result), lan._result())
+        self.assertEqual(manage("status", new), {"ok": True, "state": "inactive"})
+
+    def test_scoped_revoke_discards_late_success_and_failure(self):
+        for fail in (False, True):
+            offers = lan.OfflineOffer()
+            grant = offers.manage(CREATE, True)
+            def run():
+                control = {"offerId": grant["offerId"]}
+                self.assertEqual(offers.manage(dict(control, action="status"), False)["state"], "running")
+                self.assertTrue(offers.manage(dict(control, action="revoke"), False)["revoked"])
+                if fail:
+                    raise ValueError("late failure")
+                return lan._result()
+            with self.assertRaisesRegex(ValueError, "撤销"):
+                offers.redeem({"code": grant["code"]}, run)
+            self.assertFalse(offers.busy)
+
+    def test_status_does_not_extend_or_disclose_the_offer(self):
+        offers = lan.OfflineOffer()
+        with patch.object(lan.time, "monotonic", return_value=100) as tick:
+            grant = offers.manage(CREATE, True)
+            status = {"action": "status", "offerId": grant["offerId"]}
+            for bad in ({"action": "status"}, dict(status, code=grant["code"]),
+                        {"action": "revoke", "offerId": None}, dict(status, offerId="")):
+                with self.assertRaises(ValueError):
+                    offers.manage(bad, True)
+            tick.return_value = 219
+            self.assertEqual(offers.manage(status, True), {"ok": True, "state": "pending"})
+            tick.return_value = 220
+            self.assertEqual(offers.manage(status, True), {"ok": True, "state": "expired"})
+            with self.assertRaises(ValueError):
+                offers.redeem({"code": grant["code"]}, self.fail)
+
     def test_consumption_and_expiry(self):
         offers = lan.OfflineOffer()
         with patch.object(lan.time, "monotonic", return_value=100) as tick:
@@ -175,6 +221,48 @@ class OfflineConsent(unittest.TestCase):
             self.assertEqual(self.post(owner,path,{"confirm":True},origin)[0], 503)
             verify.assert_called_once_with()
 
+    def test_http_revoke_during_execution_hides_both_late_verdicts(self):
+        with contextlib.ExitStack() as stack:
+            helper = load_admin(stack.enter_context(tempfile.TemporaryDirectory()))
+            helper.PASSWORD = ""
+            helper.BROWSER_PROBE = "http://127.0.0.1:18093"
+            helper.BROWSER_PROBE_TOKEN = "test-only"
+            port = stack.enter_context(self.serve(helper.make_http_server("127.0.0.1", 0)))
+            owner = {"Origin": f"http://127.0.0.1:{port}"}
+            path = "/api/browser/lan-offer"
+            for failed in (False, True):
+                rc, grant = self.post(port, path, dict(CREATE, scoped=True), owner)
+                self.assertEqual(rc, 200)
+                entered, finish = threading.Event(), threading.Event()
+                def fixture(*args):
+                    entered.set()
+                    if not finish.wait(timeout=6):
+                        raise ValueError("fixture wait expired")
+                    if failed:
+                        raise ValueError("private failure detail")
+                    return lan._result()
+                responses = []
+                def invoke():
+                    responses.append(self.post(port, "/api/browser/lan-selftest", {"code": grant["code"]}))
+                with patch.object(helper.lan_capability, "run_local_fixture", side_effect=fixture):
+                    thread = threading.Thread(target=invoke, daemon=True)
+                    thread.start()
+                    try:
+                        self.assertTrue(entered.wait(timeout=3))
+                        body = {"offerId": grant["offerId"], "action": "status"}
+                        self.assertEqual(self.post(port, path, body, owner), (200, {"ok": True, "state":"running"}))
+                        self.assertEqual(self.post(port, path, dict(body, action="revoke"), owner),
+                                         (200, {"ok": True, "revoked": True}))
+                    finally:
+                        finish.set()
+                        thread.join(timeout=4)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(len(responses), 1)
+                    self.assertEqual(responses[0][0], 403)
+                    self.assertNotIn("private", json.dumps(responses))
+                    self.assertNotIn("passed", responses[0][1])
+                    self.assertFalse(helper.LAN_OFFER.busy)
+
     def test_end_to_end(self):
         self.exchange(False)
 
@@ -197,8 +285,12 @@ class OfflineConsent(unittest.TestCase):
             offer = "/api/browser/lan-offer"
             invoke = "/api/browser/lan-capability"
             self.assertEqual(self.post(target, offer, CREATE)[0], 403)
-            rc, grant = self.post(target, offer, CREATE, owner)
+            rc, grant = self.post(target, offer, dict(CREATE, scoped=True), owner)
             self.assertEqual(rc, 200)
+            control = {"action":"status", "offerId":grant["offerId"]}
+            self.assertEqual(self.post(target, offer, control)[0], 403)
+            self.assertEqual(self.post(target, offer, {"action":"revoke"}, owner)[0], 400)
+            self.assertEqual(self.post(target, offer, control, owner), (200, {"ok": True, "state":"pending"}))
             body = dict(action="selftest", peer=PEER, confirm=True, code=grant["code"])
             # Redirect only the test fixture’s synthetic peer to the isolated second admin.
             def local_connection(host, port, **kwargs):
@@ -212,6 +304,7 @@ class OfflineConsent(unittest.TestCase):
             rc, report = self.post(source, invoke, body, client)
             self.assertEqual((rc, report), (200, {"ok":True, "scope":"offline_selftest", "passed":True,
                                                    "peer":PEER, "playbackVerified":False}))
+            self.assertEqual(self.post(target, offer, control, owner), (200, {"ok": True, "state":"inactive"}))
             self.assertEqual(self.post(source, invoke, body, client)[0], 400)
             if not real: check.assert_called_once_with()
             self.assertFalse(sender.LAN_CAPABILITY.apply({"action":"status"})["peer"])

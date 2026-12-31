@@ -152,14 +152,47 @@ class OfflineOffer:
         self.failures = 0
         self.generation = 0
         self.busy = False
+        self.offer_id = None
+        self.scoped = False
+
+    def _state(self, offer_id):
+        if self.offer_id != offer_id:
+            return "inactive"
+        if time.monotonic() >= self.expires:
+            self.code = None
+            return "expired"
+        if self.busy:
+            return "running"
+        return "pending" if self.code else "inactive"
 
     def manage(self, body, ready):
         with self.lock:
-            if body == {"action": "revoke"}:
+            if isinstance(body, dict) and set(body) == {"action", "offerId"}:
+                offer_id = body["offerId"]
+                if not isinstance(offer_id, str) or not re.fullmatch("[0-9a-f]{32}", offer_id):
+                    raise ValueError("无效的授权标识。")
+                state = self._state(offer_id)
+                if body["action"] == "status":
+                    return {"ok": True, "state": state}
+                if body["action"] != "revoke":
+                    raise ValueError("无效的授权操作。")
+                if state not in ("pending", "running"):
+                    return {"ok": True, "revoked": False}
                 self.generation += 1
-                self.code = None
+                self.code = self.offer_id = None
+                return {"ok": True, "revoked": True}
+            # Legacy consoles may revoke only a grant created with the old protocol.
+            if body == {"action": "revoke"}:
+                if self.scoped and (self.code or self.busy) and time.monotonic() < self.expires:
+                    raise ValueError("请在生成授权码的页面撤销本次授权。")
+                self.generation += 1
+                self.code = self.offer_id = None
                 return {"ok": True}
-            if body != {"action": "create", "confirm": True} or body.get("confirm") is not True:
+            scoped = isinstance(body, dict) and body.get("scoped") is True
+            expected = {"action": "create", "confirm": True}
+            if scoped:
+                expected["scoped"] = True
+            if body != expected or body.get("confirm") is not True:
                 raise ValueError("需要确认仅允许一次离线自检。")
             if not ready:
                 raise ValueError("需要已配置认证的本机浏览器探针。")
@@ -171,7 +204,10 @@ class OfflineOffer:
             self.failures = 0
             self.code = f"{secrets.randbelow(100000000):08d}"
             self.expires = time.monotonic() + OFFER_TTL
-            return {"ok": True, "code": self.code, "ttl": OFFER_TTL, "scope": SELFTEST_SCOPE}
+            self.scoped = scoped
+            self.offer_id = secrets.token_hex(16)
+            return {"ok": True, "code": self.code, "offerId": self.offer_id,
+                    "ttl": OFFER_TTL, "scope": SELFTEST_SCOPE}
 
     def redeem(self, body, run):
         with self.lock:
@@ -189,13 +225,16 @@ class OfflineOffer:
             generation = self.generation
             self.busy = True
         try:
+            failure = None
             try:
                 result = run()
             except ValueError as exc:
-                raise FixtureFailed() from exc
+                failure = exc
             with self.lock:
                 if generation != self.generation or time.monotonic() >= self.expires:
                     raise ValueError("授权已撤销或过期。")
+                if failure is not None:
+                    raise FixtureFailed() from failure
                 return result
         finally:
             with self.lock:

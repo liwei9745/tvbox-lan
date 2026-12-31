@@ -53,9 +53,11 @@ class OfflinePanel(unittest.TestCase):
         body = r.post_data_json
         self.calls.append(body)
         if body["action"] == "create":
-            return route.fulfill(json=dict(ok=True,code="00123456",ttl=120))
+            return route.fulfill(json=dict(ok=True,code="00123456",ttl=120,scope="offline_selftest",offerId="a"*32))
+        if body["action"] == "status":
+            return route.fulfill(json=dict(ok=True,state="pending"))
         if body["action"] == "revoke":
-            return route.fulfill(json=dict(ok=True))
+            return route.fulfill(json=dict(ok=True,revoked=True))
         return route.fulfill(json=dict(ok=True,passed=True,scope="offline_selftest",peer=body["peer"],playbackVerified=False))
 
     def test_user_must_confirm_and_result_is_not_playback(self):
@@ -75,6 +77,103 @@ class OfflinePanel(unittest.TestCase):
         expect(pin).to_have_value("")
         self.assertEqual(self.calls, [dict(action="selftest", confirm=True, code="00123456", peer="http://192.168.1.20:18080")])
 
+    def _open_offer(self):
+        p = self.page
+        p.goto("http://192.168.1.20:18080/")
+        p.locator("summary").click()
+        p.once("dialog", lambda d: d.accept())
+        p.locator("#lanCreate").click()
+        return p
+
+    def test_status_clears_consumed_code_and_preserves_revoke_during_run(self):
+        p = self.page
+        p.clock.install()
+        states = iter(("running", "inactive"))
+        def control(route):
+            if route.request.post_data_json["action"] != "status":
+                return self.respond(route)
+            self.calls.append(route.request.post_data_json)
+            route.fulfill(json={"ok": True, "state": next(states)})
+        p.route("**/api/browser/lan-offer", control)
+        self._open_offer()
+        expect(p.locator("strong")).to_have_text("00123456")
+        p.clock.fast_forward(3100)
+        expect(p.locator("strong")).to_have_text("")
+        expect(p.locator("[role=status]")).to_contain_text("进行中")
+        expect(p.locator("#lanRevoke")).to_be_enabled()
+        expect(p.locator("#lanCreate")).to_be_disabled()
+        p.clock.fast_forward(3100)
+        expect(p.locator("[role=status]")).to_contain_text("失效")
+        expect(p.locator("#lanCreate")).to_be_enabled()
+        p.locator("summary").click()
+        p.clock.fast_forward(125000)
+        self.assertEqual(self.calls[1:], [{"action":"status", "offerId":"a"*32}] * 2)
+
+    def test_closed_while_creating_never_redisplays_the_code(self):
+        p = self.page
+        pending = []
+        def defer(route):
+            if route.request.post_data_json["action"] == "create":
+                pending.append(route)
+            else:
+                self.respond(route)
+        p.route("**/api/browser/lan-offer", defer)
+        self._open_offer()
+        expect(p.locator("[role=status]")).to_contain_text("正在申请")
+        p.locator("summary").click()
+        p.locator("summary").click()
+        self.assertEqual(len(pending), 1)
+        self.respond(pending[0])
+        expect(p.locator("[role=status]")).to_contain_text("已撤销")
+        expect(p.locator("strong")).to_have_text("")
+        self.assertEqual(self.calls[-1], {"action":"revoke", "offerId":"a"*32})
+
+    def test_revoke_failure_keeps_retry_bound_to_original_offer(self):
+        p = self.page
+        attempts = []
+        def handler(route):
+            body = route.request.post_data_json
+            if body.get("action") != "revoke":
+                return self.respond(route)
+            attempts.append(body)
+            if len(attempts) == 1:
+                return route.fulfill(json={"ok": False})
+            route.fulfill(json={"ok": True, "revoked": False})
+        p.route("**/api/browser/lan-offer", handler)
+        self._open_offer()
+        expect(p.locator("strong")).to_have_text("00123456")
+        p.on("dialog", lambda d: d.accept())
+        p.locator("#lanRevoke").click()
+        expect(p.locator("strong")).to_have_text("")
+        expect(p.locator("[role=status]")).to_contain_text("撤销未确认")
+        expect(p.locator("#lanCreate")).to_be_disabled()
+        p.locator("#lanRevoke").click()
+        expect(p.locator("[role=status]")).to_contain_text("无需撤销")
+        expect(p.locator("#lanCreate")).to_be_enabled()
+        self.assertEqual(attempts, [{"action":"revoke", "offerId":"a"*32}] * 2)
+
+    def test_expiry_clears_pending_code_even_with_stalled_status(self):
+        p = self.page
+        p.clock.install()
+        pending = []
+        def defer(route):
+            if route.request.post_data_json["action"] == "status":
+                pending.append(route)
+            else:
+                self.respond(route)
+        p.route("**/api/browser/lan-offer", defer)
+        self._open_offer()
+        expect(p.locator("strong")).to_have_text("00123456")
+        with p.expect_request("**/api/browser/lan-offer"):
+            p.clock.fast_forward(3100)
+        p.clock.fast_forward(120000)
+        expect(p.locator("[role=status]")).to_contain_text("到期")
+        self.assertEqual(len(pending), 1)
+        pending[0].fulfill(json={"ok": True, "state": "running"})
+        p.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(p.locator("strong")).to_have_text("")
+        expect(p.locator("[role=status]")).to_contain_text("到期")
+
     def test_helper_only_and_collapse_revokes(self):
         p = self.page
         p.goto("http://192.168.1.20:18080/")
@@ -87,7 +186,7 @@ class OfflinePanel(unittest.TestCase):
         p.locator("summary").click()
         expect(p.locator("strong")).to_have_text("")
         expect(p.locator("[role=status]")).to_contain_text("已撤销")
-        self.assertEqual(self.calls, [dict(action="create",confirm=True),dict(action="revoke")])
+        self.assertEqual(self.calls, [dict(action="create",confirm=True,scoped=True),dict(action="revoke",offerId="a"*32)])
 
 
 if __name__ == "__main__":

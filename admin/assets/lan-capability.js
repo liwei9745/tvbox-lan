@@ -52,39 +52,86 @@ function mountOffer(host){
   host.appendChild(panel);
   const [create, revoke] = panel.querySelectorAll("button");
   const display = panel.querySelector("strong"), note = panel.querySelector("[role=status]");
-  let timer, outstanding = false;
-  function clear(){
-    clearTimeout(timer); display.textContent = ""; outstanding = false;
-    create.disabled = false;
+  let current = null;
+  revoke.disabled = true;
+  function clear(grant, message){
+    if(current !== grant) return;
+    clearTimeout(grant.expiry); clearTimeout(grant.poll);
+    display.textContent = ""; note.textContent = message;
+    create.disabled = false; revoke.disabled = true; current = null;
     window.removeEventListener("hashchange", leave);
     window.removeEventListener("pagehide", leave);
   }
-  async function cancel(){
-    clear(); create.disabled = revoke.disabled = true;
-    try{
-      await api("/api/browser/lan-offer", {action:"revoke"});
-      note.textContent = "已撤销本机的一次性授权。";
-    }catch(_){ note.textContent = "撤销未确认，请重试或等授权到期。"; }
-    finally{ create.disabled = revoke.disabled = false; }
+  // Silent same-origin management. A pagehide revoke may outlive the document.
+  async function control(action, grant){
+    const response = await fetch("/api/browser/lan-offer", {
+      method:"POST", mode:"same-origin", redirect:"error", keepalive:action === "revoke",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action, offerId:grant.id})
+    });
+    if(!response.ok) throw Error();
+    return response.json();
   }
-  function leave(){ if(outstanding) void cancel(); }
+  async function cancel(grant){
+    if(current !== grant || grant.cancelling) return;
+    grant.left = true; display.textContent = "";
+    clearTimeout(grant.poll);
+    if(!grant.id) return; // Creation still pending. Its response will revoke this ID.
+    grant.cancelling = true; revoke.disabled = true;
+    note.textContent = "正在撤销本次授权…";
+    try{
+      const r = await control("revoke", grant);
+      if(r.ok !== true || typeof r.revoked !== "boolean") throw Error();
+      clear(grant, r.revoked ? "已撤销本次授权。" : "本次授权已失效，无需撤销。");
+    }catch(_){
+      if(current !== grant) return;
+      grant.cancelling = false; revoke.disabled = false;
+      note.textContent = "撤销未确认，请重试或等授权到期。";
+    }
+  }
+  function leave(){ if(current) void cancel(current); }
+  async function inspectOffer(grant){
+    if(current !== grant || grant.left) return;
+    if(!panel.isConnected || !panel.open) return cancel(grant);
+    try{
+      const r = await control("status", grant);
+      if(current !== grant || grant.left) return;
+      if(r.ok !== true) throw Error();
+      if(r.state === "inactive") return clear(grant, "授权码已使用或失效。");
+      if(r.state === "expired") return clear(grant, "授权码已到期。");
+      if(r.state === "running"){
+        display.textContent = "";
+        note.textContent = "授权码已使用，离线自检进行中。撤销可丢弃尚未返回的结果。";
+      }else if(r.state !== "pending") throw Error();
+      grant.poll = setTimeout(() => inspectOffer(grant), 3000);
+    }catch(_){
+      if(current === grant && !grant.left) await cancel(grant);
+    }
+  }
   panel.ontoggle = () => { if(!panel.open) leave(); };
-  revoke.onclick = () => { if(confirm("撤销本机当前的离线自检授权码？")) void cancel(); };
+  revoke.onclick = () => { if(current && confirm("撤销本次离线自检授权？")) void cancel(current); };
   create.onclick = async () => {
-    if(create.disabled || !confirm("允许持码设备在 2 分钟内请求一次离线自检？")) return;
+    if(current || !confirm("允许持码设备在 2 分钟内请求一次离线自检？")) return;
+    const grant = {started:Date.now()}; current = grant;
     create.disabled = revoke.disabled = true;
+    window.addEventListener("hashchange", leave);
+    window.addEventListener("pagehide", leave);
     note.textContent = "正在申请授权码…";
     try{
-      const r = await api("/api/browser/lan-offer", {action:"create", confirm:true});
+      const r = await api("/api/browser/lan-offer", {action:"create", confirm:true, scoped:true});
+      if(r.ok !== true || typeof r.offerId !== "string" || !/^[0-9a-f]{32}$/.test(r.offerId))
+        throw Error("无法确认授权标识，请更新协助端或等待授权到期。");
+      grant.id = r.offerId;
+      const remaining = r.ttl * 1000 - Math.max(0, Date.now() - grant.started);
+      if(!Number.isInteger(r.ttl) || r.ttl < 1 || r.ttl > 120 || remaining <= 0 ||
+        r.scope !== "offline_selftest" || typeof r.code !== "string" || !/^[0-9]{8}$/.test(r.code))
+        return cancel(grant);
+      grant.expiry = setTimeout(() => clear(grant, "授权码已到期。"), remaining);
+      if(grant.left || !panel.isConnected || !panel.open) return cancel(grant);
       revoke.disabled = false;
-      if(!panel.isConnected || !panel.open){ await cancel(); return; }
-      if(!/^[0-9]{8}$/.test(r.code)) throw Error("授权码无效");
-      outstanding = true;
-      window.addEventListener("hashchange", leave);
-      window.addEventListener("pagehide", leave);
       display.textContent = r.code; note.textContent = "两分钟内可使用一次，使用后立即失效。";
-      timer = setTimeout(() => { clear(); note.textContent = "授权码已到期。"; }, r.ttl * 1000);
-    }catch(e){ clear(); revoke.disabled = false; note.textContent = e.message; }
+      grant.poll = setTimeout(() => inspectOffer(grant), 3000);
+    }catch(e){ clear(grant, e.message); }
   };
 }
 

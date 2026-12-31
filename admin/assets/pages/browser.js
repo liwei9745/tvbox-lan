@@ -2,7 +2,7 @@
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261230z5";
-import { mountLanCapability } from "../lan-capability.js?v=20261230z4";
+import { mountLanCapability } from "../lan-capability.js?v=20261231d";
 
 const ERR_LABEL = {
   OK: "成功",
