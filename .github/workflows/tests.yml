@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      gecko_spike:
+        description: "Run isolated GeckoView loopback spike (large manual experiment)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -89,6 +94,10 @@ jobs:
         run: python -B tests/test_android_manifest_fixture.py -v
       - name: Verify Android Node settings and detection center
         run: python -B tests/stage_mobile_smoke.py --bundled-chromium
+  gecko-spike:
+    if: github.event_name == 'workflow_dispatch' && inputs.gecko_spike == true
+    uses: ./.github/workflows/android-gecko-spike.yml
+
   js-syntax:
     runs-on: ubuntu-latest
     steps:

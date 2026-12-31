@@ -22,6 +22,6 @@ x86_64 AAR 声明文件大小 81,087,060 字节；不是 APK 增量。实验 APK
 
 ## 运行方式（仅 GitHub 托管 runner）
 
-在开发分支手动执行 `gh workflow run android-gecko-spike.yml --ref feat/browser-runtime-gates`。工作流安装 Android 35 工具链、Gradle 8.7，于独立目录执行 `gradle assembleDebug`，随后验证 APK 包名不是正式应用，创建空白 API 30 x86_64 AVD、开启飞行模式安装并启动，读取 `run-as` 结果、截图和系统 WebView provider 记录，退出时终止模拟器。普通推送不执行本实验，也不产生正式发行。
+新工作流在合入默认分支前不能直接按文件名调度，因此开发分支通过现有手动入口按需调用：`gh workflow run tests.yml --ref feat/browser-runtime-gates -f gecko_spike=true`。普通推送不会把 `gecko_spike` 设为 true，不调用本实验；合入默认分支后也可直接手动调度 `android-gecko-spike.yml`。工作流安装 Android 35 工具链、Gradle 8.7，于独立目录执行 `gradle assembleDebug`，随后验证 APK 包名不是正式应用，创建空白 API 30 x86_64 AVD、开启飞行模式安装并启动，读取 `run-as` 结果、截图和系统 WebView provider 记录，退出时终止模拟器。普通推送不执行本实验，也不产生正式发行。
 
 静态契约：`python -B tests/test_geckoview_spike.py`。Java 源码可在临时目录以 `android-35/android.jar` 和 AAR 的 `classes.jar` 编译；实际加载、渲染与 JS 结果只能由模拟器产出。
