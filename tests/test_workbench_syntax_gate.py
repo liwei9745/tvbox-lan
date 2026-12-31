@@ -1,4 +1,4 @@
-"""Phase 16 gate: workbench scripts are parsed before browser smoke."""
+"""Phase 16 gate: workbench scripts are parsed before browser smoke starts."""
 import unittest
 from pathlib import Path
 
@@ -26,6 +26,7 @@ class WorkbenchSyntaxGateTests(unittest.TestCase):
     def test_browser_smoke_runs_responsive_suites(self):
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf8")
         job = workflow.split("  browser-smoke:", 1)[1].split("  gecko-spike:", 1)[0]
+        self.assertIn("needs: js-syntax", job)
         for name in ("test_responsive_p0_ui.py", "test_responsive_p1_ui.py", "test_responsive_p2_ui.py"):
             self.assertIn(name, job)
         self.assertNotIn("continue-on-error", job)
