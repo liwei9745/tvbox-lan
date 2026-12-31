@@ -24,6 +24,7 @@ final class FixtureServer {
             + "<BaseURL>segment.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>";
     private static final String HTML_ERROR = "<!doctype html><html><body>Not a playlist</body></html>";
     private static final String[] REQUIRED = {"probe.html", "index.m3u8", "manifest.mpd", "fake.m3u8", "denied.m3u8"};
+    private static final int PORT = 46761;
 
     private final byte[] html;
     private final ServerSocket listener;
@@ -40,7 +41,8 @@ final class FixtureServer {
             while ((count = in.read(block)) != -1) buffer.write(block, 0, count);
             html = buffer.toByteArray();
         }
-        listener = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+        // Fixed only for this loopback experiment so the extension can pin exact URLs.
+        listener = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"));
         acceptor = new Thread(this::serve, "gecko-fixture-http");
         acceptor.setDaemon(true);
     }
@@ -108,6 +110,13 @@ final class FixtureServer {
     private void respond(OutputStream output, String method, String path) throws IOException {
         if ("favicon.ico".equals(path)) {
             respond(output, 204, "No Content", "text/plain", new byte[0]);
+            return;
+        }
+        if ("blocked.m3u8".equals(path)) {
+            // Reachable over loopback but intentionally absent from the extension allowlist.
+            // Returning valid HLS exposes a missing policy without relying on DNS failure.
+            synchronized (this) { unexpected++; }
+            respond(output, 200, "OK", "application/vnd.apple.mpegurl", HLS.getBytes(StandardCharsets.UTF_8));
             return;
         }
         if (!"GET".equals(method) || !isRequired(path)) {

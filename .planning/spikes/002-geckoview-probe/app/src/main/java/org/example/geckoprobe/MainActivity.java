@@ -11,29 +11,40 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.WebExtension;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-/** Standalone experiment: bundled GeckoView renders only a loopback fixed fixture. */
+/** Standalone experiment: bundled GeckoView plus a fixed allowlist extension. */
 public final class MainActivity extends Activity {
     private static final String TAG = "GeckoProbe";
     private static final String RESULT = "result.txt";
+    private static final String EXTENSION_LOCATION = "resource://android/assets/probe-extension/";
+    private static final String EXTENSION_ID = "probe-policy@example.com";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object gate = new Object();
+    private final Object policyGate = new Object();
     private final Runnable timeout = () -> finishProbe("timeout", "");
     private GeckoRuntime runtime;
     private GeckoSession session;
     private FixtureServer server;
     private TextView status;
-    private long startedAt;
-    private boolean finished;
+    private volatile long startedAt;
+    private volatile boolean finished;
+    private volatile boolean policyReady;
+    private volatile boolean blockedReported;
+    private volatile boolean pageStarted;
+    private volatile boolean pagePassed;
+    private volatile String pageUserAgent = "";
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -62,17 +73,36 @@ public final class MainActivity extends Activity {
                     if (title == null || !title.startsWith("gecko-")) return;
                     int separator = title.indexOf('|');
                     String state = separator < 0 ? title.substring(6) : title.substring(6, separator);
-                    if ("pass".equals(state) || "fail".equals(state)) {
-                        finishProbe(state, separator < 0 ? "" : title.substring(separator + 1));
+                    String ua = separator < 0 ? "" : title.substring(separator + 1);
+                    if ("pass".equals(state)) {
+                        pageUserAgent = ua;
+                        pagePassed = true;
+                        maybeComplete();
+                    } else if ("fail".equals(state)) {
+                        finishProbe("fail", ua);
                     }
                 }
                 @Override public void onCrash(GeckoSession source) { finishProbe("crash", ""); }
             });
             session.open(runtime);
             view.setSession(session);
-            status.setText("GeckoView " + version() + "\nstatus=starting\nrequests=none\nUA=pending");
-            session.loadUri(server.origin() + "/probe.html");
-            main.postDelayed(timeout, 60000);
+            status.setText("GeckoView " + version() + "\nstatus=starting\npolicy=installing");
+            runtime.getWebExtensionController().ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
+                    .accept(extension -> {
+                        extension.setMessageDelegate(new WebExtension.MessageDelegate() {
+                            @Override public GeckoResult<Object> onMessage(String nativeApp, Object message, WebExtension.MessageSender sender) {
+                                onPolicyMessage(message);
+                                return null;
+                            }
+                        }, "browser");
+                        main.postDelayed(() -> {
+                            if (!pageStarted) finishProbe("policy-timeout", "");
+                        }, 20000);
+                    }, error -> {
+                        Log.e(TAG, "policy install failed: " + (error == null ? "unknown" : error.getClass().getSimpleName()));
+                        finishProbe("policy-error", "");
+                    });
+            main.postDelayed(timeout, 90000);
         } catch (Throwable error) {
             Log.e(TAG, "start failed: " + error.getClass().getSimpleName());
             finishProbe("engine-error", "");
@@ -84,6 +114,48 @@ public final class MainActivity extends Activity {
         catch (Throwable error) { return "unknown"; }
     }
 
+    private void onPolicyMessage(Object message) {
+        if (!(message instanceof JSONObject)) return;
+        JSONObject data = (JSONObject) message;
+        String kind = data.optString("type", "");
+        if ("ready".equals(kind)) {
+            boolean first;
+            synchronized (policyGate) {
+                first = !policyReady;
+                policyReady = true;
+            }
+            if (first) startPage();
+        } else if ("blocked".equals(kind)) {
+            String host = data.optString("host", "");
+            String port = data.optString("port", "");
+            String path = data.optString("path", "");
+            if ("127.0.0.1".equals(host) && "46761".equals(port) && "/blocked.m3u8".equals(path)) {
+                blockedReported = true;
+                Log.i(TAG, "policy blocked path=/blocked.m3u8 via webRequest");
+                maybeComplete();
+            }
+        }
+    }
+
+    private void startPage() {
+        synchronized (policyGate) {
+            if (pageStarted || finished) return;
+            pageStarted = true;
+        }
+        main.post(() -> {
+            if (isFinishing() || isDestroyed() || finished) return;
+            status.setText("GeckoView " + version() + "\nstatus=starting\npolicy=exact-allowlist");
+            session.loadUri(server.origin() + "/probe.html");
+        });
+    }
+
+    private void maybeComplete() {
+        synchronized (policyGate) {
+            if (finished || !pageStarted || !pagePassed || !blockedReported) return;
+        }
+        finishProbe("pass", pageUserAgent);
+    }
+
     private void finishProbe(String manifest, String userAgent) {
         synchronized (gate) {
             if (finished) return;
@@ -91,18 +163,21 @@ public final class MainActivity extends Activity {
         }
         main.removeCallbacks(timeout);
         boolean requestsOk = server != null && server.complete();
-        String outcome = "pass".equals(manifest) && !requestsOk ? "evidence-mismatch" : manifest;
+        boolean policyOk = blockedReported;
+        String outcome = "pass".equals(manifest) ? (requestsOk && policyOk ? "pass" : "evidence-mismatch") : manifest;
         String ua = userAgent == null ? "" : userAgent.replace('\r', ' ').replace('\n', ' ');
         String requested = server == null ? "" : server.summary();
         int unexpected = server == null ? 0 : server.unexpected();
         long elapsed = Math.max(0, SystemClock.elapsedRealtime() - startedAt);
         String text = "engine=geckoview\nversion=" + version() + "\nstatus=" + outcome
                 + "\nmanifest=" + manifest + "\nrequestsOk=" + requestsOk
+                + "\npolicyReady=" + policyReady + "\npolicyBlocked=" + policyOk
                 + "\nunexpected=" + unexpected + "\nrequested=" + requested
                 + "\nelapsedMs=" + elapsed + "\nuserAgent=" + ua + "\n";
         // Publish the UI update before exposing the result file to the host test.
         showStatus("GeckoView " + version() + "\nstatus=" + outcome
-                + "\nrequests=" + requested + "\n" + elapsed + " ms");
+                + "\nrequests=" + requested + "\npolicy=" + (policyOk ? "blocked-unlisted" : "unconfirmed")
+                + "\n" + elapsed + " ms");
         Log.i(TAG, text.replace('\n', ' '));
         try (FileOutputStream out = openFileOutput(RESULT, MODE_PRIVATE)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));

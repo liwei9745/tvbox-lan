@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "TVBox offline probe policy experiment",
+  "version": "1.0.0",
+  "description": "Exact URL allowlist for a fixed loopback fixture. Experiment only.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "probe-policy@example.com"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  }
+}

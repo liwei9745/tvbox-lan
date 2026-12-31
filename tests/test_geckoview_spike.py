@@ -1,6 +1,7 @@
 """Static contracts for the manual GeckoView experiment; does not treat it as shipping support."""
 import base64
 import hashlib
+import json
 from pathlib import Path
 import unittest
 
@@ -54,6 +55,27 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         for target in ("/index.m3u8", "/manifest.mpd", "/fake.m3u8", "/denied.m3u8"):
             self.assertIn(target, script)
 
+    def test_builtin_extension_pins_exact_loopback_paths(self):
+        root = SPIKE / "app/src/main/assets/probe-extension"
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf8"))
+        background = (root / "background.js").read_text(encoding="utf8")
+        self.assertEqual(manifest["manifest_version"], 2)
+        self.assertEqual(manifest["browser_specific_settings"]["gecko"]["id"], "probe-policy@example.com")
+        for permission in ("webRequest", "webRequestBlocking", "<all_urls>", "nativeMessaging", "geckoViewAddons"):
+            self.assertIn(permission, manifest["permissions"])
+        self.assertEqual(manifest["background"]["scripts"], ["background.js"])
+        self.assertIn("const ORIGIN = \"http://127.0.0.1:46761\";", background)
+        self.assertIn("if (ALLOWED.has(details.url)) return {};", background)
+        self.assertIn("return {cancel: true};", background)
+        self.assertIn('send({type: "blocked"', background)
+        self.assertIn('send({type: "ready"})', background)
+        self.assertIn("/blocked.m3u8", (SPIKE / "app/src/main/assets/probe.html").read_text(encoding="utf8"))
+        self.assertNotIn('ORIGIN + "/blocked.m3u8"', background)
+        native = (SPIKE / "app/src/main/java/org/example/geckoprobe/MainActivity.java").read_text(encoding="utf8")
+        self.assertIn("ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)", native)
+        self.assertIn('"/blocked.m3u8".equals(path)', native)
+        self.assertIn("requestsOk && policyOk", native)
+
     def test_native_experiment_uses_a_private_gecko_session_and_fixed_resources(self):
         java = (SPIKE / "app/src/main/java/org/example/geckoprobe/MainActivity.java").read_text(encoding="utf8")
         fixture = (SPIKE / "app/src/main/java/org/example/geckoprobe/FixtureServer.java").read_text(encoding="utf8")
@@ -61,7 +83,8 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("GeckoRuntime.create(", java)
         self.assertIn("session.loadUri(server.origin() + \"/probe.html\")", java)
         self.assertIn("InetAddress.getByName(\"127.0.0.1\")", fixture)
-        self.assertIn("new ServerSocket(0, 16,", fixture)
+        self.assertIn("new ServerSocket(PORT, 16,", fixture)
+        self.assertIn("private static final int PORT = 46761;", fixture)
         for forbidden in ("addJavascriptInterface(", "setWebContentsDebuggingEnabled(", "loadUrl(",
                            "WebView", "getIntent().getData"):
             self.assertNotIn(forbidden, java.split("public final class MainActivity", 1)[1])
@@ -83,6 +106,9 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("trap cleanup EXIT", script)
         self.assertIn("org.example.geckoprobe", script)
         self.assertIn("package: name='org.example.geckoprobe'", script)
+        self.assertIn("policyReady=true", script)
+        self.assertIn("policyBlocked=true", script)
+        self.assertIn("policy=blocked-unlisted", script)
         self.assertIn("uiautomator dump", script)
         self.assertIn("sleep 3", script)
         self.assertIn("dumpsys meminfo -s", script)

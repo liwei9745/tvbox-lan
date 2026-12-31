@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; script-src 'sha256-X5qwSDUfvpRrZD+3/Pv65+5dVKg0hXQ3ZsOew0MnJYo='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; script-src 'sha256-zQepSzwyWzc84LmnND/tl77m/H/b9kzsmuKcNPsbANA='; base-uri 'none'; form-action 'none'">
 <title>gecko-wait</title>
 <style>body{margin:0;padding:40px;background:#101720;color:#edf2f7;font:28px/1.5 sans-serif}h1{font-size:46px;line-height:1.2;margin:0 0 28px}p{font-size:22px;color:#9adfb0;overflow-wrap:anywhere}</style>
 <main><h1 id="result">GeckoView fixture: running</h1><p id="detail">checking fixed loopback responses…</p></main>
@@ -31,12 +31,15 @@
     if (r.status !== status) throw new Error("unexpected status");
     return r.text();
   }
+  let blocked = false;
+  try { await fetch("/blocked.m3u8", {credentials: "omit", cache: "no-store", redirect: "error"}); }
+  catch (_) { blocked = true; }
   try {
     const [hls, dash, fake] = await Promise.all([
       read("/index.m3u8", 200), read("/manifest.mpd", 200),
       read("/fake.m3u8", 200), read("/denied.m3u8", 403)
     ]);
-    const ok = isHls(hls) && isDash(dash) && /<html[\s>]/i.test(fake) && !isHls(fake);
+    const ok = blocked && isHls(hls) && isDash(dash) && /<html[\s>]/i.test(fake) && !isHls(fake);
     state.manifestState = ok ? "pass" : "fail";
   } catch (_) {
     state.manifestState = "fail";
@@ -44,7 +47,7 @@
   const marker = document.getElementById("result");
   if (marker) marker.textContent = "GeckoView fixture: " + state.manifestState.toUpperCase();
   const detail = document.getElementById("detail");
-  if (detail) detail.textContent = navigator.userAgent + " · " + location.origin;
+  if (detail) detail.textContent = navigator.userAgent + " · policy blocked: " + blocked + " · " + location.origin;
   document.title = "gecko-" + state.manifestState + "|" + navigator.userAgent;
 })();
 </script>
