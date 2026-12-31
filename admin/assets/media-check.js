@@ -82,8 +82,9 @@ function mount(holder){
   let bridge = window.TVBoxAndroid;
   if(holder.childElementCount ||
      !["startMediaCheck", "mediaCheckStatus", "cancelMediaCheck"].every(k => typeof bridge?.[k] === "function")) return;
-  holder.innerHTML = '<div class="row" style="margin-top:12px;gap:10px"><button class="btn ghost sm" type="button">本机 WebView 自检</button>' +
-    '<span class="hint" role="status">仅检查内置静音样例，不联网、不检测你的源。</span></div>';
+  // WebView 83 lacks flex gap. Keep the halo clear even when the status wraps.
+  holder.innerHTML = '<div class="row" style="gap:0"><button class="btn ghost sm" type="button" style="margin:12px 16px 0 0">本机 WebView 自检</button>' +
+    '<span class="hint" role="status" style="margin-top:12px">仅检查内置静音样例，不联网、不检测你的源。</span></div>';
   const button = holder.querySelector("button"), note = holder.querySelector("[role=status]");
   let timer = null;
   function finish(text, cancel = false){

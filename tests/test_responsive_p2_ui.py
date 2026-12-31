@@ -252,6 +252,13 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.wait_for_function("document.querySelector('#nativeMediaCheck').textContent.includes('自检通过')")
         self.assertIn("未验证实际源播放", holder.inner_text())
         self.assertIn("83.0.4103.106", holder.inner_text())
+        # WebView 83 ignores flex gap. The focus halo must not cover the first glyph.
+        page.add_style_tag(content="#nativeMediaCheck .row { gap: 0 !important; }")
+        self.assertTrue(holder.evaluate("""el => {
+            const button = el.querySelector("button").getBoundingClientRect();
+            const note = el.querySelector("[role=status]").getBoundingClientRect();
+            return note.left - button.right >= 10 || note.top - button.bottom >= 10;
+        }"""))
         self.assertTrue(page.locator("#btnSniff").is_disabled())
         button.press("Enter")
         button.press("Enter")
