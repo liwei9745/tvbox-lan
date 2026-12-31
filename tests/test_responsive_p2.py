@@ -13,9 +13,9 @@ def read(rel):
 class P2StaticContractTests(unittest.TestCase):
     def test_tv_10foot_layer_and_load_order(self):
         app = read("admin/app.html")
-        order = ["touch.css?v=20261231c", "tv.css?v=20261231a"]
+        order = ["touch.css?v=20261231c", "tv.css?v=20261231b"]
         self.assertLess(app.index(order[0]), app.index(order[1]))
-        self.assertIn("tv.css?v=20261231a", app)
+        self.assertIn("tv.css?v=20261231b", app)
         tv = read("admin/assets/tv.css")
         for needle in (
             "--tap-min:56px", "--tv-fs-body:20px", "--tv-pad:40px",
@@ -45,7 +45,7 @@ class P2StaticContractTests(unittest.TestCase):
             "html.tv-mode .tv-action-more{display:inline-flex}",
             "html.tv-mode .tv-secondary{display:none}",
             "html.tv-mode .tv-only{display:flex}",
-            "html.tv-mode #resBody>tr:nth-child(n+9){display:none}",
+            "html.tv-mode #resBody>tr:not(.tv-page-current){display:none}",
             "html.tv-mode #libGrid .lib-card:nth-child(n+7){display:none}",
             "html.tv-mode #libGrid.tv-show-all .lib-card{display:flex}",
             "html.tv-mode .tv-actions-open .tv-secondary{display:inline-flex}",
@@ -81,9 +81,9 @@ class P2StaticContractTests(unittest.TestCase):
 
     def test_stage_library_tv_simplification_wiring(self):
         stage = read("admin/assets/pages/stage.js")
-        for needle in ("tv-secondary", "data-tv-more", "tvShowAllRows", "syncTvRowTools(items.length)", "syncTvRowTools(0)", "tv-show-all", "显示全部（"):
+        for needle in ("tv-secondary", "data-tv-more", "tvRowsTools", "applyTvRowPage()", "TV_ROWS", "tv-page-current"):
             self.assertIn(needle, stage)
-        # Old behavior (400 rows) preserved as upper bound; TV default is 8 via CSS.
+        # Old behavior (400 rows) preserved as upper bound; TV pages 4 rows via CSS class.
         self.assertIn("items.slice(0, 400)", stage)
         lib = read("admin/assets/pages/library.js")
         for needle in ("tv-secondary", "data-tv-more", "tvShowAllLib", "syncTvLibTools(items.length)", "tv-show-all", "n > 6"):
@@ -92,7 +92,7 @@ class P2StaticContractTests(unittest.TestCase):
         for needle in ("data-tv-actions", "tv-secondary", "data-tv-more", "tvShowAllClients", "syncTvClientsTools(rows.length)", "n > 2"):
             self.assertIn(needle, clients)
         tv = read("admin/assets/tv.css")
-        for needle in ("#libGrid .lib-card:nth-child(n+7)", "#resBody>tr:nth-child(n+9)", "#cliRows>div:nth-child(n+3)"):
+        for needle in ("#libGrid .lib-card:nth-child(n+7)", "#resBody>tr:not(.tv-page-current)", "#cliRows>div:nth-child(n+3)"):
             self.assertIn(needle, tv)
 
     def test_tv_focus_guidance_primary_actions_and_clients_autofocus(self):

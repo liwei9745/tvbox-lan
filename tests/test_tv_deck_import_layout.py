@@ -37,12 +37,12 @@ class TvDeckImportLayoutTests(unittest.TestCase):
                        '.tv-more-item.on{',
                        'html.tv-mode .tv-action-more{display:inline-flex}',
                        'html.tv-mode .tv-secondary{display:none}',
-                       'html.tv-mode #resBody>tr:nth-child(n+9){display:none}',
+                       'html.tv-mode #resBody>tr:not(.tv-page-current){display:none}',
                        'html.tv-mode #libGrid .lib-card:nth-child(n+7){display:none}',
                        'html.tv-mode .help-grid{grid-template-columns:minmax(0,1fr)'):
             self.assertIn(needle, tv)
         app = (ROOT / 'admin/app.html').read_text(encoding='utf-8')
-        self.assertIn('tv.css?v=20261231a', app)
+        self.assertIn('tv.css?v=20261231b', app)
         self.assertIn('[data-tv-more]', app)
 
     def test_import_primary_actions_are_left_and_presets_are_uniform_grid(self):

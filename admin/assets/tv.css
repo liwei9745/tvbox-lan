@@ -207,13 +207,13 @@ html.tv-mode .tv-action-more{display:inline-flex}
 html.tv-mode .tv-secondary{display:none}
 html.tv-mode .tv-actions-open .tv-secondary{display:inline-flex}
 html.tv-mode .tv-only{display:flex}
+html.tv-mode .tv-list-tools[hidden]{display:none!important}
 html.tv-mode .tv-list-tools{align-items:center;justify-content:center;gap:16px;margin-top:20px;flex-wrap:wrap}
 html.tv-mode .tv-list-tools .hint{font-size:16px}
 html.tv-mode .tv-list-tools .btn{min-height:56px;font-size:19px}
 
-/* 检测中心：默认显示前 8 行；点击“显示全部”展开，再点收起。 */
-html.tv-mode #resBody>tr:nth-child(n+9){display:none}
-html.tv-mode #resCard.tv-show-all #resBody>tr{display:table-row}
+/* 检测中心：TV 分页，只显示当前页 4 行。 */
+html.tv-mode #resBody>tr:not(.tv-page-current){display:none}
 
 /* 客户端订阅：行/卡片更宽松；首页包次要操作折叠。 */
 html.tv-mode #cliRows>div:nth-child(n+3){display:none}

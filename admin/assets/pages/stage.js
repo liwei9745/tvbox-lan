@@ -32,6 +32,8 @@ let QUICK_TIMER = null;
 let QUICK_DEVICE_PENDING = false;
 let DEVICE_BATCH_RUNNING = false;
 let ADV_OPEN = false;
+const TV_ROWS = 4;
+let ROWS_PAGE = 0;
 const JS_PRECHECKS = new Map();
 
 function readState(){
@@ -227,7 +229,7 @@ async function networkCheck(button){
   finally{ button.disabled = false; }
 }
 
-export default async function stagePage(root){
+export default async function stagePage(root, tvReady){
   clearTimeout(QUICK_TIMER);
   readState();
   root.innerHTML =
@@ -361,11 +363,17 @@ export default async function stagePage(root){
     '<div class="card" id="resCard">' +
       '<div class="row">' +
         "<b>检测结果</b>" +
-        '<input type="search" id="resQ" data-tv-down="#resBody tr:first-child [data-check]:enabled, #resBody tr:first-child .tv-action-more" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
+        '<input type="search" id="resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
         '<span class="hint" id="resCount"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
-      '<div class="tv-list-tools tv-only"><span class="hint" id="tvRowsHint"></span><button class="btn ghost" type="button" id="tvShowAllRows" aria-expanded="false">显示全部</button></div>' +
+      '<div class="tv-list-tools tv-only" id="tvRowsTools" role="group" aria-label="检测结果翻页" hidden>' +
+        '<span class="hint" id="tvRowsHint" role="status"></span>' +
+        '<button class="btn ghost sm" type="button" data-page="first" data-tv-up="#resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more">首页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="-1" data-tv-up="#resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more">上一页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="1" data-tv-up="#resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more">下一页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="last" data-tv-up="#resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more">末页</button>' +
+      '</div>' +
       '<div class="scroll">' +
         '<table class="tbl" aria-label="检测结果"><thead><tr><th scope="col">源</th><th scope="col">状态</th><th scope="col">说明</th><th scope="col">操作</th></tr></thead>' +
         '<tbody id="resBody"></tbody></table>' +
@@ -727,15 +735,16 @@ export default async function stagePage(root){
   $("#fltLocation").addEventListener("change", () => { FLT_LOCATION = $("#fltLocation").value; writeState(); paintRows(); });
   $("#provReset").addEventListener("click", () => { FLT_DATE = ""; FLT_FROM = ""; FLT_URL = ""; FLT_KIND = ""; FLT_LOCATION = ""; $("#fltLocation").value = ""; $("#fltDate").value = ""; $("#fltFrom").value = ""; $("#fltUrl").value = ""; $("#fltKind").value = ""; writeState(); paintRows(); });
 
-  const tvShowRows = $("#tvShowAllRows");
-  if(tvShowRows) tvShowRows.addEventListener("click", () => {
-    const card = $("#resCard"); if(!card) return;
-    const open = card.classList.toggle("tv-show-all");
-    const n = tvShowRows.dataset.count || "";
-    tvShowRows.setAttribute("aria-expanded", open ? "true" : "false");
-    tvShowRows.textContent = open ? "收起列表" : "显示全部（" + n + "）";
-    const hint = $("#tvRowsHint");
-    if(hint) hint.textContent = open ? "已显示全部 " + n + " 个" : "TV 精简视图：默认显示前 8 个，共 " + n + " 个";
+  const tvRowsPager = $("#tvRowsTools");
+  if(tvRowsPager) tvRowsPager.addEventListener("click", e => {
+    const button = e.target.closest("[data-page]");
+    if(!button || tvRowsPager.hidden) return;
+    const all = Array.from($("#resBody").querySelectorAll("tr"));
+    const pages = Math.max(1, Math.ceil(all.length / TV_ROWS));
+    const next = pageFor(button.dataset.page, ROWS_PAGE, pages);
+    if(next === ROWS_PAGE) return;
+    ROWS_PAGE = next;
+    applyTvRowPage();
   });
   $("#capRefresh").addEventListener("click", () => refreshCapabilities());
   await refreshCapabilities(true);
@@ -760,6 +769,9 @@ export default async function stagePage(root){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();
   }
+  if(!document.documentElement.classList.contains("tv-mode")) tvReady?.then(() => {
+    if(document.documentElement.classList.contains("tv-mode")) applyTvRowPage();
+  });
 }
 
 function paintMode(){
@@ -983,25 +995,36 @@ async function runOne(button){
   finally{ button.disabled = false; }
 }
 
-/* TV 精简视图：默认显示前 8 行；可展开全部（非 TV 下工具条被隐藏，不影响原列表）。 */
-function syncTvRowTools(n){
-  const card = $("#resCard"), btn = $("#tvShowAllRows"), hint = $("#tvRowsHint");
-  if(card) card.classList.remove("tv-show-all");
-  if(!btn) return;
-  btn.dataset.count = String(n);
-  btn.setAttribute("aria-expanded", "false");
-  btn.textContent = "显示全部（" + n + "）";
-  btn.style.display = n > 8 ? "" : "none";
-  if(hint) hint.textContent = n > 8 ? "TV 精简视图：默认显示前 8 个，共 " + n + " 个" : "";
+/* TV 检测结果分页：所有行保留在 DOM 中，只给当前页加类；非 TV 不受影响。 */
+function pageFor(action, page, pages){
+  const last = pages - 1;
+  if(action === "first") return 0;
+  if(action === "last") return last;
+  return Math.max(0, Math.min(last, page + Number(action)));
+}
+function applyTvRowPage(){
+  const body = $("#resBody"), pager = $("#tvRowsTools"), hint = $("#tvRowsHint");
+  if(!body || !pager || !hint) return;
+  const tv = document.documentElement.classList.contains("tv-mode");
+  const rows = Array.from(body.querySelectorAll("tr"));
+  const pages = Math.max(1, Math.ceil(rows.length / TV_ROWS));
+  ROWS_PAGE = Math.min(ROWS_PAGE, pages - 1);
+  rows.forEach((tr, i) => tr.classList.toggle("tv-page-current", Math.floor(i / TV_ROWS) === ROWS_PAGE));
+  pager.hidden = !tv || pages <= 1;
+  if(!tv || pages <= 1) return;
+  const start = ROWS_PAGE * TV_ROWS + 1, end = Math.min(rows.length, (ROWS_PAGE + 1) * TV_ROWS);
+  hint.textContent = "第 " + (ROWS_PAGE + 1) + " / " + pages + " 页 · " + start + "–" + end + " / " + rows.length + " 条";
+  pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, ROWS_PAGE, pages) === ROWS_PAGE)));
 }
 function paintRows(){
+  ROWS_PAGE = 0;
   const items = filtered();
   const pc = $("#provCount");
   if(pc) pc.textContent = "当前筛选：" + items.length + " / " + (SUMMARY.total || 0) + " 个源";
   const body = $("#resBody");
   if(!items.length){
     body.innerHTML = '<tr><td colspan="4">' + empty("没有匹配的源", "换个筛选或搜索词试试") + "</td></tr>";
-    syncTvRowTools(0);
+    applyTvRowPage();
     return;
   }
   body.innerHTML = items.slice(0, 400).map(x => {
@@ -1023,7 +1046,7 @@ function paintRows(){
         '<button class="btn ghost sm tv-action-more" type="button" data-tv-more aria-expanded="false">更多</button>' +
       "</div>" + (x.sourceType === "js" ? '<div class="hint"><span data-js-status role="status"></span><span data-js-elapsed aria-hidden="true"></span></div>' : "") + "</td></tr>";
   }).join("");
-  syncTvRowTools(items.length);
+  applyTvRowPage();
   body.querySelectorAll("[data-network]").forEach(b => b.addEventListener("click", () => networkCheck(b)));
   body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", () => runOne(b)));
   for(const key of JS_PRECHECKS.keys()) updateJsPrecheck(key);
