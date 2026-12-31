@@ -33,15 +33,23 @@ def verify_console_check(port, state):
     base = f"http://127.0.0.1:{port}"
     req = Request(base + "/api/browser/selftest", data=b'{"confirm":true}',
                   headers={"Content-Type": "application/json", "Origin": base})
+    started = int(time.time())
     with urlopen(req, timeout=55) as reply:
         result = json.load(reply)
     if (result.get("scope") != "offline_selftest" or result.get("ok") is not True
             or result.get("passed") is not True or result.get("playbackVerified") is not False):
         raise RuntimeError("Invalid self-test verdict")
     with urlopen(base + "/api/browser/status", timeout=5) as reply:
-        diagnostic = json.load(reply).get("diagnostic", {})
-    if diagnostic.get("state") != "passed" or not diagnostic.get("checkedAt"):
-        raise RuntimeError("Probe did not retain diagnostic evidence")
+        after = json.load(reply)
+    diagnostic = after.get("diagnostic", {})
+    checked = diagnostic.get("checkedAt")
+    elapsed = diagnostic.get("elapsedMs")
+    if (after.get("available") is not True or after.get("verifiedRuntime") is not True
+            or after.get("base") != state["base"] or after.get("canSelftest") is not True
+            or diagnostic.get("state") != "passed" or type(checked) is not int
+            or not started <= checked <= int(time.time())
+            or type(elapsed) is not int or elapsed < 0):
+        raise RuntimeError("Probe did not retain fresh diagnostic evidence")
     print("Bundled browser: console diagnostic and status readback passed")
 
 

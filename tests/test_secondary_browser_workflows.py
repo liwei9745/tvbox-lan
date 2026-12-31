@@ -33,12 +33,16 @@ class SecondaryBrowserWorkflowTests(unittest.TestCase):
         zip_step = self.server.index("- name: Verify extracted standalone ZIP")
         self.assertLess(install, stage)
         self.assertLess(stage, zip_step)
-        self.assertIn("python -m zipfile -e dist/tvbox-lan-server-*.zip", self.server)
-        self.assertIn("unzip -q dist/tvbox-lan-server-*.zip", self.server)
-        self.assertIn('python scripts/verify_bundled_probe.py "$folder/tvbox-lan-server"', self.server)
-        self.assertIn('platform: windows', self.server)
-        self.assertIn('platform: macos', self.server)
-        self.assertIn('platform: linux', self.server)
+        self.assertIn('python scripts/verify_standalone_zip.py "dist/tvbox-lan-server-$TARGET.zip" "$TARGET"', self.server)
+        self.assertIn("path: dist/tvbox-lan-server-${{ env.TARGET }}.zip", self.server)
+        self.assertNotIn("tvbox-lan-server-*.zip", self.server)
+        self.assertLess(zip_step, self.server.index("- name: Upload artifact"))
+        self.assertIn("options: [all, windows, linux, macos]", self.server)
+        self.assertIn("default: all", self.server)
+        self.assertIn('["windows","linux","macos"]', self.server)
+        for name in ("windows", "linux", "macos"):
+            self.assertIn(f"inputs.target == '{name}' && '[\"{name}\"]'", self.server)
+        self.assertIn("matrix.platform == 'macos' && 'arm64' || 'x64'", self.server)
 
     def test_integrated_stages_and_checks_installed_products(self):
         self.assertIn("PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright", self.desktop)
@@ -54,19 +58,23 @@ class SecondaryBrowserWorkflowTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX shell syntax gate")
     def test_each_browser_verification_script_parses(self):
-        for workflow in (self.server, self.desktop):
-            scripts = re.findall(r"^        run: [|]\n((?:          [^\n]*\n)+)", workflow, re.M)
-            checks = [s for s in scripts if "verify_bundled_probe.py" in s and "if [[" in s]
-            self.assertTrue(checks)
-            for script in checks:
-                subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        scripts = re.findall(r"^        run: [|]\n((?:          [^\n]*\n)+)", self.desktop, re.M)
+        checks = [s for s in scripts if "verify_bundled_probe.py" in s and "if [[" in s]
+        self.assertTrue(checks)
+        checks.append(self.server.split("- name: Verify extracted standalone ZIP")[1].split("run: ")[1].splitlines()[0])
+        for script in checks:
+            subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
-    def test_release_boundaries_and_permissions_are_unchanged(self):
+    def test_release_boundaries_and_permissions_exclude_manual_server_releases(self):
         self.assertRegex(self.server, re.compile(r'tags:\n\s+- "server-standalone-v\*"'))
         self.assertRegex(self.desktop, re.compile(r'tags:\n\s+- "app-v\*"'))
-        self.assertIn("if: startsWith(github.ref, 'refs/tags/server-standalone-v')", self.server)
+        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/server-standalone-v')", self.server)
         self.assertIn("if: startsWith(github.ref, 'refs/tags/app-v')", self.desktop)
-        self.assertEqual(self.server.count("permissions:\n  contents: write"), 1)
+        build, release = self.server.split("\n  release:\n")
+        self.assertIn("contents: read", build)
+        self.assertNotIn("contents: write", build)
+        self.assertIn("contents: write", release)
+        self.assertIn("needs: package", release)
         self.assertEqual(self.desktop.count("permissions:\n  contents: write"), 1)
 
 
