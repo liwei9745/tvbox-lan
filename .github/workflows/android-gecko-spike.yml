@@ -1,0 +1,51 @@
+name: Android GeckoView Spike
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gecko-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK (preinstalled)
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64" >/dev/null
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+      - name: Build standalone GeckoView debug experiment
+        working-directory: .planning/spikes/002-geckoview-probe
+        run: gradle --no-daemon assembleDebug
+      - name: Record experiment artifact size
+        run: |
+          apk=.planning/spikes/002-geckoview-probe/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" | head -8
+      - name: Allow the disposable emulator to use hardware acceleration
+        run: sudo setfacl -m "u:$USER:rw" /dev/kvm
+      - name: Run bundled-engine fixture in a fresh offline AVD
+        run: bash .planning/spikes/002-geckoview-probe/check.sh
+      - name: Save GeckoView experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gecko-probe-evidence
+          path: |
+            .planning/spikes/002-geckoview-probe/evidence/
+            .planning/spikes/002-geckoview-probe/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: warn
+          retention-days: 3

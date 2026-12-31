@@ -1,0 +1,84 @@
+"""Static contracts for the manual GeckoView experiment; does not treat it as shipping support."""
+import base64
+import hashlib
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPIKE = ROOT / ".planning" / "spikes" / "002-geckoview-probe"
+
+
+class GeckoViewSpikeContractTests(unittest.TestCase):
+    def test_experiment_is_separate_from_the_shipping_android_app(self):
+        workflow = (ROOT / ".github/workflows/android-gecko-spike.yml").read_text(encoding="utf8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotIn("pull_request:", workflow)
+        self.assertNotIn("push:", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertIn("bash .planning/spikes/002-geckoview-probe/check.sh", workflow)
+        self.assertIn("system-images;android-30;google_apis;x86_64", workflow)
+        shipping = (ROOT / "apps/tvbox-lan-android/app/build.gradle").read_text(encoding="utf8")
+        self.assertNotIn("geckoview", shipping)
+        config = (SPIKE / "app/build.gradle").read_text(encoding="utf8")
+        self.assertIn("applicationId \"org.example.geckoprobe\"", config)
+        self.assertIn("minSdk 24", config)
+        self.assertIn("compileSdk 35", config)
+        self.assertIn("org.mozilla.geckoview:geckoview-x86_64:128.0.20240725162350", config)
+        self.assertNotIn("com.liwei9745.tvboxlan", config)
+        self.assertIn("https://maven.mozilla.org/maven2/", (SPIKE / "settings.gradle").read_text(encoding="utf8"))
+        manifest = (SPIKE / "app/src/main/AndroidManifest.xml").read_text(encoding="utf8")
+        self.assertIn("org.example.geckoprobe", config)
+        self.assertNotIn("com.liwei9745.tvboxlan", manifest)
+        self.assertIn("android.permission.INTERNET", manifest)
+
+    def test_fixture_script_is_hash_pinned_and_same_origin(self):
+        html = (SPIKE / "app/src/main/assets/probe.html").read_text(encoding="utf8")
+        self.assertEqual(html.count("<script"), 1)
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn("script-src 'sha256-" + digest + "';", html)
+        self.assertIn("connect-src 'self';", html)
+        self.assertIn("redirect: \"error\"", script)
+        self.assertIn("credentials: \"omit\"", script)
+        self.assertIn("document.title = \"gecko-\" + state.manifestState", script)
+        for target in ("/index.m3u8", "/manifest.mpd", "/fake.m3u8", "/denied.m3u8"):
+            self.assertIn(target, script)
+
+    def test_native_experiment_uses_a_private_gecko_session_and_fixed_resources(self):
+        java = (SPIKE / "app/src/main/java/org/example/geckoprobe/MainActivity.java").read_text(encoding="utf8")
+        fixture = (SPIKE / "app/src/main/java/org/example/geckoprobe/FixtureServer.java").read_text(encoding="utf8")
+        self.assertIn("usePrivateMode(true)", java)
+        self.assertIn("GeckoRuntime.create(", java)
+        self.assertIn("session.loadUri(server.origin() + \"/probe.html\")", java)
+        self.assertIn("InetAddress.getByName(\"127.0.0.1\")", fixture)
+        self.assertIn("new ServerSocket(0, 16,", fixture)
+        for forbidden in ("addJavascriptInterface(", "setWebContentsDebuggingEnabled(", "loadUrl(",
+                           "WebView", "getIntent().getData"):
+            self.assertNotIn(forbidden, java.split("public final class MainActivity", 1)[1])
+            self.assertNotIn(forbidden, fixture)
+        for marker in ("unexpected=0", "manifestSuite", "engine=geckoview"):
+            self.assertNotIn(marker, fixture)
+        self.assertIn("status=\" + outcome", java)
+        self.assertIn("elapsedMs=\" + elapsed", java)
+        self.assertIn("requestsOk = server != null && server.complete();", java)
+
+    def test_runner_guards_and_no_production_package_claim(self):
+        script = (SPIKE / "check.sh").read_text(encoding="utf8")
+        self.assertLess(script.index("== github-hosted"), script.index("aapt2"))
+        self.assertIn("existing Android devices", script)
+        self.assertLess(script.index("ro.kernel.qemu"), script.index("device install"))
+        self.assertLess(script.index("airplane_mode_on"), script.index("device install"))
+        self.assertIn("trap cleanup EXIT", script)
+        self.assertIn("org.example.geckoprobe", script)
+        self.assertIn("package: name='org.example.geckoprobe'", script)
+        self.assertIn("Gecko/20100101 Firefox/128[.]0", script)
+        self.assertIn("version=128.0.3", script)
+        self.assertIn("status=pass", script)
+        self.assertIn("manifest=pass", script)
+        self.assertIn("requestsOk=true", script)
+        self.assertNotIn("tvboxlan", script.replace("com.liwei9745.tvboxlan", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

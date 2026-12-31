@@ -1,0 +1,35 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "org.example.geckoprobe"
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId "org.example.geckoprobe"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "0.0.1-geckoview128"
+        ndk { abiFilters "x86_64" }
+    }
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+}
+
+dependencies {
+    // Deliberately pinned for this experiment, not a production dependency.
+    implementation "org.mozilla.geckoview:geckoview-x86_64:128.0.20240725162350"
+}
