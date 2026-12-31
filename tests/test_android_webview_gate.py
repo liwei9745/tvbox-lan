@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_android_app import orient_tv, products, verify_screen
+from check_android_app import BASE, control_point, orient_tv, products, verify_screen
 SRC = ROOT / "apps/tvbox-lan-android/app/src/androidTest/standalone"
 SCRIPT = ROOT / "scripts/check_android_webview.sh"
 A = "{http://schemas.android.com/apk/res/android}"
@@ -67,6 +67,22 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
         self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
         self.assertIn("calls[0] == 1", probe)
+
+    def test_media_action_is_limited_to_a_visible_control_in_our_webview(self):
+        def tree(*items):
+            return f'<hierarchy><node package="{BASE}" class="android.webkit.WebView">{"".join(items)}</node></hierarchy>'
+        btn = (f'<node package="{BASE}" enabled="true" clickable="true" bounds="[100,250][400,345]">'
+               '<node text="本机 WebView 自检"/></node>')
+        self.assertEqual(control_point(tree(btn), "tv", "check"), (250, 297))
+        for invalid in (btn.replace("本机 WebView 自检", "自动检测待解析源"),
+                        btn.replace("本机 WebView 自检", "本机 WebView 自检说明"),
+                        btn.replace(BASE, "another.app"), btn.replace("true", "false"),
+                        btn.replace("250", "120").replace("345", "140"),
+                        btn.replace("400", "2400"), btn.replace("250", "345")):
+            with self.subTest(node=invalid), self.assertRaises(ValueError):
+                control_point(tree(invalid), "tv", "check")
+        with self.assertRaises(ValueError):
+            control_point(tree(btn, btn.replace("400", "450")), "tv", "check")
 
     def test_rotation_uses_actual_capture_not_help_or_settings(self):
         calls = []

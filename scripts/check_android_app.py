@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -23,19 +24,130 @@ def verify_runtime(data, edition):
         raise ValueError("Unexpected Android platform, edition, ABI or TV mode")
 
 
-def verify_dashboard(xml, edition):
+def app_views(xml, edition):
     try:
         tree = ET.fromstring(xml)
     except (ET.ParseError, TypeError) as exc:
         raise ValueError("Invalid UI hierarchy") from exc
-    for view in tree.iter("node"):
-        if (edition not in PACKAGES or view.get("package") != PACKAGES[edition]
-                or view.get("class") != "android.webkit.WebView"):
-            continue
-        text = " ".join(n.get(k, "") for n in view.iter("node") for k in ("content-desc", "text"))
+    if edition not in PACKAGES:
+        raise ValueError("Unknown edition")
+    return [n for n in tree.iter("node") if n.get("package") == PACKAGES[edition]
+            and n.get("class") == "android.webkit.WebView"]
+
+
+def labels(view, edition):
+    for node in view.iter("node"):
+        if node.get("package", PACKAGES[edition]) == PACKAGES[edition]:
+            for field in ("text", "content-desc"):
+                if node.get(field):
+                    yield node.get(field).strip()
+
+
+def verify_dashboard(xml, edition):
+    for view in app_views(xml, edition):
+        text = " ".join(labels(view, edition))
         if "源总数" in text and "快速开始" in text:
             return
     raise ValueError("Expected dashboard content in the foreground app WebView")
+
+
+def verify_media_result(xml, edition, provider):
+    if not re.fullmatch(r"[0-9]+(?:[.][0-9]+){3}", provider):
+        raise ValueError("Invalid WebView provider")
+    prefix = "自检通过：已验证静音样例请求和时长，未验证实际源播放。·WebView"
+    for view in app_views(xml, edition):
+        text = "".join("".join(labels(view, edition)).split())
+        result = re.search(re.escape(prefix + provider) + r"·([0-9]{1,5})ms", text)
+        if result and int(result[1]) <= 18000:
+            return int(result[1])
+    raise ValueError("No complete native offline verdict matching this WebView provider")
+
+
+def control_point(xml, edition, action):
+    allowed = {"more": ("更多页面", "更多"), "browser": ("浏览器嗅探",),
+               "check": ("本机 WebView 自检",)}[action]
+    width, height = (1920, 1080) if edition == "tv" else (1080, 1920)
+    points = set()
+    for view in app_views(xml, edition):
+        for node in view.iter("node"):
+            if (node.get("package") != PACKAGES[edition] or node.get("enabled") != "true"
+                    or node.get("clickable") != "true" or node.get("visible-to-user") == "false"):
+                continue
+            if not any(label in allowed for label in labels(node, edition)):
+                continue
+            match = re.fullmatch(r"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]", node.get("bounds", ""))
+            if not match:
+                continue
+            left, top, right, bottom = map(int, match.groups())
+            if 0 <= left < right <= width and 0 <= top < bottom <= height and 20 <= bottom - top <= 250:
+                x, y = (left + right) // 2, (top + bottom) // 2
+                if action == "more" and (x < width * .75 or y < height * .75):
+                    continue
+                if action == "check" and not height * .16 < y < height * .76:
+                    continue
+                points.add((x, y))
+    if len(points) != 1:
+        raise ValueError(f"Expected one reachable {action} control, found {len(points)}")
+    return points.pop()
+
+
+def hierarchy(device):
+    dump = device("exec-out", "uiautomator", "dump", "/dev/tty")
+    xml, end, _ = dump.partition("</hierarchy>")
+    return xml + end
+
+
+def describe_controls(xml, edition):
+    # Do not persist raw UI trees, addresses, input values or app state.
+    names = ("更多", "浏览器嗅探", "本机 WebView 自检", "自检通过", "自检超时", "本机能力未确认", "已取消", "WebView 运行异常")
+    for view in app_views(xml, edition):
+        for node in view.iter("node"):
+            text = node.get("text", "") + node.get("content-desc", "")
+            for name in names:
+                if name in text:
+                    print(name, node.get("class"), node.get("bounds"), "clickable:", node.get("clickable"))
+
+
+def exercise_media(device, edition, port, output, provider):
+    before = local_json(port, "/api/parsecheck")
+    if before.get("running") is not False or before.get("results") != {}:
+        raise ValueError("Expected idle parse checks")
+    for action in ("more", "browser", "check"):
+        print(f"{edition}: looking for {action}", flush=True)
+        for attempt in range(5):
+            xml = hierarchy(device)
+            try:
+                x, y = control_point(xml, edition, action)
+                break
+            except ValueError:
+                if attempt == 4:
+                    describe_controls(xml, edition)
+                    raise
+                if action == "check" and edition == "mobile" and attempt == 1:
+                    # Move the phone-only offline permission notice above the viewport.
+                    device("shell", "input", "swipe", "870", "1420", "870", "810", "460")
+        if action == "check":
+            text = " ".join(s for v in app_views(xml, edition) for s in labels(v, edition))
+            if "仅检查内置静音样例" not in text or "自检通过：" in text:
+                raise ValueError("Expected fresh idle local media check")
+        device("shell", "input", "tap", str(x), str(y))
+    deadline = time.monotonic() + 25
+    while True:
+        try:
+            xml = hierarchy(device)
+            elapsed = verify_media_result(xml, edition, provider)
+            break
+        except ValueError:
+            if time.monotonic() >= deadline:
+                describe_controls(xml, edition)
+                raise
+            time.sleep(0.5)
+    image = device("exec-out", "screencap", "-p", binary=True)
+    verify_screen(image, edition)
+    (output / f"{edition}-media.png").write_bytes(image)
+    if local_json(port, "/api/state").get("sites") != [] or local_json(port, "/api/parsecheck") != before:
+        raise ValueError("Source list or parse check changed during offline diagnostic")
+    print(f"PASS: {edition} packaged bridge, WebView {provider}, {elapsed} ms, no source or scan changes", flush=True)
 
 
 def verify_screen(image, edition):
@@ -117,6 +229,11 @@ def main():
             sys.exit("Refusing to operate outside the isolated API 30 fixture")
 
     require_fixture()
+    update = device("shell", "dumpsys", "webviewupdate")
+    match = re.search(r"Current WebView package .*?: \([^,]+, ([0-9.]+)\)", update)
+    if not match:
+        raise RuntimeError("Cannot determine active WebView provider")
+    provider = match[1]
     apks = products(Path("verified-apks"))
     output = Path("app-smoke")
     output.mkdir(exist_ok=True)
@@ -148,9 +265,7 @@ def main():
                             verify_runtime(local_json(port, "/api/runtime"), edition)
                             if local_json(port, "/api/state").get("sites") != []:
                                 raise RuntimeError("Expected an empty source list")
-                            dump = device("exec-out", "uiautomator", "dump", "/dev/tty")
-                            xml, end, _ = dump.partition("</hierarchy>")
-                            verify_dashboard(xml + end, edition)
+                            verify_dashboard(hierarchy(device), edition)
                             image = device("exec-out", "screencap", "-p", binary=True)
                             size = verify_screen(image, edition)
                             break
@@ -165,6 +280,14 @@ def main():
                     raise
                 (output / f"{edition}-{phase}.png").write_bytes(image)
                 print(f"PASS: {edition} {phase} {size} x86_64 runtime, empty sources and WebView dashboard", flush=True)
+                if phase == "restart":
+                    require_fixture()
+                    try:
+                        exercise_media(device, edition, port, output, provider)
+                    except Exception:
+                        (output / f"{edition}-media-failed.png").write_bytes(
+                            device("exec-out", "screencap", "-p", binary=True))
+                        raise
                 device("shell", "am", "force-stop", package)
         finally:
             device("forward", "--remove", f"tcp:{port}")
