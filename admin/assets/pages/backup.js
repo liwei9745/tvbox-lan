@@ -27,11 +27,24 @@ function ensureQrLib(){
   });
 }
 
-export default async function backupPage(root){
+export default async function backupPage(root, tvReady){
   root.innerHTML = '<div id="cZip"></div><div id="cDav"></div><div id="cSync"></div>' +
     '<div class="settings-grid"><div id="cVersions"></div><div id="cFiles"></div></div>';
 
   let zipData = null, zipInfo = null;
+  const isTv = () => document.documentElement.classList.contains("tv-mode");
+  const TV_PAGE = 5;
+  let versions = [], backups = [], vPage = 0, bPage = 0;
+  function pagerHtml(id, rangeId, label, down, up){
+    const attrs = ' data-tv-down="' + down + '" data-tv-up="' + up + '"';
+    return '<div id="' + id + '" class="tv-only bk-pager" role="group" aria-label="' + label + '" hidden>' +
+      '<span id="' + rangeId + '" role="status"></span>' +
+      '<button class="btn ghost sm" type="button" data-page="first"' + attrs + '>首页</button>' +
+      '<button class="btn ghost sm" type="button" data-page="-1"' + attrs + '>上一页</button>' +
+      '<button class="btn ghost sm" type="button" data-page="1"' + attrs + '>下一页</button>' +
+      '<button class="btn ghost sm" type="button" data-page="last"' + attrs + '>末页</button>' +
+      '</div>';
+  }
   let GROUP_LIST = [];
   const GROUP_MAP = {};
   try{
@@ -206,8 +219,52 @@ export default async function backupPage(root){
   });
   document.querySelectorAll("[data-bk-grp]").forEach(c => c.addEventListener("change", syncZipAll));
 
+  function pageFor(action, page, pages){
+    const last = pages - 1;
+    if(action === "first") return 0;
+    if(action === "last") return last;
+    return Math.max(0, Math.min(last, page + Number(action)));
+  }
+  function renderVersions(){
+    const body = $("#vBody"), pager = $("#vPager");
+    if(!body || !pager) return;
+    const tv = isTv();
+    const pages = tv ? Math.max(1, Math.ceil(versions.length / TV_PAGE)) : 1;
+    vPage = Math.min(vPage, pages - 1);
+    const start = tv ? vPage * TV_PAGE : 0;
+    const end = tv ? Math.min(versions.length, start + TV_PAGE) : versions.length;
+    body.innerHTML = versions.length ? versions.slice(start, end).map(v =>
+      "<tr><td class='mono'>" + esc(v.id) + "</td><td>" + tag(v.tag || "-") + "</td>" +
+      "<td class='mono' style='white-space:nowrap'>" + fmtTime(v.ts) + "</td>" +
+      "<td>" + (((v.counts || {})["tvbox.json"]) || 0) + "</td>" +
+      "<td class='mono' style='white-space:nowrap'>" + Math.round((v.size || 0) / 1024) + " KB</td>" +
+      '<td><button class="btn ghost sm" data-rb="' + esc(v.id) + '">回滚</button></td></tr>').join("")
+      : '<tr><td colspan="6">' + empty("还没有快照", "每次发布/编辑会自动生成") + "</td></tr>";
+    pager.hidden = !tv || pages <= 1;
+    if(tv && pages > 1){
+      $("#vRange").textContent = "第 " + (vPage + 1) + " / " + pages + " 页 · " + (start + 1) + "–" + end + " / " + versions.length + " 条";
+      pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, vPage, pages) === vPage)));
+    }
+  }
+  function renderBackups(){
+    const body = $("#bBody"), pager = $("#bPager");
+    if(!body || !pager) return;
+    const tv = isTv();
+    const pages = tv ? Math.max(1, Math.ceil(backups.length / TV_PAGE)) : 1;
+    bPage = Math.min(bPage, pages - 1);
+    const start = tv ? bPage * TV_PAGE : 0;
+    const end = tv ? Math.min(backups.length, start + TV_PAGE) : backups.length;
+    body.innerHTML = backups.length ? backups.slice(start, end).map(b =>
+      "<tr><td class='mono hint' style='word-break:break-all'>" + esc(b) + "</td>" +
+      '<td><button class="btn ghost sm" data-restore="' + esc(b) + '">恢复</button></td></tr>').join("")
+      : '<tr><td colspan="2">' + empty("没有备份") + "</td></tr>";
+    pager.hidden = !tv || pages <= 1;
+    if(tv && pages > 1){
+      $("#bRange").textContent = "第 " + (bPage + 1) + " / " + pages + " 页 · " + (start + 1) + "–" + end + " / " + backups.length + " 条";
+      pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, bPage, pages) === bPage)));
+    }
+  }
   async function load(){
-    let versions = [], backups = [];
     try{ versions = (await api("/api/versions")).items || []; }catch(e){}
     try{ backups = ((await api("/api/settings")).maintenance || {}).backups || []; }catch(e){}
 
@@ -224,48 +281,59 @@ export default async function backupPage(root){
           '<option value="m3u">live.m3u</option><option value="txt">live.txt</option>' +
         '</select>' +
         '<button class="btn ghost sm" id="btnExp">下载</button></div>' +
+      pagerHtml("vPager", "vRange", "发布版本翻页", "#vBody [data-rb]", "#btnExp") +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>版本</th><th>标签</th><th>时间</th><th>站数</th><th>大小</th><th>操作</th></tr></thead><tbody id="vBody"></tbody></table></div>' +
       '<div class="hint" style="margin-top:8px">回滚会把 www 发布文件切到该快照（不动机库数据），可随时再回滚。</div>');
 
-    $("#vBody").innerHTML = versions.length ? versions.map(v =>
-      "<tr><td class='mono'>" + esc(v.id) + "</td><td>" + tag(v.tag || "-") + "</td>" +
-      "<td class='mono' style='white-space:nowrap'>" + fmtTime(v.ts) + "</td>" +
-      "<td>" + (((v.counts || {})["tvbox.json"]) || 0) + "</td>" +
-      "<td class='mono' style='white-space:nowrap'>" + Math.round((v.size || 0) / 1024) + " KB</td>" +
-      '<td><button class="btn ghost sm" data-rb="' + esc(v.id) + '">回滚</button></td></tr>').join("")
-      : '<tr><td colspan="6">' + empty("还没有快照", "每次发布/编辑会自动生成") + "</td></tr>";
-
     $("#cFiles").innerHTML = card("数据备份（自动 JSON）",
       '<div class="row" style="gap:6px">' + tag("共 " + backups.length + " 份") +
         '<span style="margin-left:auto"></span><button class="btn primary sm" id="bkNow">立即备份</button></div>' +
+      pagerHtml("bPager", "bRange", "数据备份翻页", "#bBody [data-restore]", "#bkNow") +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>文件</th><th>操作</th></tr></thead><tbody id="bBody"></tbody></table></div>' +
       '<div class="hint" style="margin-top:8px">恢复会用该备份覆盖当前配置（恢复前自动再备份一份）。</div>');
 
-    $("#bBody").innerHTML = backups.length ? backups.map(b =>
-      "<tr><td class='mono hint' style='word-break:break-all'>" + esc(b) + "</td>" +
-      '<td><button class="btn ghost sm" data-restore="' + esc(b) + '">恢复</button></td></tr>').join("")
-      : '<tr><td colspan="2">' + empty("没有备份") + "</td></tr>";
-
-    $("#vBody").querySelectorAll("[data-rb]").forEach(b => b.addEventListener("click", async () => {
-      const id = b.dataset.rb;
-      if(!confirm("回滚到版本 " + id + "？")) return;
-      try{ await api("/api/versions", { action:"rollback", id }); toast("已回滚到 " + id); }
-      catch(e){ toast(e.message, true); }
-    }));
-    $("#bBody").querySelectorAll("[data-restore]").forEach(b => b.addEventListener("click", async () => {
-      const name = b.dataset.restore;
-      if(!confirm("用备份 " + name + " 覆盖当前配置？")) return;
-      try{ await api("/api/restore", { name }); toast("已恢复"); load(); }
-      catch(e){ toast(e.message, true); }
-    }));
+    renderVersions();
+    renderBackups();
     $("#btnExp").addEventListener("click", () => { location.href = "/api/export?fmt=" + $("#expFmt").value; });
     $("#bkNow").addEventListener("click", async () => {
       try{ const r = await api("/api/backup", {}); toast("已备份 " + (r.name || "")); load(); }
       catch(e){ toast(e.message, true); }
     });
   }
+  $("#cVersions").addEventListener("click", async e => {
+    const pager = e.target.closest("#vPager [data-page]");
+    if(pager){
+      if($("#vPager").hidden) return;
+      const pages = Math.max(1, Math.ceil(versions.length / TV_PAGE));
+      const next = pageFor(pager.dataset.page, vPage, pages);
+      if(next !== vPage){ vPage = next; renderVersions(); }
+      return;
+    }
+    const b = e.target.closest("[data-rb]");
+    if(!b) return;
+    const id = b.dataset.rb;
+    if(!confirm("回滚到版本 " + id + "？")) return;
+    try{ await api("/api/versions", { action:"rollback", id }); toast("已回滚到 " + id); }
+    catch(e){ toast(e.message, true); }
+  });
+  $("#cFiles").addEventListener("click", async e => {
+    const pager = e.target.closest("#bPager [data-page]");
+    if(pager){
+      if($("#bPager").hidden) return;
+      const pages = Math.max(1, Math.ceil(backups.length / TV_PAGE));
+      const next = pageFor(pager.dataset.page, bPage, pages);
+      if(next !== bPage){ bPage = next; renderBackups(); }
+      return;
+    }
+    const b = e.target.closest("[data-restore]");
+    if(!b) return;
+    const name = b.dataset.restore;
+    if(!confirm("用备份 " + name + " 覆盖当前配置？")) return;
+    try{ await api("/api/restore", { name }); toast("已恢复"); load(); }
+    catch(e){ toast(e.message, true); }
+  });
 
   // ---------- 可移植 ZIP ----------
   function zipQuery(){
@@ -452,4 +520,5 @@ export default async function backupPage(root){
       awaitPair(st.id, st.id);
     }catch(e){ $("#davPairBox").textContent = "生成二维码失败：" + e.message; }
   });
+  if(!isTv()) tvReady?.then(() => { if(isTv()){ renderVersions(); renderBackups(); } });
 }

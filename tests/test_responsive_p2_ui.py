@@ -1194,6 +1194,43 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual([x.get("kind") for x in pair["starts"]], ["text", "text"])
         self._assert_clean(errors, unexpected)
 
+    def test_tv_backup_tables_paginate_without_changing_data(self):
+        page, errors, unexpected = self._open("classic")
+        versions = [{"id": "v%02d" % i, "tag": "t%d" % i, "ts": 1700000000 + i,
+                     "counts": {"tvbox.json": i}, "size": 1024 * i} for i in range(1, 13)]
+        backups = ["backup-%02d.json" % i for i in range(1, 13)]
+        page.route("**/api/backup/groups", lambda r: r.fulfill(json={"groups": [{"id": "sites", "name": "源配置", "desc": "data/sites.json"}]}))
+        page.route("**/api/versions", lambda r: r.fulfill(json={"items": versions}))
+        page.route("**/api/settings", lambda r: r.fulfill(json={"maintenance": {"backups": backups}}))
+        page.route("**/api/backup/webdav", lambda r: r.fulfill(json={"config": {}}))
+        page.route("**/api/sync/backups", lambda r: r.fulfill(json={"items": []}))
+        page.evaluate("location.hash = '#/backup'")
+        page.wait_for_selector("#vBody tr", timeout=5000)
+        self.assertEqual(page.locator("#vBody tr").count(), 5)
+        self.assertEqual(page.locator("#bBody tr").count(), 5)
+        self.assertTrue(page.is_visible("#vPager"))
+        self.assertTrue(page.is_visible("#bPager"))
+        self.assertEqual(page.inner_text("#vRange"), "第 1 / 3 页 · 1–5 / 12 条")
+        self.assertGreaterEqual(page.locator("#vPager button").first.bounding_box()["height"], 56)
+        nxt = page.locator('#vPager [data-page="1"]')
+        nxt.press("Enter")
+        page.wait_for_function("document.querySelector('#vBody [data-rb]')?.dataset.rb === 'v06'", timeout=4000)
+        self.assertEqual(page.locator("#vBody tr").count(), 5)
+        self.assertEqual(page.inner_text("#vRange"), "第 2 / 3 页 · 6–10 / 12 条")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.page"), "1")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.rb"), "v06")
+        page.locator('#vPager [data-page="last"]').press("Enter")
+        page.wait_for_function("document.querySelector('#vBody [data-rb]')?.dataset.rb === 'v11'", timeout=4000)
+        self.assertEqual(page.locator("#vBody tr").count(), 2)
+        self.assertEqual(page.inner_text("#vRange"), "第 3 / 3 页 · 11–12 / 12 条")
+        self.assertEqual(page.get_attribute('#vPager [data-page="last"]', "aria-disabled"), "true")
+        page.locator('#bPager [data-page="1"]').press("Enter")
+        page.wait_for_function("document.querySelector('#bBody [data-restore]')?.dataset.restore === 'backup-06.json'", timeout=4000)
+        self.assertEqual(page.locator("#bBody tr").count(), 5)
+        self.assertEqual(page.inner_text("#bRange"), "第 2 / 3 页 · 6–10 / 12 条")
+        self._assert_clean(errors, unexpected)
+
     def test_tv_back_blur_and_search_close_help_without_stale_overlay(self):
         page, errors, unexpected = self._open("classic")
         def open_help():

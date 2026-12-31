@@ -118,6 +118,11 @@ html.tv-mode #tgPager{display:flex;align-items:center;flex-wrap:wrap;margin-top:
 html.tv-mode #tgPager button{margin:4px;padding-inline:16px}
 html.tv-mode #tgRange{flex:1 1 14em;font-variant-numeric:tabular-nums}
 html.tv-mode #tgPager [aria-disabled="true"]{color:var(--muted);background:var(--surface-2);cursor:default}
+html.tv-mode .bk-pager[hidden]{display:none!important}
+html.tv-mode .bk-pager{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:10px}
+html.tv-mode .bk-pager button{margin:4px;padding-inline:14px}
+html.tv-mode .bk-pager [aria-disabled="true"]{color:var(--muted);background:var(--surface-2);cursor:default}
+html.tv-mode .bk-pager span{flex:1 1 14em;font-variant-numeric:tabular-nums}
 html.tv-mode #tgList .scroll{max-height:none!important}
 html.tv-mode #tgList table{table-layout:fixed;width:100%}
 html.tv-mode #tgList th:first-child{width:38%}

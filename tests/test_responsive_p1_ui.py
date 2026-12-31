@@ -342,6 +342,24 @@ class ResponsiveP1UiTests(unittest.TestCase):
                 page.wait_for_selector("#page .quick-link", timeout=5000)
                 self.assertEqual(errors + unexpected, [])
 
+    def test_backup_tables_show_all_rows_outside_tv(self):
+        page, errors, unexpected = self._open(1280, 900, False)
+        versions = [{"id": "v%02d" % i, "tag": "t%d" % i, "ts": 1700000000 + i,
+                     "counts": {"tvbox.json": i}, "size": 1024 * i} for i in range(1, 13)]
+        backups = ["backup-%02d.json" % i for i in range(1, 13)]
+        page.route("**/api/backup/groups", lambda r: r.fulfill(json={"groups": [{"id": "sites", "name": "源配置", "desc": "data/sites.json"}]}))
+        page.route("**/api/versions", lambda r: r.fulfill(json={"items": versions}))
+        page.route("**/api/settings", lambda r: r.fulfill(json={"maintenance": {"backups": backups}}))
+        page.route("**/api/backup/webdav", lambda r: r.fulfill(json={"config": {}}))
+        page.route("**/api/sync/backups", lambda r: r.fulfill(json={"items": []}))
+        page.evaluate("location.hash = '#/backup'")
+        page.wait_for_selector("#vBody tr", timeout=5000)
+        self.assertEqual(page.locator("#vBody tr").count(), 12)
+        self.assertEqual(page.locator("#bBody tr").count(), 12)
+        self.assertFalse(page.is_visible("#vPager"))
+        self.assertFalse(page.is_visible("#bPager"))
+        self.assertEqual(errors + unexpected, [])
+
     def test_deck_padding_change_and_animated_dismiss(self):
         page, errors, unexpected = self._open(390, 640, True)
         page.emulate_media(reduced_motion="no-preference")

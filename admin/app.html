@@ -227,7 +227,7 @@ route("update", updatePage);
 route("tools", () => { location.replace("#/dashboard"); });
 route("play", (root) => hostOps(root, "play"));
 route("live", livePage);
-route("backup", backupPage);
+route("backup", root => backupPage(root, tvReady));
 route("devices", devicesPage);
 const hostImport = makeHost({ defaultTab: "file", tabs: [
   { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js?v=20261230x") },
