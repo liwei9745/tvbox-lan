@@ -57,7 +57,7 @@ def verify_media_result(xml, edition, provider):
     prefix = "自检通过：已验证静音样例请求和时长，未验证实际源播放。·WebView"
     for view in app_views(xml, edition):
         text = "".join("".join(labels(view, edition)).split())
-        result = re.search(re.escape(prefix + provider) + r"·([0-9]{1,5})ms", text)
+        result = re.search(re.escape(prefix + provider) + r"·([0-9]{1,5})ms·离线HLS/DASH、伪媒体与拒绝检查通过。", text)
         if result and int(result[1]) <= 18000:
             return int(result[1])
     raise ValueError("No complete native offline verdict matching this WebView provider")
@@ -68,8 +68,11 @@ ACTIONS = {"more": ("更多页面", "更多"), "browser": ("浏览器嗅探",), 
 
 def require_tv_focus(xml, action):
     # An accessible label elsewhere on the page is not evidence of focus.
-    focused = [node for view in app_views(xml, "tv") for node in view.iter("node")
-               if node is not view and node.get("focused") == "true"]
+    # A WebView host and its virtual document can both be WebViews. Count a nested
+    # Android node once by identity; never merge two controls by label or position.
+    views = app_views(xml, "tv")
+    focused = list(dict.fromkeys(n for view in views for n in view.iter("node")
+                                 if n not in views and n.get("focused") == "true"))
     if len(focused) != 1 or action not in ACTIONS:
         raise ValueError(f"Expected one focused TV control for {action}, found {len(focused)}")
     node = focused[0]
@@ -83,6 +86,27 @@ def require_tv_focus(xml, action):
         raise ValueError(f"Unexpected TV focus for {action}")
     if node.get("bounds") != control_bounds(xml, "tv", action):
         raise ValueError(f"Focused {action} is not the visible target")
+
+    if action == "browser":
+        require_drawer(views, node)
+
+
+def require_drawer(views, node):
+    # The sidebar contains an identically named link. Require a titled enclosing
+    # drawer on the right, not a visible label elsewhere in the dashboard.
+    left, top, right, bottom = map(int, re.findall(r"[0-9]+", node.get("bounds")))
+    for view in views:
+        for parent in view.iter("node"):
+            if parent in views or parent is node or parent.get("package") != BASE:
+                continue
+            match = re.fullmatch(r"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]", parent.get("bounds", ""))
+            if not match:
+                continue
+            x, y, end_x, end_y = map(int, match.groups())
+            if (x > 0 and x <= left < right <= end_x and y <= top < bottom <= end_y
+                    and node in parent.iter("node") and "更多页面" in labels(parent, "tv")):
+                return
+    raise ValueError("Focused browser link is outside the More drawer")
 
 
 def control_point(xml, edition, action):
@@ -126,9 +150,12 @@ def hierarchy(device):
 
 def describe_controls(xml, edition):
     # Do not persist raw UI trees, addresses, input values or app state.
-    names = ("更多", "浏览器嗅探", "本机 WebView 自检", "自检通过", "自检超时", "本机能力未确认", "已取消", "WebView 运行异常")
+    names = ("更多", "浏览器嗅探", "本机 WebView 自检", "自检通过", "自检超时", "本机能力未确认", "已取消",
+             "WebView 运行异常", "清单自检证据不完整", "离线清单或拒绝检查失败", "刷新状态", "概览", "帮助")
     for view in app_views(xml, edition):
         for node in view.iter("node"):
+            if node.get("focused") == "true":
+                print("Focus:", node.get("class"), node.get("bounds"), "clickable:", node.get("clickable"))
             text = node.get("text", "") + node.get("content-desc", "")
             for name in names:
                 if name in text:
@@ -137,8 +164,9 @@ def describe_controls(xml, edition):
 
 
 def tv_media_keys(device, output):
-    # Start at the dashboard quick links. Only issue CENTER after verifying focus.
-    route = (("more", ("LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT")),
+    # On cold launch the first arrow can land in the top bar rather than the page.
+    # DOWN leaves that bar; repeated LEFT reaches the bottom deck from any quick link.
+    route = (("more", ("LEFT", "DOWN") + ("LEFT",) * 4 + ("RIGHT",) * 4),
              ("browser", ("RIGHT", "DOWN")), ("check", ("DOWN",)))
     for action, directions in route:
         if action != "more":
@@ -171,7 +199,7 @@ def tv_media_keys(device, output):
 
 def require_idle(xml, edition):
     text = " ".join(s for v in app_views(xml, edition) for s in labels(v, edition))
-    if "仅检查内置静音样例" not in text or "自检通过：" in text:
+    if "仅检查内置静音样例和离线清单" not in text or "自检通过：" in text:
         raise ValueError("Expected fresh idle local media check")
 
 
@@ -195,7 +223,15 @@ def touch_media(device, edition):
         device("shell", "input", "tap", str(x), str(y))
 
 
+def verify_probe_defaults(data):
+    if (not isinstance(data, dict) or data.get("platform") != "android" or data.get("ok") is not True
+            or any(data.get(key) is not False for key in ("configured", "parseBridgeConfigured", "available"))
+            or data.get("base") != ""):
+        raise ValueError("Unexpected external probe or bridge settings on a clean Android install")
+
+
 def exercise_media(device, edition, port, output, provider, *, remote=False):
+    verify_probe_defaults(local_json(port, "/api/browser/status"))
     before = local_json(port, "/api/parsecheck")
     if before.get("running") is not False or before.get("results") != {}:
         raise ValueError("Expected idle parse checks")
@@ -222,7 +258,9 @@ def exercise_media(device, edition, port, output, provider, *, remote=False):
     (output / f"{label}-media.png").write_bytes(image)
     if local_json(port, "/api/state").get("sites") != [] or local_json(port, "/api/parsecheck") != before:
         raise ValueError("Source list or parse check changed during offline diagnostic")
-    print(f"PASS: {label} packaged bridge, WebView {provider}, {elapsed} ms, no source or scan changes", flush=True)
+    verify_probe_defaults(local_json(port, "/api/browser/status"))
+    print(f"PASS: {label} packaged bridge, WebView {provider}, {elapsed} ms, offline HLS/DASH and negative controls, "
+          "no configured external services or source/scan changes", flush=True)
 
 
 def verify_screen(image, edition):
@@ -326,7 +364,8 @@ def main():
             raise RuntimeError(f"Unable to install {edition} APK")
         port = int(device("forward", "tcp:0", "tcp:18090"))
         try:
-            for phase in ("cold", "restart"):
+            phases = ("cold", "restart", "dpad") if edition == "tv" else ("cold", "restart")
+            for phase in phases:
                 require_fixture()
                 start = device("shell", "am", "start", "-W", "-n", f"{package}/{BASE}.MainActivity")
                 if "Status: ok" not in start:
@@ -355,13 +394,13 @@ def main():
                     raise
                 (output / f"{edition}-{phase}.png").write_bytes(image)
                 print(f"PASS: {edition} {phase} {size} x86_64 runtime, empty sources and WebView dashboard", flush=True)
-                remote = edition == "tv" and phase == "cold"
+                remote = phase == "dpad"
                 if remote or phase == "restart":
                     require_fixture()
                     try:
                         exercise_media(device, edition, port, output, provider, remote=remote)
                     except Exception:
-                        (output / f"{edition}-media-failed.png").write_bytes(
+                        (output / f"{edition}-{phase}-media-failed.png").write_bytes(
                             device("exec-out", "screencap", "-p", binary=True))
                         raise
                 device("shell", "am", "force-stop", package)

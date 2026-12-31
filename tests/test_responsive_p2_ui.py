@@ -925,9 +925,15 @@ class ResponsiveP2UiTests(unittest.TestCase):
                 }""")
                 page.wait_for_selector('.quick-link[href="#/import"]:focus', timeout=4000)
                 # Never use locator.press here: it would silently focus the target first.
-                for key in ["ArrowLeft"] + ["ArrowRight"] * 4:
-                    page.keyboard.press(key)
-                page.wait_for_selector("#bnMore:focus", timeout=3000)
+                # WebView 83 may not have given the dashboard initial keyboard focus yet.
+                for start in ("quick", "unfocused", "help"):
+                    page.evaluate("""start => {
+                        if(start === "unfocused") document.activeElement.blur();
+                        if(start === "help") document.querySelector("#btnHelp").focus();
+                    }""", start)
+                    for key in ["ArrowLeft", "ArrowDown"] + ["ArrowLeft"] * 4 + ["ArrowRight"] * 4:
+                        page.keyboard.press(key)
+                    page.wait_for_selector("#bnMore:focus", timeout=3000)
                 page.keyboard.press("Enter")
                 page.wait_for_selector('#tvMore a[href="#/dashboard"]:focus', timeout=3000)
                 page.keyboard.press("ArrowRight")

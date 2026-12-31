@@ -107,7 +107,8 @@ class OfflineWebViewContracts(unittest.TestCase):
             keys.append(args[-1])
         with self.assertRaisesRegex(ValueError, "focused TV control"):
             tv_media_keys(device, None)
-        self.assertEqual(keys, ["KEYCODE_DPAD_LEFT"] + ["KEYCODE_DPAD_RIGHT"] * 4)
+        self.assertEqual(keys, ["KEYCODE_DPAD_LEFT", "KEYCODE_DPAD_DOWN"]
+                         + ["KEYCODE_DPAD_LEFT"] * 4 + ["KEYCODE_DPAD_RIGHT"] * 4)
 
     def test_media_action_is_limited_to_a_visible_control_in_our_webview(self):
         def tree(*items):

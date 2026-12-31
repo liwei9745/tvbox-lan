@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from check_android_app import verify_dashboard, verify_media_result, verify_runtime
+from check_android_app import require_tv_focus, verify_dashboard, verify_media_result, verify_probe_defaults, verify_runtime
 
 
 TV = "com.liwei9745.tvboxlan"
@@ -91,10 +91,120 @@ class DashboardTests(unittest.TestCase):
                 verify_dashboard(xml, "tv")
 
 
+class ProbeDefaultsTests(unittest.TestCase):
+    def test_require_explicit_android_defaults_and_no_address(self):
+        clean = dict(ok=True, platform="android", configured=False, parseBridgeConfigured=False,
+                     available=False, base="")
+        verify_probe_defaults(clean)
+        for key in clean:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                verify_probe_defaults({k: v for k, v in clean.items() if k != key})
+        for changed in ({"configured": 0}, {"parseBridgeConfigured": True}, {"available": True},
+                        {"base": "https://fixture.invalid"}, {"platform": "docker"}, {"ok": False}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                verify_probe_defaults(dict(clean, **changed))
+
+
+class TvFocusTests(unittest.TestCase):
+    more = "[1570,952][1870,1050]"
+    browser = "[1200,410][1510,500]"
+    check = "[780,490][1140,580]"
+
+    @staticmethod
+    def button(text, bounds, *, desc="", children="", package=TV, focused="true",
+               clickable="true", enabled="true"):
+        return (
+            f'<node class="android.widget.Button" package="{package}" bounds="{bounds}" '
+            f'focused="{focused}" clickable="{clickable}" enabled="{enabled}" '
+            f'text="{text}" content-desc="{desc}">{children}</node>'
+        )
+
+    @staticmethod
+    def drawer(children):
+        return (
+            f'<node class="android.view.View" package="{TV}" bounds="[840,0][1920,1080]">'
+            f'<node package="{TV}" text="更多页面" bounds="[870,20][1100,90]"/>'
+            f'{children}</node>'
+        )
+
+    def test_focused_control_or_its_label(self):
+        for action, label, bounds in (
+            ("more", "更多页面", self.more), ("more", "更多", self.more),
+            ("browser", "浏览器嗅探", self.browser), ("check", "本机 WebView 自检", self.check),
+        ):
+            for attr in ("text", "content-desc"):
+                child = f'<node package="{TV}" {attr}="{label}" bounds="{bounds}"/>'
+                direct = self.button(label, bounds) if attr == "text" else self.button("", bounds, desc=label)
+                for button in (direct, self.button("", bounds, children=child)):
+                    with self.subTest(action=action, button=button):
+                        xml = dump(TV, self.drawer(button) if action == "browser" else button)
+                        self.assertIsNone(require_tv_focus(xml, action))
+
+    def test_nested_webview_is_one_control_not_two(self):
+        inner = f'<node class="android.webkit.WebView" package="{TV}" focused="true">'
+        target = self.button("更多", self.more)
+        require_tv_focus(dump(TV, inner + target + "</node>"), "more")
+        with self.assertRaises(ValueError):
+            require_tv_focus(dump(TV, inner + target + target + "</node>"), "more")
+
+    def test_browser_focus_must_be_inside_the_more_drawer(self):
+        outside = self.button("浏览器嗅探", "[0,410][96,500]")
+        target = self.button("浏览器嗅探", self.browser)
+        for children in (self.drawer("") + outside, self.drawer(outside), self.drawer("") + target, target):
+            with self.subTest(children=children), self.assertRaises(ValueError):
+                require_tv_focus(dump(TV, children), "browser")
+
+    def test_visible_target_does_not_prove_focus(self):
+        other = self.button("刷新", "[390,490][670,580]")
+        target = self.button("本机 WebView 自检", self.check, focused="false")
+        for children in (target, other + target, self.button("本机 WebView 自检", self.check) + other):
+            with self.subTest(children=children), self.assertRaises(ValueError):
+                require_tv_focus(dump(TV, children), "check")
+
+    def test_focused_parent_cannot_borrow_a_clickable_child_label(self):
+        target = self.button("浏览器嗅探", self.browser, focused="false")
+        for bounds in ("[840,0][1920,1080]", self.browser):
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                parent = self.button("", bounds, children=target)
+                require_tv_focus(dump(TV, self.drawer(parent)), "browser")
+
+    def test_only_the_tv_webview_can_supply_focus_and_label(self):
+        more = self.button("更多", self.more)
+        foreign = f'<node package="{MOBILE}" text="更多" bounds="{self.more}"/>'
+        for xml in (
+            "", "<hierarchy/>", dump(TV, more)[:-1],
+            dump(MOBILE, more), dump(TV, more, view="android.widget.FrameLayout"),
+            dump(TV, "", outside=more), dump(TV, self.button("更多", self.more, package=MOBILE)),
+            dump(TV, self.button("", self.more, children=foreign)),
+        ):
+            with self.subTest(xml=xml), self.assertRaises(ValueError):
+                require_tv_focus(xml, "more")
+
+    def test_inactive_or_wrong_control(self):
+        for button in (
+            self.button("更多", self.more, clickable="false"),
+            self.button("更多", self.more, enabled="false"),
+            self.button("更多页面设置", self.more),
+            self.button("浏览器嗅探", self.more),
+        ):
+            with self.subTest(button=button), self.assertRaises(ValueError):
+                require_tv_focus(dump(TV, button), "more")
+
+    def test_bounds_must_be_valid_and_in_the_expected_region(self):
+        for bounds in ("", "bad", "[900,490][900,580]", "[900,580][1140,490]",
+                       "[-1,490][300,580]", "[1700,490][1921,580]", self.more):
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                require_tv_focus(dump(TV, self.button("本机 WebView 自检", bounds)), "check")
+        for bounds in ("[100,952][400,1050]", "[1570,50][1870,150]", "[1570,952][1870,1081]"):
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                require_tv_focus(dump(TV, self.button("更多", bounds)), "more")
+
+
 class MediaResultTests(unittest.TestCase):
     provider = "83.0.4103.106"
     message = "自检通过：已验证静音样例请求和时长，未验证实际源播放。"
-    suffix = f" · WebView {provider} · 524 ms"
+    manifests = " · 离线 HLS / DASH、伪媒体与拒绝检查通过。"
+    suffix = f" · WebView {provider} · 524 ms" + manifests
     result = message + suffix
 
     def test_complete_result_in_either_label(self):
@@ -110,7 +220,8 @@ class MediaResultTests(unittest.TestCase):
         xml = dump(MOBILE, (
             '<node text="本机 WebView 自检"/>'
             '<node><node text="自检通过：已验证静音样例请求和时长，&#10;未验证实际源播放。"/>'
-            '<node content-desc="·WebView 120.0.6099.43·"/><node text="37ms"/></node>'
+            '<node content-desc="·WebView 120.0.6099.43·"/><node text="37ms · 离线 HLS / DASH、"/>'
+            '<node text="伪媒体与拒绝检查通过。"/></node>'
         ))
         self.assertEqual(verify_media_result(xml, "mobile", "120.0.6099.43"), 37)
 
@@ -153,8 +264,11 @@ class MediaResultTests(unittest.TestCase):
             self.result.replace(self.provider, "83.0.4103.107"),
             self.result.replace(self.provider, self.provider + "0"),
             self.result.replace(self.provider, "83x0x4103x106"),
-            self.result.removesuffix(" · 524 ms"),
-            self.result.removesuffix(" ms"),
+            self.result.removesuffix(self.manifests),
+            self.result.replace("伪媒体与拒绝检查通过", "伪媒体与拒绝检查失败"),
+            self.result.replace("HLS / DASH", "HLS"),
+            self.result.replace(" · 524 ms", ""),
+            self.result.replace(" ms", ""),
             self.result.replace("524", "-1"),
             self.result.replace("524", "5.24"),
         ):
