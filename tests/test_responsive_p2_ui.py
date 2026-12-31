@@ -731,11 +731,30 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertTrue(page.is_visible("#gsRecent"))
         geometry = page.evaluate("""() => {
             const modal = document.getElementById("gsModal").getBoundingClientRect();
+            const box = document.getElementById("gsRecent").getBoundingClientRect();
             const chip = document.querySelector("#gsRecent button").getBoundingClientRect();
-            return {chipHeight: chip.height, modalBottom: modal.bottom, viewport: innerHeight};
+            return {chipHeight: chip.height, chipTop: chip.top, chipBottom: chip.bottom,
+                    boxTop: box.top, boxBottom: box.bottom, modalBottom: modal.bottom, viewport: innerHeight};
         }""")
         self.assertGreaterEqual(geometry["chipHeight"], 56)
+        self.assertGreaterEqual(geometry["chipTop"], geometry["boxTop"] - 1)
+        self.assertLessEqual(geometry["chipBottom"], geometry["boxBottom"] + 1)
         self.assertLessEqual(geometry["modalBottom"], geometry["viewport"] + 1)
+        page.set_viewport_size({"width": 960, "height": 540})
+        page.wait_for_timeout(250)
+        small = page.evaluate("""() => {
+            const modal = document.getElementById("gsModal").getBoundingClientRect();
+            const box = document.getElementById("gsRecent").getBoundingClientRect();
+            const chip = document.querySelector("#gsRecent button").getBoundingClientRect();
+            return {chipHeight: chip.height, chipTop: chip.top, chipBottom: chip.bottom,
+                    boxTop: box.top, boxBottom: box.bottom, modalBottom: modal.bottom, viewport: innerHeight};
+        }""")
+        self.assertGreaterEqual(small["chipHeight"], 56)
+        self.assertGreaterEqual(small["chipTop"], small["boxTop"] - 1)
+        self.assertLessEqual(small["chipBottom"], small["boxBottom"] + 1)
+        self.assertLessEqual(small["modalBottom"], small["viewport"] + 1)
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.wait_for_timeout(250)
         chips = page.locator("#gsRecent button")
         self.assertEqual(chips.count(), 1)
         self.assertEqual(chips.first.inner_text(), "庆余年 测试")
@@ -751,11 +770,22 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.wait_for_function("location.hash.startsWith('#/library')")
         self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), ["庆余年 测试"])
         open_search()
+        type_query("指南")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.locator("#gsList button:focus .gs-kind").inner_text(), "页面")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#page .help-grid", timeout=5000)
+        open_search()
+        chips = page.locator("#gsRecent button")
+        self.assertEqual(chips.count(), 2)
+        self.assertEqual(page.locator("#gsList button").first.locator(".gs-kind").inner_text(), "最近")
+        self.assertEqual(page.locator("#gsList button").first.locator(".gs-sub").inner_text(), "#/help")
         page.keyboard.press("ArrowRight")
         self.assertEqual(page.evaluate("document.activeElement.id"), "gsForget")
         page.keyboard.press("Enter")
         self.assertFalse(page.is_visible("#gsRecent"))
         self.assertFalse(page.is_visible("#gsForget"))
+        self.assertEqual(page.locator("#gsList button").first.locator(".gs-sub").inner_text(), "#/dashboard")
         self.assertEqual(json.loads(page.evaluate("localStorage.getItem('tvbox.search.recentQueries')")), [])
         type_query("未提交的查询")
         page.keyboard.press("Escape")
@@ -765,7 +795,7 @@ class ResponsiveP2UiTests(unittest.TestCase):
 
     def test_tv_recent_queries_are_capped_escaped_and_keyboard_scrollable(self):
         page, errors, unexpected = self._open("classic")
-        seed = ["<img src=x onerror=window.__recentXss=1>"] + ["很长的最近查询%02d" % i + "·" * 40 for i in range(8)]
+        seed = ["<img src=x onerror=window.__recentXss=1>"] + ["很长的最近查询%02d" % i + "长" * 55 for i in range(8)]
         page.evaluate("qs => localStorage.setItem('tvbox.search.recentQueries', JSON.stringify(qs))", seed)
         page.reload(wait_until="domcontentloaded")
         page.wait_for_selector("#page .quick-link", timeout=15000)
@@ -778,6 +808,15 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(chips.first.inner_text(), seed[0])
         self.assertIsNone(page.evaluate("window.__recentXss || null"))
         self.assertEqual(page.locator("#gsRecent img").count(), 0)
+        long_chip = page.evaluate("""() => {
+            const box = document.getElementById("gsRecent").getBoundingClientRect();
+            const chip = document.querySelector("#gsRecent button:last-child");
+            const label = chip.querySelector(".gs-recent-label");
+            return {chipWidth: chip.getBoundingClientRect().width, boxWidth: box.width,
+                    labelScroll: label.scrollWidth, labelClient: label.clientWidth};
+        }""")
+        self.assertLessEqual(long_chip["chipWidth"], long_chip["boxWidth"] + 1)
+        self.assertGreater(long_chip["labelScroll"], long_chip["labelClient"])
         page.keyboard.press("ArrowDown")
         self.assertTrue(chips.first.evaluate("el => el === document.activeElement"))
         for _ in range(5):
@@ -792,6 +831,18 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertGreater(visible["scrollLeft"], 0)
         self.assertGreaterEqual(visible["left"], visible["boxLeft"] - 1)
         self.assertLessEqual(visible["right"], visible["boxRight"] + 1)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#btnSearch:focus", timeout=3000)
+        page.locator("#btnSearch").press("Enter")
+        page.wait_for_selector("#gsInput:focus", timeout=3000)
+        self.assertEqual(page.evaluate("document.getElementById('gsRecent').scrollLeft"), 0)
+        first_visible = page.evaluate("""() => {
+            const box = document.getElementById("gsRecent").getBoundingClientRect();
+            const r = document.querySelector("#gsRecent button").getBoundingClientRect();
+            return {left: r.left, right: r.right, boxLeft: box.left, boxRight: box.right};
+        }""")
+        self.assertGreaterEqual(first_visible["left"], first_visible["boxLeft"] - 1)
+        self.assertLessEqual(first_visible["right"], first_visible["boxRight"] + 1)
         self._assert_clean(errors, unexpected)
 
     def test_tv_search_empty_results_recovery_and_delayed_runtime(self):

@@ -126,9 +126,10 @@ export function initSearch(tvReady){
   function paintRecent(){
     const visible = tv() && !input.value.trim() && recentQueries.length > 0;
     recentBox.hidden = !visible;
-    if(!visible){ recentBox.innerHTML = ""; return; }
+    if(!visible){ recentBox.innerHTML = ""; recentBox.scrollLeft = 0; return; }
     recentBox.innerHTML = '<span class="hint">最近查询</span>' + recentQueries.map(q =>
-      '<button type="button" class="chip" data-q="' + esc(q) + '" aria-label="最近查询：' + esc(q) + '">' + esc(q) + '</button>').join("");
+      '<button type="button" class="chip" data-q="' + esc(q) + '" aria-label="最近查询：' + esc(q) + '"><span class="gs-recent-label">' + esc(q) + '</span></button>').join("");
+    recentBox.scrollLeft = 0;
   }
   recentBox.addEventListener("click", e => {
     const button = e.target.closest("button[data-q]");
