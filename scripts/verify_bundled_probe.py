@@ -34,6 +34,7 @@ def verify_console_check(port, state):
     req = Request(base + "/api/browser/selftest", data=b'{"confirm":true}',
                   headers={"Content-Type": "application/json", "Origin": base})
     started = int(time.time())
+    begin = time.monotonic()
     with urlopen(req, timeout=55) as reply:
         result = json.load(reply)
     if (result.get("scope") != "offline_selftest" or result.get("ok") is not True
@@ -44,11 +45,13 @@ def verify_console_check(port, state):
     diagnostic = after.get("diagnostic", {})
     checked = diagnostic.get("checkedAt")
     elapsed = diagnostic.get("elapsedMs")
+    # Allow for the clock resolution of the parent and child processes.
+    limit_ms = int((time.monotonic() - begin) * 1000) + 100
     if (after.get("available") is not True or after.get("verifiedRuntime") is not True
             or after.get("base") != state["base"] or after.get("canSelftest") is not True
             or diagnostic.get("state") != "passed" or type(checked) is not int
             or not started <= checked <= int(time.time())
-            or type(elapsed) is not int or elapsed < 0):
+            or type(elapsed) is not int or not 0 <= elapsed <= limit_ms):
         raise RuntimeError("Probe did not retain fresh diagnostic evidence")
     print("Bundled browser: console diagnostic and status readback passed")
 

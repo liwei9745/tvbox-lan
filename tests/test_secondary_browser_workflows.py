@@ -34,7 +34,8 @@ class SecondaryBrowserWorkflowTests(unittest.TestCase):
         self.assertLess(install, stage)
         self.assertLess(stage, zip_step)
         self.assertIn('python scripts/verify_standalone_zip.py "dist/tvbox-lan-server-$TARGET.zip" "$TARGET"', self.server)
-        self.assertIn("path: dist/tvbox-lan-server-${{ env.TARGET }}.zip", self.server)
+        self.assertIn("dist/tvbox-lan-server-${{ env.TARGET }}.zip\n", self.server)
+        self.assertIn("dist/tvbox-lan-server-${{ env.TARGET }}.zip.sha256", self.server)
         self.assertNotIn("tvbox-lan-server-*.zip", self.server)
         self.assertLess(zip_step, self.server.index("- name: Upload artifact"))
         self.assertIn("options: [all, windows, linux, macos]", self.server)
@@ -74,7 +75,16 @@ class SecondaryBrowserWorkflowTests(unittest.TestCase):
         self.assertIn("contents: read", build)
         self.assertNotIn("contents: write", build)
         self.assertIn("contents: write", release)
-        self.assertIn("needs: package", release)
+        self.assertIn("verify-download:\n    needs: package", build)
+        self.assertIn("needs: verify-download", release)
+        self.assertNotIn("merge-multiple", self.server)
+        self.assertIn('verify_standalone_set.py verified-products --target "$REQUESTED"', build)
+        self.assertLess(release.index("verify_standalone_set.py verified-products --target all"),
+                        release.index("softprops/action-gh-release"))
+        self.assertIn("fail_on_unmatched_files: true", release)
+        self.assertEqual(release.split("files: |\n")[1].split(), [
+            f"verified-products/tvbox-lan-server-{target}/tvbox-lan-server-{target}.zip"
+            for target in ("windows-x64", "linux-x64", "macos-arm64")])
         self.assertEqual(self.desktop.count("permissions:\n  contents: write"), 1)
 
 

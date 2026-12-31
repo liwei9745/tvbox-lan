@@ -8,6 +8,7 @@
   tvbox-lan-server.exe --no-browser   不自动打开浏览器
   tvbox-lan-server.exe --browser-probe --host 127.0.0.1 --port 18093  独立浏览器探针
   tvbox-lan-server.exe --browser-selftest  离线检查 Chromium、JS 和 DOM
+  tvbox-lan-server.exe --jsdev-selftest  以固定样例离线验证 Node 单次 JS 预检
   tvbox-lan-server.exe --tvbox-runner 内部：作为单源执行器子进程（供 player.py 调用）
 
 源码直接运行（同一进程启动管理后台 + 试播服务 + Node 执行器，无需单独部署）：
@@ -350,8 +351,48 @@ def browser_selftest():
     print("TVBOX_BROWSER_SELFTEST_OK", flush=True)
 
 
+def jsdev_selftest():
+    """Exercise only the packaged worker and a fixed offline fixture, never a user source."""
+    import hashlib
+    import tempfile
+
+    jsdir = os.path.join(_res_dir(), "tools", "jsdev")
+    node = _jsdev_node(jsdir)
+    if not node:
+        raise RuntimeError("Missing JS precheck Node runtime")
+    with open(os.path.join(jsdir, "samples", "spider-demo.js"), encoding="utf-8") as source:
+        demo = source.read()
+    # Same fixed sample as the desktop offline demo. Normalize CRLF via text mode.
+    if hashlib.sha256(demo.encode("utf-8")).hexdigest() != (
+            "1d0f29f2f16ccc992fca81361ca9fe90e078c94160b806b85c66bd8505f2f49d"):
+        raise RuntimeError("Unexpected JS precheck fixture")
+    payload = json.dumps({"script": demo, "action": "home", "deep": True})
+    with tempfile.TemporaryDirectory() as work:
+        env = {k: v for k, v in os.environ.items()
+               if not k.upper().startswith(("NODE_", "JSDEV_", "TVBOX_", "BROWSER_PROBE"))}
+        env.update(TMPDIR=work, TEMP=work, TMP=work, HOME=work, USERPROFILE=work)
+        result = subprocess.run([node, os.path.join(jsdir, "worker.mjs"), "--single"],
+                                input=payload, text=True, encoding="utf-8", cwd=work, env=env,
+                                stdout=subprocess.PIPE, timeout=30, check=True)
+    prefix = "__JSDEV_RESULT__"
+    rows = [s[len(prefix):] for s in result.stdout.splitlines() if s.startswith(prefix)]
+    if len(rows) != 1:
+        raise RuntimeError("Missing or ambiguous JS precheck result")
+    report = json.loads(rows[0])
+    deep = report.get("l2") or {}
+    if (report.get("ok") is not True or report.get("passed") is not True
+            or report.get("sites") != ["电影", "电视剧", "动漫"]
+            or not all(deep.get(k) is True for k in ("category", "detail", "player"))
+            or deep.get("categoryItems") != 2 or deep.get("playUrl") != "http://demo.local/a.m3u8"):
+        raise RuntimeError("Offline JS precheck returned incomplete evidence")
+    print("TVBOX_JSDEV_SELFTEST_OK", flush=True)
+
+
 def main():
     _configure_browser_runtime()
+    if sys.argv[1:] == ["--jsdev-selftest"]:
+        jsdev_selftest()
+        return
     if sys.argv[1:2] == ["--browser-probe"]:
         raise SystemExit(run_browser_probe(sys.argv[2:]))
     if sys.argv[1:2] == ["--browser-selftest"]:

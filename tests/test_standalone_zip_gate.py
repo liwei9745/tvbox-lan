@@ -13,6 +13,8 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import verify_bundled_probe as gate
 import verify_standalone_zip as archive
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+import standalone
 
 
 class ArchiveGateTests(unittest.TestCase):
@@ -24,6 +26,7 @@ class ArchiveGateTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.report)))
         self.enterContext(patch.object(archive.platform, "machine", return_value="AMD64"))
         self.enterContext(patch.object(archive.platform, "system", return_value="Windows"))
+        self.launch = self.enterContext(patch.object(archive, "verify_launcher"))
         self.verify = self.enterContext(patch.object(archive, "verify"))
 
     def _zip(self, launcher=True):
@@ -40,6 +43,9 @@ class ArchiveGateTests(unittest.TestCase):
         self.verify.side_effect = inspect_extracted
         expected = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.assertEqual(archive.verify_archive(self.path, "windows-x64"), expected)
+        self.launch.assert_called_once()
+        self.assertEqual(self.path.with_suffix(".zip.sha256").read_bytes(),
+                         f"{expected}  {self.path.name}\n".encode("ascii"))
         self.verify.assert_called_once()
         self.assertFalse(self.verify.call_args.args[0].exists())
         self.assertIn(expected, self.report.read_text(encoding="utf-8"))
@@ -55,12 +61,49 @@ class ArchiveGateTests(unittest.TestCase):
         self.verify.assert_not_called()
         self.assertFalse(self.report.exists())
 
+    def test_launcher_failure_blocks_receipt_and_runtime_check(self):
+        self._zip()
+        self.launch.side_effect = RuntimeError("no launcher proof")
+        with self.assertRaisesRegex(RuntimeError, "no launcher proof"):
+            archive.verify_archive(self.path, "windows-x64")
+        self.verify.assert_not_called()
+        self.assertFalse(self.path.with_suffix(".zip.sha256").exists())
+
     def test_runtime_failure_cannot_emit_success_receipt(self):
         self._zip()
         self.verify.side_effect = RuntimeError("no proof")
         with self.assertRaisesRegex(RuntimeError, "no proof"):
             archive.verify_archive(self.path, "windows-x64")
         self.assertFalse(self.report.exists())
+
+
+class LauncherProofTests(unittest.TestCase):
+    def test_reject_empty_or_duplicate_proof(self):
+        marker = b"TVBOX_JSDEV_SELFTEST_OK\n"
+        with patch.object(archive.subprocess, "run") as run:
+            for data in (b"", b"not TVBOX_JSDEV_SELFTEST_OK", marker * 2):
+                run.return_value.stdout = data
+                with self.assertRaisesRegex(RuntimeError, "Node fixture"):
+                    archive.verify_launcher(Path("/test/entry"), "linux", "/tmp")
+            run.return_value.stdout = marker
+            archive.verify_launcher(Path("/test/entry"), "linux", "/tmp")
+            self.assertEqual(run.call_args.args[0], [str(Path("/test/entry")), "--jsdev-selftest"])
+
+    def test_frozen_worker_never_uses_system_node(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(standalone, "_res_dir", return_value=work), \
+                patch.object(sys, "frozen", True, create=True), patch.object(standalone.shutil, "which") as system:
+            with self.assertRaisesRegex(RuntimeError, "Node runtime"):
+                standalone.jsdev_selftest()
+            system.assert_not_called()
+
+    def test_fixed_fixture_requires_deep_results(self):
+        with patch.object(standalone, "_jsdev_node", return_value="fixed-node"), \
+                patch.object(standalone.subprocess, "run") as run:
+            run.return_value.stdout = '__JSDEV_RESULT__{"ok":true,"passed":true,"sites":["电影","电视剧","动漫"]}'
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                standalone.jsdev_selftest()
+            self.assertEqual(run.call_args.args[0][-1], "--single")
+            self.assertEqual(set(json.loads(run.call_args.kwargs["input"])), {"script", "action", "deep"})
 
 
 class ConsoleReadbackTests(unittest.TestCase):
@@ -81,7 +124,7 @@ class ConsoleReadbackTests(unittest.TestCase):
 
     def test_stale_or_incomplete_readback_is_not_evidence(self):
         for delta in ({"checkedAt": 99}, {"checkedAt": 101}, {"checkedAt": True},
-                      {"elapsedMs": -1}, {"elapsedMs": None}, {"state": "failed"}):
+                      {"elapsedMs": -1}, {"elapsedMs": None}, {"elapsedMs": 999999}, {"state": "failed"}):
             with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "fresh"):
                 self.check(report=delta)
         for delta in ({"available": False}, {"verifiedRuntime": False}, {"canSelftest": False},

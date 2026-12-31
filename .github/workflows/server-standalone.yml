@@ -94,24 +94,55 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tvbox-lan-server-${{ env.TARGET }}
-          path: dist/tvbox-lan-server-${{ env.TARGET }}.zip
+          path: |
+            dist/tvbox-lan-server-${{ env.TARGET }}.zip
+            dist/tvbox-lan-server-${{ env.TARGET }}.zip.sha256
           if-no-files-found: error
+
+  verify-download:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          path: verified-products
+      - name: Recheck downloaded products before any release
+        env:
+          REQUESTED: ${{ inputs.target || 'all' }}
+        run: python scripts/verify_standalone_set.py verified-products --target "$REQUESTED"
 
   release:
     permissions:
       contents: write
-    needs: package
+    needs: verify-download
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/server-standalone-v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          path: dist
-          merge-multiple: true
+          path: verified-products
+      - name: Require all three exact products on the publishing runner
+        run: python scripts/verify_standalone_set.py verified-products --target all
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: TVBox-LAN 独立服务端 ${{ github.ref_name }}
           generate_release_notes: true
-          files: dist/**/*
+          fail_on_unmatched_files: true
+          files: |
+            verified-products/tvbox-lan-server-windows-x64/tvbox-lan-server-windows-x64.zip
+            verified-products/tvbox-lan-server-linux-x64/tvbox-lan-server-linux-x64.zip
+            verified-products/tvbox-lan-server-macos-arm64/tvbox-lan-server-macos-arm64.zip
