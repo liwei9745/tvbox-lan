@@ -333,6 +333,7 @@ class ResponsiveP1UiTests(unittest.TestCase):
                 page.wait_for_function("location.hash === '#/help'", timeout=5000)
                 page.wait_for_selector("#page .help-grid", timeout=5000)
                 page.wait_for_timeout(600)
+                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "page")
                 self.assertEqual(page.locator("body.nav-open").count(), 0)
                 self.assertEqual(page.locator("[inert]").count(), 0)
                 self.assertIsNone(page.evaluate("(history.state || {}).__tvboxNav || null"))

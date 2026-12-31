@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 16 gate: parse every workbench script before browser smoke.
+# Phase 16 gate: parse every workbench script (classic and ES modules).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"

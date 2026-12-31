@@ -333,8 +333,10 @@ if(btnHelp && helpMenu){
   helpMenu.addEventListener("click", (e) => {
     const hit = e.target.closest("a,button");
     if(!hit) return;
-    // 内部路由链接由目标页面接管焦点；按钮、外部链接与未跳转项归还到帮助按钮。
-    setHelp(false, !(hit.matches("a[href]") && hit.getAttribute("target") !== "_blank"));
+    const internal = hit.matches("a[href]") && hit.getAttribute("target") !== "_blank";
+    const samePage = internal && hit.getAttribute("href") === location.hash;
+    // 跨页内部链接由目标页面接管焦点；同页链接不会触发路由，按钮与外部链接也归还帮助按钮。
+    setHelp(false, !internal || samePage);
   });
 }
 
@@ -554,7 +556,12 @@ document.addEventListener("click", e => {
   e.preventDefault();
   const href = link.getAttribute("href") || "";
   let went = false;
-  const go = () => { if(went) return; went = true; try{ location.hash = href; }catch(_){} };
+  const go = () => {
+    if(went) return; went = true;
+    try{ location.hash = href; }catch(_){}
+    const page = document.getElementById("page");
+    if(page) try{ page.focus({preventScroll:true}); }catch(_){}
+  };
   window.addEventListener("popstate", go, {once:true});
   closeNav({restoreFocus:false});
   setTimeout(go, 500);
