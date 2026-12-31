@@ -54,6 +54,8 @@ device shell wm dismiss-keyguard
   echo "deviceApi=$(device shell getprop ro.build.version.sdk | tr -d "\r")"
   echo "abi=$(device shell getprop ro.product.cpu.abi | tr -d "\r")"
   echo "airplane=$(device shell settings get global airplane_mode_on | tr -d "\r")"
+  echo "apkBytes=$(stat -c%s "$apk")"
+  echo "observedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   device shell dumpsys webviewupdate | grep -F "Current WebView package"
 } > "$evidence/environment.txt"
 device install -r "$apk" | tee "$evidence/install.txt"
@@ -69,13 +71,14 @@ for attempt in $(seq 1 100); do
   sleep 1
 done
 [[ $found == 1 ]] || { echo "No GeckoView result after 100 seconds" >&2; exit 1; }
+device exec-out screencap -p > "$evidence/gecko.png"
+file "$evidence/gecko.png" | tee "$evidence/screenshot-format.txt"
+device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat.txt"
 for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html"; do
   grep -Fqx -- "$line" "$result" || { echo "Unexpected result: $line" >&2; cat "$result"; exit 1; }
 done
 grep -Eq "^elapsedMs=[0-9]+$" "$result"
-grep -Eq "^userAgent=.*Gecko/20100101 Firefox/128[.]0" "$result"
-device exec-out screencap -p > "$evidence/gecko.png"
-file "$evidence/gecko.png" | tee "$evidence/screenshot-format.txt"
+grep -Eq "^userAgent=.*rv:128[.]0[)] Gecko/128[.]0 Firefox/128[.]0$" "$result"
+! grep -Eq "^userAgent=.*(Chrome|AppleWebKit)/" "$result"
 grep -Eq "1080 x 1920" "$evidence/screenshot-format.txt"
-device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat.txt"
 echo "PASS: bundled GeckoView 128.0.3 executed fixed JS, checked HLS, DASH, fake media and HTTP 403 on loopback"
