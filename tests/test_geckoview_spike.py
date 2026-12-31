@@ -56,6 +56,7 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("ws://127.0.0.1:46761/blocked.ws", script)
         self.assertIn("connect-src 'self' ws://127.0.0.1:46761;", html)
         self.assertIn("document.title = \"gecko-\" + state.manifestState", script)
+        self.assertIn("setTimeout(resolve, 1500)", script)
         for target in ("/index.m3u8", "/manifest.mpd", "/fake.m3u8", "/denied.m3u8", "/redirect.m3u8", "/blocked.m3u8", "/blocked.ws"):
             self.assertIn(target, script)
 
@@ -117,7 +118,12 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn('getIntent().getStringExtra("fault")', java)
         self.assertIn('"missing".equals(requestedFault)', java)
         self.assertIn('"disabled-after-ready".equals(requestedFault)', java)
+        self.assertIn('"disabled-after-start".equals(requestedFault)', java)
         self.assertIn("WebExtensionController.EnableSource.APP", java)
+        self.assertIn("private void startPolicyWatch()", java)
+        self.assertIn("extensionActive(extensions)", java)
+        self.assertIn("policy-disabled-midrun", java)
+        self.assertIn("session.close()", java)
         self.assertIn("private void verifyExtensionAndStart()", java)
         self.assertIn("item.metaData.enabled", java)
         self.assertIn('finishProbe(policyReady ? "policy-disabled" : "policy-unavailable", "")', java)
@@ -128,6 +134,9 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         script = (SPIKE / "check.sh").read_text(encoding="utf8")
         self.assertIn("--es fault missing", script)
         self.assertIn("--es fault disabled-after-ready", script)
+        self.assertIn("--es fault disabled-after-start", script)
+        self.assertIn("status=policy-disabled-midrun", script)
+        self.assertIn("requested=probe.html", script)
         for field in ("status=policy-unavailable", "status=policy-disabled", "pageStarted=false", "policyBlocked=false", "policyBlockedPaths=0", "requested=", "unexpected=0"):
             self.assertIn(field, script)
 

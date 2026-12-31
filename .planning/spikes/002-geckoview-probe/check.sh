@@ -135,4 +135,25 @@ done
 grep -Eq "^elapsedMs=[0-9]+$" "$disabled"
 device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat-faults.txt"
 
-echo "PASS: normal allowlist generated all three block events; absent and disabled extension paths never loaded a page or reached the fixture"
+device shell am force-stop org.example.geckoprobe
+device shell pm clear org.example.geckoprobe | tee "$evidence/midrun-reset.txt"
+grep -Fq "Success" "$evidence/midrun-reset.txt"
+device shell am start -W -n org.example.geckoprobe/.MainActivity --es fault disabled-after-start > "$evidence/midrun-launch.txt"
+midrun="$evidence/result-midrun.txt"
+found=0
+for attempt in $(seq 1 100); do
+  if device shell run-as org.example.geckoprobe cat files/result.txt 2>/dev/null | tr -d "\r" > "$run_dir/midrun.current"; then
+    if grep -Fq "status=" "$run_dir/midrun.current"; then cp "$run_dir/midrun.current" "$midrun"; found=1; break; fi
+  fi
+  sleep 1
+done
+[[ $found == 1 ]] || { echo "No result for mid-run disabled extension fault" >&2; exit 1; }
+sleep 2
+device exec-out screencap -p > "$evidence/gecko-midrun.png"
+for line in "status=policy-disabled-midrun" "requestsOk=false" "policyReady=true" "policyBlocked=false" "policyBlockedPaths=0" "unexpected=0" "requested=probe.html" "pageStarted=true" "faultMode=disabled-after-start"; do
+  grep -Fqx -- "$line" "$midrun" || { echo "Mid-run extension withdrawal test failed: $line" >&2; cat "$midrun"; exit 1; }
+done
+grep -Eq "^elapsedMs=[0-9]+$" "$midrun"
+device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat-faults.txt"
+
+echo "PASS: normal allowlist blocked HTTP/302/WebSocket; absent, preload-disabled and mid-run-disabled extension never reached the fixture with unlisted requests"

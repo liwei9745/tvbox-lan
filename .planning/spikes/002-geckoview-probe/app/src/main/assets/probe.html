@@ -1,13 +1,15 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:46761; script-src 'sha256-XJuKR1ONGeJj4IyG/LmP6lr8+5lIcx4MbdsldjDA3zM='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:46761; script-src 'sha256-dpXyZ2Ivyx38+oez02FNEyL17pHVIIBdHQgbDLWF88E='; base-uri 'none'; form-action 'none'">
 <title>gecko-wait</title>
 <style>body{margin:0;padding:40px;background:#101720;color:#edf2f7;font:28px/1.5 sans-serif}h1{font-size:46px;line-height:1.2;margin:0 0 28px}p{font-size:22px;color:#9adfb0;overflow-wrap:anywhere}</style>
 <main><h1 id="result">GeckoView fixture: running</h1><p id="detail">checking fixed loopback responses…</p></main>
 <script>(async function () {
   const state = document.documentElement.dataset;
   state.manifestState = "running";
+  // The mid-run lifecycle test withdraws the extension during this pause.
+  await new Promise(resolve => setTimeout(resolve, 1500));
   function isHls(text) {
     const lines = text.trim().split(/\r?\n/);
     return lines[0] === "#EXTM3U" && lines[1] === "#EXT-X-TARGETDURATION:1" &&
