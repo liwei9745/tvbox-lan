@@ -132,6 +132,7 @@ class ResponsiveP2UiTests(unittest.TestCase):
             "text": "TVBox-LAN 诊断摘要\n[需关注] 源配置：发现缺失 API 1 个\n",
         }
         calls = []
+        current = [report]
         defaults = {
             "/api/settings": {}, "/api/publish": {}, "/api/creds": {"items": []},
             "/api/rollout": {"config": {}},
@@ -142,7 +143,7 @@ class ResponsiveP2UiTests(unittest.TestCase):
             path = urlsplit(route.request.url).path
             if path == "/api/diagnostics":
                 calls.append(path)
-                return route.fulfill(json=report)
+                return route.fulfill(json=current[0])
             if path in base.RESPONSES:
                 return route.fulfill(json=base.RESPONSES[path])
             return route.fulfill(json=defaults.get(path, {}))
@@ -156,9 +157,22 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertIn("发现缺失 API 1 个", text)
         self.assertNotIn("SECRET", text)
         self.assertEqual(calls, ["/api/diagnostics"])
-        page.locator("#btnRefreshDiag").click()
+        refresh = page.locator("#btnRefreshDiag")
+        refresh.focus()
+        refresh.click()
         page.wait_for_timeout(400)
         self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnRefreshDiag")
+        for malformed in (None, {"checks": {}}, {"checks": [None]}, {"checks": [], "text": ""}):
+            with self.subTest(malformed=malformed):
+                current[0] = malformed
+                refresh.click()
+                page.wait_for_function("document.querySelector('#cDiagnostics').innerText.includes('诊断摘要暂不可用')")
+                self.assertNotIn("读取中", page.inner_text("#cDiagnostics"))
+                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnRefreshDiag")
+        current[0] = report
+        refresh.click()
+        page.wait_for_selector("#cDiagnostics .diag-report", timeout=4000)
         self._assert_clean(errors, unexpected)
 
     def test_stage_close_drops_late_results_and_restores_remote_focus(self):

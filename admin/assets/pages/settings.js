@@ -271,52 +271,59 @@ export default async function settingsPage(root){
     function diagBadge(status){
       return ({ ok:"正常", warn:"需关注", error:"异常", info:"提示" })[status] || "提示";
     }
-    async function renderDiagnostics(){
-      const box = $("#cDiagnostics");
-      if(!box || box.dataset.loading === "1") return;
-      box.dataset.loading = "1";
-      if(!box.querySelector(".diag-report")) box.innerHTML = card("状态诊断", '<div class="hint" role="status">读取中…</div>');
-      const msg = $("#diagMsg"); if(msg) msg.textContent = "读取中…";
-      let d;
-      try{ d = await api("/api/diagnostics"); }
-      catch(e){
-        delete box.dataset.loading;
-        box.innerHTML = card("状态诊断", '<div class="hint" style="color:var(--bad)">读取诊断失败：' + esc(e.message || "未知错误") + '</div><div class="row" style="margin-top:12px"><button class="btn ghost" id="btnRefreshDiag" type="button">重新诊断</button></div>');
-        $("#btnRefreshDiag")?.addEventListener("click", () => renderDiagnostics());
-        return;
+  async function renderDiagnostics(){
+    const box = $("#cDiagnostics");
+    if(!box || box.dataset.loading === "1") return;
+    const restoreFocus = !!(document.activeElement && document.activeElement.id === "btnRefreshDiag");
+    box.dataset.loading = "1";
+    const oldMsg = $("#diagMsg"); if(oldMsg) oldMsg.textContent = "读取中…";
+    if(!box.querySelector(".diag-report")) box.innerHTML = card("状态诊断", '<div class="hint" role="status">读取中…</div>');
+    let report = null;
+    try{
+      const data = await api("/api/diagnostics");
+      if(!data || typeof data !== "object" || !Array.isArray(data.checks) || data.checks.some(c => !c || typeof c !== "object") || typeof data.text !== "string" || !data.text.trim()){
+        throw new Error("invalid diagnostics response");
       }
-      delete box.dataset.loading;
-      const checks = (d.checks || []).map(c =>
+      const checks = data.checks.map(c =>
         '<div class="row" style="justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)">' +
           '<span class="row" style="gap:8px;flex-wrap:wrap">' + tag(diagBadge(c.status), diagTone(c.status)) + '<b>' + esc(c.title || "") + '</b></span>' +
           '<span class="hint" style="flex:1;min-width:180px;text-align:right">' + esc(c.detail || "") + '</span>' +
         '</div>').join("");
       box.innerHTML = card("状态诊断",
-        '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(diagBadge(d.summary?.status), diagTone(d.summary?.status)) +
-          tag("运行端 " + (d.runtime?.label || d.runtime?.kind || "未知")) + tag("源 " + (d.sources?.total || 0)) + '</div>' +
-        '<div class="hint" style="margin-top:8px">仅检查本机数据目录、源配置、播放端连接、解析任务与探针配置；不联网访问源站或外部浏览器探针。</div>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(diagBadge(data.summary?.status), diagTone(data.summary?.status)) +
+          tag("运行端 " + (data.runtime?.label || data.runtime?.kind || "未知")) + tag("源 " + (data.sources?.total || 0)) + '</div>' +
+        '<div class="hint" style="margin-top:8px">仅检查当前部署的数据目录、源配置、播放服务连接、解析任务与探针配置；不访问源站或外部浏览器探针。</div>' +
         '<div class="diag-report" style="margin-top:6px">' + checks + '</div>' +
-        '<div class="hint" style="margin-top:8px">生成时间：' + esc(d.generatedText || "-") + ' · 版本 ' + esc(d.appVersion || "-") + '</div>' +
+        '<div class="hint" style="margin-top:8px">生成时间：' + esc(data.generatedText || "-") + ' · 版本 ' + esc(data.appVersion || "-") + '</div>' +
         '<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn ghost" id="btnRefreshDiag" type="button">重新诊断</button>' +
         '<button class="btn ghost" id="btnCopyDiag" type="button">复制诊断摘要</button></div>' +
         '<div id="diagMsg" class="hint" role="status" style="margin-top:8px"></div>');
-      $("#btnRefreshDiag")?.addEventListener("click", () => renderDiagnostics());
-      $("#btnCopyDiag")?.addEventListener("click", async () => {
-        const text = d.text || "";
-        if(!text) return;
-        let ok = false;
-        try{ if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); ok = true; } }catch(_){}
-        if(!ok){
-          const focused = document.activeElement, ta = document.createElement("textarea");
-          try{ ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); }
-          catch(_){}
-          finally{ ta.remove(); focused?.focus({preventScroll:true}); }
-        }
-        const m = $("#diagMsg"); if(m) m.textContent = ok ? "已复制诊断摘要" : "复制失败，请检查浏览器剪贴板权限";
-        toast(ok ? "已复制诊断摘要" : "复制失败", !ok);
-      });
+      report = data;
+    }catch(_){
+      box.innerHTML = card("状态诊断", '<div class="hint" style="color:var(--bad)">诊断摘要暂不可用，请稍后重试或查看运行日志。</div><div class="row" style="margin-top:12px"><button class="btn ghost" id="btnRefreshDiag" type="button">重新诊断</button></div>');
+    }finally{
+      delete box.dataset.loading;
+      const refresh = $("#btnRefreshDiag");
+      if(refresh){
+        refresh.addEventListener("click", () => renderDiagnostics());
+        if(restoreFocus) requestAnimationFrame(() => { try{ refresh.focus({preventScroll:true}); }catch(_){} });
+      }
     }
-
+    if(!report) return;
+    $("#btnCopyDiag")?.addEventListener("click", async () => {
+      const text = report.text || "";
+      let ok = false;
+      try{ if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); ok = true; } }catch(_){}
+      if(!ok){
+        const focused = document.activeElement, ta = document.createElement("textarea");
+        try{ ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); }
+        catch(_){}
+        finally{ ta.remove(); focused?.focus({preventScroll:true}); }
+      }
+      const m = $("#diagMsg"); if(m) m.textContent = ok ? "已复制诊断摘要" : "复制失败，请检查浏览器剪贴板权限";
+      toast(ok ? "已复制诊断摘要" : "复制失败", !ok);
+    });
+  }
   root.querySelectorAll("#setTabs .subtab").forEach(b => b.addEventListener("click", () => { applySetTab(b.dataset.set); if(b.dataset.set === "diag") renderDiagnostics(); }));
   applySetTab(curTab);
   if(curTab === "diag") renderDiagnostics();

@@ -38,7 +38,7 @@ class DiagnosticsReportTests(unittest.TestCase):
             {"key": "sample", "name": "SECRET_NAME", "api": "https://example.invalid/SECRET",
              "token": "SECRET_TOKEN"}], pc={"running": False, "results": {"sample": {}}})
         self.assertEqual(report["summary"]["status"], "ok")
-        self.assertEqual(report["sources"], {"total": 1, "missingApi": 0, "duplicateKeys": 0, "emptyKeys": 0})
+        self.assertEqual(report["sources"], {"total": 1, "missingApi": 0, "duplicateKeys": 0, "emptyKeys": 0, "invalidEntries": 0})
         self.assertEqual(self.checks(report)["sources"]["status"], "ok")
         self.assertEqual(self.checks(report)["player"]["status"], "ok")
         self.assertEqual(self.checks(report)["data"]["status"], "ok")
@@ -54,13 +54,14 @@ class DiagnosticsReportTests(unittest.TestCase):
 
     def test_warnings_are_counted_and_preserve_safe_fixed_reasons(self):
         report, _ = self.report(sites=[
-            {"key": "dup", "api": "./a.py"}, {"key": "dup", "api": ""}], player=False,
+            {"key": "dup", "api": "./a.py"}, {"key": "dup", "api": ""}, "not-an-object", 42], player=False,
             pc={"running": False, "results": {}, "error": "SECRET upstream failure"}, free=10 * 1024 * 1024)
         checks = self.checks(report)
         self.assertEqual(report["summary"]["status"], "warn")
         self.assertEqual(report["summary"]["counts"]["warn"], 4)
         self.assertEqual(checks["sources"]["status"], "warn")
-        self.assertEqual(report["sources"], {"total": 2, "missingApi": 1, "duplicateKeys": 1, "emptyKeys": 0})
+        self.assertEqual(report["sources"], {"total": 2, "missingApi": 1, "duplicateKeys": 1, "emptyKeys": 0, "invalidEntries": 2})
+        self.assertIn("异常条目 2 个", checks["sources"]["detail"])
         self.assertEqual(checks["player"]["status"], "warn")
         self.assertEqual(checks["data"]["status"], "warn")
         self.assertEqual(checks["parse"]["status"], "warn")
@@ -81,9 +82,40 @@ class DiagnosticsReportTests(unittest.TestCase):
         self.assertEqual(check["status"], "info")
         self.assertIn("2 / 5", check["detail"])
 
+    def test_error_with_old_results_is_not_hidden_as_success_information(self):
+        report, _ = self.report(sites=[], pc={"running": False, "results": {"old": {}},
+                                                    "error": "SECRET"})
+        self.assertEqual(self.checks(report)["parse"]["status"], "warn")
+        self.assertEqual(report["summary"]["status"], "warn")
+        self.assertNotIn("SECRET", json.dumps(report, ensure_ascii=False))
+
+    def test_non_list_sites_and_runtime_failure_are_reported_safely(self):
+        report, _ = self.report(sites=5)
+        self.assertEqual(report["sources"]["invalidEntries"], 1)
+        self.assertEqual(report["sources"]["total"], 0)
+        self.assertEqual(self.checks(report)["sources"]["status"], "warn")
+        with patch.object(self.m, "update_runtime", side_effect=OSError("SECRET path")), \
+                patch.object(self.m, "load_cfg", return_value={"sites": []}), \
+                patch.object(self.m, "load_parsecheck", return_value={"running": False, "results": {}}), \
+                patch.object(self.m.runtime_checks, "ready", return_value=True), \
+                patch.object(self.m.shutil, "disk_usage", return_value=SimpleNamespace(free=512 * 1024 * 1024)):
+            failed = self.m.diagnostics_report()
+        self.assertEqual(self.checks(failed)["runtime"]["status"], "warn")
+        self.assertNotIn("SECRET", json.dumps(failed, ensure_ascii=False))
+
+    def test_mobile_tabs_keep_intrinsic_width_and_scroll(self):
+        css = (ROOT / "admin" / "assets" / "pages.css").read_text(encoding="utf8")
+        self.assertIn(".subtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;", css)
+        self.assertIn(".subtab{position:relative;flex:0 0 auto;", css)
+        js = (ROOT / "admin" / "assets" / "pages" / "settings.js").read_text(encoding="utf8")
+        for needle in ('id:"diag", label:"状态诊断"', "restoreFocus", "诊断摘要暂不可用", "Array.isArray(data.checks)"):
+            self.assertIn(needle, js)
+
     def test_get_route_uses_local_report_without_network(self):
         source = (ROOT / "admin" / "admin.py").read_text(encoding="utf8")
-        self.assertIn('if path == "/api/diagnostics":\n                return self.send_json(diagnostics_report())', source)
+        self.assertIn('if path == "/api/diagnostics":', source)
+        self.assertIn("return self.send_json(diagnostics_report())", source)
+        self.assertIn("诊断报告生成失败", source)
 
 
 if __name__ == "__main__":

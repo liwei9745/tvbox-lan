@@ -5874,7 +5874,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 with open(p, "rb") as f:
                     return self.send_text(f.read(), "application/javascript; charset=utf-8")
             if path == "/api/diagnostics":
-                return self.send_json(diagnostics_report())
+                try:
+                    return self.send_json(diagnostics_report())
+                except Exception:
+                    return self.send_json({"schemaVersion": 1, "summary": {"status": "error", "counts": {"ok": 0, "warn": 0, "info": 0, "error": 1}},
+                                           "checks": [{"id": "report", "title": "诊断报告", "status": "error", "detail": "诊断报告生成失败"}],
+                                           "text": "TVBox-LAN 诊断摘要\n诊断报告生成失败\n"})
             if path == "/api/js/diagnostics":
                 return self.send_json(js_diagnostics())
             if path == "/api/runtime":
@@ -11040,11 +11045,18 @@ _JS_BUSY_CODES = {"queue_full", "queue_timeout"}
 
 def diagnostics_report():
     """Local state summary for support; no outbound requests and no URLs or source names."""
-    runtime = update_runtime()
+    runtime_error = False
+    try:
+        runtime = update_runtime()
+    except Exception:
+        runtime_error = True
+        runtime = {"kind": "unknown", "label": "运行端信息不可读"}
     checks = []
 
     def add(check_id, title, status, detail):
         checks.append({"id": check_id, "title": title, "status": status, "detail": str(detail)[:200]})
+
+    add("runtime", "运行端", "warn" if runtime_error else "ok", "基础运行信息暂不可读" if runtime_error else "运行端与版本信息可读")
 
     data_writable = os.path.isdir(DATA) and os.access(DATA, os.W_OK)
     free_bytes = None
@@ -11067,20 +11079,28 @@ def diagnostics_report():
             cfg = load_cfg()
     except Exception:
         cfg = None
-    sources = {"total": 0, "missingApi": 0, "duplicateKeys": 0, "emptyKeys": 0}
+    sources = {"total": 0, "missingApi": 0, "duplicateKeys": 0, "emptyKeys": 0, "invalidEntries": 0}
     if not isinstance(cfg, dict):
         add("sources", "源配置", "error", "配置暂时无法读取")
     else:
-        sites = [s for s in (cfg.get("sites") or []) if isinstance(s, dict)]
+        raw_sites = cfg.get("sites")
+        invalid_entries = 0
+        if raw_sites is not None and not isinstance(raw_sites, list):
+            invalid_entries = 1
+            raw_sites = []
+        raw_sites = raw_sites or []
+        sites = [s for s in raw_sites if isinstance(s, dict)]
+        invalid_entries += len(raw_sites) - len(sites)
         keys = [str(s.get("key") or "").strip() for s in sites]
         sources["total"] = len(sites)
         sources["missingApi"] = sum(1 for s in sites if not str(s.get("api") or "").strip())
         sources["duplicateKeys"] = len(keys) - len(set(k for k in keys if k))
         sources["emptyKeys"] = sum(1 for k in keys if not k)
-        if not sites:
+        sources["invalidEntries"] = invalid_entries
+        if not sites and not invalid_entries:
             add("sources", "源配置", "warn", "配置中还没有源")
-        elif sources["missingApi"] or sources["duplicateKeys"] or sources["emptyKeys"]:
-            add("sources", "源配置", "warn", "发现缺失 API %d 个、重复 key %d 个、空 key %d 个" % (sources["missingApi"], sources["duplicateKeys"], sources["emptyKeys"]))
+        elif sources["missingApi"] or sources["duplicateKeys"] or sources["emptyKeys"] or invalid_entries:
+            add("sources", "源配置", "warn", "发现缺失 API %d 个、重复 key %d 个、空 key %d 个、异常条目 %d 个" % (sources["missingApi"], sources["duplicateKeys"], sources["emptyKeys"], invalid_entries))
         else:
             add("sources", "源配置", "ok", "%d 个源均具备 key 与 API" % len(sites))
 
@@ -11098,8 +11118,8 @@ def diagnostics_report():
         parse_results = len(pc.get("results") or {})
         if parse_running:
             add("parse", "解析检测", "info", "检测进行中（%s / %s）" % (int(pc.get("done") or 0), int(pc.get("total") or 0)))
-        elif pc.get("error") and not parse_results:
-            add("parse", "解析检测", "warn", "最近一次解析检测未完成")
+        elif pc.get("error"):
+            add("parse", "解析检测", "warn", "最近一次解析检测存在错误记录")
         elif parse_results:
             add("parse", "解析检测", "info", "已有 %d 条解析检测记录" % parse_results)
         else:

@@ -138,7 +138,7 @@ body{overflow-x:hidden}
 /* 页面合并 Tab */
 .subtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
 .subtabs::-webkit-scrollbar{display:none}
-.subtab{position:relative;min-height:max(44px,var(--tap-min));padding:10px 16px;border:0;background:transparent;
+.subtab{position:relative;flex:0 0 auto;min-height:max(44px,var(--tap-min));padding:10px 16px;border:0;background:transparent;
   color:var(--muted);font-size:var(--fs-sm);font-weight:500;white-space:nowrap}
 .subtab:hover{color:var(--text-2)}
 .subtab.on{color:var(--text);font-weight:600}
