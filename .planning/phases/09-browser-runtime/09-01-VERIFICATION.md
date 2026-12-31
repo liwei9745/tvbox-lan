@@ -27,8 +27,39 @@ v0.5.0 run 52469974803 的五个桌面/独立任务都在下载后才设置浏�
 
 ## 工作台诊断门禁
 
-Windows 开发机构建的隔离成品通过原有健康检查、托管进程离线 JS、鉴权交接、新增的 `POST /api/browser/selftest` 以及随后 `GET /api/browser/status` 的结果回读和退出清理。新鲜探针的初始状态必须是 `untested`，最后必须是 `passed` 且含完成时间，不能仅依赖健康接口。其它平台此轮新增门禁待 CI 实测。
+Windows 开发机构建的隔离成品通过原有健康检查、托管进程离线 JS、鉴权交接、新增的 `POST /api/browser/selftest` 以及随后 `GET /api/browser/status` 的结果回读和退出清理。新鲜探针的初始状态必须是 `untested`，最后必须是 `passed` 且含完成时间，不能仅依赖健康接口。下文分别记录后续独立包和一体版的 CI 复验。
 
-## 待办
+## 历史缺口
 
-统一成品构建 52777760173 的 Linux、Windows 和 Android 作业均通过；macOS ARM64 因 GitHub 托管 runner 容量不足再次取消（无构建步骤），需要单独复验增强版独立 ZIP。没有发布。
+统一成品构建 52777760173 的 Linux、Windows 和 Android 作业均通过；macOS ARM64 因 GitHub 托管 runner 容量不足再次取消（无构建步骤），当时未能复验增强版独立 ZIP。没有发布。
+
+## 独立 ZIP 复验（2026-12-31，开发分支 `fc54904`）
+
+[独立包 52873442406](https://github.com/liwei9745/tvbox-lan/actions/runs/52873442406) 使用 `target=all`。手动构建只读，不能进入发布作业。标签推送仍要求全平台。若只需复验某平台，在开发分支手动选择 `windows`、`linux` 或 `macos`，不得把单平台结果作为其它平台的证明。
+
+验收对象为本次构建产出的指定 ZIP，而不是通配符匹配的任意归档。核对运行器系统和架构，在带空格的独立目录解压，检查对应启动脚本存在（Unix 需可执行），然后运行解压的冻结程序。每个平台在构建目录和 ZIP 解压目录各需一组：离线 JS/DOM、托管代理与鉴权交接、工作台诊断及状态回读、父进程退出后的端口释放。诊断前必须未测，回读时要求同一探针地址、仍有鉴权证明、检查时间位于这次请求和回读之间、耗时是非负整数。
+
+| 平台 | 日志 | 本次 ZIP 字节数 | ZIP SHA-256 |
+| --- | --- | ---: | --- |
+| Windows x64 | [两组通过](https://github.com/liwei9745/tvbox-lan/actions/runs/52873442406/job/163684336538) | 265132376 | `04c7c95dfffbcd50a97080d49083b04a1b909753ef249ba4701bc6c8f5453623` |
+| Linux x64 | [两组通过](https://github.com/liwei9745/tvbox-lan/actions/runs/52873442406/job/163684337077) | 288591911 | `3bc128c69770b0e549c044b8350c29d7c69d731d3d7a43c58b81dc3ff31c6cc3` |
+| macOS ARM64 | [两组通过](https://github.com/liwei9745/tvbox-lan/actions/runs/52873442406/job/163684336960) | 230254364 | `2cc68387f58ae6d6ff1ea97cccaea57412e23b073f10813e27b154b8f8e2079d` |
+
+校验值对应上传前的产品 ZIP，不是 GitHub Actions 外层 artifact 的摘要。通过只代表该提交在对应运行器完成上述操作，不证明启动脚本已被双击运行、任意媒体可播、正式签名或全新系统兼容。没有发布。
+
+[同提交回归 52873438923](https://github.com/liwei9745/tvbox-lan/actions/runs/52873438923)：Python 任务 568 项、跳过 56 项，另行执行浏览器与检测中心冒烟通过；未运行手动 Android 模拟器。
+
+## 一体版同提交复验（`fc54904`）
+
+[桌面构建 52875261065](https://github.com/liwei9745/tvbox-lan/actions/runs/52875261065) 的三项构建通过，release 跳过。与独立包使用同一套浏览器自检及新鲜诊断回读。这里的组数包含构建目录检查，不等于成品数量。
+
+- [Windows x64](https://github.com/liwei9745/tvbox-lan/actions/runs/52875261065/job/163690368641)：2 组（构建、安装后）。安装后工作台、状态与试播服务健康接口均返回 200；运行中重装、二次启动、Electron GUI 冒烟通过。下载并查看 CI 的 1008×655 截图，确认隔离空配置的概览、导航及快速开始正常渲染；结果记录截图 67740 字节，Node 离线演示 5 项成功。卸载步骤记录 `UNINSTALL OK`，不等于已核查残留文件。
+- [Linux x64](https://github.com/liwei9745/tvbox-lan/actions/runs/52875261065/job/163690368473)：3 组（构建目录、deb 提取目录、AppImage 提取目录）。
+- [macOS ARM64](https://github.com/liwei9745/tvbox-lan/actions/runs/52875261065/job/163690368130)：2 组（构建目录、只读挂载 DMG 后的应用资源目录）。
+- Linux 和 macOS 验证的是包内服务端与浏览器，不是图形桌面启动、系统安装/卸载、签名或公证验收。本次没有重跑独立 Inno 安装器、Docker 或 Android；历史结果仅适用于各自提交。
+
+## 独立审查后的未验项
+
+- 独立 ZIP 的浏览器校验直接执行二进制，未验证启动脚本内容或内置 JS 预检 worker。Windows 一体版的 Node 冒烟结论不可外推到独立 ZIP。
+- 当前平台校验仅在上传前记录产品摘要，发布端仍需增加三个目标完整性、下载后重新计算摘要及发布文件白名单检查；本次未进入发布流程。
+- 诊断时间戳已限定在本次请求区间内，耗时目前仅校验非负整数，尚未和实测时长做交叉校验。
