@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from check_android_app import BASE, control_point, orient_tv, products, verify_screen
+from check_android_app import BASE, control_point, orient_tv, products, tv_media_keys, verify_screen
 SRC = ROOT / "apps/tvbox-lan-android/app/src/androidTest/standalone"
 SCRIPT = ROOT / "scripts/check_android_webview.sh"
 A = "{http://schemas.android.com/apk/res/android}"
@@ -67,6 +67,19 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
         self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
         self.assertIn("calls[0] == 1", probe)
+
+    def test_missing_tv_focus_never_sends_center_or_taps(self):
+        keys = []
+        def device(*args):
+            if args[0] == "exec-out":
+                return (f'<hierarchy><node class="android.webkit.WebView" package="{BASE}">'
+                        f'<node package="{BASE}" enabled="true" clickable="true" focused="false" '
+                        'text="更多页面" bounds="[1520,885][1860,985]"/></node></hierarchy>')
+            self.assertEqual(args[:3], ("shell", "input", "keyevent"))
+            keys.append(args[-1])
+        with self.assertRaisesRegex(ValueError, "focused TV control"):
+            tv_media_keys(device, None)
+        self.assertEqual(keys, ["KEYCODE_DPAD_LEFT"] + ["KEYCODE_DPAD_RIGHT"] * 4)
 
     def test_media_action_is_limited_to_a_visible_control_in_our_webview(self):
         def tree(*items):

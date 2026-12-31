@@ -846,6 +846,39 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(info["showAll"], "none", "a single-client guide must not show 显示全部")
         self._assert_clean(errors, unexpected)
 
+    def test_tv_dashboard_to_native_check_by_dpad_only(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(theme)
+                page.evaluate("""() => {
+                    window.started = 0;
+                    window.TVBoxAndroid = {
+                        startMediaCheck(){ started++; },
+                        cancelMediaCheck(){},
+                        mediaCheckStatus(){ return JSON.stringify({run:started, status:"running"}); }
+                    };
+                }""")
+                page.wait_for_selector('.quick-link[href="#/import"]:focus', timeout=4000)
+                # Never use locator.press here: it would silently focus the target first.
+                for key in ["ArrowLeft"] + ["ArrowRight"] * 4:
+                    page.keyboard.press(key)
+                page.wait_for_selector("#bnMore:focus", timeout=3000)
+                page.keyboard.press("Enter")
+                page.wait_for_selector('#tvMore a[href="#/dashboard"]:focus', timeout=3000)
+                page.keyboard.press("ArrowRight")
+                page.keyboard.press("ArrowDown")
+                page.wait_for_selector('#tvMore a[href="#/browser"]:focus', timeout=3000)
+                page.keyboard.press("Enter")
+                page.wait_for_selector("[data-refresh-status]:focus", timeout=4000)
+                page.keyboard.press("ArrowDown")
+                page.wait_for_selector("#nativeMediaCheck button:focus", timeout=3000)
+                self.assertEqual(page.evaluate("started"), 0)
+                page.keyboard.press("Enter")
+                self.assertEqual(page.evaluate("started"), 1)
+                self.assertEqual(page.inner_text("#nativeMediaCheck button"), "取消自检")
+                page.keyboard.press("Enter")
+                self._assert_clean(errors, unexpected)
+
     def test_tv_bottom_deck_more_drawer_and_dpad(self):
         page, errors, unexpected = self._open("classic")
         page.wait_for_timeout(300)

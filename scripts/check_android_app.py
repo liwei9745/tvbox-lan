@@ -63,9 +63,36 @@ def verify_media_result(xml, edition, provider):
     raise ValueError("No complete native offline verdict matching this WebView provider")
 
 
+ACTIONS = {"more": ("更多页面", "更多"), "browser": ("浏览器嗅探",), "check": ("本机 WebView 自检",)}
+
+
+def require_tv_focus(xml, action):
+    # An accessible label elsewhere on the page is not evidence of focus.
+    focused = [node for view in app_views(xml, "tv") for node in view.iter("node")
+               if node is not view and node.get("focused") == "true"]
+    if len(focused) != 1 or action not in ACTIONS:
+        raise ValueError(f"Expected one focused TV control for {action}, found {len(focused)}")
+    node = focused[0]
+    if (node.get("package") != BASE or node.get("enabled") != "true"
+            or node.get("clickable") != "true" or node.get("visible-to-user") == "false"):
+        raise ValueError(f"Inactive or foreign TV focus for {action}")
+    # Never confirm a broad parent which merely contains a different clickable child.
+    if any(n is not node and n.get("clickable") == "true" for n in node.iter("node")):
+        raise ValueError("Ambiguous nested TV action")
+    if not any(label in ACTIONS[action] for label in labels(node, "tv")):
+        raise ValueError(f"Unexpected TV focus for {action}")
+    if node.get("bounds") != control_bounds(xml, "tv", action):
+        raise ValueError(f"Focused {action} is not the visible target")
+
+
 def control_point(xml, edition, action):
-    allowed = {"more": ("更多页面", "更多"), "browser": ("浏览器嗅探",),
-               "check": ("本机 WebView 自检",)}[action]
+    bounds = control_bounds(xml, edition, action)
+    left, top, right, bottom = map(int, re.findall(r"[0-9]+", bounds))
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def control_bounds(xml, edition, action):
+    allowed = ACTIONS[action]
     width, height = (1920, 1080) if edition == "tv" else (1080, 1920)
     points = set()
     for view in app_views(xml, edition):
@@ -85,7 +112,7 @@ def control_point(xml, edition, action):
                     continue
                 if action == "check" and not height * .16 < y < height * .76:
                     continue
-                points.add((x, y))
+                points.add(node.get("bounds"))
     if len(points) != 1:
         raise ValueError(f"Expected one reachable {action} control, found {len(points)}")
     return points.pop()
@@ -105,13 +132,50 @@ def describe_controls(xml, edition):
             text = node.get("text", "") + node.get("content-desc", "")
             for name in names:
                 if name in text:
-                    print(name, node.get("class"), node.get("bounds"), "clickable:", node.get("clickable"))
+                    print(name, node.get("class"), node.get("bounds"), "clickable:", node.get("clickable"),
+                          "focused:", node.get("focused"))
 
 
-def exercise_media(device, edition, port, output, provider):
-    before = local_json(port, "/api/parsecheck")
-    if before.get("running") is not False or before.get("results") != {}:
-        raise ValueError("Expected idle parse checks")
+def tv_media_keys(device, output):
+    # Start at the dashboard quick links. Only issue CENTER after verifying focus.
+    route = (("more", ("LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT")),
+             ("browser", ("RIGHT", "DOWN")), ("check", ("DOWN",)))
+    for action, directions in route:
+        if action != "more":
+            # Wait for the drawer/route transition before sending direction keys.
+            for attempt in range(4):
+                xml = hierarchy(device)
+                try:
+                    control_point(xml, "tv", action)
+                    break
+                except ValueError:
+                    if attempt == 3:
+                        describe_controls(xml, "tv")
+                        raise
+        for direction in directions:
+            device("shell", "input", "keyevent", "KEYCODE_DPAD_" + direction)
+        xml = hierarchy(device)
+        try:
+            require_tv_focus(xml, action)
+            if action == "check":
+                require_idle(xml, "tv")
+        except ValueError:
+            describe_controls(xml, "tv")
+            raise
+        image = device("exec-out", "screencap", "-p", binary=True)
+        verify_screen(image, "tv")
+        (output / f"tv-dpad-{action}.png").write_bytes(image)
+        print(f"TV D-pad: {directions} -> focus {action}, CENTER", flush=True)
+        device("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+
+
+def require_idle(xml, edition):
+    text = " ".join(s for v in app_views(xml, edition) for s in labels(v, edition))
+    if "仅检查内置静音样例" not in text or "自检通过：" in text:
+        raise ValueError("Expected fresh idle local media check")
+
+
+def touch_media(device, edition):
     for action in ("more", "browser", "check"):
         print(f"{edition}: looking for {action}", flush=True)
         for attempt in range(5):
@@ -127,10 +191,20 @@ def exercise_media(device, edition, port, output, provider):
                     # Move the phone-only offline permission notice above the viewport.
                     device("shell", "input", "swipe", "870", "1420", "870", "810", "460")
         if action == "check":
-            text = " ".join(s for v in app_views(xml, edition) for s in labels(v, edition))
-            if "仅检查内置静音样例" not in text or "自检通过：" in text:
-                raise ValueError("Expected fresh idle local media check")
+            require_idle(xml, edition)
         device("shell", "input", "tap", str(x), str(y))
+
+
+def exercise_media(device, edition, port, output, provider, *, remote=False):
+    before = local_json(port, "/api/parsecheck")
+    if before.get("running") is not False or before.get("results") != {}:
+        raise ValueError("Expected idle parse checks")
+    if remote:
+        if edition != "tv":
+            raise ValueError("D-pad check requires TV edition")
+        tv_media_keys(device, output)
+    else:
+        touch_media(device, edition)
     deadline = time.monotonic() + 25
     while True:
         try:
@@ -144,10 +218,11 @@ def exercise_media(device, edition, port, output, provider):
             time.sleep(0.5)
     image = device("exec-out", "screencap", "-p", binary=True)
     verify_screen(image, edition)
-    (output / f"{edition}-media.png").write_bytes(image)
+    label = "tv-dpad" if remote else edition
+    (output / f"{label}-media.png").write_bytes(image)
     if local_json(port, "/api/state").get("sites") != [] or local_json(port, "/api/parsecheck") != before:
         raise ValueError("Source list or parse check changed during offline diagnostic")
-    print(f"PASS: {edition} packaged bridge, WebView {provider}, {elapsed} ms, no source or scan changes", flush=True)
+    print(f"PASS: {label} packaged bridge, WebView {provider}, {elapsed} ms, no source or scan changes", flush=True)
 
 
 def verify_screen(image, edition):
@@ -280,10 +355,11 @@ def main():
                     raise
                 (output / f"{edition}-{phase}.png").write_bytes(image)
                 print(f"PASS: {edition} {phase} {size} x86_64 runtime, empty sources and WebView dashboard", flush=True)
-                if phase == "restart":
+                remote = edition == "tv" and phase == "cold"
+                if remote or phase == "restart":
                     require_fixture()
                     try:
-                        exercise_media(device, edition, port, output, provider)
+                        exercise_media(device, edition, port, output, provider, remote=remote)
                     except Exception:
                         (output / f"{edition}-media-failed.png").write_bytes(
                             device("exec-out", "screencap", "-p", binary=True))
