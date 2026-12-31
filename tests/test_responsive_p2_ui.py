@@ -1170,7 +1170,6 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.evaluate("location.hash = '#/import'")
         page.wait_for_selector("#importPairBtn", timeout=5000)
         self.assertGreaterEqual(page.locator("#importPairBtn").bounding_box()["height"], 56)
-        self.assertGreaterEqual(page.locator('[data-scan-target="jsUrls"]').bounding_box()["height"], 56)
         # Top-level fill goes to the unified URL textarea and focuses its import button.
         page.locator("#importPairBtn").click()
         page.wait_for_selector("#importPairBox .card img", timeout=10000)
@@ -1181,6 +1180,9 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertIn("已从手机收到 2 个地址", page.inner_text("#importPairBox"))
         # Per-field scan fills only the chosen textarea and focuses its own action.
         page.locator("details.adv-import summary").click()
+        self.assertTrue(page.evaluate("document.querySelector('details.adv-import').open"))
+        self.assertTrue(page.locator('[data-scan-target="jsUrls"]').is_visible())
+        self.assertGreaterEqual(page.locator('[data-scan-target="jsUrls"]').bounding_box()["height"], 56)
         pair["done"] = False
         page.locator('[data-scan-target="jsUrls"]').click()
         page.wait_for_selector("#importPairBox .card img", timeout=10000)
