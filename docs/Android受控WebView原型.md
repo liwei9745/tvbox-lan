@@ -122,6 +122,14 @@ jar uf build/probe.apk -C build classes.dex
 
 如需本地复验，仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及上述全部返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
 
+## 随包 GeckoView 独立实验（不并入正式包）
+
+为评估系统 WebView 旧版或在低内存设备上的替代方案，另建独立 x86_64 GeckoView 128.0.3 调试 APK 与手动 GitHub 托管模拟器验证，不改正式 Gradle 依赖。空白断网 Android 11 模拟器上独立引擎实际执行同一类固定动态请求：HLS / DASH 结构、HLS MIME 的 HTML 伪媒体、403 拒绝和五条预期请求均通过，页面渲染「GeckoView fixture: PASS」，observed UA 为 Firefox 128（系统仍安装 WebView 83）。[运行 52903474199](https://github.com/liwei9745/tvbox-lan/actions/runs/52903474199) 通过，同提交 Python 645 项、跳过 71，JS / 浏览器 / 离线仪器通过。
+
+这是**独立引擎固定样例**证据，不是正式工作台、HK1 / ARM、在线网页或真实播放验收。实验 APK 仅 x86_64、86.65 MiB，包含内核但不含正式应用的 Python / Node / 多架构资源；一次采样主进程、`:tab11`、`:gpu` 合计 PSS 269.6 MiB、RSS 654.4 MiB。最新版 162 要求 compileSdk 37.2，当前选用 128 仅为工具链兼容实验；不能把该旧版直接作为长期在线内核。
+
+完整复现、权限、体积、内存数据和限制见 [GeckoView 随包引擎实验](../.planning/spikes/002-geckoview-probe/README.md)。该实验由 `tests.yml` 的手动 `gecko_spike` 输入按需调用，普通推送与正式构建不启用；下一步若推进在线模式，仍需请求级出口策略、DNS / 重定向防绕过、会话隔离与证据脱敏。
+
 ## 解析检测证据（Phase 11 首批）
 
 两处入口共用同一套显示逻辑：检测中心 → 高级工具 → 浏览器嗅探，以及独立的浏览器嗅探页。自检仅在用户主动触发后运行；收起卡片、切换页面或退到后台时取消。页面回归使用模拟接口，覆盖同一批数据的两处汇总、结果、日志、取消与迟到响应；不触发真实扫描。
