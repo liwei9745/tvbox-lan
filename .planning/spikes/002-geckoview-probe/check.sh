@@ -74,6 +74,8 @@ done
 device exec-out screencap -p > "$evidence/gecko.png"
 file "$evidence/gecko.png" | tee "$evidence/screenshot-format.txt"
 device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat.txt"
+device shell dumpsys meminfo org.example.geckoprobe > "$evidence/meminfo.txt" || true
+device shell ps -A | grep -F org.example.geckoprobe > "$evidence/processes.txt" || true
 for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html"; do
   grep -Fqx -- "$line" "$result" || { echo "Unexpected result: $line" >&2; cat "$result"; exit 1; }
 done
