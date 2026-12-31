@@ -1,12 +1,17 @@
 """Contracts for the disposable API 30 instrumented test; never use local adb."""
+import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from check_android_app import products, verify_screen
 SRC = ROOT / "apps/tvbox-lan-android/app/src/androidTest/standalone"
 SCRIPT = ROOT / "scripts/check_android_webview.sh"
 A = "{http://schemas.android.com/apk/res/android}"
@@ -62,6 +67,43 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
         self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
         self.assertIn("calls[0] == 1", probe)
+
+    def test_tv_mode_alone_is_not_landscape_evidence(self):
+        def header(width, height):
+            return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
+        self.assertEqual(verify_screen(header(1920, 1080), "tv"), "1920x1080")
+        self.assertEqual(verify_screen(header(1080, 1920), "mobile"), "1080x1920")
+        for bad in (header(1080, 1920), header(0, 0), b"not an image"):
+            with self.assertRaises(ValueError):
+                verify_screen(bad, "tv")
+
+    def test_app_smoke_requires_matching_verified_x86_splits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipts = []
+            def add(edition, variant):
+                name = f"{edition}/{variant}/app-{edition}-x86_64-{variant}.apk"
+                apk = root / name
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                apk.write_bytes(name.encode())
+                receipts.append(f"{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}")
+                (root / "SHA256SUMS").write_text("\n".join(receipts) + "\n", encoding="ascii")
+                return apk
+            phone = add("mobile", "release")
+            with self.assertRaisesRegex(ValueError, "matching"):
+                products(root)
+            tv = add("tv", "release")
+            self.assertEqual(products(root), {"mobile": phone, "tv": tv})
+            phone.write_bytes(b"changed after build")
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                products(root)
+            phone.unlink()
+            add("mobile", "debug")
+            with self.assertRaisesRegex(ValueError, "matching"):
+                products(root)
+            add("tv", "debug")
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                products(root)
 
     def test_packaged_app_smoke_is_manual_read_only_and_rejects_local_devices(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf8")

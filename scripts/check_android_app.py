@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import time
@@ -35,6 +36,16 @@ def verify_dashboard(xml, edition):
         if "源总数" in text and "快速开始" in text:
             return
     raise ValueError("Expected dashboard content in the foreground app WebView")
+
+
+def verify_screen(image, edition):
+    if len(image) < 24 or not image.startswith(b"\x89PNG\r\n\x1a\n") or image[12:16] != b"IHDR":
+        raise ValueError("Expected a PNG screenshot")
+    width, height = struct.unpack(">II", image[16:24])
+    expected = {"mobile": (1080, 1920), "tv": (1920, 1080)}
+    if (width, height) != expected[edition]:
+        raise ValueError(f"Wrong {edition} display: {width}x{height}, expected {expected[edition]}")
+    return f"{width}x{height}"
 
 
 def products(root):
@@ -97,9 +108,12 @@ def main():
         if device("shell", "pm", "list", "packages", package):
             sys.exit("Expected clean emulator with no TVBox installation")
         if edition == "tv":
-            device("shell", "settings", "put", "system", "accelerometer_rotation", "0")
-            device("shell", "settings", "put", "system", "user_rotation", "1")
             device("shell", "wm", "density", "240")
+            # The launcher can overwrite Settings.System before the activity is resumed.
+            # Lock via WindowManager itself, using the command advertised by this API.
+            help_text = device("shell", "wm", "help")
+            rotation = "set-user-rotation" if "set-user-rotation" in help_text else "user-rotation"
+            device("shell", "settings", "put", "system", "accelerometer_rotation", "0")
         print(f"Installing verified {edition} split on empty AVD", flush=True)
         if "Success" not in device("install", str(apks[edition])):
             raise RuntimeError(f"Unable to install {edition} APK")
@@ -110,6 +124,9 @@ def main():
                 start = device("shell", "am", "start", "-W", "-n", f"{package}/{BASE}.MainActivity")
                 if "Status: ok" not in start:
                     raise RuntimeError(f"Activity launch failed: {edition}")
+                if edition == "tv":
+                    device("shell", "wm", rotation, "lock", "1")
+                    device("shell", "settings", "put", "system", "user_rotation", "1")
                 deadline = time.monotonic() + 70
                 try:
                     while True:
@@ -120,17 +137,20 @@ def main():
                             dump = device("exec-out", "uiautomator", "dump", "/dev/tty")
                             xml, end, _ = dump.partition("</hierarchy>")
                             verify_dashboard(xml + end, edition)
+                            image = device("exec-out", "screencap", "-p", binary=True)
+                            size = verify_screen(image, edition)
                             break
                         except (OSError, http.client.HTTPException, ValueError, subprocess.CalledProcessError):
                             if time.monotonic() >= deadline:
                                 raise
                             time.sleep(1)
-                finally:
-                    image = device("exec-out", "screencap", "-p", binary=True)
-                    if not image.startswith(b"\x89PNG\r\n\x1a\n"):
-                        raise RuntimeError("Expected a PNG from the disposable AVD")
-                    (output / f"{edition}-{phase}.png").write_bytes(image)
-                print(f"PASS: {edition} {phase} x86_64 runtime, empty sources and WebView dashboard", flush=True)
+                except Exception:
+                    # Keep a failure screenshot from the same empty emulator for diagnosis.
+                    (output / f"{edition}-{phase}-failed.png").write_bytes(
+                        device("exec-out", "screencap", "-p", binary=True))
+                    raise
+                (output / f"{edition}-{phase}.png").write_bytes(image)
+                print(f"PASS: {edition} {phase} {size} x86_64 runtime, empty sources and WebView dashboard", flush=True)
                 device("shell", "am", "force-stop", package)
         finally:
             device("forward", "--remove", f"tcp:{port}")
