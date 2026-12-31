@@ -71,10 +71,16 @@ for attempt in $(seq 1 100); do
   sleep 1
 done
 [[ $found == 1 ]] || { echo "No GeckoView result after 100 seconds" >&2; exit 1; }
+sleep 3
 device exec-out screencap -p > "$evidence/gecko.png"
 file "$evidence/gecko.png" | tee "$evidence/screenshot-format.txt"
+device shell uiautomator dump /sdcard/gecko-window.xml > "$evidence/uiautomator.txt" 2>&1
+device exec-out cat /sdcard/gecko-window.xml > "$evidence/window.xml"
+[ -s "$evidence/window.xml" ]
 device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat.txt"
 device shell dumpsys meminfo org.example.geckoprobe > "$evidence/meminfo.txt" || true
+device shell dumpsys meminfo > "$evidence/meminfo-all.txt" || true
+device shell dumpsys meminfo -s > "$evidence/meminfo-summary.txt" || true
 device shell ps -A | grep -F org.example.geckoprobe > "$evidence/processes.txt" || true
 for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html"; do
   grep -Fqx -- "$line" "$result" || { echo "Unexpected result: $line" >&2; cat "$result"; exit 1; }

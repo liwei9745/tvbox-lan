@@ -69,6 +69,8 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         for marker in ("unexpected=0", "manifestSuite", "engine=geckoview"):
             self.assertNotIn(marker, fixture)
         self.assertIn("status=\" + outcome", java)
+        self.assertIn("showStatus(", java)
+        self.assertIn("main.post(() ->", java)
         self.assertIn("elapsedMs=\" + elapsed", java)
         self.assertIn("requestsOk = server != null && server.complete();", java)
 
@@ -81,7 +83,10 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("trap cleanup EXIT", script)
         self.assertIn("org.example.geckoprobe", script)
         self.assertIn("package: name='org.example.geckoprobe'", script)
-        self.assertIn("dumpsys meminfo org.example.geckoprobe", script)
+        self.assertIn("uiautomator dump", script)
+        self.assertIn("sleep 3", script)
+        self.assertIn("dumpsys meminfo -s", script)
+        self.assertIn("status=pass", script)
         self.assertIn("(Chrome|AppleWebKit)", script)
         self.assertIn("version=128.0.3", script)
         self.assertIn("status=pass", script)

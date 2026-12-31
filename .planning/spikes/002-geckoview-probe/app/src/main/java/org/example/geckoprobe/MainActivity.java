@@ -100,16 +100,21 @@ public final class MainActivity extends Activity {
                 + "\nmanifest=" + manifest + "\nrequestsOk=" + requestsOk
                 + "\nunexpected=" + unexpected + "\nrequested=" + requested
                 + "\nelapsedMs=" + elapsed + "\nuserAgent=" + ua + "\n";
+        // Publish the UI update before exposing the result file to the host test.
+        showStatus("GeckoView " + version() + "\nstatus=" + outcome
+                + "\nrequests=" + requested + "\n" + elapsed + " ms");
+        Log.i(TAG, text.replace('\n', ' '));
         try (FileOutputStream out = openFileOutput(RESULT, MODE_PRIVATE)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (IOException error) {
             Log.e(TAG, "result write failed: " + error.getClass().getSimpleName());
         }
-        Log.i(TAG, text.replace('\n', ' '));
-        if (status != null) {
-            status.setText("GeckoView " + version() + "\nstatus=" + outcome
-                    + "\nrequests=" + requested + "\n" + elapsed + " ms");
-        }
+    }
+
+    private void showStatus(String text) {
+        main.post(() -> {
+            if (!isFinishing() && !isDestroyed() && status != null) status.setText(text);
+        });
     }
 
     @Override protected void onDestroy() {
