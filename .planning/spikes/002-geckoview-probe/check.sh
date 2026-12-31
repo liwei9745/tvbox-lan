@@ -82,7 +82,7 @@ device shell dumpsys meminfo org.example.geckoprobe > "$evidence/meminfo.txt" ||
 device shell dumpsys meminfo > "$evidence/meminfo-all.txt" || true
 device shell dumpsys meminfo -s > "$evidence/meminfo-summary.txt" || true
 device shell ps -A | grep -F org.example.geckoprobe > "$evidence/processes.txt" || true
-for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "policyReady=true" "policyBlocked=true" "policyBlockedPaths=3" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html,redirect.m3u8"; do
+for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "policyReady=true" "policyBlocked=true" "policyBlockedPaths=3" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html,redirect.m3u8" "pageStarted=true" "faultMode=normal"; do
   grep -Fqx -- "$line" "$result" || { echo "Unexpected result: $line" >&2; cat "$result"; exit 1; }
 done
 grep -Eq "^elapsedMs=[0-9]+$" "$result"
@@ -93,4 +93,46 @@ grep -Fq "policy=blocked-unlisted" "$evidence/window.xml"
 grep -Fq "policy blocked path=/blocked.m3u8 via webRequest" "$evidence/logcat.txt"
 grep -Fq "policy blocked path=/blocked-redirect.m3u8 via webRequest" "$evidence/logcat.txt"
 grep -Fq "policy blocked path=/blocked.ws via webRequest" "$evidence/logcat.txt"
-echo "PASS: bundled GeckoView 128.0.3 blocked direct, redirect and WebSocket targets not in its WebExtension allowlist"
+# Negative lifecycle controls use only the debug spike package and a disposable AVD.
+device shell am force-stop org.example.geckoprobe
+device shell pm clear org.example.geckoprobe | tee "$evidence/missing-reset.txt"
+grep -Fq "Success" "$evidence/missing-reset.txt"
+device shell am start -W -n org.example.geckoprobe/.MainActivity --es fault missing > "$evidence/missing-launch.txt"
+missing="$evidence/result-missing.txt"
+found=0
+for attempt in $(seq 1 100); do
+  if device shell run-as org.example.geckoprobe cat files/result.txt 2>/dev/null | tr -d "\r" > "$run_dir/missing.current"; then
+    if grep -Fq "status=" "$run_dir/missing.current"; then cp "$run_dir/missing.current" "$missing"; found=1; break; fi
+  fi
+  sleep 1
+done
+[[ $found == 1 ]] || { echo "No result for absent extension fault" >&2; exit 1; }
+sleep 2
+device exec-out screencap -p > "$evidence/gecko-missing.png"
+for line in "status=policy-unavailable" "requestsOk=false" "policyReady=false" "policyBlocked=false" "policyBlockedPaths=0" "unexpected=0" "requested=" "pageStarted=false" "faultMode=missing"; do
+  grep -Fqx -- "$line" "$missing" || { echo "Absent-extension test failed: $line" >&2; cat "$missing"; exit 1; }
+done
+grep -Eq "^elapsedMs=[0-9]+$" "$missing"
+
+device shell am force-stop org.example.geckoprobe
+device shell pm clear org.example.geckoprobe | tee "$evidence/disabled-reset.txt"
+grep -Fq "Success" "$evidence/disabled-reset.txt"
+device shell am start -W -n org.example.geckoprobe/.MainActivity --es fault disabled-after-ready > "$evidence/disabled-launch.txt"
+disabled="$evidence/result-disabled.txt"
+found=0
+for attempt in $(seq 1 100); do
+  if device shell run-as org.example.geckoprobe cat files/result.txt 2>/dev/null | tr -d "\r" > "$run_dir/disabled.current"; then
+    if grep -Fq "status=" "$run_dir/disabled.current"; then cp "$run_dir/disabled.current" "$disabled"; found=1; break; fi
+  fi
+  sleep 1
+done
+[[ $found == 1 ]] || { echo "No result for disabled extension fault" >&2; exit 1; }
+sleep 2
+device exec-out screencap -p > "$evidence/gecko-disabled.png"
+for line in "status=policy-disabled" "requestsOk=false" "policyReady=true" "policyBlocked=false" "policyBlockedPaths=0" "unexpected=0" "requested=" "pageStarted=false" "faultMode=disabled-after-ready"; do
+  grep -Fqx -- "$line" "$disabled" || { echo "Disabled-extension test failed: $line" >&2; cat "$disabled"; exit 1; }
+done
+grep -Eq "^elapsedMs=[0-9]+$" "$disabled"
+device logcat -d -s GeckoProbe:I | tr -d "\r" > "$evidence/logcat-faults.txt"
+
+echo "PASS: normal allowlist generated all three block events; absent and disabled extension paths never loaded a page or reached the fixture"

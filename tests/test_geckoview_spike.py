@@ -112,6 +112,25 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("elapsedMs=\" + elapsed", java)
         self.assertIn("requestsOk = server != null && server.complete();", java)
 
+    def test_extension_faults_fail_before_page_load(self):
+        java = (SPIKE / "app/src/main/java/org/example/geckoprobe/MainActivity.java").read_text(encoding="utf8")
+        self.assertIn('getIntent().getStringExtra("fault")', java)
+        self.assertIn('"missing".equals(requestedFault)', java)
+        self.assertIn('"disabled-after-ready".equals(requestedFault)', java)
+        self.assertIn("WebExtensionController.EnableSource.APP", java)
+        self.assertIn("private void verifyExtensionAndStart()", java)
+        self.assertIn("item.metaData.enabled", java)
+        self.assertIn('finishProbe(policyReady ? "policy-disabled" : "policy-unavailable", "")', java)
+        self.assertIn("pageStarted=\" + pageStarted", java)
+        self.assertIn("faultMode=\" + faultMode", java)
+        for unsupported in ('getStringExtra("url")', 'getStringExtra("script")', "getIntent().getData"):
+            self.assertNotIn(unsupported, java)
+        script = (SPIKE / "check.sh").read_text(encoding="utf8")
+        self.assertIn("--es fault missing", script)
+        self.assertIn("--es fault disabled-after-ready", script)
+        for field in ("status=policy-unavailable", "status=policy-disabled", "pageStarted=false", "policyBlocked=false", "policyBlockedPaths=0", "requested=", "unexpected=0"):
+            self.assertIn(field, script)
+
     def test_runner_guards_and_no_production_package_claim(self):
         script = (SPIKE / "check.sh").read_text(encoding="utf8")
         self.assertLess(script.index("== github-hosted"), script.index("aapt2"))
@@ -125,6 +144,10 @@ class GeckoViewSpikeContractTests(unittest.TestCase):
         self.assertIn("policyBlocked=true", script)
         self.assertIn("policyBlockedPaths=3", script)
         self.assertIn("policy blocked path=/blocked.ws via webRequest", script)
+        self.assertIn("pageStarted=true", script)
+        self.assertIn("faultMode=normal", script)
+        self.assertIn("faultMode=missing", script)
+        self.assertIn("faultMode=disabled-after-ready", script)
         self.assertIn("policy blocked path=/blocked-redirect.m3u8 via webRequest", script)
         self.assertIn("policy=blocked-unlisted", script)
         self.assertIn("uiautomator dump", script)

@@ -18,11 +18,13 @@ import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebExtension;
+import org.mozilla.geckoview.WebExtensionController;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Standalone experiment: bundled GeckoView plus a fixed allowlist extension. */
@@ -43,6 +45,8 @@ public final class MainActivity extends Activity {
     private GeckoSession session;
     private FixtureServer server;
     private TextView status;
+    private WebExtension policyExtension;
+    private String faultMode = "normal";
     private volatile long startedAt;
     private volatile boolean finished;
     private volatile boolean policyReady;
@@ -54,6 +58,11 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         startedAt = SystemClock.elapsedRealtime();
+        // Debug-only fault injection for lifecycle negative tests; never accepts a URL or script.
+        String requestedFault = getIntent().getStringExtra("fault");
+        if ("missing".equals(requestedFault) || "disabled-after-ready".equals(requestedFault)) {
+            faultMode = requestedFault;
+        }
         status = new TextView(this);
         status.setTextColor(Color.rgb(232, 238, 245));
         status.setTextSize(15);
@@ -91,22 +100,28 @@ public final class MainActivity extends Activity {
             });
             session.open(runtime);
             view.setSession(session);
-            status.setText("GeckoView " + version() + "\nstatus=starting\npolicy=installing");
-            runtime.getWebExtensionController().ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
-                    .accept(extension -> {
-                        extension.setMessageDelegate(new WebExtension.MessageDelegate() {
-                            @Override public GeckoResult<Object> onMessage(String nativeApp, Object message, WebExtension.MessageSender sender) {
-                                onPolicyMessage(message);
-                                return null;
-                            }
-                        }, "browser");
-                        main.postDelayed(() -> {
-                            if (!pageStarted) finishProbe("policy-timeout", "");
-                        }, 20000);
-                    }, error -> {
-                        Log.e(TAG, "policy install failed: " + (error == null ? "unknown" : error.getClass().getSimpleName()));
-                        finishProbe("policy-error", "");
-                    });
+            if ("missing".equals(faultMode)) {
+                status.setText("GeckoView " + version() + "\nstatus=starting\npolicy=missing-fault");
+                verifyExtensionAndStart();
+            } else {
+                status.setText("GeckoView " + version() + "\nstatus=starting\npolicy=installing");
+                runtime.getWebExtensionController().ensureBuiltIn(EXTENSION_LOCATION, EXTENSION_ID)
+                        .accept(extension -> {
+                            policyExtension = extension;
+                            extension.setMessageDelegate(new WebExtension.MessageDelegate() {
+                                @Override public GeckoResult<Object> onMessage(String nativeApp, Object message, WebExtension.MessageSender sender) {
+                                    onPolicyMessage(message);
+                                    return null;
+                                }
+                            }, "browser");
+                            main.postDelayed(() -> {
+                                if (!pageStarted) finishProbe("policy-timeout", "");
+                            }, 20000);
+                        }, error -> {
+                            Log.e(TAG, "policy install failed: " + (error == null ? "unknown" : error.getClass().getSimpleName()));
+                            finishProbe("policy-error", "");
+                        });
+            }
             main.postDelayed(timeout, 90000);
         } catch (Throwable error) {
             Log.e(TAG, "start failed: " + error.getClass().getSimpleName());
@@ -129,7 +144,19 @@ public final class MainActivity extends Activity {
                 first = !policyReady;
                 policyReady = true;
             }
-            if (first) startPage();
+            if (!first) return;
+            if ("disabled-after-ready".equals(faultMode)) {
+                WebExtension target = policyExtension;
+                if (target == null) { finishProbe("policy-error", ""); return; }
+                main.post(() -> runtime.getWebExtensionController()
+                        .disable(target, WebExtensionController.EnableSource.APP)
+                        .accept(disabled -> {
+                            Log.i(TAG, "policy disabled for fault injection");
+                            verifyExtensionAndStart();
+                        }, error -> finishProbe("policy-error", "")));
+            } else {
+                verifyExtensionAndStart();
+            }
         } else if ("blocked".equals(kind)) {
             String host = data.optString("host", "");
             String port = data.optString("port", "");
@@ -141,6 +168,29 @@ public final class MainActivity extends Activity {
                 maybeComplete();
             }
         }
+    }
+
+    /** Do not load any page until the installed extension is present and enabled. */
+    private void verifyExtensionAndStart() {
+        main.post(() -> {
+            if (finished) return;
+            runtime.getWebExtensionController().list().accept(extensions -> {
+                boolean active = false;
+                if (extensions != null) {
+                    for (WebExtension item : extensions) {
+                        if (EXTENSION_ID.equals(item.id) && item.metaData != null && item.metaData.enabled) {
+                            active = true;
+                            break;
+                        }
+                    }
+                }
+                if (!active) {
+                    finishProbe(policyReady ? "policy-disabled" : "policy-unavailable", "");
+                    return;
+                }
+                startPage();
+            }, error -> finishProbe("policy-error", ""));
+        });
     }
 
     private void startPage() {
@@ -188,6 +238,7 @@ public final class MainActivity extends Activity {
                 + "\npolicyReady=" + policyReady + "\npolicyBlocked=" + policyOk
                 + "\npolicyBlockedPaths=" + policyCount
                 + "\nunexpected=" + unexpected + "\nrequested=" + requested
+                + "\npageStarted=" + pageStarted + "\nfaultMode=" + faultMode
                 + "\nelapsedMs=" + elapsed + "\nuserAgent=" + ua + "\n";
         // Publish the UI update before exposing the result file to the host test.
         showStatus("GeckoView " + version() + "\nstatus=" + outcome
