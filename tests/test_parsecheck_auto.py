@@ -251,6 +251,11 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertEqual(st["platform"], "android")
         self.assertFalse(st["available"])
 
+    def test_browser_route_title_is_truthful_on_android(self):
+        app = (ROOT / "admin" / "app.html").read_text(encoding="utf-8")
+        self.assertIn('browser:   ["浏览器嗅探", "可选外部探针、解析回退与本机能力自检", "采集与检测"]', app)
+        self.assertNotIn("可选 Playwright 分享页", app)
+
     def test_tv_nav_and_docker_probe_fixes_static(self):
         nav = (ROOT / "admin" / "assets" / "tv-nav.js").read_text(encoding="utf-8")
         for needle in ("zoneOf", "targetZone", "listZone", "ArrowDown", "ArrowRight",
