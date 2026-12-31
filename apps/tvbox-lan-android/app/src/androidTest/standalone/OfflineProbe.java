@@ -12,9 +12,26 @@ public final class OfflineProbe extends Instrumentation {
     }
 
     @Override public void onStart() {
-        runOnMainSync(() -> new OfflineMediaCheck(getTargetContext(), report -> {
-            boolean ok = "pass".equals(report.getString("status"));
-            finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
-        }).start());
+        runOnMainSync(() -> {
+            // Cancel after loadDataWithBaseURL but before the UI thread handles page callbacks.
+            final int[] calls = {0};
+            final Bundle cancelled = new Bundle();
+            OfflineMediaCheck first = new OfflineMediaCheck(getTargetContext(), report -> {
+                calls[0]++;
+                cancelled.putAll(report);
+            });
+            first.start();
+            first.cancel();
+            first.cancel();
+            first.start(); // A completed check must stay terminal.
+            new OfflineMediaCheck(getTargetContext(), report -> {
+                report.putString("firstStatus", cancelled.getString("status", "missing"));
+                report.putInt("firstCallbacks", calls[0]);
+                boolean ok = calls[0] == 1 && "cancelled".equals(report.getString("firstStatus"))
+                        && "pass".equals(report.getString("status")) && report.getBoolean("page")
+                        && report.getBoolean("request") && report.getLong("elapsedMs", -1L) >= 0;
+                finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
+            }).start();
+        });
     }
 }

@@ -261,6 +261,53 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.wait_for_function("cancelled === 2")
         self._assert_clean(errors, unexpected)
 
+    def test_webview_rebind_background_and_retry(self):
+        page, errors, unexpected = self._open("apple")
+        page.evaluate("""() => {
+            window.calls = [];
+            window.injectBridge = name => {
+                const bridge = {
+                    state: {},
+                    startMediaCheck(){ calls.push(name + ":start"); },
+                    cancelMediaCheck(){ calls.push(name + ":cancel"); },
+                    mediaCheckStatus(){ return JSON.stringify(this.state); }
+                };
+                window.TVBoxAndroid = bridge;
+                window.dispatchEvent(new Event("tvbox-media-ready"));
+                return bridge;
+            };
+            window.first = injectBridge("first");
+            location.hash = "#/browser";
+        }""")
+        button = page.locator("#nativeMediaCheck button")
+        button.press("Enter")
+        page.evaluate("""() => {
+            window.second = injectBridge("second");
+            first.state = {run:1, status:"pass", page:true, request:true};
+        }""")
+        page.wait_for_function("document.querySelector('#nativeMediaCheck').innerText.includes('重新')", timeout=2500)
+        self.assertNotIn("自检通过", page.inner_text("#nativeMediaCheck"))
+        self.assertEqual(page.evaluate("calls"), ["first:start", "first:cancel"])
+        button.press("Enter")
+        page.evaluate("""() => {
+            Object.defineProperty(document, "hidden", {configurable:true, value:true});
+            document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event("pagehide"));
+            second.state = {run:2, status:"pass", page:true, request:true};
+            delete document.hidden;
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""")
+        self.assertIn("已取消", page.inner_text("#nativeMediaCheck"))
+        self.assertEqual(page.evaluate("calls"), ["first:start", "first:cancel", "second:start", "second:cancel"])
+        button.press("Enter")
+        page.evaluate("second.state = {run:3, status:'pass', page:true, request:true, elapsedMs:128}")
+        page.wait_for_function("document.querySelector('#nativeMediaCheck').innerText.includes('自检通过')", timeout=3000)
+        self.assertIn("128 ms", page.inner_text("#nativeMediaCheck"))
+        self.assertIn("未验证实际源播放", page.inner_text("#nativeMediaCheck"))
+        self.assertEqual(page.evaluate("calls.length"), 5)
+        self.assertEqual(button.count(), 1)
+        self._assert_clean(errors, unexpected)
+
     def test_legacy_webview_browser_trends_and_update_failure(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("delete Element.prototype.replaceChildren")

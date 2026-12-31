@@ -12,14 +12,18 @@ PACKAGE = "com.liwei9745.tvboxlan"
 EDITION_IDS = {"tv": PACKAGE, "mobile": PACKAGE + ".mobile"}
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 ABIS = frozenset({"armeabi-v7a", "arm64-v8a", "x86_64"})
+ROOT = Path(__file__).resolve().parents[1]
+WEBVIEW_ASSETS = {
+    "assets/diagnostics/probe.html": ROOT / "apps/tvbox-lan-android/app/src/main/assets/diagnostics/probe.html",
+    **{f"assets/tvbox/admin/{name}": ROOT / "admin" / name for name in (
+        "app.html", "assets/pages/browser.js", "assets/pages/stage.js", "assets/media-check.js",
+    )},
+}
 ASSETS = {
-    "assets/diagnostics/probe.html",
-    "assets/tvbox/admin/assets/pages/browser.js",
-    "assets/tvbox/admin/assets/media-check.js",
+    *WEBVIEW_ASSETS,
     "assets/tvbox/admin/assets/lan-capability.js",
     "assets/tvbox/admin/lan_capability.py",
     "assets/tvbox/admin/admin.py",
-    "assets/tvbox/admin/app.html",
     "assets/tvbox/admin/assets/presets/4k-av-jz.json",
     "assets/tvbox/admin/assets/presets/4kav-jz.py",
     "assets/tvbox/player/player.py",
@@ -75,12 +79,17 @@ def check_manifest(xml, app_id, build_type, mode, commit):
 def check_entries(apk, expected_abis):
     with zipfile.ZipFile(apk) as archive:
         files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
-    names = set(files)
-    if len(files) != len(names):
-        raise ValueError("duplicate APK ZIP entries")
-    missing = ASSETS - names
-    if missing:
-        raise ValueError(f"missing assets: {sorted(missing)}")
+        names = set(files)
+        if len(files) != len(names):
+            raise ValueError("duplicate APK ZIP entries")
+        missing = ASSETS - names
+        if missing:
+            raise ValueError(f"missing assets: {sorted(missing)}")
+        # A previous build can contain all expected filenames but the wrong bridge UI.
+        for name, source in WEBVIEW_ASSETS.items():
+            expected = source.read_bytes()
+            if not expected or archive.getinfo(name).file_size != len(expected) or archive.read(name) != expected:
+                raise ValueError(f"stale WebView asset: {name}")
     actual_abis = {name.split("/")[1] for name in names
                    if name.startswith("lib/") and name.count("/") >= 2}
     if actual_abis != expected_abis:

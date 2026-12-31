@@ -63,6 +63,8 @@ internal class UpdateBridge(
 
     override fun onPageFinished(view: WebView, url: String?) {
         if (!local(url) || !local(view.url)) return
+        // A repeated page-finished callback rotates the bridge even without page-started.
+        stopMediaCheck()
         // addJavascriptInterface 对所有 frame 可见，只有本机顶层工作台得到本次导航的调用令牌。
         token = UUID.randomUUID().toString()
         view.evaluateJavascript("""
@@ -115,6 +117,7 @@ internal class UpdateBridge(
             }.getOrNull()
             mediaSnapshot = JSONObject().put("run", mediaRun).put("status", report.getString("status"))
                 .put("page", report.getBoolean("page")).put("request", report.getBoolean("request"))
+                .put("elapsedMs", report.getLong("elapsedMs", -1L))
                 .put("provider", provider.orEmpty()).toString()
         }
         mediaCheck = check

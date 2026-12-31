@@ -44,7 +44,7 @@ class AndroidApkVerifierTests(unittest.TestCase):
         self.assertEqual(args[0:3], ("sdk-apkanalyzer", "manifest", "print"))
         return subprocess.CompletedProcess(args, 0, self.apk_manifests[Path(args[-1])], "")
 
-    def make_matrix(self, build_type="debug", mode="on-demand"):
+    def make_matrix(self, build_type="debug", mode="on-demand", stale=None):
         for edition, app_id in (("tv", "com.liwei9745.tvboxlan"),
                                 ("mobile", "com.liwei9745.tvboxlan.mobile")):
             abis = ("armeabi-v7a", "arm64-v8a", "x86_64")
@@ -54,7 +54,11 @@ class AndroidApkVerifierTests(unittest.TestCase):
                 self.apk_manifests[apk] = manifest(app_id, build_type == "debug", mode, COMMIT)
                 with zipfile.ZipFile(apk, "w") as archive:
                     for entry in sorted(verifier.ASSETS | {"AndroidManifest.xml"}):
-                        archive.writestr(entry, entry)
+                        source = verifier.WEBVIEW_ASSETS.get(entry)
+                        data = source.read_bytes() if source else entry.encode()
+                        if stale == entry and edition == "tv" and split == "x86_64":
+                            data = bytes([data[0] ^ 1]) + data[1:]
+                        archive.writestr(entry, data)
                     for abi in abis if split == "universal" else (split,):
                         for lib in ("libnode.so", "libpython3.11.so"):
                             archive.writestr(f"lib/{abi}/{lib}", abi)
@@ -90,8 +94,15 @@ class AndroidApkVerifierTests(unittest.TestCase):
                 for apk in self.apk_manifests:
                     if apk.name != missing:
                         with zipfile.ZipFile(apk, "a") as archive:
-                            archive.writestr(entry, entry)
+                            archive.writestr(entry, verifier.WEBVIEW_ASSETS[entry].read_bytes())
                 self.assert_rejected("missing assets: .*" + entry)
+
+    def test_same_size_stale_webview_asset_blocks_checksums(self):
+        for entry in ("assets/diagnostics/probe.html", "assets/tvbox/admin/assets/media-check.js",
+                      "assets/tvbox/admin/assets/pages/stage.js"):
+            with self.subTest(entry=entry):
+                self.make_matrix(stale=entry)
+                self.assert_rejected("stale WebView asset: " + entry)
 
     def test_verifies_eager_release_without_debuggable(self):
         self.make_matrix("release", "eager")

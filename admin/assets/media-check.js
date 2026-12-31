@@ -79,7 +79,7 @@ export function cancelMediaCheck(holder){
 }
 
 function mount(holder){
-  const bridge = window.TVBoxAndroid;
+  let bridge = window.TVBoxAndroid;
   if(holder.childElementCount ||
      !["startMediaCheck", "mediaCheckStatus", "cancelMediaCheck"].every(k => typeof bridge?.[k] === "function")) return;
   holder.innerHTML = '<div class="row" style="margin-top:12px;gap:10px"><button class="btn ghost sm" type="button">本机 WebView 自检</button>' +
@@ -95,7 +95,11 @@ function mount(holder){
     note.textContent = text;
     window.removeEventListener("hashchange", leave);
     window.removeEventListener("pagehide", leave);
+    window.removeEventListener("tvbox-media-ready", changed);
     document.removeEventListener("visibilitychange", hide);
+  }
+  function changed(){
+    if(window.TVBoxAndroid !== bridge) finish("本机接口已刷新，请重新自检。", true);
   }
   function leave(){ finish("已取消本机自检。", true); }
   function hide(){ if(document.hidden) leave(); }
@@ -103,6 +107,7 @@ function mount(holder){
     if(timer !== null){ leave(); return; }
     if(document.hidden || !holder.isConnected || !holder.getClientRects().length) return;
     activeCheck?.leave();
+    bridge = window.TVBoxAndroid;
     activeCheck = {holder, leave};
     const read = () => JSON.parse(bridge.mediaCheckStatus() || "{}");
     let previous;
@@ -110,22 +115,26 @@ function mount(holder){
     catch(_){ finish("无法启动自检，请重试。", true); return; }
     button.textContent = "取消自检";
     note.textContent = "正在验证本机页面加载、媒体请求与时长…";
-    const deadline = Date.now() + 18000;
+    const deadline = performance.now() + 18000;
+    window.addEventListener("tvbox-media-ready", changed);
     window.addEventListener("hashchange", leave);
     window.addEventListener("pagehide", leave);
     document.addEventListener("visibilitychange", hide);
     timer = setInterval(() => {
       if(!holder.isConnected || !holder.getClientRects().length || document.hidden){ leave(); return; }
-      if(Date.now() > deadline){ finish("自检超时，未能确认本机能力。", true); return; }
+      if(window.TVBoxAndroid !== bridge){ changed(); return; }
+      if(performance.now() >= deadline){ finish("自检超时，未能确认本机能力。", true); return; }
       let result;
       try{ result = read(); }catch(_){ finish("未收到有效自检结果。", true); return; }
       if(!result || !Number.isSafeInteger(result.run) || !(result.run > previous) || result.status === "running") return;
-      const suffix = result.provider ? " · WebView " + result.provider : "";
+      const duration = Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0 ? ` · ${result.elapsedMs} ms` : "";
+      const suffix = (result.provider ? " · WebView " + result.provider : "") + duration;
       if(result.status === "pass" && result.page === true && result.request === true){
         finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix);
         return;
       }
       const reasons = {cancelled:"已取消自检", timeout:"自检超时", "asset-error":"缺少本地样例",
+        "webview-error":"WebView 运行异常，请检查系统 WebView 后重试",
         "state-error":"页面状态异常", "media-error":"样例媒体加载失败", "missing-request":"未观察到样例请求"};
       finish((reasons[result.status] || "本机能力未确认") + suffix);
     }, 300);

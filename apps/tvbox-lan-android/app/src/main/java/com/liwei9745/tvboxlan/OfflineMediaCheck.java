@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -39,6 +40,7 @@ public final class OfflineMediaCheck {
     private WebView view;
     private boolean loaded;
     private boolean done;
+    private long startedAt = -1;
 
     public OfflineMediaCheck(Context context, Listener listener) {
         this.context = context;
@@ -47,6 +49,7 @@ public final class OfflineMediaCheck {
 
     public void start() {
         if (done || view != null) return;
+        startedAt = SystemClock.elapsedRealtime();
         try (InputStream in = context.getAssets().open("diagnostics/probe.html")) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[1024];
@@ -121,6 +124,7 @@ public final class OfflineMediaCheck {
         report.putBoolean("page", loaded);
         report.putBoolean("request", requested.get());
         report.putString("status", status);
+        if (startedAt >= 0) report.putLong("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
         listener.finished(report);
     }
 

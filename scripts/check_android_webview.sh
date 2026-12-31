@@ -60,7 +60,8 @@ device shell dumpsys webviewupdate | grep -F "Current WebView package"
 device install -t "$build/test.apk"
 report=$(device shell am instrument -w org.example.offlineprobe/.OfflineProbe | tr -d "\r")
 printf "%s\n" "$report"
-for line in "INSTRUMENTATION_RESULT: page=true" "INSTRUMENTATION_RESULT: request=true" "INSTRUMENTATION_RESULT: status=pass" "INSTRUMENTATION_CODE: -1"; do
+for line in "INSTRUMENTATION_RESULT: firstStatus=cancelled" "INSTRUMENTATION_RESULT: firstCallbacks=1" "INSTRUMENTATION_RESULT: page=true" "INSTRUMENTATION_RESULT: request=true" "INSTRUMENTATION_RESULT: status=pass" "INSTRUMENTATION_CODE: -1"; do
   grep -Fqx -- "$line" <<< "$report" || exit 1
 done
-echo "PASS: isolated Android 11 WebView requested the local media fixture and read its metadata"
+grep -Eq '^INSTRUMENTATION_RESULT: elapsedMs=[0-9]+$' <<< "$report" || exit 1
+echo "PASS: isolated Android 11 WebView cancelled exactly once, retried, requested the local media fixture and read its metadata"

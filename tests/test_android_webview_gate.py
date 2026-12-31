@@ -36,7 +36,7 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertIn("fun startMediaCheck(key: String?) = command(key)", src)
         self.assertIn('route != "/browser" && route != "/stage"', src)
         self.assertIn("if (mediaCheck != null ||", src)
-        for marker in ("override fun onPageStarted(", "fun onPause()", "fun close()"):
+        for marker in ("override fun onPageStarted(", "override fun onPageFinished(", "fun onPause()", "fun close()"):
             self.assertIn("stopMediaCheck()", src.split(marker, 1)[1].split("\n    }", 1)[0])
 
     def test_workflow_is_manual_and_not_a_release_job(self):
@@ -53,9 +53,14 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertIn('"$adb" -s "$serial"', script)
         self.assertLess(script.index("ro.kernel.qemu"), script.index("device install"))
         self.assertLess(script.index("airplane_mode_on"), script.index("device install"))
-        for field in ("page=true", "request=true", "status=pass", "INSTRUMENTATION_CODE: -1"):
+        for field in ("firstStatus=cancelled", "firstCallbacks=1", "page=true", "request=true", "status=pass", "elapsedMs=", "INSTRUMENTATION_CODE: -1"):
             self.assertIn(field, script)
         self.assertIn("trap cleanup EXIT", script)
+        probe = (SRC / "OfflineProbe.java").read_text(encoding="utf8")
+        self.assertEqual(probe.count("first.cancel();"), 2)
+        self.assertLess(probe.index("first.start();"), probe.index("first.cancel();"))
+        self.assertLess(probe.rindex("first.cancel();"), probe.rindex("new OfflineMediaCheck("))
+        self.assertIn("calls[0] == 1", probe)
 
     @unittest.skipIf(os.name == "nt", "No POSIX command requirement for the Windows test suite")
     def test_script_fails_closed_outside_the_hosted_runner(self):
