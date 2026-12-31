@@ -82,7 +82,7 @@ device shell dumpsys meminfo org.example.geckoprobe > "$evidence/meminfo.txt" ||
 device shell dumpsys meminfo > "$evidence/meminfo-all.txt" || true
 device shell dumpsys meminfo -s > "$evidence/meminfo-summary.txt" || true
 device shell ps -A | grep -F org.example.geckoprobe > "$evidence/processes.txt" || true
-for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "policyReady=true" "policyBlocked=true" "policyBlockedPaths=2" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html,redirect.m3u8"; do
+for line in "engine=geckoview" "version=128.0.3" "status=pass" "manifest=pass" "requestsOk=true" "policyReady=true" "policyBlocked=true" "policyBlockedPaths=3" "unexpected=0" "requested=denied.m3u8,fake.m3u8,index.m3u8,manifest.mpd,probe.html,redirect.m3u8"; do
   grep -Fqx -- "$line" "$result" || { echo "Unexpected result: $line" >&2; cat "$result"; exit 1; }
 done
 grep -Eq "^elapsedMs=[0-9]+$" "$result"
@@ -92,4 +92,5 @@ grep -Eq "1080 x 1920" "$evidence/screenshot-format.txt"
 grep -Fq "policy=blocked-unlisted" "$evidence/window.xml"
 grep -Fq "policy blocked path=/blocked.m3u8 via webRequest" "$evidence/logcat.txt"
 grep -Fq "policy blocked path=/blocked-redirect.m3u8 via webRequest" "$evidence/logcat.txt"
-echo "PASS: bundled GeckoView 128.0.3 blocked direct and redirect targets not in its WebExtension allowlist"
+grep -Fq "policy blocked path=/blocked.ws via webRequest" "$evidence/logcat.txt"
+echo "PASS: bundled GeckoView 128.0.3 blocked direct, redirect and WebSocket targets not in its WebExtension allowlist"

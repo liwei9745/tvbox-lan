@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private static final String EXTENSION_ID = "probe-policy@example.com";
     private static final String BLOCKED_DIRECT = "/blocked.m3u8";
     private static final String BLOCKED_REDIRECT = "/blocked-redirect.m3u8";
+    private static final String BLOCKED_WEBSOCKET = "/blocked.ws";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object gate = new Object();
@@ -134,7 +135,7 @@ public final class MainActivity extends Activity {
             String port = data.optString("port", "");
             String path = data.optString("path", "");
             if ("127.0.0.1".equals(host) && "46761".equals(port)
-                    && (BLOCKED_DIRECT.equals(path) || BLOCKED_REDIRECT.equals(path))) {
+                    && (BLOCKED_DIRECT.equals(path) || BLOCKED_REDIRECT.equals(path) || BLOCKED_WEBSOCKET.equals(path))) {
                 synchronized (policyGate) { blockedPaths.add(path); }
                 Log.i(TAG, "policy blocked path=" + path + " via webRequest");
                 maybeComplete();
@@ -157,7 +158,8 @@ public final class MainActivity extends Activity {
     private void maybeComplete() {
         synchronized (policyGate) {
             if (finished || !pageStarted || !pagePassed
-                    || !blockedPaths.contains(BLOCKED_DIRECT) || !blockedPaths.contains(BLOCKED_REDIRECT)) return;
+                    || !blockedPaths.contains(BLOCKED_DIRECT) || !blockedPaths.contains(BLOCKED_REDIRECT)
+                    || !blockedPaths.contains(BLOCKED_WEBSOCKET)) return;
         }
         finishProbe("pass", pageUserAgent);
     }
@@ -172,7 +174,8 @@ public final class MainActivity extends Activity {
         boolean policyOk;
         int policyCount;
         synchronized (policyGate) {
-            policyOk = blockedPaths.contains(BLOCKED_DIRECT) && blockedPaths.contains(BLOCKED_REDIRECT);
+            policyOk = blockedPaths.contains(BLOCKED_DIRECT) && blockedPaths.contains(BLOCKED_REDIRECT)
+                    && blockedPaths.contains(BLOCKED_WEBSOCKET);
             policyCount = blockedPaths.size();
         }
         String outcome = "pass".equals(manifest) ? (requestsOk && policyOk ? "pass" : "evidence-mismatch") : manifest;

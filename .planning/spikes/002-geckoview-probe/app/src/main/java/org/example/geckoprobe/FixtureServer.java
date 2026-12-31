@@ -112,6 +112,12 @@ final class FixtureServer {
             respond(output, 204, "No Content", "text/plain", new byte[0]);
             return;
         }
+        if ("blocked.ws".equals(path)) {
+            // A non-upgraded response still proves an unblocked WebSocket reached us.
+            synchronized (this) { unexpected++; }
+            respond(output, 400, "Bad Request", "text/plain", "WebSocket reached the fixture".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
         if ("blocked.m3u8".equals(path) || "blocked-redirect.m3u8".equals(path)) {
             // Reachable over loopback but intentionally absent from the extension allowlist.
             // Returning valid HLS exposes a missing policy without relying on DNS failure.
