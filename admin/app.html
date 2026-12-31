@@ -484,6 +484,7 @@ function syncNavForViewport(){
   setRail(pref === "rail" ? "rail" : "expanded");
 }
 let navTrap = null;
+let navHistoryToken = "", navHistoryArmed = false;
 function openNav(opener = navOpen){
   if(!sideNav || !mqCompact.matches) return;
   if(navTrap || sideNav.closest("[inert]") || document.documentElement.classList.contains("tv-mode")) return;
@@ -493,19 +494,41 @@ function openNav(opener = navOpen){
   if(navOpen) navOpen.setAttribute("aria-expanded", "true");
   if(bnMore) bnMore.setAttribute("aria-expanded", "true");
   document.body.classList.add("nav-open");
+  navHistoryToken = "tvbox-nav-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  try {
+    const old = history.state && typeof history.state === "object" ? history.state : {};
+    history.pushState(Object.assign({}, old, {__tvboxNav: navHistoryToken}), "");
+    navHistoryArmed = true;
+  } catch(_) { navHistoryToken = ""; navHistoryArmed = false; }
   navTrap = trapFocus(sideNav, {mask:navMask, opener, initial:$("#navClose")});
 }
-function closeNav(){
+function closeNav(options = {}){
   if(!sideNav || !navTrap) return;
+  const restoreFocus = options.restoreFocus === undefined
+    ? (mqCompact.matches && !document.documentElement.classList.contains("tv-mode"))
+    : !!options.restoreFocus;
+  const consumeHistory = options.consumeHistory !== false;
   const toRail = !mqCompact.matches && document.activeElement === $("#navClose");
   sideNav.classList.remove("open");
   if(navMask) navMask.hidden = true;
   if(navOpen) navOpen.setAttribute("aria-expanded", "false");
   if(bnMore) bnMore.setAttribute("aria-expanded", "false");
   document.body.classList.remove("nav-open");
-  navTrap.release({restore:mqCompact.matches && !document.documentElement.classList.contains("tv-mode")});
+  navTrap.release({restore:restoreFocus});
   navTrap = null;
   if(toRail) navToggle?.focus({preventScroll:true});
+  const armed = navHistoryArmed && history.state && history.state.__tvboxNav === navHistoryToken;
+  navHistoryArmed = false; navHistoryToken = "";
+  if(armed){
+    if(consumeHistory){ try{ history.back(); }catch(_){} }
+    else {
+      try {
+        const clean = Object.assign({}, history.state || {});
+        delete clean.__tvboxNav;
+        history.replaceState(clean, "", location.href);
+      } catch(_) {}
+    }
+  }
 }
 if(sideNav){
   document.documentElement.classList.remove("nav-auto-rail");
@@ -516,15 +539,28 @@ if(sideNav){
   });
 }
 if(navOpen) navOpen.addEventListener("click", () => openNav());
-$("#navClose").addEventListener("click", closeNav);
-if(navMask) navMask.addEventListener("click", closeNav);
+$("#navClose").addEventListener("click", () => closeNav());
+if(navMask) navMask.addEventListener("click", () => closeNav());
 document.addEventListener("keydown", e => { if(e.key === "Escape" && sideNav && sideNav.classList.contains("open")) closeNav(); });
+window.addEventListener("popstate", () => {
+  if(sideNav && sideNav.classList.contains("open") && !(history.state && history.state.__tvboxNav === navHistoryToken)){
+    closeNav({consumeHistory:false});
+  }
+});
 document.addEventListener("click", e => {
   if(!sideNav || !mqCompact.matches || !sideNav.classList.contains("open")) return;
-  if(e.target.closest(".nav a")) closeNav();
+  const link = e.target.closest(".nav a");
+  if(!link) return;
+  e.preventDefault();
+  const href = link.getAttribute("href") || "";
+  let went = false;
+  const go = () => { if(went) return; went = true; try{ location.hash = href; }catch(_){} };
+  window.addEventListener("popstate", go, {once:true});
+  closeNav({restoreFocus:false});
+  setTimeout(go, 500);
 });
 const onNavMediaChange = () => {
-  if(!mqCompact.matches) closeNav();
+  if(!mqCompact.matches) closeNav({restoreFocus:false, consumeHistory:false});
   else if(sideNav?.contains(document.activeElement)) navOpen?.focus({preventScroll:true});
   if(sideNav){ document.documentElement.classList.remove("nav-auto-rail"); syncNavForViewport(); }
 };
@@ -537,7 +573,7 @@ try{
 // A delayed TV runtime response can replace the compact shell while it is open.
 tvReady.then(() => {
   if(navTrap && document.documentElement.classList.contains("tv-mode")){
-    closeNav();
+    closeNav({restoreFocus:false, consumeHistory:false});
     bnMore?.focus({preventScroll:true});
   }
 });

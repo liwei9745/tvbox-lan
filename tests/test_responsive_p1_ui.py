@@ -314,6 +314,33 @@ class ResponsiveP1UiTests(unittest.TestCase):
                 page.wait_for_selector("#sideNav", state="hidden", timeout=3000)
                 self.assertEqual(errors + unexpected, [])
 
+    def test_compact_drawer_back_and_link_use_history(self):
+        for theme in ("classic", "apple"):
+            with self.subTest(theme=theme):
+                page, errors, unexpected = self._open(390, 640, True,
+                    init_script=f"localStorage.setItem('tvbox.uiTheme', '{theme}')")
+                page.tap("#navOpen")
+                page.wait_for_selector("#navClose:focus", timeout=3000)
+                self.assertIsNotNone(page.evaluate("(history.state || {}).__tvboxNav || null"))
+                page.evaluate("history.back()")
+                page.wait_for_selector("#sideNav:not(.open)", state="attached", timeout=3000)
+                self.assertEqual(page.locator("body.nav-open").count(), 0)
+                self.assertEqual(page.locator("[inert]").count(), 0)
+                self.assertTrue(page.is_visible("#navOpen:focus"))
+                page.tap("#navOpen")
+                page.wait_for_selector("#navClose:focus", timeout=3000)
+                page.locator('#sideNav .nav a[href="#/help"]').tap()
+                page.wait_for_function("location.hash === '#/help'", timeout=5000)
+                page.wait_for_selector("#page .help-grid", timeout=5000)
+                page.wait_for_timeout(600)
+                self.assertEqual(page.locator("body.nav-open").count(), 0)
+                self.assertEqual(page.locator("[inert]").count(), 0)
+                self.assertIsNone(page.evaluate("(history.state || {}).__tvboxNav || null"))
+                page.evaluate("history.back()")
+                page.wait_for_function("location.hash === '#/dashboard'", timeout=5000)
+                page.wait_for_selector("#page .quick-link", timeout=5000)
+                self.assertEqual(errors + unexpected, [])
+
     def test_deck_padding_change_and_animated_dismiss(self):
         page, errors, unexpected = self._open(390, 640, True)
         page.emulate_media(reduced_motion="no-preference")
