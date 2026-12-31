@@ -1147,6 +1147,51 @@ class ResponsiveP2UiTests(unittest.TestCase):
                 page.keyboard.press("Enter")
                 self._assert_clean(errors, unexpected)
 
+    def test_tv_import_phone_fill_targets_textarea_and_focus(self):
+        page, errors, unexpected = self._open("classic")
+        page.route(ORIGIN + "/qrcode.js", lambda r: r.fulfill(path=ADMIN / "qrcode.js", content_type="text/javascript; charset=utf-8"))
+        page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets": []}))
+        pair = {"seq": 0, "done": False, "starts": []}
+        def pair_api(route):
+            body = route.request.post_data_json or {}
+            if body.get("action") == "start":
+                pair["seq"] += 1
+                pair["starts"].append(body)
+                pid = "pair-%d" % pair["seq"]
+                return route.fulfill(json={"ok": True, "id": pid, "kind": "text",
+                                           "url": ORIGIN + "/import-pair?id=" + pid})
+            if body.get("action") == "status":
+                if pair["done"]:
+                    return route.fulfill(json={"status": "done", "kind": "text",
+                                               "text": "https://example.invalid/a.json\nhttps://example.invalid/b.js"})
+                return route.fulfill(json={"status": "pending", "kind": "text"})
+            return route.fulfill(status=400, json={"ok": False})
+        page.route("**/api/import-pair", pair_api)
+        page.evaluate("location.hash = '#/import'")
+        page.wait_for_selector("#importPairBtn", timeout=5000)
+        self.assertGreaterEqual(page.locator("#importPairBtn").bounding_box()["height"], 56)
+        self.assertGreaterEqual(page.locator('[data-scan-target="jsUrls"]').bounding_box()["height"], 56)
+        # Top-level fill goes to the unified URL textarea and focuses its import button.
+        page.locator("#importPairBtn").click()
+        page.wait_for_selector("#importPairBox .card img", timeout=10000)
+        self.assertTrue(page.locator("#importPairBox a[href*='/import-pair?id=']").count())
+        pair["done"] = True
+        page.wait_for_function("document.querySelector('#impUrl').value.includes('https://example.invalid/a.json')", timeout=8000)
+        page.wait_for_selector("#impUrlGo:focus", timeout=5000)
+        self.assertIn("已从手机收到 2 个地址", page.inner_text("#importPairBox"))
+        # Per-field scan fills only the chosen textarea and focuses its own action.
+        page.locator("details.adv-import summary").click()
+        pair["done"] = False
+        page.locator('[data-scan-target="jsUrls"]').click()
+        page.wait_for_selector("#importPairBox .card img", timeout=10000)
+        pair["done"] = True
+        page.wait_for_function("document.querySelector('#jsUrls').value.includes('https://example.invalid/a.json')", timeout=8000)
+        page.wait_for_selector("#jsGo:focus", timeout=5000)
+        self.assertEqual(page.locator("#impUrl").input_value(), "https://example.invalid/a.json\nhttps://example.invalid/b.js")
+        self.assertIn("JS 地址", page.inner_text("#importPairBox"))
+        self.assertEqual([x.get("kind") for x in pair["starts"]], ["text", "text"])
+        self._assert_clean(errors, unexpected)
+
     def test_tv_back_blur_and_search_close_help_without_stale_overlay(self):
         page, errors, unexpected = self._open("classic")
         def open_help():
