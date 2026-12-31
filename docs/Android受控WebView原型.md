@@ -11,9 +11,16 @@
 - 页面回归使用模拟原生桥验证延迟注入、旧批次成功不串用、证据不全不通过、主动取消及切页取消；不是端到端真机测试。
 - 双入口提交 `c1fc62e`：[运行 52777746439](https://github.com/liwei9745/tvbox-lan/actions/runs/52777746439) 的 Android 11 / WebView 83.0.4103.106 仪器结果为 `page=true`、`request=true`、`status=pass`、`-1`；浏览器冒烟、JS 及 Python 测试均通过。自动解析记录不可替代真机实播证据。
 
+### 取消和重试（开发提交 `29c67d3`）
+
+- **独立仪器**：[运行 52882544128](https://github.com/liwei9745/tvbox-lan/actions/runs/52882544128) 的 Android 11 / Google WebView 83.0.4103.106 作业通过。第一实例发起本地加载后立即取消两次，尝试再次启动同一实例；到第二实例完成时，第一实例只有一次完成回调（`firstStatus=cancelled`、`firstCallbacks=1`）。新实例报告 `page=true`、`request=true`、`status=pass`、`elapsedMs=390`、结果码 `-1`。390 ms 是本次检查耗时，不是样例媒体时长或性能承诺。
+- **页面与桥接**：运行中替换桥接对象会停止旧检查并提示用户手动重试；页面重新可见时不会自动运行。每次点击使用当前接口。原生耗时使用单调时钟，旧版接口未提供耗时时不显示数字。浏览器模拟接口覆盖重复注入、迟到成功、模拟隐藏和恢复、重复取消及手动重试，不代表实际 Activity 切后台实测。
+- **成品**：[构建 52882550248](https://github.com/liwei9745/tvbox-lan/actions/runs/52882550248) 的 mobile 与 TV 各四种 APK 均通过签名、ABI、提交来源和校验值检查。每个包的静音样例 HTML、工作台 HTML、两处入口 JS 和共享自检 JS 均按当前源码逐字节比对。发布作业跳过。
+- **边界**：独立仪器不加载 Kotlin 桥和生产工作台，APK 资源一致性也不能代替整包安装运行。首次提交的 Python 回归有一项旧缓存版本断言失败，后续只更新测试契约和说明，要求两处入口加载同一版本的共享模块。
+
 ### 重跑验收
 
-在功能分支手动调度 `tests.yml`。`android-webview-offline` 仅允许一次性 GitHub 托管 Linux runner；使用临时签名、独立包和空白 AVD，拒绝使用已有 ADB 设备。读取 API、模拟器标志、飞行模式和 WebView provider；未声明任何权限的夹具在禁用网络加载的条件下验证本地静音音频。脚本 `scripts/check_android_webview.sh` 严格检查上述四个结果并在退出时关闭模拟器。普通 push 不执行模拟器，不能将跳过当成通过。
+在功能分支手动调度 `tests.yml`。`android-webview-offline` 仅允许一次性 GitHub 托管 Linux runner；使用临时签名、独立包和空白 AVD，拒绝使用已有 ADB 设备。读取 API、模拟器标志、飞行模式和 WebView provider；未声明任何权限的夹具在禁用网络加载的条件下验证本地静音音频。脚本 `scripts/check_android_webview.sh` 严格检查取消状态、回调次数、重试后的页面和请求、最终状态、非负耗时及结果码并在退出时关闭模拟器。普通 push 不执行模拟器，不能将跳过当成通过。
 
 ## 范围与判据
 
@@ -45,7 +52,7 @@ jar uf build/probe.apk -C build classes.dex
 
 早期 Windows 本地编译使用已有的 tvbox-apk-verifier-sdk 中的 android-35/android.jar 与 SDK Build Tools 35.0.0。JDK 25 提示 Java 8 目标过时；编译、链接、DEX、对齐检查成功。清单反查包名与 targetPackage 均为 `org.example.offlineprobe`，没有 uses-permission。未签名、未安装。`Get-Command emulator -ErrorAction SilentlyContinue` 无结果，`Test-Path "$env:USERPROFILE/.android/avd"` 为 False，未发现可用隔离模拟器。
 
-如需本地复验，仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及三个返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
+如需本地复验，仅在经批准的离线 API 30 空白模拟器中，以专用测试密钥通过 apksigner 签名并验证后，使用明确的模拟器序列号安装测试包。先通过 `adb -s emulator-5554 shell dumpsys webviewupdate` 核实实际 provider 为 83.x（示例序列号须替换并确认），再执行 `adb -s emulator-5554 shell am instrument -w org.example.offlineprobe/.OfflineProbe`。记录实际 API、provider 版本及上述全部返回字段，销毁一次性模拟器。其他版本结果单列，不可代替 83.x。
 
 ## 解析检测证据（Phase 11 首批）
 
