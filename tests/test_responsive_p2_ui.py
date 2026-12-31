@@ -1611,5 +1611,171 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self._assert_clean(errors, unexpected)
 
 
+    def _assert_tv_focus(self, page, selector):
+        info = page.evaluate("""(sel) => {
+            const el = document.querySelector(sel);
+            if(!el) return {missing:true};
+            const r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+            const st = getComputedStyle(el);
+            return {active: document.activeElement === el, w: r.width, h: r.height, ring: st.boxShadow !== 'none' && st.boxShadow.length > 0, focusVisible: el.matches(':focus-visible'),
+                    inViewport: r.width > 1 && r.height > 1 && r.top >= -0.5 && r.left >= -0.5 && r.bottom <= innerHeight + 0.5 && r.right <= innerWidth + 0.5,
+                    hit: !!(hit && (hit === el || el.contains(hit)))};
+        }""", selector)
+        self.assertFalse(info.get("missing"), selector + " is missing")
+        self.assertTrue(info["active"], selector + " should be focused")
+        self.assertTrue(info["inViewport"], selector + " focus outside the TV safe viewport")
+        self.assertTrue(info["hit"], selector + " is occluded")
+        self.assertTrue(info["ring"], selector + " has no visible TV focus ring: " + str(info))
+        self.assertGreaterEqual(info["w"], 55.9, selector + " focus target below TV width")
+        self.assertGreaterEqual(info["h"], 55.9, selector + " focus target below TV height")
+
+    def _open_tv_backup(self, ui, count=21):
+        page, errors, unexpected = self._open(ui)
+        versions = [{"id": "v%02d" % i, "tag": "t%d" % i, "ts": 1700000000 + i,
+                     "counts": {"tvbox.json": i}, "size": 1024 * i} for i in range(1, count + 1)]
+        backups = ["backup-%02d.json" % i for i in range(1, count + 1)]
+        page.route("**/api/backup/groups", lambda r: r.fulfill(json={"groups": [{"id": "sites", "name": "源配置", "desc": "data/sites.json"}]}))
+        page.route("**/api/versions", lambda r: r.fulfill(json={"items": versions}))
+        page.route("**/api/settings", lambda r: r.fulfill(json={"maintenance": {"backups": backups}}))
+        page.route("**/api/backup/webdav", lambda r: r.fulfill(json={"config": {}}))
+        page.route("**/api/sync/backups", lambda r: r.fulfill(json={"items": []}))
+        page.evaluate("location.hash = '#/backup'")
+        page.wait_for_selector("#vBody tr", timeout=5000)
+        page.wait_for_selector("#tvBkNow:focus", timeout=5000)
+        return page, errors, unexpected
+
+    def _open_tv_import(self, ui, count=25):
+        page, errors, unexpected = self._open(ui)
+        presets = [{"id": str(i), "name": "电视预设 %02d" % i, "format": "bundled-tvbox"}
+                   for i in range(1, count + 1)]
+        page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets": presets}))
+        page.evaluate("location.hash = '#/import'")
+        page.wait_for_selector("#presetList input[data-preset]" if count else "#presetList .hint", timeout=5000)
+        page.wait_for_selector("[data-tab=file]:focus", timeout=5000)
+        return page, errors, unexpected
+
+    def test_tv_backup_quick_entries_dual_theme_key_paths(self):
+        for ui in ("classic", "apple"):
+            for count in (21, 0):
+                with self.subTest(theme=ui, records=count):
+                    page, errors, unexpected = self._open_tv_backup(ui, count)
+                    self.assertEqual(page.get_attribute("html", "data-ui-theme"), ui)
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvBkNow")
+                    self._assert_tv_focus(page, "#tvBkNow")
+                    for sel in ("#tvBkNow", "#tvExpZip", "#tvZipExport", "#bkNow", "#expZip", "#zipExport", "#btnExp"):
+                        self.assertTrue(page.locator(sel).first.is_visible(), sel + " must remain visible on TV")
+                    if count:
+                        for sel in ("#vPager [data-page='first']", "#bPager [data-page='first']", "#vBody [data-rb]", "#bBody [data-restore]"):
+                            self.assertTrue(page.locator(sel).first.is_visible(), sel + " old control must remain visible")
+                    seen = []
+                    page.on("request", lambda req: seen.append((req.method, req.url)))
+                    page.keyboard.press("ArrowDown")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "bkNow")
+                    self._assert_tv_focus(page, "#bkNow")
+                    page.keyboard.press("ArrowLeft")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvBkNow")
+                    page.keyboard.press("ArrowRight")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvExpZip")
+                    self._assert_tv_focus(page, "#tvExpZip")
+                    page.keyboard.press("ArrowDown")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "expZip")
+                    self._assert_tv_focus(page, "#expZip")
+                    page.keyboard.press("ArrowUp")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvExpZip")
+                    page.keyboard.press("ArrowRight")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvZipExport")
+                    self._assert_tv_focus(page, "#tvZipExport")
+                    page.keyboard.press("ArrowDown")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "zipExport")
+                    self._assert_tv_focus(page, "#zipExport")
+                    writes = [u for m, u in seen if "/api/backup/zip" in u or "/api/export" in u or
+                              (m == "POST" and u.split("?")[0].endswith("/api/backup"))]
+                    self.assertEqual(writes, [], "D-pad navigation must not trigger backup or export")
+                    page.keyboard.press("ArrowUp")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvZipExport")
+                    page.keyboard.press("ArrowLeft")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvExpZip")
+                    page.keyboard.press("ArrowLeft")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvBkNow")
+                    page.keyboard.press("ArrowLeft")
+                    self.assertTrue(page.evaluate("!!document.activeElement.closest('.bottomnav')"))
+                    page.keyboard.press("ArrowUp")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvBkNow")
+                    self.assertEqual(page.evaluate("location.hash"), "#/backup")
+                    self._assert_clean(errors, unexpected)
+
+    def test_tv_backup_quick_entries_reuse_existing_actions(self):
+        page, errors, unexpected = self._open_tv_backup("classic", 21)
+        self.assertEqual(page.get_attribute("#tvExpZip", "href"), "/api/export?fmt=zip")
+        self.assertEqual(page.get_attribute("#expZip", "href"), page.get_attribute("#tvExpZip", "href"))
+        backup_calls = []
+        def backup(route):
+            backup_calls.append((route.request.method, route.request.post_data))
+            route.fulfill(json={"name": "quick-backup.json"})
+        page.route("**/api/backup", backup)
+        page.locator("#tvBkNow").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("document.querySelector('.toast') && document.querySelector('.toast').textContent.includes('已备份')", timeout=3000)
+        self.assertEqual(backup_calls, [("POST", "{}")])
+        zip_calls = []
+        def zip_handler(route):
+            zip_calls.append(route.request.url)
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        page.route("**/api/backup/zip*", zip_handler)
+        page.locator("#tvZipExport").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(400)
+        self.assertEqual(len(zip_calls), 1)
+        self.assertIn("/api/backup/zip?", zip_calls[0])
+        self.assertIn("groups=sites", zip_calls[0])
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_import_quick_entry_dual_theme_key_paths(self):
+        for ui in ("classic", "apple"):
+            for count in (25, 0):
+                with self.subTest(theme=ui, presets=count):
+                    page, errors, unexpected = self._open_tv_import(ui, count)
+                    self.assertEqual(page.get_attribute("html", "data-ui-theme"), ui)
+                    # Keep the existing default tab focus: the shortcut must not steal entry focus.
+                    self.assertEqual(page.evaluate("document.activeElement.dataset.tab"), "file")
+                    for sel in ("#tvPresetImport", "#presetImport", "#presetAll", "#presetExport"):
+                        self.assertTrue(page.locator(sel).first.is_visible(), sel + " must remain visible on TV")
+                    if count:
+                        self.assertEqual(page.locator("#presetList input[data-preset]").count(), count)
+                        self.assertEqual(page.locator(".preset-item:visible").count(), 6)
+                        self.assertTrue(page.locator("#presetPager [data-page='first']").is_visible())
+                    seen = []
+                    page.on("request", lambda req: seen.append(req.url))
+                    page.keyboard.press("ArrowDown")   # 订阅识别
+                    page.keyboard.press("ArrowDown")   # importPairBtn
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "importPairBtn")
+                    self._assert_tv_focus(page, "#importPairBtn")
+                    page.keyboard.press("ArrowRight")  # 3 keys from default to the TV shortcut
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvPresetImport")
+                    self._assert_tv_focus(page, "#tvPresetImport")
+                    page.keyboard.press("ArrowDown")   # 4 keys: presetAll
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "presetAll")
+                    self._assert_tv_focus(page, "#presetAll")
+                    page.keyboard.press("ArrowRight")  # 5 keys: original presetImport
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "presetImport")
+                    self._assert_tv_focus(page, "#presetImport")
+                    self.assertFalse([u for u in seen if "/api/import-" in u or "/api/import?" in u or "/api/js/scan" in u],
+                                     "D-pad navigation must not trigger preset import")
+                    page.keyboard.press("ArrowUp")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "tvPresetImport")
+                    # The import host has page-level tabs to the left; keep pressing left until the deck is reached.
+                    for _ in range(6):
+                        if page.evaluate("!!document.activeElement.closest('.bottomnav')"):
+                            break
+                        page.keyboard.press("ArrowLeft")
+                    self.assertTrue(page.evaluate("!!document.activeElement.closest('.bottomnav')"),
+                                    page.evaluate("({id:document.activeElement.id, cls:document.activeElement.className, tag:document.activeElement.tagName})"))
+                    page.keyboard.press("ArrowUp")
+                    self.assertTrue(page.evaluate("!!document.activeElement.closest('#page')"))
+                    self.assertEqual(page.evaluate("location.hash"), "#/import")
+                    self._assert_clean(errors, unexpected)
+
+
 if __name__ == "__main__":
     unittest.main()

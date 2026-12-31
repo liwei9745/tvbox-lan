@@ -11,6 +11,11 @@ function lockPresets(running){
   if(!button) return;
   button.disabled = $("#presetAll").disabled = running;
   button.textContent = running ? "正在导入…" : "导入选中接口";
+  const quick = $("#tvPresetImport");
+  if(quick){
+    quick.disabled = running;
+    quick.textContent = running ? "正在导入…" : "导入选中预设";
+  }
   document.querySelectorAll("#presetList [data-preset]").forEach(box => { box.disabled = running; });
   $("#presetRun").classList.toggle("is-running", running);
 }
@@ -113,7 +118,10 @@ export default async function importPage(root){
       '<a class="btn ghost sm" href="#/web">在线源</a>' +
     '</div>' +
     '<div class="row" style="gap:6px;margin-bottom:8px;align-items:center">' +
-      '<button class="btn ghost sm" id="importPairBtn" data-tv-down="#impChoose" type="button">📱 手机扫码填写源地址</button>' +
+      '<button class="btn ghost sm" id="importPairBtn" data-tv-right="#tvPresetImport" data-tv-down="#impChoose" type="button">📱 手机扫码填写源地址</button>' +
+      '<span class="tv-only tv-quick-actions" role="group" aria-label="导入快捷操作">' +
+        '<button class="btn primary" id="tvPresetImport" type="button" data-tv-left="#importPairBtn" data-tv-down="#presetAll">导入选中预设</button>' +
+      '</span>' +
       '<span class="hint">TV 用手机扫码粘贴源地址；收到后自动填入下方输入区</span>' +
     '</div>' +
     '<div id="importPairBox" style="margin-bottom:8px"></div>' +
@@ -178,7 +186,7 @@ export default async function importPage(root){
       '</div>' +
       '<div class="preset-actions">' +
         '<button class="btn ghost sm" id="presetAll" type="button" aria-pressed="false">全选</button>' +
-        '<button class="btn primary sm" id="presetImport" type="button">导入选中接口</button>' +
+        '<button class="btn primary sm" id="presetImport" type="button" data-tv-up="#tvPresetImport">导入选中接口</button>' +
         '<button class="btn ghost sm" id="presetExport" type="button">导出当前全部源包</button>' +
       '</div>' +
       '<section class="preset-run" id="presetRun" aria-labelledby="presetProgressLabel">' +
@@ -585,7 +593,7 @@ export default async function importPage(root){
       updatePresetTime(batch);
     }, 1000);
   }
-  presetImport.addEventListener("click", async () => {
+  async function runPresetImport(){
     if(presetImport.disabled || presetBatch?.running) return;
     const boxes = presetBoxes();
     const ids = new Set(boxes.filter(x => x.checked).map(x => x.dataset.preset));
@@ -639,7 +647,9 @@ export default async function importPage(root){
     if(!resultBox){ refreshSourceMeta(); return; }
     if(results.length) show(results, resultBox);
     if(batch.done === rows.length) autoCheck(results, {resultBox, safeErrors:true});
-  });
+  }
+  presetImport.addEventListener("click", runPresetImport);
+  $("#tvPresetImport").addEventListener("click", runPresetImport);
   function human(n){ return n > 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.round(n/1024)+" KB"; }
   function fileKey(f){ return [f.name, f.size, f.lastModified].join("|"); }
   function renderPicked(){

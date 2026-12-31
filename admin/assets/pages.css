@@ -392,6 +392,11 @@ html[data-ui-theme] .btn[aria-busy="true"]{cursor:progress;border-style:dashed}
 .preset-count{flex:0 0 auto;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--text-2);font-size:12.5px;font-weight:600;white-space:nowrap;background:var(--surface-2)}
 .preset-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px}
 .preset-actions .btn{min-height:max(44px,var(--tap-min));max-width:100%;white-space:normal}
+/* TV 高频快捷入口：沿用 tv.css 的 56px 触控基线，仅电视模式显示并置于正常文档流，不遮挡列表与分页。 */
+.tv-quick-actions{display:none}
+html.tv-mode .tv-quick-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+html.tv-mode .tv-quick-actions .btn{min-height:60px;padding:12px 24px;font-size:19px}
+html.tv-mode .tv-quick-actions .hint{font-size:16px;line-height:1.5}
 .preset-run{display:grid;gap:8px;min-width:0;padding:10px 12px;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow-wrap:anywhere}
 .preset-run-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
 .preset-run progress{appearance:none;-webkit-appearance:none;width:100%;height:12px;border:0;border-radius:999px;background:var(--surface-3);overflow:hidden}

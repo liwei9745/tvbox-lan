@@ -71,8 +71,8 @@ class PresetImportUiTests(unittest.TestCase):
             raise unittest.SkipTest("No local Chromium browser is available")
         cls.addClassCleanup(cls.browser.close)
 
-    def page(self, presets, width=375, tv=False):
-        page = self.browser.new_page(viewport={"width": width, "height": 740}, reduced_motion="reduce")
+    def page(self, presets, width=375, tv=False, height=740):
+        page = self.browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
         self.addCleanup(page.close)
         errors = []
         page.on("pageerror", lambda error: errors.append(error))
@@ -342,6 +342,56 @@ class PresetImportUiTests(unittest.TestCase):
         }""")
         page.keyboard.press("ArrowDown")
         page.wait_for_function("window.scrollY > 0")
+
+
+    def test_tv_quick_entry_reuses_preset_import_and_locks_duplicates(self):
+        presets = [{"id": str(i), "name": "电视预设 %d" % i, "format": "bundled-tvbox"} for i in (1, 2)]
+        mobile = self.page(presets, width=375)
+        expect(mobile.locator("#tvPresetImport")).to_be_hidden()
+        page = self.page(presets, width=1280, tv=True, height=720)
+        quick = page.locator("#tvPresetImport")
+        expect(quick).to_be_visible()
+        # The standalone fixture keeps its original first focusable link; Down reaches the pair action, Right the shortcut.
+        expect(page.locator('a[href="#/subscribe"]')).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#importPairBtn")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        expect(quick).to_be_focused()
+        # Enter before selecting anything must reuse the original validation, without any request.
+        page.keyboard.press("Enter")
+        expect(page.locator("#presetMsg")).to_have_text("请先勾选要导入的接口。")
+        expect(page.locator("#presetProgressText")).to_have_text("请先勾选要导入的接口")
+        self.assertEqual(page.evaluate("pending.length"), 0)
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#presetAll")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#presetCount")).to_have_text("已选 2 / 2")
+        page.keyboard.press("ArrowRight")
+        expect(page.locator("#presetImport")).to_be_focused()
+        page.keyboard.press("ArrowUp")
+        expect(quick).to_be_focused()
+        page.keyboard.press("Enter")
+        page.wait_for_function("pending.length === 1")
+        expect(page.locator("#presetProgress")).to_be_visible()
+        expect(page.locator("#presetProgress")).to_have_attribute("max", "2")
+        expect(quick).to_be_disabled()
+        expect(quick).to_have_text("正在导入…")
+        expect(page.locator("#presetImport")).to_be_disabled()
+        expect(page.locator("#presetList input[data-preset]").first).to_be_disabled()
+        # A repeated Enter on the shortcut while running must not queue a second batch.
+        page.keyboard.press("Enter")
+        self.assertEqual(page.evaluate("pending.length"), 1)
+        self.release(page, {"results": [{"status": "duplicate"}]})
+        expect(page.locator("#presetProgress")).to_have_attribute("value", "1")
+        page.wait_for_function("pending.length === 1")
+        self.release(page, {"results": [{"status": "duplicate"}]})
+        expect(page.locator("#presetMsg")).to_contain_text("预设接口处理完毕")
+        expect(quick).to_be_enabled()
+        expect(quick).to_have_text("导入选中预设")
+        expect(page.locator("#presetImport")).to_be_enabled()
+        expect(page.locator("#presetImport")).to_have_text("导入选中接口")
+        self.assertEqual(page.evaluate("requests.filter(x => x.path === '/api/import-preset').map(x => x.body.id)"),
+                         ["1", "2"])
 
 
     def test_bundled_preset_uses_local_endpoint_and_label(self):

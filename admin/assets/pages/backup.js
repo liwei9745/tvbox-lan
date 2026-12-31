@@ -28,9 +28,19 @@ function ensureQrLib(){
 }
 
 export default async function backupPage(root, tvReady){
-  root.innerHTML = '<div id="cZip"></div><div id="cDav"></div><div id="cSync"></div>' +
+  root.innerHTML =
+    '<div id="bkQuick" class="tv-only tv-quick-actions" role="group" aria-label="备份快捷操作">' +
+      '<button class="btn primary" id="tvBkNow" type="button" data-tv-autofocus data-tv-right="#tvExpZip" data-tv-down="#bkNow">立即备份</button>' +
+      '<a class="btn ghost" id="tvExpZip" href="/api/export?fmt=zip" data-tv-left="#tvBkNow" data-tv-right="#tvZipExport" data-tv-down="#expZip">导出 ZIP</a>' +
+      '<button class="btn ghost" id="tvZipExport" type="button" data-tv-left="#tvExpZip" data-tv-down="#zipExport">导出所选 ZIP</button>' +
+      '<span class="hint">电视快捷入口，复用下方相同操作</span>' +
+    '</div>' +
+    '<div id="cZip"></div><div id="cDav"></div><div id="cSync"></div>' +
     '<div class="settings-grid backup-tables"><div id="cVersions"></div><div id="cFiles"></div></div>';
   const zipPanel = $("#cZip");
+  // 电视快捷入口只复用既有动作；挂载即绑定，避免初始 API 等待期间按键无响应。
+  $("#tvBkNow").addEventListener("click", backupNow);
+  $("#tvZipExport").addEventListener("click", exportSelectedZip);
 
   let zipData = null, zipInfo = null;
   const isTv = () => document.documentElement.classList.contains("tv-mode");
@@ -87,7 +97,7 @@ export default async function backupPage(root, tvReady){
     '</div>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px">' + groupChecks + '</div>' +
     '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
-      '<button class="btn primary sm" id="zipExport" type="button">下载所选 ZIP 备份</button>' +
+      '<button class="btn primary sm" id="zipExport" type="button" data-tv-up="#tvZipExport">下载所选 ZIP 备份</button>' +
       '<span class="hint">不包含 data/backups、data/versions、data/apk、data/inbox、cache、tmp、www/android。</span>' +
     '</div>' +
     '<div class="hint" style="margin-top:6px">凭据：勾选后才会加入 creds.json / github.json / webdav.json；分享给他人前请确认可信。</div>' +
@@ -277,7 +287,7 @@ export default async function backupPage(root, tvReady){
     $("#cVersions").innerHTML = card("发布版本",
       '<div class="row" style="gap:6px">' + tag("共 " + versions.length + " 个快照") +
         '<span style="margin-left:auto"></span>' +
-        '<a class="btn ghost sm" id="expZip" href="/api/export?fmt=zip" data-tv-down="#btnExp">导出 zip</a></div>' +
+        '<a class="btn ghost sm" id="expZip" href="/api/export?fmt=zip" data-tv-up="#tvExpZip" data-tv-down="#btnExp">导出 zip</a></div>' +
       '<div class="row" style="margin-top:10px;gap:6px">' +
         '<span class="hint">单格式导出：</span>' +
         '<select id="expFmt" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
@@ -294,7 +304,7 @@ export default async function backupPage(root, tvReady){
 
     $("#cFiles").innerHTML = card("数据备份（自动 JSON）",
       '<div class="row" style="gap:6px">' + tag("共 " + backups.length + " 份") +
-        '<span style="margin-left:auto"></span><button class="btn primary sm" id="bkNow" data-tv-down="#bPager [data-page]">立即备份</button></div>' +
+        '<span style="margin-left:auto"></span><button class="btn primary sm" id="bkNow" data-tv-left="#tvBkNow" data-tv-down="#bPager [data-page]">立即备份</button></div>' +
       pagerHtml("bPager", "bRange", "数据备份翻页", "#bBody [data-restore]", "#bkNow") +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>文件</th><th>操作</th></tr></thead><tbody id="bBody"></tbody></table></div>' +
@@ -304,10 +314,11 @@ export default async function backupPage(root, tvReady){
     renderBackups();
     if(!versions.length) $("#btnExp").dataset.tvDown = "#bkNow";
     $("#btnExp").addEventListener("click", () => { location.href = "/api/export?fmt=" + $("#expFmt").value; });
-    $("#bkNow").addEventListener("click", async () => {
-      try{ const r = await api("/api/backup", {}); toast("已备份 " + (r.name || "")); load(); }
-      catch(e){ toast(e.message, true); }
-    });
+    $("#bkNow").addEventListener("click", backupNow);
+  }
+  async function backupNow(){
+    try{ const r = await api("/api/backup", {}); toast("已备份 " + (r.name || "")); load(); }
+    catch(e){ toast(e.message, true); }
   }
   $("#cVersions").addEventListener("click", async e => {
     const pager = e.target.closest("#vPager [data-page]");
@@ -348,11 +359,12 @@ export default async function backupPage(root, tvReady){
     if(!gs.length){ toast("请至少勾选一项备份内容", true); return null; }
     return "groups=" + encodeURIComponent(gs.join(","));
   }
-  $("#zipExport").addEventListener("click", () => {
+  function exportSelectedZip(){
     const q = zipQuery(); if(!q) return;
     toast("正在打包所选内容，请稍候…");
     location.href = "/api/backup/zip?" + q;
-  });
+  }
+  $("#zipExport").addEventListener("click", exportSelectedZip);
   async function inspectZip(){
     const f = $("#zipFile").files[0];
     if(!f){ toast("先选择备份 ZIP 文件", true); return; }
