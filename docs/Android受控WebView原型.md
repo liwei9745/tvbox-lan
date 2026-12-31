@@ -14,10 +14,10 @@
 
 ## 入口与边界
 
-在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」或「检测中心 → 高级工具 → 浏览器嗅探 → 本机 WebView 自检」。仅这两个本机顶层工作台路由可在前台启动，离开、切后台或按取消时停止；固定 1 秒静音样例，15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
-- Android 与独立仪器测试共用 `OfflineMediaCheck.java` 及 `assets/diagnostics/probe.html`。仪器包只打入这两份生产资源和自指向测试入口，不包含用户配置，不声明网络权限。
+在开发版内置工作台打开「浏览器嗅探 → 本机 WebView 自检」或「检测中心 → 高级工具 → 浏览器嗅探 → 本机 WebView 自检」。仅这两个本机顶层工作台路由可在前台启动，离开、切后台或按取消时停止；固定 1 秒静音样例和四个离线清单相关请求，整次 15 秒超时。页面不会提交源地址、修改配置或启动扫描。单独的 WebView 实例不添加任何原生接口；控制方法由工作台已有的本地顶层桥提供，不能接收任意页面或脚本。
+- Android 与独立仪器测试共用 `OfflineMediaCheck.java`、`OfflineManifestProbe.java` 及 `assets/diagnostics/probe.html`。独立仪器包只打入上述生产资源和自指向测试入口，不含用户配置，不声明网络权限。
 - [APK 构建 52772986247](https://github.com/liwei9745/tvbox-lan/actions/runs/52772986247) 的 TV / mobile 各四种架构均通过原签名、ABI、来源检查。下载后再对 8 个实际 APK 逐个核对 SHA256SUMS、准确的 HTML 夹具字节、含 startMediaCheck 的页面模块和 DEX 的 OfflineMediaCheck 类标记，8/8 通过。成品门禁已增加两个静态资源的必需条目。未安装到 HK1。
-- 自检通过只证明受控样例请求和元数据加载；自动检测仍按服务端能力判断，不能将此结果用于转正、发布或认定网页可播放。
+- 自检通过只证明受控样例请求、固定清单内容判断和音频元数据加载；自动检测仍按服务端能力判断，不能将此结果用于转正、发布或认定网页可播放。
 - 页面回归使用模拟原生桥验证延迟注入、旧批次成功不串用、证据不全不通过、主动取消及切页取消；不是端到端真机测试。
 - 双入口提交 `c1fc62e`：[运行 52777746439](https://github.com/liwei9745/tvbox-lan/actions/runs/52777746439) 的 Android 11 / WebView 83.0.4103.106 仪器结果为 `page=true`、`request=true`、`status=pass`、`-1`；浏览器冒烟、JS 及 Python 测试均通过。自动解析记录不可替代真机实播证据。
 
@@ -59,16 +59,30 @@
 
 ### 重跑验收
 
-在功能分支手动调度 `tests.yml`。`android-webview-offline` 仅允许一次性 GitHub 托管 Linux runner；使用临时签名、独立包和空白 AVD，拒绝使用已有 ADB 设备。读取 API、模拟器标志、飞行模式和 WebView provider；未声明任何权限的夹具在禁用网络加载的条件下验证本地静音音频。脚本 `scripts/check_android_webview.sh` 严格检查取消状态、回调次数、重试后的页面和请求、最终状态、非负耗时及结果码并在退出时关闭模拟器。普通 push 不执行模拟器，不能将跳过当成通过。
+在功能分支手动调度 `tests.yml`。`android-webview-offline` 仅允许一次性 GitHub 托管 Linux runner；使用临时签名、独立包和空白 AVD，拒绝使用已有 ADB 设备。读取 API、模拟器标志、飞行模式和 WebView provider；未声明任何权限的夹具在禁用网络加载的条件下验证本地静音音频、清单与反例。脚本 `scripts/check_android_webview.sh` 严格检查取消状态、回调次数、重试后的页面和请求、清单及拒绝校验、未实播声明、最终状态、非负耗时及结果码并在退出时关闭模拟器。普通 push 不执行模拟器，不能将跳过当成通过。
 
 ## 范围与判据
 
 应用模块 minSdk 24、compile/target 35，未配置 AndroidX 测试 runner 或 androidTestImplementation。为避免加载生产进程，`apps/tvbox-lan-android/app/src/androidTest/standalone/` 独立打包，不走 connectedAndroidTest。系统 Instrumentation 只以自身包为目标，没有 Activity、服务、网络权限或业务依赖。必须使用空白、断网、一次性模拟器，不在 HK1 或用户设备运行。
 
-- 本地资产通过 loadDataWithBaseURL 载入，`.invalid` 仅作固定基址和合成请求标识；页面无脚本，CSP 仅允许自有静音 WAV。WebView 禁止网络、文件、content 访问和页面跳转；回调只对精确匹配的 GET 子资源返回内存生成的 1 秒 PCM，其他请求拒绝。不接受 URL、脚本或其他外部参数，不访问浏览记录或 Cookie。
-- `page=true` 要求完成回调、地址和标题匹配；`request=true` 要求实际收到该媒体请求。仅执行固定只读表达式，检查 currentSrc、paused、readyState ≥ HAVE_METADATA、时长误差小于 0.01 秒。只有两项均为 true、`status=pass` 且结果码为 -1 才通过。
-- `asset-error` 表示夹具缺失，`state-error` 表示 DOM 或求值不符，`media-error` 表示媒体元素报错，`missing-request` 表示状态符合但未观察到回调。主线程定时 15 秒未完成返回 `timeout`，应结合两个布尔值定位；进程崩溃或无结果不能算通过。
-- API 30 满足 evaluateJavascript（19）、WebResourceRequest 回调（21）和新版导航回调（24）。WebView 83 无需新语法或 AndroidX WebKit，但网络阻断可能早于拦截，未附着窗口的 WebView 也可能不预载；模拟响应仅提供完整 WAV，不模拟 Range。失败时保留隔离条件，不放开网络重试。此实验不证明实际播放、视频解码、任意网页、重定向、MSE/blob、DRM 或后台可用性。
+- 本地资产通过 `loadDataWithBaseURL` 载入，`.invalid` 仅作固定基址和请求标识。CSP 按 SHA-256 固定唯一内联脚本，只允许指定的音频和四个请求路径。WebView 禁止网络、文件、content 访问和页面跳转；原生端只为精确匹配的 GET 子资源提供内存响应，其余请求一律返回 403。页面的 fetch 禁止携带凭据和跟随重定向。无任意 URL、脚本或外部参数入口，不宣称本进程有独立 Cookie 存储。
+- `page=true` 要求完成回调、地址和标题匹配；`request=true` 要求实际收到该媒体请求。原生只读表达式检查 `currentSrc`、`paused`、`readyState` ≥ HAVE_METADATA、时长误差小于 0.01 秒，并读取页面清单终态。新版还必须满足下述全部条件。
+- `asset-error` 表示夹具缺失，`state-error` 表示 DOM 或求值不符，`media-error` 表示媒体元素报错，`manifest-error` 表示清单、反例或拒绝状态不符，`missing-request` 表示状态符合但未观察到回调。主线程定时 15 秒未完成返回 `timeout`，应结合状态及各项报告定位；进程崩溃或无结果不能算通过。
+- API 30 满足 evaluateJavascript（19）、WebResourceRequest 回调（21）和新版导航回调（24）。WebView 83 无需新语法或 AndroidX WebKit，但网络阻断可能早于拦截，未附着窗口的 WebView 也可能不预载；模拟音频只提供完整 WAV，不模拟 Range。失败时保留隔离条件，不放开网络重试。此实验不证明实际播放、视频解码、任意网页、重定向、MSE/blob、DRM 或后台可用性。
+
+### 清单自检 v1 的通过条件
+
+1. 页面动态 `fetch` 四个固定资源。HLS 检查标签与片段名；DASH 通过 XML DOM 检查命名空间、层级和固定表示信息。只验证内置的合成结构，不校验任意清单，不请求或解码片段。
+2. 伪媒体必须在返回 200、扩展名和 MIME 均为 HLS 时识别为 HTML 错误页；拒绝样例必须实际读到 403，网络错误不能替代该证据。
+3. 原生线程记录四个不同请求，重复请求不能补足缺项。页面、WAV、四个请求及内容判断全部通过才报告 `manifestSuite=1`、`hls=true`、`dash=true`、`rejectedFake=true`、`denied=true`、`status=pass`。这四个布尔值是整套校验通过后的确认，不用于诊断部分通过；取消或失败均不签发。`playbackVerified=false`。仪器另要求结果码 -1 和上次取消仅回调一次。
+4. 工作台不接受缺项、版本不明、类型错误或声明已实播的新报告。完全不带新版字段的旧报告仍仅显示 WAV 结果。检查失败或取消不改变源状态。
+
+### 清单自检 v1 实测（开发提交 `4dfdfdb`）
+
+[手动仪器和完整回归 52894509920](https://github.com/liwei9745/tvbox-lan/actions/runs/52894509920) 在断网、空白 Android 11 x86_64 模拟器、Google WebView 83.0.4103.106 上运行。首次取消仅回调一次，新实例报告 `page=true`、`request=true`，上述四项证据均为 `true`，`manifestSuite=1`、`playbackVerified=false`、`status=pass`、结果码 `-1`。单次耗时 896 ms，不是性能承诺。
+
+- 同提交 Python 631 项、跳过 71；独立 Chromium 作业中 TV 交互 23 项，固定清单页面 7 项均通过。后者覆盖正常结果、HLS 返回 HTML、非 MPD XML、伪媒体变真清单、拒绝误返 200、请求失败、有效清单却返回 404。[普通推送 52894506959](https://github.com/liwei9745/tvbox-lan/actions/runs/52894506959) 也通过；普通推送不运行模拟器。
+- JVM 另验证请求方法、主框架、路径、参数、重复请求与新实例状态。此轮 Android 仪器使用共享 Java 与实际页面，不包含工作台 Kotlin 桥。工作台的报告处理通过模拟桥验证，**未完成新版 mobile / TV 整包、HK1 或 ARM 真机验收**。无真实源或公网网页输入，不验证 HLS / DASH 解码、实播或通用在线探测。
 
 ## 离线复现
 
@@ -79,7 +93,7 @@ $a = "$env:ANDROID_HOME/platforms/android-35/android.jar"
 $b = "$env:ANDROID_HOME/build-tools/35.0.0"
 New-Item -ItemType Directory -Path build/classes,build/assets/diagnostics -Force | Out-Null
 Copy-Item ../../main/assets/diagnostics/probe.html build/assets/diagnostics/
-javac --release 8 -classpath $a -d build/classes OfflineProbe.java ../../main/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java
+javac --release 8 -classpath $a -d build/classes OfflineProbe.java ../../main/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java ../../main/java/com/liwei9745/tvboxlan/OfflineManifestProbe.java
 & "$b/aapt2.exe" link -I $a --manifest AndroidManifest.xml -A build/assets -o build/probe.apk
 jar cf build/classes.jar -C build/classes .
 & "$b/d8.bat" --lib $a --min-api 24 --output build build/classes.jar
