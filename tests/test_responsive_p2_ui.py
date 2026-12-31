@@ -1243,6 +1243,35 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(page.inner_text("#bRange"), "第 2 / 3 页 · 6–10 / 12 条")
         self._assert_clean(errors, unexpected)
 
+    def test_tv_import_preset_pagination_keeps_all_boxes(self):
+        page, errors, unexpected = self._open("classic")
+        presets = [{"id": str(i), "name": "电视预设 %02d" % i, "format": "bundled-tvbox"} for i in range(1, 16)]
+        page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets": presets}))
+        page.evaluate("location.hash = '#/import'")
+        page.wait_for_selector("#presetList input[data-preset]", timeout=5000)
+        self.assertEqual(page.locator("#presetList input[data-preset]").count(), 15)
+        self.assertEqual(page.locator(".preset-item:visible").count(), 6)
+        self.assertTrue(page.is_visible("#presetPager"))
+        self.assertEqual(page.inner_text("#presetRange"), "第 1 / 3 页 · 1–6 / 15 项")
+        page.locator("#presetAll").press("Enter")
+        self.assertEqual(page.inner_text("#presetCount"), "已选 15 / 15")
+        self.assertEqual(page.locator("#presetList input[data-preset]:checked").count(), 15)
+        nxt = page.locator('#presetPager [data-page="1"]')
+        nxt.click()
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator(".preset-item:visible").count(), 6)
+        self.assertEqual(page.inner_text("#presetRange"), "第 2 / 3 页 · 7–12 / 15 项")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.page"), "1")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.preset"), "7")
+        page.locator('#presetPager [data-page="last"]').click()
+        page.wait_for_timeout(200)
+        self.assertEqual(page.locator(".preset-item:visible").count(), 3)
+        self.assertEqual(page.inner_text("#presetRange"), "第 3 / 3 页 · 13–15 / 15 项")
+        self.assertEqual(page.get_attribute('#presetPager [data-page="last"]', "aria-disabled"), "true")
+        self.assertEqual(page.locator("#presetList input[data-preset]:checked").count(), 15)
+        self._assert_clean(errors, unexpected)
+
     def test_tv_back_blur_and_search_close_help_without_stale_overlay(self):
         page, errors, unexpected = self._open("classic")
         def open_help():

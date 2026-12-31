@@ -31,7 +31,7 @@
 <link rel="stylesheet" href="/assets/update.css?v=20261230u">
 <link rel="stylesheet" href="/assets/apple-theme.css?v=20261230u">
 <link rel="stylesheet" href="/assets/touch.css?v=20261231c">
-<link rel="stylesheet" href="/assets/tv.css?v=20261231b">
+<link rel="stylesheet" href="/assets/tv.css?v=20261231c">
 <link rel="stylesheet" href="/assets/adb-panel.css?v=20261230y">
 </head>
 <body>
@@ -199,7 +199,7 @@ import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js?v=20261231a";
 import devicesPage from "/assets/pages/devices.js?v=20261230y";
-import importPage from "/assets/pages/import.js?v=20261230x";
+import importPage from "/assets/pages/import.js?v=20261231a";
 import dedupePage from "/assets/pages/dedupe.js";
 import webPage from "/assets/pages/web.js";
 import subscribePage from "/assets/pages/subscribe.js";
@@ -230,7 +230,7 @@ route("live", livePage);
 route("backup", root => backupPage(root, tvReady));
 route("devices", devicesPage);
 const hostImport = makeHost({ defaultTab: "file", tabs: [
-  { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js?v=20261230x") },
+  { id:"file", label:"文件 / 地址", load: () => import("/assets/pages/import.js?v=20261231a") },
   { id:"subscribe", label:"订阅识别", load: () => import("/assets/pages/subscribe.js") },
   { id:"web", label:"在线源", load: () => import("/assets/pages/web.js") }
 ]});

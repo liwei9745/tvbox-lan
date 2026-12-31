@@ -189,6 +189,13 @@ export default async function importPage(root){
         '<div id="presetLog" role="log" aria-label="预设导入日志" aria-relevant="additions"><ul></ul></div>' +
         '<div id="presetLogLimit" class="hint" hidden>仅保留最近 40 条日志。</div>' +
       '</section>' +
+      '<div id="presetPager" class="tv-only bk-pager" role="group" aria-label="预设接口翻页" hidden>' +
+        '<span id="presetRange" role="status"></span>' +
+        '<button class="btn ghost sm" type="button" data-page="first" data-tv-up="#presetImport" data-tv-down="#presetList .preset-item.preset-page-current input[data-preset]">首页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="-1" data-tv-up="#presetImport" data-tv-down="#presetList .preset-item.preset-page-current input[data-preset]">上一页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="1" data-tv-up="#presetImport" data-tv-down="#presetList .preset-item.preset-page-current input[data-preset]">下一页</button>' +
+        '<button class="btn ghost sm" type="button" data-page="last" data-tv-up="#presetImport" data-tv-down="#presetList .preset-item.preset-page-current input[data-preset]">末页</button>' +
+      '</div>' +
       '<div id="presetList" class="preset-grid">读取中…</div>' +
       '<div class="preset-foot">' +
         '<div class="hint">同一源从多个接口出现时会保留来源归属并按 API/type/ext 去重。</div>' +
@@ -376,6 +383,44 @@ export default async function importPage(root){
   const presetList = $("#presetList");
   const presetAll = $("#presetAll"), presetImport = $("#presetImport"), presetCount = $("#presetCount");
   const presetBoxes = () => Array.from(presetList.querySelectorAll("[data-preset]"));
+  const PRESET_PAGE = 6;
+  const isTv = () => document.documentElement.classList.contains("tv-mode");
+  let presetPage = 0;
+  function pageFor(action, page, pages){
+    const last = pages - 1;
+    if(action === "first") return 0;
+    if(action === "last") return last;
+    return Math.max(0, Math.min(last, page + Number(action)));
+  }
+  function applyPresetPage(){
+    const items = Array.from(presetList.querySelectorAll(".preset-item"));
+    const pages = Math.max(1, Math.ceil(items.length / PRESET_PAGE));
+    presetPage = Math.min(presetPage, pages - 1);
+    items.forEach((it, i) => it.classList.toggle("preset-page-current", Math.floor(i / PRESET_PAGE) === presetPage));
+    const pager = $("#presetPager"), range = $("#presetRange");
+    if(!pager || !range) return;
+    pager.hidden = !isTv() || pages <= 1;
+    if(!isTv() || pages <= 1){ range.textContent = ""; return; }
+    const start = presetPage * PRESET_PAGE + 1, end = Math.min(items.length, (presetPage + 1) * PRESET_PAGE);
+    range.textContent = "第 " + (presetPage + 1) + " / " + pages + " 页 · " + start + "–" + end + " / " + items.length + " 项";
+    pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, presetPage, pages) === presetPage)));
+  }
+  const presetPager = $("#presetPager");
+  if(presetPager) presetPager.addEventListener("click", e => {
+    const b = e.target.closest("[data-page]");
+    if(!b || presetPager.hidden) return;
+    const pages = Math.max(1, Math.ceil(presetBoxes().length / PRESET_PAGE));
+    const next = pageFor(b.dataset.page, presetPage, pages);
+    if(next === presetPage) return;
+    presetPage = next;
+    applyPresetPage();
+  });
+  // TV 运行时可能晚于页面加载；类变化时重新应用分页显隐。
+  const presetTvObserver = new MutationObserver(() => {
+    if(!presetList.isConnected){ presetTvObserver.disconnect(); return; }
+    if(isTv()) applyPresetPage();
+  });
+  presetTvObserver.observe(document.documentElement, {attributes:true, attributeFilter:["class"]});
   function syncPresetAll(){
     const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
     presetAll.textContent = all ? "取消全选" : "全选";
@@ -404,6 +449,7 @@ export default async function importPage(root){
       presetBoxes().forEach(box => { box.checked = presetBatch.ids.has(box.dataset.preset); box.disabled = true; });
     }
     syncPresetAll();
+    applyPresetPage();
   }).catch(() => { presetList.textContent = "接口目录读取失败，请刷新页面后重试。"; });
   async function sourcePackRequest(body){
     const r=await fetch("/api/source-pack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); const j=await r.json(); if(!r.ok||!j.ok) throw Error(j.error||"源包操作失败"); return j;

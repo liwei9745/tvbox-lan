@@ -183,6 +183,7 @@ html.tv-mode .preset-item{min-height:88px;padding:16px 18px}
 html.tv-mode .preset-name{font-size:20px}
 html.tv-mode .preset-fmt{font-size:15px}
 html.tv-mode .preset-grid{grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+html.tv-mode .preset-item:not(.preset-page-current){display:none}
 html.tv-mode .adv-tile{min-height:96px;padding:18px 20px}
 html.tv-mode .adv-tile-title{font-size:20px}
 html.tv-mode .adv-tile-desc{font-size:16px}
