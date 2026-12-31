@@ -11,6 +11,7 @@
 """
 
 import base64
+import copy
 import gzip
 import hashlib
 import io
@@ -26,6 +27,7 @@ import ssl
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import zipfile
@@ -2165,6 +2167,59 @@ def remove_site(cfg, site, reason="dedupe"):
             pass
 
 
+class _PhoneDraft(dict):
+    """Private config and output files for one upload, shared by all nested parsers."""
+
+    def __init__(self, cfg, directory):
+        super().__init__(copy.deepcopy(cfg))
+        self.directory = directory
+        self.outputs = {}
+        self.events = []
+
+    def stage(self, target, raw):
+        # Keep extracted content off the public tree and out of the in-memory config.
+        if target in self.outputs:
+            if sha_file(self.outputs[target]) != hashlib.sha256(raw).hexdigest():
+                raise FileExistsError
+            return
+        path = os.path.join(self.directory, str(len(self.outputs)))
+        with open(path, "xb") as out:
+            out.write(raw)
+        self.outputs[target] = path
+
+    def publish(self):
+        # Never replace an existing file, even on a truncated hash collision.
+        created = {}
+        try:
+            for target, staged in self.outputs.items():
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.lexists(target):
+                    if os.path.islink(target) or not os.path.isfile(target) or sha_file(target) != sha_file(staged):
+                        raise FileExistsError
+                    continue
+                with open(staged, "rb") as src, open(target, "xb") as dest:
+                    created[target] = os.fstat(dest.fileno())
+                    shutil.copyfileobj(src, dest)
+        except Exception:
+            # Roll back only outputs exclusively created for this upload.
+            for target, identity in created.items():
+                try:
+                    if os.path.samestat(identity, os.stat(target, follow_symlinks=False)):
+                        os.unlink(target)
+                except FileNotFoundError:
+                    pass
+            raise
+        for action, detail in self.events:
+            audit(action, detail)
+
+
+def _audit_source_import(cfg, action, detail):
+    if isinstance(cfg, _PhoneDraft):
+        cfg.events.append((action, detail))
+    else:
+        audit(action, detail)
+
+
 def import_source(cfg, filename, raw, replace_same_name=False):
     text = decode_source(raw)
     err = validate_source(text)
@@ -2174,6 +2229,8 @@ def import_source(cfg, filename, raw, replace_same_name=False):
     digest = hashlib.sha256(raw).hexdigest()
     for s in cfg["sites"]:
         p = py_path_of(s)
+        if isinstance(cfg, _PhoneDraft):
+            p = cfg.outputs.get(p, p)
         if p and os.path.exists(p) and sha_file(p) == digest:
             return {"file": filename, "status": "duplicate",
                     "reason": f"内容与 {s.get('name')} 完全相同", "key": s.get("key")}
@@ -2188,12 +2245,16 @@ def import_source(cfg, filename, raw, replace_same_name=False):
 
     stem = f"py_{digest[:10]}"
     pyname = stem + ".py"
-    with open(os.path.join(PYDIR, pyname), "wb") as f:
-        f.write(raw)
+    target = os.path.join(PYDIR, pyname)
+    if isinstance(cfg, _PhoneDraft):
+        cfg.stage(target, raw)
+    else:
+        with open(target, "wb") as f:
+            f.write(raw)
 
     if target_name:
         target_name["api"] = f"./py/{pyname}"
-        audit("replace", f"{name} -> {pyname}")
+        _audit_source_import(cfg, "replace", f"{name} -> {pyname}")
         return {"file": filename, "status": "replaced", "key": target_name.get("key"), "name": name}
 
     site = {
@@ -2206,7 +2267,7 @@ def import_source(cfg, filename, raw, replace_same_name=False):
         "filterable": 1,
     }
     cfg["sites"].append(site)
-    audit("import", f"{site['name']} -> {pyname}")
+    _audit_source_import(cfg, "import", f"{site['name']} -> {pyname}")
     return {"file": filename, "status": "imported", "key": site["key"], "name": site["name"]}
 
 
@@ -3530,20 +3591,25 @@ def _is_live_text(text):
     return hits >= 2
 
 
-def _import_live_file(cfg, filename, raw, base):
-    os.makedirs(LIVEDIR, exist_ok=True)
+def _import_live_file(cfg, filename, raw, base, *, phone=False):
     text = decode_source(raw)
     ext = ".m3u" if "#EXTM3U" in text else ".txt"
     stem = (re.sub(r"[^0-9a-z]", "", dedupe_key(os.path.splitext(os.path.basename(filename))[0])) or "live")[:32]
     digest = hashlib.sha256(raw).hexdigest()[:8]
     out = os.path.join(LIVEDIR, "%s-%s%s" % (stem, digest, ext))
-    with open(out, "wb") as fh:
-        fh.write(raw)
+    if not isinstance(cfg, _PhoneDraft):
+        os.makedirs(LIVEDIR, exist_ok=True)
+        with open(out, "wb") as fh:
+            fh.write(raw)
     name = os.path.splitext(os.path.basename(filename))[0] or "直播源"
     url = (base or "") + "/live/" + os.path.basename(out)
     lives = cfg.setdefault("lives", [])
     if not any(str(it.get("url")) == url for it in lives):
+        if isinstance(cfg, _PhoneDraft):
+            cfg.stage(out, raw)
         lives.append({"name": name, "type": 0, "url": url, "playerType": 1})
+    elif phone:
+        return {"file": filename, "status": "duplicate", "name": name, "reason": "直播源已存在"}
     return {"file": filename, "status": "imported", "name": name, "reason": "已接入直播源 " + url}
 
 
@@ -3605,7 +3671,22 @@ def _crawl_add_catvod(cfg, name, api, typ, ext, tag=None, orig_key=None, section
     cfg["sites"].append(site)
     return key
 
-def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url=""):
+
+class _PhoneDependencyConflict(Exception):
+    """Stop the whole uploaded file, including any nested JSON or archive siblings."""
+
+
+def _uses_global_spider(site):
+    if not isinstance(site, dict) or str(site.get("spider") or "").strip():
+        return False
+    api = str(site.get("api") or "").strip()
+    if api.startswith("csp_"):
+        return True
+    return (str(site.get("type")) == "3" and bool(api)
+            and not api.startswith(("http://", "https://", "./", "file://", "clan://", "assets://")))
+
+
+def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="", *, phone=False):
     try:
         data = json.loads(decode_source(raw))
     except Exception as e:
@@ -3625,7 +3706,13 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
                 _top_spider = urljoin(source_url, _top_spider)
             except Exception:
                 pass
-        if cfg.get("spider") != _top_spider:
+        if phone:
+            # A phone preview confirms files, not a change to existing sources.
+            # Never install metadata by itself; bind only when adding a CSP below.
+            if (_top_spider != str(cfg.get("spider") or "").strip()
+                    and any(_uses_global_spider(site) for site in cfg.get("sites") or [])):
+                raise _PhoneDependencyConflict
+        elif cfg.get("spider") != _top_spider:
             cfg["spider"] = _top_spider
             results.append({"file": filename, "status": "imported",
                             "reason": "已设置 TVBox 全局 spider：" + _top_spider[:120]})
@@ -3636,13 +3723,20 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
             for _s in _sv.get("sites") or []:
                 if isinstance(_s, dict):
                     _ss = dict(_s); _ss["_catvod_section"] = _sec; sites_flat.append(_ss)
+                elif phone:
+                    sites_flat.append({})
     for _s in data.get("sites") or []:
         if isinstance(_s, dict):
             _ss = dict(_s); _ss.setdefault("_catvod_section", ""); sites_flat.append(_ss)
+        elif phone:
+            sites_flat.append({})
     for u in (data.get("urls") or [])[:10]:
         try:
             sub = fetch_url(str(u))
-            results.extend(_import_json(cfg, "%s → %s" % (filename, str(u)[:70]), sub, replace_same, base, depth + 1, source_url=str(u)))
+            results.extend(_import_json(cfg, "%s → %s" % (filename, str(u)[:70]), sub, replace_same,
+                                        base, depth + 1, source_url=str(u), phone=phone))
+        except _PhoneDependencyConflict:
+            raise
         except Exception as e:
             results.append({"file": filename, "status": "invalid", "reason": "多仓拉取失败: %s" % e})
 
@@ -3651,6 +3745,8 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
         api = str(s.get("api") or "").strip()
         name = str(s.get("name") or "").strip() or os.path.basename(api) or "未命名"
         if not api:
+            if phone:
+                results.append({"file": filename, "status": "invalid", "reason": "站点缺少 API"})
             continue
         # 只把真正的路径型 api 当相对地址；csp_Xxx 是类名(不依赖 URL)，不能 urljoin 成 jsdelivr 链接。
         if (source_url and not api.startswith(("http://", "https://", "file://", "clan://", "assets://", "data:"))
@@ -3693,12 +3789,19 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
                     results.append({"file": name, "status": "imported", "key": k,
                                     "reason": "已导入 jar 蜘蛛源（需客户端运行，标记为客户端源）"})
                     continue
-            if typ == 3 and not target.startswith(("http://", "https://")) and cfg.get("spider"):
+            if typ == 3 and not target.startswith(("http://", "https://")) and (phone or cfg.get("spider")):
+                if phone:
+                    # Never inherit a dependency from another document, even in one zip.
+                    current = str(cfg.get("spider") or "").strip()
+                    if spider or not _top_spider or (current and current != _top_spider):
+                        raise _PhoneDependencyConflict
                 k = _crawl_add_csp(cfg, name, target, ext, have, tag="spider")
                 if isinstance(k, str) and k.startswith("DUP:"):
                     results.append({"file": name, "status": "duplicate", "key": k[4:],
                                     "reason": "接口与已有源相同（%s），已跳过" % k[4:]})
                 elif k:
+                    if phone and not current:
+                        cfg["spider"] = _top_spider
                     results.append({"file": name, "status": "imported", "key": k,
                                     "reason": "已导入 csp 类客户端源（需要全局 spider：%s）" % str(cfg.get("spider"))[:80]})
                 continue
@@ -3736,23 +3839,31 @@ def _import_json(cfg, filename, raw, replace_same, base, depth=0, source_url="")
 
     live_added = 0
     for l in data.get("lives") or []:
-        if not isinstance(l, dict):
-            continue
-        url = str(l.get("url") or "").strip()
+        url = str(l.get("url") or "").strip() if isinstance(l, dict) else ""
         if not url.startswith(("http://", "https://")):
+            if phone:
+                results.append({"file": filename, "status": "invalid", "reason": "直播地址无效"})
             continue
         lives = cfg.setdefault("lives", [])
         if any(str(it.get("url")) == url for it in lives):
+            if phone:
+                results.append({"file": filename, "status": "duplicate", "reason": "直播源已存在"})
             continue
         lives.append({"name": str(l.get("name") or "直播源"), "type": int(l.get("type") or 0),
                       "url": url, "playerType": int(l.get("playerType") if l.get("playerType") is not None else 1)})
         live_added += 1
+        if phone:
+            results.append({"file": filename, "status": "imported", "name": lives[-1]["name"], "reason": "已接入直播源"})
+    if phone:
+        # Only item outcomes feed scan counts and auto-detection. The old summary
+        # below is presentation metadata, not a successfully imported source.
+        return results or [{"file": filename, "status": "invalid", "reason": "文件中没有可导入的内容"}]
     results.append({"file": filename, "status": "imported",
                     "reason": "配置解析完成：py 源 %d 个，直播源 %d 条" % (py_ok, live_added)})
     return results
 
 
-def _import_archive(cfg, filename, raw, replace_same, base):
+def _import_archive(cfg, filename, raw, replace_same, base, *, phone=False):
     results = []
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw))
@@ -3770,7 +3881,7 @@ def _import_archive(cfg, filename, raw, replace_same, base):
         if inner.lower().endswith(".py"):
             results.append(import_source(cfg, inner, data, replace_same))
         elif inner.lower().endswith((".json", ".m3u", ".m3u8", ".txt")):
-            results.extend(import_any(cfg, inner, data, replace_same, base))
+            results.extend(import_any(cfg, inner, data, replace_same, base, phone=phone))
     names = [n.lower() for n in zf.namelist()]
     if any(n.endswith(".jar") for n in names) or any(n.startswith("js/") and n.endswith(".js") for n in names):
         return results + [{"file": filename, "status": "unsupported",
@@ -3801,23 +3912,23 @@ def _import_tar(cfg, filename, raw, replace_same, base):
     return results or [{"file": filename, "status": "invalid", "reason": "压缩包里没有可导入的 py/json/m3u/txt"}]
 
 
-def import_any(cfg, filename, raw, replace_same=False, base="", source_url=""):
+def import_any(cfg, filename, raw, replace_same=False, base="", source_url="", *, phone=False):
     fn = str(filename or "upload.bin")
     low = fn.lower()
     if low.endswith(".py"):
         return [import_source(cfg, fn, raw, replace_same)]
     if low.endswith(".zip"):
-        return _import_archive(cfg, fn, raw, replace_same, base)
+        return _import_archive(cfg, fn, raw, replace_same, base, phone=phone)
     if low.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
         return _import_tar(cfg, fn, raw, replace_same, base)
     if low.endswith(".json"):
-        return _import_json(cfg, fn, raw, replace_same, base, source_url=source_url)
+        return _import_json(cfg, fn, raw, replace_same, base, source_url=source_url, phone=phone)
     if low.endswith((".m3u", ".m3u8", ".txt")):
         text = decode_source(raw)
         if low.endswith(".txt") and not _is_live_text(text):
             return [{"file": fn, "status": "invalid",
                      "reason": "txt 不是直播频道表（需要 名称,地址 每行一条，或 #EXTM3U）"}]
-        return [_import_live_file(cfg, fn, raw, base)]
+        return [_import_live_file(cfg, fn, raw, base, phone=phone)]
     if low.endswith((".jar", ".apk", ".so")):
         return [{"file": fn, "status": "unsupported",
                  "reason": "jar/apk 插件源不能在服务端转成 py，请把原 jar 接口直接填给电视端"}]
@@ -4055,16 +4166,18 @@ def _parsecheck_evidence(row):
     browser = row.get("browser") if isinstance(row.get("browser"), dict) else {}
     code = str(browser.get("error_code") or row.get("probe_error_code") or "")
     media = row.get("media")
-    has_media = isinstance(media, str) and media.strip() not in ("", "[url]")
+    has_media = isinstance(media, str) and _valid_browser_url(media)
+    consistent = code in ("", "OK") and row.get("probe_error_code") in (None, "", "OK")
     # Android stores the observation instead of media URLs, only after full validation.
     recorded = (_ANDROID and row.get("media_observed") is True
                 and "media" not in row and "media" not in browser)
     candidates = browser.get("media")
     browser_media = isinstance(candidates, list) and any(
-        isinstance(m, str) and m.strip() not in ("", "[url]") for m in candidates)
-    if status == "bridged" and (has_media or recorded):
+        isinstance(m, str) and _valid_browser_url(m) for m in candidates)
+    if status == "bridged" and consistent and (has_media or recorded):
         level, reason = "media_found", "bridge_media"
-    elif status == "browser" and browser.get("ok") is True and (recorded or (has_media and browser_media)):
+    elif (status == "browser" and consistent and browser.get("ok") is True
+          and (recorded or (has_media and browser_media))):
         level, reason = "media_found", "browser_media"
     elif status == "skip":
         level, reason = "unsupported", "unsupported_source"
@@ -4465,9 +4578,9 @@ def _browser_sniff(url, timeout=20, wait=8):
         return out
     code = str(d.get("error_code") or "").upper()
     if code not in BROWSER_PROBE_CODES:
-        code = "OK" if d.get("ok") else "BROWSER_ERROR"
+        code = "OK" if not code and d.get("ok") is True else "BROWSER_ERROR"
     media = []
-    for m in (d.get("media") or [])[:10]:
+    for m in d["media"][:10] if isinstance(d.get("media"), list) else []:
         if not isinstance(m, dict):
             continue
         raw = str(m.get("url") or "")
@@ -4525,11 +4638,9 @@ def _browser_sniff(url, timeout=20, wait=8):
         reqs = max(0, int(d.get("requests") or 0))
     except (TypeError, ValueError):
         reqs = 0
-    ok = bool(d.get("ok")) and bool(media)
-    if not media:
-        code = "NO_MEDIA" if code == "OK" else code
-    elif ok and code != "OK":
-        code = "OK"
+    ok = d.get("ok") is True and code == "OK" and any(_valid_browser_url(m["redacted"]) for m in media)
+    if not ok and code == "OK":
+        code = "NO_MEDIA"
     text = json.dumps({"ok": ok, "code": code, "error": d.get("error") or "",
                        "title": d.get("title") or "", "media": media, "best": best,
                        "video": video}, allow_nan=False)
@@ -4558,20 +4669,22 @@ def _parsecheck_browser_fallback(out, page_url):
         st = browser_probe_status()
     except Exception:
         st = {}
-    if not st.get("available"):
+    if st.get("available") is not True:
         out["probe_error_code"] = "PROBE_UNAVAILABLE"
         return out
     res = _browser_sniff(page_url, timeout=20, wait=8)
-    media = [m.get("redacted") for m in (res.get("media") or []) if m.get("redacted")]
-    evidence = {"ok": bool(res.get("ok") and media),
-                "error_code": str(res.get("error_code") or "NO_MEDIA"),
+    media = [m["redacted"] for m in (res.get("media") or [])
+             if isinstance(m, dict) and _valid_browser_url(m.get("redacted"))]
+    code = res.get("error_code") or ("OK" if res.get("ok") is True and media else "NO_MEDIA")
+    evidence = {"ok": res.get("ok") is True and code == "OK" and bool(media),
+                "error_code": code if code in BROWSER_PROBE_CODES else "BROWSER_ERROR",
                 "elapsed_ms": int(res.get("elapsed_ms") or 0),
                 "media": media[:5],
                 "best_redacted": str(((res.get("best") or {}) or {}).get("redacted") or ""),
                 "video": res.get("video") or {}}
     out["browser"] = evidence
     if evidence["ok"]:
-        best = evidence["best_redacted"] or evidence["media"][0]
+        best = evidence["best_redacted"] if evidence["best_redacted"] in media else evidence["media"][0]
         out.update(status="browser", media=best, error="", step="browser")
     return out
 
@@ -4640,7 +4753,7 @@ def _parsecheck_one_raw(key):
                 cand = str(p.get("url") or "")
                 if re.search(r"\.(m3u8|mp4|flv|ts|m4a|mp3)(\?|$)", cand, re.I) or p.get("format") in ("hls", "file"):
                     media = cand
-            if media:
+            if isinstance(media, str) and _valid_browser_url(media) and p.get("ok", True) is True:
                 out["status"] = "bridged"
                 out["media"] = media
             else:
@@ -4653,6 +4766,11 @@ def _parsecheck_one_raw(key):
             _parsecheck_browser_fallback(out, url)
         except Exception:
             pass
+    except OSError as exc:
+        # Local player transport failures say nothing about the source.
+        timeout = isinstance(getattr(exc, "reason", exc), (TimeoutError, socket.timeout))
+        out.update(status="weak", probe_error_code="NAVIGATION_TIMEOUT" if timeout else "PROBE_UNAVAILABLE",
+                   error="检测超时" if timeout else "检测环境暂不可用")
     except Exception as e:
         out["error"] = "%s: %s" % (type(e).__name__, str(e)[:90])
     return out
@@ -4957,6 +5075,52 @@ def rewrite_local_service_hosts(txt, host_header):
     except Exception:
         pass
     return txt
+
+
+_PHONE_EXTENSIONS = (".py", ".zip", ".json", ".m3u", ".m3u8", ".txt")
+_INBOX_EXTENSIONS = _PHONE_EXTENSIONS + (".tar", ".tgz", ".tar.gz")
+
+
+def _valid_inbox_name(name, extensions):
+    return (isinstance(name, str) and name == name.strip() and not name.startswith(".")
+            and not re.search(r"[\x00-\x1f\x7f/\\:]", name) and name.lower().endswith(extensions))
+
+
+def _import_phone_file(cfg, name, raw, base):
+    # A dependency conflict anywhere in this upload discards both config and files.
+    with tempfile.TemporaryDirectory(prefix=".phone-import-", dir=DATA) as directory:
+        draft = _PhoneDraft(cfg, directory)
+        results = import_any(draft, name, raw, False, base, phone=True)
+        if not any(r.get("status") in ("imported", "replaced") for r in results):
+            return cfg, results
+        draft.publish()
+        return dict(draft), results
+
+
+def _phone_preview(names):
+    """Return the exact, once-delivered batch under LOCK. No partial or stale imports."""
+    with IMPORT_PAIR_LOCK:
+        wanted = set(names)
+        batch = next((e for e in IMPORT_PAIRS.values()
+                      if e.get("kind") == "file" and e.get("delivered") and not e.get("confirmed")
+                      and 0 <= time.time() - e["ts"] <= 900 and e.get("digests", {}).keys() == wanted), None)
+    if not batch:
+        return None
+    # Retain the exact bytes we verified. Uploads are capped at 32 MiB per batch.
+    files = {}
+    for item in batch["files"]:
+        name = item["name"]
+        with open(os.path.join(INBOX, name), "rb") as fh:
+            raw = fh.read(item["size"] + 1)
+        if hashlib.sha256(raw).digest() != batch["digests"][name]:
+            return None
+        files[name] = (item["original"], raw)
+    with IMPORT_PAIR_LOCK:
+        if time.time() - batch["ts"] > 900:
+            return None
+        batch["confirmed"] = True
+    return files
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "TVBoxAdmin/1.0"
@@ -5520,15 +5684,14 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             return self.send_json({"ok": False, "error": "请选择至少一个源文件"}, 400)
         if len(files) > 10:
             return self.send_json({"ok": False, "error": "一次最多上传 10 个文件"}, 400)
-        allowed = (".py", ".zip", ".json", ".m3u", ".m3u8", ".txt")
         prepared = []
         total = 0
         for it in files:
             if not isinstance(it, dict):
                 return self.send_json({"ok": False, "error": "文件参数无效"}, 400)
-            name = os.path.basename(str(it.get("name") or "").strip()).replace("\\", "_")
-            if not name or os.path.splitext(name)[1].lower() not in allowed:
-                return self.send_json({"ok": False, "error": "文件类型不支持：%s（仅支持 .py/.zip/.json/.m3u/.m3u8/.txt）" % name[:80]}, 400)
+            name = it.get("name")
+            if not _valid_inbox_name(name, _PHONE_EXTENSIONS) or len(name.encode("utf-8", "replace")) > 200:
+                return self.send_json({"ok": False, "error": "文件名或类型不支持，请检查名称和扩展名"}, 400)
             try:
                 raw = base64.b64decode(str(it.get("b64") or ""), validate=True)
             except Exception:
@@ -5538,19 +5701,24 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             total += len(raw)
             if total > 32 * 1024 * 1024:
                 return self.send_json({"ok": False, "error": "文件总大小超过 32MB，请分次上传"}, 400)
-            prepared.append((name[:120], raw))
-        os.makedirs(INBOX, exist_ok=True)
-        saved = []
-        for name, raw in prepared:
-            dest_name = name
-            if os.path.exists(os.path.join(INBOX, dest_name)):
-                dest_name = "%d-%s-%s" % (int(time.time()), os.urandom(2).hex(), name)
-            dest = os.path.join(INBOX, dest_name)
-            with open(dest, "wb") as fh:
-                fh.write(raw)
-            saved.append({"name": dest_name, "original": name, "size": len(raw)})
-        with IMPORT_PAIR_LOCK:
-            e["done"] = True; e["delivered"] = False; e["files"] = saved
+            prepared.append((name, raw))
+        saved, digests = [], {}
+        # Serialize with inbox import and recheck after decoding concurrent submissions.
+        with LOCK, IMPORT_PAIR_LOCK:
+            if IMPORT_PAIRS.get(pid) is not e or e["done"] or time.time() - e["ts"] > 900:
+                return self.send_json({"ok": False, "error": "二维码已过期或已使用"}, 400)
+            try:
+                os.makedirs(INBOX, exist_ok=True)
+                for name, raw in prepared:
+                    # Never reuse a saved name: a late confirmation must not match a newer upload.
+                    dest_name = os.urandom(8).hex() + "-" + name
+                    with open(os.path.join(INBOX, dest_name), "xb") as fh:
+                        fh.write(raw)
+                    saved.append({"name": dest_name, "original": name, "size": len(raw)})
+                    digests[dest_name] = hashlib.sha256(raw).digest()
+            except OSError:
+                return self.send_json({"ok": False, "error": "暂存未完成，请检查接收端收件箱后重试"}, 500)
+            e.update(done=True, delivered=False, files=saved, digests=digests)
         audit("import-pair-upload", "%d 个源文件" % len(saved))
         return self.send_json({"ok": True, "count": len(saved), "files": saved})
 
@@ -5570,11 +5738,11 @@ label{display:block;margin:14px 0 5px;font-size:13px;color:#c7d6ec}input[type=fi
 button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;color:white;font-size:16px;font-weight:600}#chosen{margin-top:10px;min-height:22px;word-break:break-all}#msg{margin-top:14px;line-height:1.6;white-space:pre-wrap}#msg.ok{color:#9bebc0}#msg.err{color:#ffb3ae}
 </style></head><body><main>
 <h1>📱 手机上传源文件</h1>
-<p class="muted">在 TV / 电脑端的导入源页面点了“手机扫码上传本地源”后，在这里从手机文件管理器选择已下载的源文件并上传。TV 页面会自动接收并导入。</p>
+<p class="muted">选择手机上的源文件。上传后文件只会暂存到接收端收件箱，请回到电视或电脑核对本批文件并确认导入。</p>
 <label for="src">选择源文件（支持 .py / .zip / .json / .m3u / .m3u8 / .txt）</label>
 <input id="src" type="file" accept=".py,.zip,.json,.m3u,.m3u8,.txt" multiple>
 <div id="chosen" class="muted">还没有选择文件</div>
-<button id="send" type="button">上传到设备</button><div id="msg"></div>
+<button id="send" type="button">上传到收件箱</button><div id="msg" role="status"></div>
 <script>
 (function(){
   var ID = new URLSearchParams(location.search).get('id') || '';
@@ -5589,12 +5757,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
     if(!fs.length){ msg.className='err'; msg.textContent='请选择源文件'; return; }
     if(fs.length>10){ msg.className='err'; msg.textContent='一次最多 10 个文件'; return; }
     try{
+      $('send').disabled=true;
       var files=[]; for(var i=0;i<fs.length;i++){ files.push({name:fs[i].name,b64:await readB64(fs[i])}); }
       var r=await fetch('/import-upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ID,files:files})});
       var j=await r.json(); if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
-      msg.className='ok'; msg.textContent='✅ 已上传 '+j.count+' 个文件，TV 页面会自动导入。';
-      $('send').disabled=true;
-    }catch(e){ msg.className='err'; msg.textContent='上传失败：'+e.message; }
+      msg.className='ok'; msg.textContent='已暂存 '+j.count+' 个文件，尚未导入。请回到接收端预览并确认导入。';
+    }catch(e){ $('send').disabled=false; msg.className='err'; msg.textContent='上传失败：'+e.message; }
   };
 })();
 </script></main></body></html>"""
@@ -7848,11 +8016,12 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
                 result["sourceKey"] = source_key
                 if ev:
                     result["evidence"] = validation_evidence.public_for(ev)
-                    try:
-                        health_record(source_key, "play", bool(ev.get("ok")),
-                                      ts=int(ev.get("checkedAt") or time.time()))
-                    except Exception:
-                        pass
+                    # Timeouts remain visible as attempts but must not penalize the source.
+                    if ev.get("ok") is True:
+                        try:
+                            health_record(source_key, "play", True, ts=ev["checkedAt"])
+                        except Exception:
+                            pass
             return self.send_json(result)
         return self.send_json({"ok": False, "error": "未知客户端探测操作"}, 400)
 
@@ -8348,39 +8517,67 @@ button{width:100%;padding:13px;border:0;border-radius:10px;background:#3d8bfd;co
             return self.send_json({"results": results, "stats": stats(cfg), "stage": stage_counts(cfg)})
 
     def api_import_inbox(self, body):
-        results = []
-        changed = False
+        if not isinstance(body, dict):
+            return self.send_json({"error": "收件箱参数无效"}, 400)
         origin = _import_origin(body, "收件箱")
-        base = self.client_base()
+        phone = origin == "手机扫码上传"
+        only = body.get("only")
+        if phone or "only" in body:
+            if (not isinstance(only, list) or not only or (phone and len(only) > 10)
+                    or not all(_valid_inbox_name(n, _INBOX_EXTENSIONS) for n in only)
+                    or len(set(only)) != len(only)):
+                return self.send_json({"error": "文件清单无效，未导入任何文件"}, 400)
+        results, archive = [], []
         with LOCK:
+            try:
+                names = sorted(os.listdir(INBOX))
+                if only is not None:
+                    if not set(only).issubset(names) or any(
+                            not os.path.isfile(os.path.join(INBOX, n)) or os.path.islink(os.path.join(INBOX, n))
+                            for n in only):
+                        return self.send_json({"error": "文件缺失或已处理，请重新核对收件箱"}, 409)
+                    names = only
+                preview = _phone_preview(names) if phone else None
+                if phone and not preview:
+                    return self.send_json({"error": "本批文件已过期、已处理或已变更，请重新核对收件箱"}, 409)
+            except OSError:
+                return self.send_json({"error": "收件箱暂不可读，未导入任何文件"}, 409)
             cfg = load_cfg()
-            names = sorted(os.listdir(INBOX))
-            if body.get("only"):
-                wanted = set(body["only"])
-                names = [n for n in names if n in wanted]
+            base = self.client_base()
             done_dir = os.path.join(INBOX, "done")
             os.makedirs(done_dir, exist_ok=True)
             for fn in names:
                 p = os.path.join(INBOX, fn)
-                if not os.path.isfile(p) or fn.startswith("."):
+                if not os.path.isfile(p) or fn.startswith(".") or not fn.lower().endswith(_INBOX_EXTENSIONS):
                     continue
-                raw = open(p, "rb").read()
-                if not fn.lower().endswith((".py", ".zip", ".tar", ".tgz", ".tar.gz",
-                                            ".json", ".m3u", ".m3u8", ".txt")):
-                    continue
+                if preview:
+                    original, raw = preview[fn]
+                else:
+                    original = fn
+                    with open(p, "rb") as fh:
+                        raw = fh.read()
                 try:
-                    res = import_any(cfg, fn, raw, False, base)
+                    if phone:
+                        cfg, res = _import_phone_file(cfg, original, raw, base)
+                    else:
+                        res = import_any(cfg, original, raw, False, base)
+                except _PhoneDependencyConflict:
+                    res = [{"file": original, "status": "invalid",
+                            "reason": "文件的全局依赖缺失或与现有源冲突，需单独确认。文件已保留在收件箱。"}]
                 except Exception as e:
-                    res = [{"file": fn, "status": "invalid", "reason": "%s: %s" % (type(e).__name__, e)}]
+                    reason = "文件导入失败，请检查内容后重试" if phone else "%s: %s" % (type(e).__name__, e)
+                    res = [{"file": fn, "status": "invalid", "reason": reason}]
                 results.extend(res)
-                changed = changed or any(r.get("status") in ("imported", "replaced") for r in res)
-                try:
-                    shutil.move(p, os.path.join(done_dir, f"{now()}-{fn}"))
-                except OSError:
-                    pass
-            if changed:
+                if not phone or (res and all(r.get("status") in ("imported", "replaced", "duplicate") for r in res)):
+                    archive.append(fn)
+            if any(r.get("status") in ("imported", "replaced") for r in results):
                 _stamp_imported(cfg, results, origin)
                 save_cfg(cfg, "inbox")
+            for fn in archive:
+                try:
+                    shutil.move(os.path.join(INBOX, fn), os.path.join(done_dir, f"{now()}-{fn}"))
+                except OSError:
+                    pass
             return self.send_json({"results": results, "stats": stats(cfg)})
 
     def api_dedupe(self, body):
@@ -10625,6 +10822,7 @@ def health_summary():
                 _imp_date = datetime.fromtimestamp(_imp_ts).strftime("%Y-%m-%d")
             except Exception:
                 _imp_date = ""
+        playback = validation_evidence.public_for(pbe_all.get(k))
         items.append({"key": k, "name": x.get("name") or k, "status": st, "reason": reason,
                       "stage": x.get("stage") or "plain", "tag": x.get("crawl_tag") or "",
                       "importedAt": _imp_ts, "importDate": _imp_date, "importDateEst": _imp_est,
@@ -10648,9 +10846,8 @@ def health_summary():
                       "searchError": str((eng.get(k) or {}).get("search_error") or "")[:160],
                       "mediaError": str((eng.get(k) or {}).get("media_error") or "")[:120],
                       "viaDoh": bool((eng.get(k) or {}).get("via_doh")),
-                      "playback": validation_evidence.public_for(pbe_all.get(k)),
-                      "playbackOk": bool((pbe_all.get(k) or {}).get("ok")),
-                      "playbackAt": int((pbe_all.get(k) or {}).get("checkedAt") or 0),
+                      "playback": playback, "playbackOk": bool(playback and playback["ok"]),
+                      "playbackAt": playback["checkedAt"] if playback else 0,
                       "healthScore": hres["score"], "healthStatus": hres["status"],
                       "healthBreakdown": hres["breakdown"],
                       "hasPlaybackCandidate": bool(_playback_candidate(eng.get(k) or {}, deep.get(k) or {}))})
@@ -11043,14 +11240,57 @@ _JS_JOB_LOCK = threading.Lock()
 _JS_BUSY_CODES = {"queue_full", "queue_timeout"}
 
 
+def _android_node_check():
+    """Observe the embedded worker only; never probe, start or expose worker output."""
+    unknown = ("info", "内置执行器未验证；本次诊断不会启动或连接 Node")
+    starter = JSDEV_STARTER if callable(JSDEV_STARTER) else None
+    attempt = _JS_DEV_EMBEDDED_ATTEMPT
+    state = attempt[1] if starter and attempt and attempt[0] is starter else None
+    try:
+        status = _read_json(os.path.join(ROOT, "node_executor.json"), {})
+        if isinstance(status, dict) and status.get("pid") == os.getpid():
+            current = status.get("state")
+            if current in ("running", "failed", "exited", "unresponsive") or not state:
+                state = current
+    except OSError:
+        return unknown
+    if state in ("failed", "exited", "unresponsive"):
+        return "warn", "内置执行器启动失败、已退出或无响应；不代表源失效"
+    if state == "starting":
+        return "info", "内置执行器启动中，尚未确认就绪"
+    if state != "running":
+        return unknown
+    # A lifecycle file alone is not a health check. Reuse only a fresh local
+    # observation from this process and starter, with the same TTL as js_dev_probe.
+    with _JS_DEV_CACHE_LOCK:
+        entry = _JS_DEV_ACTIVE_CACHE.get("entry")
+    key = ("", "", _JS_DEV_EMBEDDED_URL, "", starter)
+    if entry and entry[0] == key and 0 <= time.monotonic() - entry[1] < 2.0:
+        active = entry[2]
+        health = active.get("health") or {}
+        if (active.get("base") == _JS_DEV_EMBEDDED_URL and active.get("using_remote") is False
+                and active.get("healthy") is True and health.get("service") == "tvbox-jsdev"
+                and health.get("ok") is True):
+            return "ok", "内置执行器最近一次本机健康检查已就绪；未验证媒体播放"
+    return unknown
+
+
 def diagnostics_report():
-    """Local state summary for support; no outbound requests and no URLs or source names."""
+    """Local summary; only check the configured player, never sources or optional services."""
     runtime_error = False
     try:
         runtime = update_runtime()
     except Exception:
         runtime_error = True
         runtime = {"kind": "unknown", "label": "运行端信息不可读"}
+    android = _ANDROID or runtime.get("kind") == "android"
+    edition = abi = ""
+    if android and not runtime_error:
+        if runtime.get("androidEdition") in ("tv", "mobile"):
+            edition = runtime["androidEdition"]
+        if runtime.get("androidAbi") in ("arm64-v8a", "armeabi-v7a", "x86_64", "universal"):
+            abi = runtime["androidAbi"]
+        runtime = {"kind": "android", "label": {"tv": "Android TV", "mobile": "Android 手机 / 平板"}.get(edition, "Android")}
     checks = []
 
     def add(check_id, title, status, detail):
@@ -11094,8 +11334,9 @@ def diagnostics_report():
         keys = [str(s.get("key") or "").strip() for s in sites]
         sources["total"] = len(sites)
         sources["missingApi"] = sum(1 for s in sites if not str(s.get("api") or "").strip())
-        sources["duplicateKeys"] = len(keys) - len(set(k for k in keys if k))
-        sources["emptyKeys"] = sum(1 for k in keys if not k)
+        nonempty = [k for k in keys if k]
+        sources["duplicateKeys"] = len(nonempty) - len(set(nonempty))
+        sources["emptyKeys"] = len(keys) - len(nonempty)
         sources["invalidEntries"] = invalid_entries
         if not sites and not invalid_entries:
             add("sources", "源配置", "warn", "配置中还没有源")
@@ -11105,11 +11346,16 @@ def diagnostics_report():
             add("sources", "源配置", "ok", "%d 个源均具备 key 与 API" % len(sites))
 
     try:
-        player_ready = bool(runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player"))
+        # Android embeds its player. Ignore a Docker default or stale remote override.
+        local = re.fullmatch(r"https?://(?:127[.]0[.]0[.]1|localhost|\[::1\])(?::[0-9]{1,5})?", PLAYER_INTERNAL)
+        player_ready = (not android or local is not None) and runtime_checks.ready(PLAYER_INTERNAL, "tvbox-player") is True
     except Exception:
         player_ready = False
     add("player", "本机播放端", "ok" if player_ready else "warn",
         "本机播放与解析服务可连接" if player_ready else "本机播放端暂不可连接，播放/解析检测可能不可用")
+
+    if android:
+        add("node", "本机 JS 执行器", *_android_node_check())
 
     parse_running, parse_results = False, 0
     try:
@@ -11134,12 +11380,17 @@ def diagnostics_report():
     overall = "error" if counts["error"] else ("warn" if counts["warn"] else "ok")
     generated_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     label = {"ok": "正常", "warn": "需关注", "info": "提示", "error": "异常"}
-    lines = ["TVBox-LAN 诊断摘要", "生成时间：%s" % generated_text, "运行端：%s（%s）" % (str(runtime.get("label") or runtime.get("kind") or "unknown"), str(runtime.get("kind") or "")), "版本：%s / 服务 %s" % (RELEASE_VERSION, APP_VERSION), "范围：仅本机状态；未访问真实源或外部探针。"]
+    version = APP_VERSION if re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", APP_VERSION) else "unknown"
+    lines = ["TVBox-LAN 诊断摘要", "生成时间：%s" % generated_text,
+             "运行端：%s（%s）" % (runtime.get("label") or "unknown", runtime.get("kind") or ""),
+             "版本：%s / 服务 %s" % (RELEASE_VERSION, version),
+             "范围：仅本机状态；未访问真实源或外部探针。",
+             "配置、解析发现和离线自检均不能证明真实媒体解码或实播成功。"]
     lines += ["[%s] %s：%s" % (label[c["status"]], c["title"], c["detail"]) for c in checks]
     return {"schemaVersion": 1, "generatedAt": int(time.time() * 1000), "generatedText": generated_text,
-            "appVersion": RELEASE_VERSION, "serviceVersion": APP_VERSION,
+            "appVersion": RELEASE_VERSION, "serviceVersion": version,
             "runtime": {"kind": str(runtime.get("kind") or ""), "label": str(runtime.get("label") or ""),
-                        "edition": str(runtime.get("edition") or ""), "abi": str(runtime.get("abi") or ""),
+                        "edition": edition, "abi": abi,
                         "python": sys.version.split()[0], "platform": sys.platform},
             "summary": {"status": overall, "counts": counts}, "sources": sources,
             "data": {"writable": bool(data_writable), "freeBytes": free_bytes},

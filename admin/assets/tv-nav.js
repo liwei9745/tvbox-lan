@@ -250,13 +250,25 @@ export async function initTvNav(){
 
   document.addEventListener('focusin', e => { if(e.target) remember(e.target); }, true);
 
+  let pressed = null;
+  function releasePress(){
+    if(pressed) pressed.classList.remove("tv-pressed");
+    pressed = null;
+  }
+  document.addEventListener("keyup", releasePress, true);
+  document.addEventListener("focusout", releasePress, true);
+  window.addEventListener("blur", releasePress);
+
   document.addEventListener('keydown', e => {
-    if(e.defaultPrevented) return;
+    if(e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const ae = document.activeElement;
+    // 原生下拉由确定键打开选项；展开时交给系统，多选和列表保留其方向键。
+    if(ae?.matches("select") && (ae.multiple || ae.size > 1 || !e.key.startsWith("Arrow"))) return;
     const editing = !!(ae && ae.matches && ae.matches(TEXT_INPUTS) && !ae.readOnly);
     if((editing || (ae && ae.isContentEditable)) && e.key !== 'Escape') return;
     if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select' || ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) userMoved = true;
     if(e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23 || e.key === 'Select'){
+      if(e.repeat){ e.preventDefault(); return; }
       if(ae && ae.matches && ae.matches(TEXT_INPUTS) && ae.readOnly){
         e.preventDefault(); e.stopPropagation(); unlockInput(ae);
         return;
@@ -264,6 +276,11 @@ export async function initTvNav(){
       if(!ae || ae === document.body || ae === document.documentElement) return;
       // Android TV WebView 对 <a href> 的默认 Enter 行为不稳定：统一显式激活，避免「打开」点了没反应。
       const act = ae.matches && ae.matches('a[href], button, summary, [role="button"], label.btn, label.link, input[type="checkbox"], input[type="radio"], .preset-item');
+      if(act){
+        releasePress();
+        pressed = ae;
+        pressed.classList.add("tv-pressed");
+      }
       if(ae.matches && ae.matches('input[type="checkbox"], input[type="radio"], label.btn, label.link')){
         e.preventDefault(); e.stopPropagation(); ae.click();
         return;

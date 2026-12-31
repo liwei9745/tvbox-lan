@@ -89,6 +89,10 @@ jobs:
         env:
           TVBOX_REQUIRE_BROWSER_TESTS: "1"
         run: python -B -m unittest discover -s tests -p test_responsive_p2_ui.py -v
+      - name: Verify offline TV compatibility table focus in both themes
+        env:
+          TVBOX_REQUIRE_BROWSER_TESTS: "1"
+        run: python -B tests/test_tv_compat_focus_ui.py
       - name: Verify offline manifest responses and negative controls
         env:
           TVBOX_REQUIRE_BROWSER_TESTS: "1"

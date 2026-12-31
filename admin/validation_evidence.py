@@ -41,30 +41,47 @@ def save(root, d):
         except OSError: pass
 
 
+def _int(value):
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 18:
+        return int(value)
+    return 0
+
+
+def _states(values):
+    return [s for s in values if type(s) is int and 0 <= s <= 11] if isinstance(values, list) else []
+
+
 def record_playback(root, key, result, url, port, now=None):
-    """Persist one device-playback verdict. Busy/invalid attempts are not evidence."""
-    result = result if isinstance(result, dict) else {}
-    verdict = str(result.get("verdict") or "unknown")
-    if not key or verdict in ("invalid", "busy", "unavailable"):
+    """Record client playback or an inconclusive timeout, never discovery or self-tests."""
+    if not key or not isinstance(result, dict) or result.get("playbackVerified", True) is not True:
+        return None
+    verdict = result.get("verdict")
+    states = _states(result.get("seenStates"))
+    media = result.get("media") if isinstance(result.get("media"), dict) else {}
+    position = _int(media.get("position"))
+    # Mirror the device client contract: playing and a positive position.
+    if verdict == "passed":
+        if result.get("ok") is not True or 3 not in states or _int(media.get("state")) != 3 or position <= 0:
+            return None
+    elif verdict != "timeout" or result.get("ok") is not False:
         return None
     try:
         parsed = urlsplit(str(url or ""))
         host = (parsed.hostname or "")[:200]
-    except Exception:
-        host = ""
-    media = result.get("media") if isinstance(result.get("media"), dict) else {}
-    def _int(v):
-        try: return int(v or 0)
-        except Exception: return 0
-    item = {"verdict": verdict, "ok": bool(result.get("ok")),
+    except ValueError:
+        return None
+    if not host or parsed.scheme not in ("http", "https"):
+        return None
+    item = {"verdict": verdict, "ok": verdict == "passed",
             "checkedAt": int(now if now is not None else time.time()),
             "elapsedMs": _int(result.get("elapsedMs")),
-            "stateSeq": result.get("seenStates") or [],
-            "positionMs": _int(media.get("position")),
+            "stateSeq": states, "positionMs": position,
             "durationMs": _int(media.get("duration")),
-            "urlHash": hashlib.sha256(str(url or "").encode("utf-8")).hexdigest()[:24],
+            "urlHash": hashlib.sha256(str(url).encode("utf-8")).hexdigest()[:24],
             "host": host, "port": _int(port),
-            "message": str(result.get("message") or "")[:300]}
+            "message": "客户端已确认播放" if verdict == "passed" else "超时未确认播放"}
     d = load(root)
     d.setdefault("items", {})[str(key)] = item
     d["ts"] = int(time.time() * 1000)
@@ -73,9 +90,16 @@ def record_playback(root, key, result, url, port, now=None):
 
 
 def public_for(item):
-    """Small stable subset for /api/health/summary."""
-    if not isinstance(item, dict): return None
-    return {"verdict": item.get("verdict") or "unknown", "ok": bool(item.get("ok")),
-            "checkedAt": int(item.get("checkedAt") or 0), "elapsedMs": int(item.get("elapsedMs") or 0),
-            "stateSeq": item.get("stateSeq") or [], "positionMs": int(item.get("positionMs") or 0),
+    """Small stable subset for /api/health/summary, including legacy snapshots."""
+    if not isinstance(item, dict):
+        return None
+    states = _states(item.get("stateSeq"))
+    position = _int(item.get("positionMs"))
+    verdict = item.get("verdict")
+    passed = (verdict == "passed" and item.get("ok") is True and 3 in states and position > 0
+              and item.get("playbackVerified", True) is True)
+    if not passed and verdict not in ("timeout", "error"):
+        verdict = "unknown"
+    return {"verdict": verdict, "ok": passed, "checkedAt": _int(item.get("checkedAt")),
+            "elapsedMs": _int(item.get("elapsedMs")), "stateSeq": states, "positionMs": position,
             "urlHash": item.get("urlHash") or "", "host": item.get("host") or ""}

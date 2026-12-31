@@ -61,6 +61,52 @@ class ParsecheckEvidenceTests(unittest.TestCase):
         self.assertEqual(results["legacy"]["evidence"]["level"], "inconclusive")
         self.assertEqual(self.history.read_text(encoding="utf-8"), before)
 
+    def test_errors_override_stale_candidates_and_unverified_selftests(self):
+        media = "https://media.invalid/file.mp4"
+        for code, level, reason in (("NAVIGATION_TIMEOUT", "inconclusive", "timeout"),
+                                    ("PROBE_UNAVAILABLE", "environment_unavailable", "probe_unavailable")):
+            self.check({"status": "browser", "media": media, "browser": {"ok": True, "error_code": code,
+                        "media": [media]}}, level, reason)
+        for value in ("[url]", "not media", "offlineCheck", "javascript:void(0)"):
+            self.check({"status": "bridged", "media": value}, "inconclusive", "no_media")
+        self.check({"status": "weak", "diagnostic": {"state": "passed"}, "playbackVerified": True,
+                    "video": {"found": True, "current_time": 4}}, "inconclusive", "no_media")
+
+    def test_only_confirmed_client_playback_contributes_to_health(self):
+        m = self.mod
+        handler = object.__new__(m.Handler)
+        handler.client_address = ("127.0.0.1", 40000)
+        handler.send_json = lambda data, code=200: data
+        body = {"sourceKey": "fixture", "url": "https://local.invalid/test.mp4?token=SECRET", "port": 9981}
+        passed = {"verdict": "passed", "ok": True, "seenStates": [6, 3], "media": {"state": 3, "position": 50}}
+        with patch.object(m, "load_cfg", return_value={"sites": [{"key": "fixture"}]}), \
+                patch.object(m.player_clients, "probe", return_value=True), patch.object(m, "save_cfg") as save, \
+                patch.object(m.player_clients, "test_playback") as play, patch.object(m, "health_record") as record:
+            for row in (dict(passed, ok="true"), dict(passed, media={"state": 3, "position": 0}),
+                        dict(passed, playbackVerified=False), {"verdict": "media_found", "ok": True},
+                        {"verdict": "unavailable", "ok": False}, {"verdict": "error", "ok": False},
+                        {"verdict": "timeout", "ok": False, "message": "SECRET"}):
+                play.return_value = row
+                answer = handler.api_player_clients("test", body)
+                self.assertFalse(answer.get("evidence", {}).get("ok"))
+                record.assert_not_called()
+            stored = m.validation_evidence.load(m.ROOT)["items"]["fixture"]
+            self.assertEqual(stored["verdict"], "timeout")
+            self.assertNotIn("SECRET", json.dumps(stored))
+            play.return_value = passed
+            self.assertIs(handler.api_player_clients("test", body)["evidence"]["ok"], True)
+            record.assert_called_once()
+            self.assertEqual(record.call_args.args, ("fixture", "play", True))
+            save.assert_not_called()
+
+    def test_legacy_success_flag_alone_never_becomes_confirmed_playback(self):
+        for patch_data in ({"ok": "true"}, {"stateSeq": [6]}, {"positionMs": True},
+                           {"verdict": "timeout"}, {"playbackVerified": False}):
+            legacy = dict({"verdict": "passed", "ok": True, "stateSeq": [3], "positionMs": 10}, **patch_data)
+            visible = self.mod.validation_evidence.public_for(legacy)
+            self.assertIs(visible["ok"], False)
+            self.assertNotEqual(visible["verdict"], "passed")
+
     def test_fixed_reason_codes(self):
         for code in ("PROBE_UNAVAILABLE", "BROWSER_UNAVAILABLE"):
             self.check({"status": "weak", "browser": {"error_code": code}},

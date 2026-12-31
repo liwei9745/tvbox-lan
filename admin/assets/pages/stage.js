@@ -28,7 +28,7 @@ let FLT_URL = "";
 let FLT_KIND = "";
 let FLT_LOCATION = "";
 let SUMMARY = { items: [], counts: {}, total: 0 };
-let QUICK_TIMER = null;
+let QUICK_TIMER = null, advancedTimer = null;
 let QUICK_DEVICE_PENDING = false;
 let DEVICE_BATCH_RUNNING = false;
 let ADV_OPEN = false;
@@ -231,6 +231,7 @@ async function networkCheck(button){
 
 export default async function stagePage(root, tvReady){
   clearTimeout(QUICK_TIMER);
+  ROWS_PAGE = 0;
   readState();
   root.innerHTML =
     '<div class="row" style="gap:10px;flex-wrap:wrap">' +
@@ -363,7 +364,7 @@ export default async function stagePage(root, tvReady){
     '<div class="card" id="resCard">' +
       '<div class="row">' +
         "<b>检测结果</b>" +
-        '<input type="search" id="resQ" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
+        '<input type="search" id="resQ" data-tv-right="#tvRowsTools [data-page]" data-tv-down="#resBody tr.tv-page-current [data-check]:enabled, #resBody tr.tv-page-current .tv-action-more" aria-label="搜索源名或标识" placeholder="搜索源名或标识…">' +
         '<span class="hint" id="resCount"></span>' +
         '<span id="resChips"></span>' +
       "</div>" +
@@ -408,6 +409,24 @@ export default async function stagePage(root, tvReady){
     "</div>";
 
   $("#quickBar").style.setProperty("--bar-top", ($(".topbar")?.offsetHeight || 64) + "px");
+  const stageBody = $("#resBody");
+  stageBody.pendingChecks = new Set();
+  let multiTimer, runTimer, mnTimer;
+  function leaveStage(){
+    ++statusSeq; ++brSeq;
+    brStopPoll();
+    clearTimeout(QUICK_TIMER);
+    clearTimeout(advancedTimer);
+    clearTimeout(multiTimer);
+    clearTimeout(runTimer);
+    clearTimeout(mnTimer);
+    QUICK_DEVICE_PENDING = false;
+    for(const job of JS_PRECHECKS.values()) clearInterval(job.timer);
+    window.removeEventListener("hashchange", leaveStage);
+    window.removeEventListener("pagehide", leaveStage);
+  }
+  window.addEventListener("hashchange", leaveStage);
+  window.addEventListener("pagehide", leaveStage);
   wireAdb();
   $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false");
   if(ADV_OPEN){ $("#advCard").style.display = ""; }
@@ -467,18 +486,20 @@ export default async function stagePage(root, tvReady){
   async function pollMultinode(){
     try{
       const d = await api("/api/multinode");
+      if(!stageBody.isConnected) return;
       const j = d.job || {};
       if(j.running){
         $("#mnMsg").textContent = "拨测中 " + (j.done || 0) + " / " + (j.total || 0) + (j.current ? " · " + j.current : "");
         paintMultinode(d.items || {});
-        setTimeout(pollMultinode, 3000);
+        clearTimeout(multiTimer);
+        multiTimer = setTimeout(pollMultinode, 3000);
         return;
       }
       $("#mnMsg").textContent = "拨测完成（" + Object.keys(d.items || {}).length + " 个源）";
       paintMultinode(d.items || {});
       toast("外部拨测完成");
       await loadSummary();
-    }catch(e){ $("#mnMsg").textContent = "失败：" + e.message; }
+    }catch(e){ if(stageBody.isConnected) $("#mnMsg").textContent = "失败：" + e.message; }
   }
   async function runMultinode(){
     $("#mnCard").style.display = "";
@@ -486,11 +507,12 @@ export default async function stagePage(root, tvReady){
     $("#mnBody").innerHTML = "";
     try{
       const r = await api("/api/multinode/scan", {});
+      if(!stageBody.isConnected) return;
       if(!r.ok){ $("#mnMsg").textContent = r.note || r.error || "未启动"; return; }
       if(!r.started){ $("#mnMsg").textContent = r.note || "没有需要拨测的源"; await pollMultinode(); return; }
       $("#mnMsg").textContent = "拨测中 " + (r.total || 0) + " 个源…";
       pollMultinode();
-    }catch(e){ $("#mnMsg").textContent = "失败：" + e.message; }
+    }catch(e){ if(stageBody.isConnected) $("#mnMsg").textContent = "失败：" + e.message; }
   }
   $("#mnClose").addEventListener("click", () => { $("#mnCard").style.display = "none"; });
   $("#btnMulti").addEventListener("click", runMultinode);
@@ -748,8 +770,9 @@ export default async function stagePage(root, tvReady){
   });
   $("#capRefresh").addEventListener("click", () => refreshCapabilities());
   await refreshCapabilities(true);
-  if(!root.querySelector("#capInfo")) return;
+  if(!stageBody.isConnected) return;
   await loadSummary();
+  if(!stageBody.isConnected) return;
   attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
   if(hp.get("br") === "1"){
@@ -763,8 +786,8 @@ export default async function stagePage(root, tvReady){
     if(hp.get("deep") === "1" && $("#optJsDeep")) $("#optJsDeep").checked = true;
     runJsScan();
   }
-  if(hp.get("run") === "1") setTimeout(() => $("#btnQuick").click(), 800);
-  if(hp.get("mn") === "1") setTimeout(() => $("#btnMulti").click(), 900);
+  if(hp.get("run") === "1") runTimer = setTimeout(() => { if(stageBody.isConnected) $("#btnQuick").click(); }, 800);
+  if(hp.get("mn") === "1") mnTimer = setTimeout(() => { if(stageBody.isConnected) $("#btnMulti").click(); }, 900);
   if(hp.get("batch") === "1" && canRunJs(runtime.capabilities)){
     $("#jsBatchUrls").value = "http://192.168.100.5:18080/js/spider-demo.js";
     runJsBatch();
@@ -790,30 +813,39 @@ function paintMode(){
 }
 
 async function loadSummary(){
+  const body = $("#resBody");
+  if(!body) return;
   try{
     const d = await api("/api/health/summary");
+    if(!body.isConnected) return;
     SUMMARY = d || { items: [], counts: {}, total: 0 };
     paintChips(); paintProvFilters(); paintRows();
     $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源";
     const ts = SUMMARY.engine_ts ? fmtTime(SUMMARY.engine_ts) : "从未";
     $("#resCount").textContent = "最近检测：" + ts;
   }catch(e){
-    $("#healthMsg").textContent = "读取失败：" + e.message;
+    if(body.isConnected) $("#healthMsg").textContent = "读取失败：" + e.message;
   }
 }
 
 function paintChips(){
-  const c = SUMMARY.counts || {};
-  $("#healthChips").innerHTML = '<div class="chips">' + FILTERS.map(f => {
-    const count = f.id === "all" ? SUMMARY.total : c[f.id];
-    const selected = f.id === FLT;
-    return '<button type="button" class="chip' + (selected ? ' on' : '') + '" data-chip="' + f.id +
-      '" aria-pressed="' + selected + '"><span>' + esc(f.label) + '</span> <b>' + esc(count || 0) + '</b></button>';
-  }).join("") + '</div>';
-  $("#healthChips").querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
-    FLT = b.dataset.chip; writeState(); paintChips(); paintRows();
-    $("#healthChips .chip.on")?.focus({preventScroll:true});
-  }));
+  const group = $("#healthChips");
+  // 筛选项固定，汇总回包只改计数和选中态，不替换用户正在操作的按钮。
+  if(!group.firstElementChild){
+    group.innerHTML = '<div class="chips">' + FILTERS.map(f =>
+      '<button type="button" class="chip" data-chip="' + f.id + '"><span>' + esc(f.label) + '</span> <b></b></button>'
+    ).join("") + "</div>";
+    group.querySelectorAll("[data-chip]").forEach(b => b.addEventListener("click", () => {
+      FLT = b.dataset.chip; writeState(); paintChips(); paintRows();
+    }));
+  }
+  const counts = SUMMARY.counts || {};
+  group.querySelectorAll("[data-chip]").forEach(b => {
+    const id = b.dataset.chip;
+    b.classList.toggle("on", id === FLT);
+    b.setAttribute("aria-pressed", String(id === FLT));
+    $("b", b).textContent = (id === "all" ? SUMMARY.total : counts[id]) || 0;
+  });
   $("#resChips").innerHTML = "";
 }
 
@@ -956,7 +988,7 @@ async function runJsPrecheck(key){
   const job = {id, started:Date.now(), cancelling:false, cold:coldJs()};
   JS_PRECHECKS.set(key, job);
   updateJsPrecheck(key);
-  const timer = setInterval(() => updateJsPrecheck(key), 1000);
+  job.timer = setInterval(() => updateJsPrecheck(key), 1000);
   let message = "";
   try{
     const r = await api("/api/js/scan", {keys:[key], promote:false, demote_bad:false, ...(id ? {jobId:id} : {})});
@@ -968,7 +1000,7 @@ async function runJsPrecheck(key){
     message = e.message;
     toast(message, true);
   }finally{
-    clearInterval(timer);
+    clearInterval(job.timer);
     JS_PRECHECKS.delete(key);
     updateJsPrecheck(key, message);
   }
@@ -980,19 +1012,33 @@ async function runOne(button){
   if(!item) return;
   if(item.sourceType === "js" && (JS_PRECHECKS.has(key) || canRun(item))) return runJsPrecheck(key);
   if(!canRun(item)) return;
-  button.disabled = true;
+  const body = $("#resBody");
+  if(body.pendingChecks.has(key)) return;
+  body.pendingChecks.add(key);
+  markChecking(button, true);
   try{
     if(item.sourceType === "cms"){
       const r = await api("/api/cms/scan", {keys:[key]});
+      if(!body.isConnected) return;
       toast(r.total ? "CMS 直连检测完成" : "没有匹配的 CMS 接口", !r.total);
       await loadSummary();
-
     }else{
       const r = await api("/api/stage", {action:"check", keys:[key]});
-      toast(r.started ? "已开始单源检测" : "检测未启动", !r.started);
+      if(body.isConnected) toast(r.started ? "已开始单源检测" : "检测未启动", !r.started);
     }
-  }catch(e){ toast(e.message, true); }
-  finally{ button.disabled = false; }
+  }catch(_){ if(body.isConnected) toast("单源检测失败，请稍后重试", true); }
+  finally{
+    body.pendingChecks.delete(key);
+    const current = Array.from(body.querySelectorAll("[data-check]")).find(b => b.dataset.check === key);
+    if(current) markChecking(current, false);
+  }
+}
+
+function markChecking(button, busy){
+  // 保留遥控焦点，连按由同一列表上的任务集合拦截。
+  button.setAttribute("aria-busy", String(busy));
+  button.setAttribute("aria-disabled", String(busy || button.disabled));
+  button.textContent = busy ? "检测中…" : "检测";
 }
 
 /* TV 检测结果分页：所有行保留在 DOM 中，只给当前页加类；非 TV 不受影响。 */
@@ -1017,14 +1063,21 @@ function applyTvRowPage(){
   pager.querySelectorAll("[data-page]").forEach(b => b.setAttribute("aria-disabled", String(pageFor(b.dataset.page, ROWS_PAGE, pages) === ROWS_PAGE)));
 }
 function paintRows(){
-  ROWS_PAGE = 0;
   const items = filtered();
   const pc = $("#provCount");
   if(pc) pc.textContent = "当前筛选：" + items.length + " / " + (SUMMARY.total || 0) + " 个源";
   const body = $("#resBody");
+  if(!body) return;
+  const filters = JSON.stringify([FLT, Q, FLT_DATE, FLT_FROM, FLT_URL, FLT_KIND, FLT_LOCATION]);
+  if(body.filters !== filters){ ROWS_PAGE = 0; body.filters = filters; }
+  const active = body.contains(document.activeElement) ? document.activeElement : null;
+  const key = active?.closest("tr")?.querySelector("[data-check]")?.dataset.check;
+  const action = active && ["check", "network", "playback", "shot", "promote", "tv-more"].find(id => active.hasAttribute("data-" + id));
+  const expanded = new Set(Array.from(body.querySelectorAll(".tv-actions-open [data-check]"), b => b.dataset.check));
   if(!items.length){
     body.innerHTML = '<tr><td colspan="4">' + empty("没有匹配的源", "换个筛选或搜索词试试") + "</td></tr>";
     applyTvRowPage();
+    if(active) $("#resQ").focus();
     return;
   }
   body.innerHTML = items.slice(0, 400).map(x => {
@@ -1046,7 +1099,24 @@ function paintRows(){
         '<button class="btn ghost sm tv-action-more" type="button" data-tv-more aria-expanded="false">更多</button>' +
       "</div>" + (x.sourceType === "js" ? '<div class="hint"><span data-js-status role="status"></span><span data-js-elapsed aria-hidden="true"></span></div>' : "") + "</td></tr>";
   }).join("");
+  const checks = Array.from(body.querySelectorAll("[data-check]"));
+  checks.forEach(b => {
+    if(body.pendingChecks.has(b.dataset.check)) markChecking(b, true);
+    if(!expanded.has(b.dataset.check)) return;
+    b.parentElement.classList.add("tv-actions-open");
+    const more = b.parentElement.querySelector("[data-tv-more]");
+    more.setAttribute("aria-expanded", "true"); more.textContent = "收起";
+  });
+  // 只跟随仍在结果区的焦点。等待时已翻页或编辑筛选的用户不应被拉回。
+  const index = checks.findIndex(b => b.dataset.check === key);
+  if(index >= 0) ROWS_PAGE = Math.floor(index / TV_ROWS);
   applyTvRowPage();
+  if(action){
+    const group = index >= 0 ? checks[index].parentElement : body.querySelector(".tv-page-current .tv-actions");
+    const same = group?.querySelector("[data-" + action + "]:enabled");
+    const next = same?.getClientRects().length ? same : Array.from(group?.querySelectorAll("button:enabled") || []).find(b => b.getClientRects().length);
+    if(next){ next.focus({preventScroll:true}); next.scrollIntoView({block:"center",inline:"nearest"}); }
+  }
   body.querySelectorAll("[data-network]").forEach(b => b.addEventListener("click", () => networkCheck(b)));
   body.querySelectorAll("[data-check]").forEach(b => b.addEventListener("click", () => runOne(b)));
   for(const key of JS_PRECHECKS.keys()) updateJsPrecheck(key);
@@ -1136,8 +1206,10 @@ async function startQuick(){
 }
 
 async function attachQuickProgress(){
+  const bar = $("#quickBar");
   try{
     const d = await api("/api/check/quick");
+    if(!bar?.isConnected) return;
     const st = d.state || {};
     if(st.running){
       $("#quickBar").style.display = "";
@@ -1224,9 +1296,12 @@ function quickPhaseText(phase){
 }
 
 async function pollQuick(){
+  const bar = $("#quickBar");
+  if(!bar) return;
   clearTimeout(QUICK_TIMER);
   try{
     const d = await api("/api/check/quick");
+    if(!bar.isConnected) return;
     const st = d.state || {};
     if(st.running){
       $("#quickBar").style.display = "";
@@ -1257,24 +1332,28 @@ async function pollQuick(){
     }
     if(QUICK_DEVICE_PENDING){ QUICK_DEVICE_PENDING = false; await runTrueDeviceBatch(); }
   }catch(e){
-    if(!$("#btnQuick")) return;
+    if(!bar.isConnected) return;
     $("#quickText").textContent = "进度连接中断，正在重试…";
     QUICK_TIMER = setTimeout(pollQuick, 4000);
   }
 }
 
 async function pollAdvanced(){
+  const stop = $("#btnStopScan");
+  if(!stop) return;
+  clearTimeout(advancedTimer);
   try{
     const d = await api("/api/engine/scan");
+    if(!stop.isConnected) return;
     const job = d.job || d || {};
     if(job.running){
       $("#btnStopScan").style.display = "";
-      setTimeout(pollAdvanced, 2500);
+      advancedTimer = setTimeout(pollAdvanced, 2500);
     }else{
       $("#btnStopScan").style.display = "none";
       toast("引擎扫描结束"); loadSummary();
     }
-  }catch(e){ loadSummary(); }
+  }catch(e){ if(stop.isConnected) loadSummary(); }
 }
 
 async function loadTv(){

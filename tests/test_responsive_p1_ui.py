@@ -342,6 +342,21 @@ class ResponsiveP1UiTests(unittest.TestCase):
                 page.wait_for_selector("#page .quick-link", timeout=5000)
                 self.assertEqual(errors + unexpected, [])
 
+    def test_non_tv_import_and_stage_keep_complete_lists(self):
+        page, errors, unexpected = self._open(840, 900, True)
+        items = [{"id":str(i), "name":f"样例 {i}", "key":str(i), "sourceType":"cms"} for i in range(17)]
+        page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets":items}))
+        page.route("**/api/health/summary", lambda r: r.fulfill(json={"items":items, "total":len(items)}))
+        page.evaluate("location.hash = '#/import'")
+        page.wait_for_selector("#presetList [data-preset]")
+        self.assertEqual(page.locator("#presetList .preset-item:visible").count(), len(items))
+        self.assertFalse(page.is_visible("#presetPager"))
+        page.evaluate("location.hash = '#/stage'")
+        page.wait_for_selector("#resBody [data-check]")
+        self.assertEqual(page.locator("#resBody tr:visible").count(), len(items))
+        self.assertFalse(page.is_visible("#tvRowsTools"))
+        self.assertEqual(errors + unexpected, [])
+
     def test_backup_tables_show_all_rows_outside_tv(self):
         page, errors, unexpected = self._open(1280, 900, False)
         versions = [{"id": "v%02d" % i, "tag": "t%d" % i, "ts": 1700000000 + i,

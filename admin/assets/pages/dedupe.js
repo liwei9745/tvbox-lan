@@ -15,27 +15,44 @@ export default async function dedupePage(root, tvReady){
         '<button class="btn ghost" id="ddCheck">重新检查</button>' +
         '<button class="btn danger" id="ddApply">清理全部自动重复</button></div>' +
       '<div id="ddOut" style="margin-top:12px"><div class="hint">读取中…</div></div>');
-  await check();
-  $("#ddCheck").addEventListener("click", () => check());
-  $("#ddApply").addEventListener("click", async () => {
-    if(!confirm("合并接口重复（停用可恢复）+ 删除内容/名称重复（有备份）？")) return;
+  const out = $("#ddOut"), refresh = $("#ddCheck"), apply = $("#ddApply");
+  let busy = false;
+  async function update(button, message, action){
+    if(busy || !out.isConnected) return;
+    busy = true;
+    const label = button.textContent;
+    button.textContent = message;
+    button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-disabled", "true");
     try{
-      const r = await api("/api/dedupe", { apply: true });
+      if(action) await action();
+      if(out.isConnected) await check();
+    }catch(_){ if(out.isConnected) toast("操作失败，请重新检查后再试。", true); }
+    finally{
+      button.textContent = label;
+      button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-disabled");
+      busy = false;
+    }
+  }
+  refresh.addEventListener("click", () => update(refresh, "检查中…"));
+  apply.addEventListener("click", () => {
+    if(busy || !confirm("合并接口重复（停用可恢复）+ 删除内容/名称重复（有备份）？")) return;
+    update(apply, "清理中…", async () => {
+      const r = await api("/api/dedupe", { apply:true });
       const parts = [];
       if(r.apiDisabled) parts.push("停用重复接口 " + r.apiDisabled + " 个");
       if(r.removed) parts.push("删除 " + r.removed + " 条");
-      toast("已去重：" + (parts.join("，") || "无变化"));
-      await check();
-    }catch(e){ toast(e.message, true); }
+      if(out.isConnected) toast("已去重：" + (parts.join("，") || "无变化"));
+    });
   });
 
-  async function merge(keep, drops){
-    if(!confirm("合并 " + drops.length + " 个到「" + keep + "」？被合并的会停用（可恢复）")) return;
-    try{
-      const r = await api("/api/dedupe/merge", { keep, drop: drops });
-      toast("已合并，停用 " + (r.moved || 0) + " 个");
-      await check();
-    }catch(e){ toast(e.message, true); }
+  function merge(button, keep, drops){
+    if(busy || !confirm("合并 " + drops.length + " 个到「" + keep + "」？被合并的会停用（可恢复）")) return;
+    update(button, "合并中…", async () => {
+      const r = await api("/api/dedupe/merge", { keep, drop:drops });
+      if(out.isConnected) toast("已合并，停用 " + (r.moved || 0) + " 个");
+    });
   }
 
   function pageFor(action, page, pages){
@@ -64,6 +81,10 @@ export default async function dedupePage(root, tvReady){
   async function check(){
     try{
       const d = await api("/api/dedupe", {});
+      if(!out.isConnected) return;
+      const focused = out.contains(document.activeElement) ? document.activeElement : null;
+      const index = Array.from(out.querySelectorAll(".dd-group")).indexOf(focused?.closest(".dd-group"));
+      const choices = new Set(Array.from(out.querySelectorAll("select"), sel => sel.value));
       const content = d.content || [], names = d.name || [], apiG = d.api || [], sim = d.similar || [];
       const drops = content.reduce((n,g) => n + (g.drop || []).length, 0) +
                     names.reduce((n,g) => n + (g.drop || []).length, 0) +
@@ -106,11 +127,15 @@ export default async function dedupePage(root, tvReady){
           infoHtml +
           (!apiG.length && !sim.length && !content.length && !names.length ? empty("没有发现重复", "源库很干净") : "");
       }
-      $("#ddOut").innerHTML = html;
+      out.innerHTML = html;
+      out.querySelectorAll("select").forEach(sel => {
+        const saved = Array.from(sel.options).find(opt => choices.has(opt.value));
+        if(saved) sel.value = saved.value;
+      });
       // 绑定自动组的合并按钮
       $("#ddOut").querySelectorAll("[data-auto-merge]").forEach(b => b.addEventListener("click", () => {
         const g = apiG[+b.dataset.autoMerge];
-        merge(g.keep.key, (g.drop || []).map(x => x.key));
+        merge(b, g.keep.key, (g.drop || []).map(x => x.key));
       }));
       // 绑定手动组（同主机/同名）的合并按钮
       $("#ddOut").querySelectorAll("[data-man-merge]").forEach(b => b.addEventListener("click", () => {
@@ -122,9 +147,9 @@ export default async function dedupePage(root, tvReady){
         if(sel && sel.value){
           const k = sel.value;
           const rest = g.items.map(x => x.key).filter(x => x !== k);
-          return merge(k, rest);
+          return merge(b, k, rest);
         }
-        merge(keep.key, drops);
+        merge(b, keep.key, drops);
       }));
       const ddPager = $("#ddPager");
       if(ddPager) ddPager.addEventListener("click", e => {
@@ -137,7 +162,21 @@ export default async function dedupePage(root, tvReady){
         applyDdPage();
       });
       applyDdPage();
-    }catch(e){ $("#ddOut").innerHTML = empty("检查失败", e.message); }
+      if(focused){
+        const groups = out.querySelectorAll(".dd-group");
+        const neighbor = groups[Math.min(index, groups.length - 1)];
+        const pagerButton = ddPager && !ddPager.hidden && focused.dataset.page &&
+          Array.from(ddPager.querySelectorAll("[data-page]")).find(b => b.dataset.page === focused.dataset.page);
+        const next = pagerButton || neighbor?.querySelector("select,button") || refresh;
+        next.focus({preventScroll:true});
+        next.scrollIntoView({block:"center"});
+      }
+    }catch(_){
+      if(!out.isConnected) return;
+      const restore = out.contains(document.activeElement);
+      out.innerHTML = empty("检查失败", "请重新检查");
+      if(restore) refresh.focus();
+    }
   }
 
   function groupHtml(kind, g, act, withBtn){
@@ -160,12 +199,13 @@ export default async function dedupePage(root, tvReady){
       '<div class="row" style="flex-wrap:wrap"><span class="tag">' + (g.kind === "host" ? "同主机" : "同名") + "</span>" +
         '<span class="hint mono" style="margin-left:6px;word-break:break-all">' + esc(g.kind === "host" ? g.host : g.name) + "</span>" +
         '<span style="margin-left:auto"></span>' +
-        '<select class="sim-keep" data-sim="' + i + '" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
+        '<select class="sim-keep" id="ddSelect' + i + '" data-tv-right="#ddMerge' + i + '" data-sim="' + i + '" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
           items.map(x => '<option value="' + esc(x.key) + '">保留：' + esc(x.name) + "（" + esc(STTXT(x.stage)) + "）</option>").join("") +
         "</select>" +
-        '<button class="btn ghost sm" data-man-merge="' + i + '">合并其余</button></div>' +
+        '<button class="btn ghost sm" id="ddMerge' + i + '" data-tv-left="#ddSelect' + i + '" data-man-merge="' + i + '">合并其余</button></div>' +
       '<div class="hint" style="margin-top:6px">' +
         items.map(x => esc(x.name) + ' <span class="mono">' + esc(x.key) + "</span> · " + esc((x.api || "").slice(0, 70))).join("<br>") + "</div></div>";
   }
-  if(!isTv()) tvReady?.then(() => { if(isTv()) check(); });
+  await update(refresh, "检查中…");
+  if(!isTv()) tvReady?.then(() => { if(isTv()) update(refresh, "检查中…"); });
 }

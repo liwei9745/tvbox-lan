@@ -118,6 +118,13 @@ html.tv-mode #tgPager{display:flex;align-items:center;flex-wrap:wrap;margin-top:
 html.tv-mode #tgPager button{margin:4px;padding-inline:16px}
 html.tv-mode #tgRange{flex:1 1 14em;font-variant-numeric:tabular-nums}
 html.tv-mode #tgPager [aria-disabled="true"]{color:var(--muted);background:var(--surface-2);cursor:default}
+/* 两张并排的宽表会挡住回滚列；TV 按页面顺序独占一行。 */
+html.tv-mode .backup-tables{grid-template-columns:minmax(0,1fr)}
+html.tv-mode .backup-tables .scroll{max-height:none!important}
+html.tv-mode .backup-tables td{overflow-wrap:anywhere;word-break:break-word}
+html.tv-mode .backup-tables td .tag{white-space:normal}
+html.tv-mode #resBody [data-check]{min-width:6em}
+html.tv-mode .pair-list li{min-height:56px;padding:10px 12px}
 html.tv-mode .bk-pager[hidden]{display:none!important}
 html.tv-mode .bk-pager{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:10px}
 html.tv-mode .bk-pager button{margin:4px;padding-inline:14px}

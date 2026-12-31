@@ -21,7 +21,9 @@ export default async function compatPage(root){
   root.innerHTML =
     card("旧版能力对照",
       '<div class="hint">旧版每个页面在新版的位置；点击直达。旧版仍可通过 <a href="/legacy" target="_blank" rel="noopener">/legacy</a> 打开（30 天过渡期）。</div>' +
-      '<div class="scroll" style="overflow:auto;max-height:52vh;margin-top:12px">' +
+      // TV 只让整页纵向滚动，避免表头遮住回移的焦点。类选择器也覆盖运行时晚到的情况。
+      '<style>.compat-map{max-height:52vh}html.tv-mode .compat-map{max-height:none}</style>' +
+      '<div class="scroll compat-map" style="margin-top:12px">' +
         '<table class="tbl"><thead><tr><th>旧版页面</th><th>新版位置</th><th>说明</th><th>操作</th></tr></thead><tbody>' +
         MAP.map(([old, href, note]) =>
           "<tr><td>" + esc(old) + "</td><td class='mono hint'>" + esc(href) + "</td>" +

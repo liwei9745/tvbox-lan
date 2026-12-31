@@ -358,6 +358,31 @@ html[data-theme="light"] #resBody .tag{color:var(--text)}
 }
 
 /* ===== 导入源：TV 遥控左对齐主操作 & 预设接口统一网格 ===== */
+/* 手机扫码：只展示本次上传，长文件名和二维码在窄屏内换行。 */
+#importPairBox{min-width:0;overflow-wrap:anywhere;word-break:break-word;scroll-margin:84px 0 112px}
+#importPairMsg{margin-top:8px;line-height:1.5}
+#impChoose{display:inline-flex;align-items:center;min-width:var(--tap-min);min-height:var(--tap-min);cursor:pointer}
+.pair-error{color:var(--bad)}.pair-success{color:var(--ok)}
+.pair-list{padding-left:1.6em;margin:12px 0;font-variant-numeric:tabular-nums}
+.pair-list li+li{margin-top:6px}
+.pair-code{display:inline-block;background:#fff;padding:8px;max-width:100%;margin:10px 0;border-radius:8px}
+.pair-code img{display:block;max-width:100%;height:auto}
+.pair-actions{display:flex;flex-wrap:wrap;margin:8px -4px -4px}
+.pair-actions .btn{margin:4px;scroll-margin:84px 0 112px}
+@media(max-width:420px){.pair-actions .btn{flex:1 1 auto}}
+
+/* 遥控器显式 click 不产生 :active；即时变色，焦点环始终保留。 */
+html[data-ui-theme] .btn:active,html.tv-mode .tv-pressed{filter:brightness(.82);border-color:currentColor}
+html.tv-mode .preset-item .tv-pressed + .preset-check{outline:2px solid var(--accent)}
+html[data-ui-theme] .btn[aria-busy="true"]{cursor:progress;border-style:dashed}
+@media(prefers-reduced-motion:reduce){
+  html[data-ui-theme] .btn:active,html[data-ui-theme] .adv-tile:active,html.tv-mode :focus,
+  html.tv-mode .preset-item:focus-within,html.tv-mode .chip:focus-within,
+  html[data-ui-theme] .card-hover:hover,html[data-ui-theme] .card-hover:focus-visible,
+  html[data-ui-theme] .lib-card:hover,html[data-ui-theme] .lib-card:focus-within{transform:none!important}
+  html[data-ui-theme] *,html[data-ui-theme] *::before,html[data-ui-theme] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+
 .import-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .import-actions .hint{margin:0}
 .import-options{gap:16px!important}

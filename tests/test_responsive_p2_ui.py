@@ -61,12 +61,14 @@ class ResponsiveP2UiTests(unittest.TestCase):
             raise unittest.SkipTest("No local Chromium browser is available")
         cls.addClassCleanup(cls.browser.close)
 
-    def _open(self, ui="classic"):
-        context = self.browser.new_context(viewport={"width": 1280, "height": 720}, reduced_motion="reduce")
+    def _open(self, ui="classic", *, phone=False):
+        viewport = {"width": 320, "height": 640} if phone else {"width": 1280, "height": 720}
+        context = self.browser.new_context(viewport=viewport, reduced_motion="reduce",
+                                           is_mobile=phone, has_touch=phone)
         self.addCleanup(context.close)
         errors, unexpected = [], []
         responses = dict(base.RESPONSES)
-        responses["/api/runtime"] = TV_RUNTIME
+        responses["/api/runtime"] = base.RESPONSES["/api/runtime"] if phone else TV_RUNTIME
         responses["/api/health/summary"] = {"items": STAGE_ITEMS, "total": len(STAGE_ITEMS), "counts": STAGE_COUNTS}
         responses["/api/library"] = {"items": LIB_ITEMS, "total": len(LIB_ITEMS), "page": 1, "pageCount": 1,
                                      "pageSize": 24, "js_counts": {}, "mn_counts": {}, "tag_counts": {}}
@@ -110,7 +112,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(ORIGIN + "/?nosse=1&ui=" + ui + "#/dashboard", wait_until="domcontentloaded", timeout=20000)
         page.wait_for_selector("#page .quick-link", timeout=15000)
-        page.wait_for_selector("html.tv-mode", timeout=8000)
+        if not phone:
+            page.wait_for_selector("html.tv-mode", timeout=8000)
         page.wait_for_timeout(1300)
         return page, errors, unexpected
 
@@ -1158,6 +1161,204 @@ class ResponsiveP2UiTests(unittest.TestCase):
                 self.assertEqual(page.inner_text("#nativeMediaCheck button"), "取消自检")
                 page.keyboard.press("Enter")
                 self._assert_clean(errors, unexpected)
+
+    def test_delayed_summary_keeps_remote_chip_after_filter_change(self):
+        for ui in ("classic", "apple"):
+            with self.subTest(ui=ui):
+                page, errors, unexpected = self._open(ui)
+                page.evaluate("location.hash = '#/stage'")
+                page.wait_for_selector("#btnQuick:focus")
+                page.evaluate("""() => {
+                    const fallback = window.fetch;
+                    window.fetch = async (path, opt) => {
+                        if (path === "/api/cms/scan") return Response.json({total:1});
+                        if (path === "/api/health/summary") await new Promise(r => window.resumeSummary = r);
+                        return fallback(path, opt);
+                    };
+                }""")
+                page.locator("#tvRowsTools [data-page=last]").press("Enter")
+                page.keyboard.press("ArrowDown")
+                self.assertTrue(page.is_visible("[data-check=s8]:focus"))
+                page.keyboard.press("Enter")
+                page.wait_for_function("!!window.resumeSummary", timeout=4000)
+                page.locator("#healthChips [data-chip=ok]").press("Enter")
+                self.assertIn("第 1 / 2 页", page.inner_text("#tvRowsHint"))
+                # Focus can move away from the selected chip while the request is pending.
+                page.keyboard.press("ArrowRight")
+                self.assertTrue(page.is_visible("[data-chip=client]:focus"))
+                page.evaluate("resumeSummary()")
+                page.wait_for_selector("[data-check=s8][aria-busy=false]", state="attached", timeout=4000)
+                self.assertTrue(page.is_visible("[data-chip=client]:focus"))
+                self.assertTrue(page.is_visible("[data-chip=ok][aria-pressed=true]"))
+                self.assertIn("第 1 / 2 页", page.inner_text("#tvRowsHint"))
+                page.keyboard.press("ArrowLeft")
+                self.assertTrue(page.is_visible("[data-chip=ok]:focus"))
+                self._assert_clean(errors, unexpected)
+
+    def test_text_pair_after_history_scroll_restoration(self):
+        for ui in ("classic", "apple"):
+            for phone in (False, True):
+                with self.subTest(ui=ui, phone=phone):
+                    page, errors, unexpected = self._open(ui, phone=phone)
+                    page.route(ORIGIN + "/qrcode.js", lambda r: r.fulfill(
+                        path=ADMIN / "qrcode.js", content_type="text/javascript; charset=utf-8"))
+                    page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets": []}))
+                    page.evaluate("location.hash = '#/import'")
+                    page.wait_for_selector("#importPairBtn" if phone else "[data-tab=file]:focus")
+                    page.evaluate("""() => {
+                        window.backs = 0; window.sent = [];
+                        addEventListener("popstate", e => { if (e.isTrusted) backs++; });
+                        const fallback = window.fetch;
+                        window.fetch = async (path, opt) => {
+                            if (opt?.body) sent.push([path, JSON.parse(opt.body).action]);
+                            if (path !== "/api/import-pair") return fallback(path, opt);
+                            if (JSON.parse(opt.body).action === "start")
+                                return Response.json({id:"fixture", kind:"text", url:location.origin + "/pair"});
+                            return Response.json({status:"done", kind:"text", text:"https://example.invalid/one"});
+                        };
+                    }""")
+                    fields = [("impUrl", "impUrlGo")]
+                    if phone:
+                        fields += [("jsUrls", "jsGo"), ("catUrls", "catGo"), ("catNodeUrls", "catGo")]
+                    for i, (field, action) in enumerate(fields, 1):
+                        if phone:
+                            if field == "jsUrls":
+                                page.locator("details.adv-import summary").tap()
+                            page.locator(f"[data-scan-target={field}]").tap()
+                        else:
+                            # No click, focus(), or scroll helpers on the TV path.
+                            page.keyboard.press("ArrowDown")
+                            page.keyboard.press("ArrowDown")
+                            self.assertTrue(page.is_visible("#importPairBtn:focus"))
+                            page.keyboard.press("Enter")
+                        page.wait_for_function("n => backs === n", arg=i, timeout=5000)
+                        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
+                        self.assertEqual(page.locator("#" + field).input_value(), "https://example.invalid/one")
+                        self.assertEqual(page.evaluate("document.activeElement.id"), action)
+                        hidden = page.evaluate("""ids => {
+                            const top = document.querySelector(".topbar").getBoundingClientRect().bottom;
+                            const bottom = document.querySelector(".bottomnav").getBoundingClientRect().top;
+                            return ids.filter(id => {
+                                const el = document.getElementById(id), r = el.getBoundingClientRect();
+                                const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+                                return r.left < 0 || r.right > innerWidth || r.top < top || r.bottom > bottom || !el.contains(hit);
+                            });
+                        }""", [field, action])
+                        self.assertEqual(hidden, [])
+                    sessions = len(fields)
+                    if phone:
+                        # A new focus choice during popstate must survive the deferred frame.
+                        page.evaluate("""addEventListener("popstate", () => {
+                            document.querySelector("#sourceName").focus({preventScroll:true});
+                        }, {once:true})""")
+                        page.locator("[data-scan-target=impUrl]").tap()
+                        sessions += 1
+                        page.wait_for_function("n => backs === n", arg=sessions, timeout=5000)
+                        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
+                        self.assertEqual(page.evaluate("document.activeElement.id"), "sourceName")
+                    expected = [["/api/import-pair", "start"], ["/api/import-pair", "status"]]
+                    self.assertEqual(page.evaluate("sent"), expected * sessions)
+                    self._assert_clean(errors, unexpected)
+
+    def test_tv_stage_retains_later_check_and_resets_only_for_filter(self):
+        for ui in ("classic", "apple"):
+            with self.subTest(ui=ui):
+                page, errors, unexpected = self._open(ui)
+                page.evaluate("""() => {
+                    const fallback = window.fetch; window.scans = [];
+                    window.fetch = (path, opt) => path !== "/api/cms/scan" ? fallback(path, opt) :
+                        new Promise(resolve => { scans.push(JSON.parse(opt.body));
+                            window.finish = () => resolve(Response.json({total:1})); });
+                    location.hash = "#/stage";
+                }""")
+                page.wait_for_selector("#btnQuick:focus")
+                last = page.locator('#tvRowsTools [data-page="last"]')
+                last.focus()
+                page.keyboard.down("Enter")
+                self.assertTrue(last.evaluate("b => b.classList.contains('tv-pressed') && getComputedStyle(b).transform === 'none'"))
+                page.keyboard.up("Enter")
+                page.keyboard.press("ArrowDown")
+                row = page.locator("[data-check=s8]")
+                self.assertTrue(row.evaluate("b => b === document.activeElement"))
+                page.keyboard.press("Enter")
+                page.keyboard.press("Enter")
+                self.assertEqual(page.evaluate("scans"), [{"keys": ["s8"]}])
+                self.assertEqual(row.get_attribute("aria-busy"), "true")
+                page.evaluate("finish()")
+                page.wait_for_selector('[data-check=s8]:focus[aria-busy="false"]', timeout=4000)
+                self.assertIn("第 3 / 3 页", page.inner_text("#tvRowsHint"))
+                page.keyboard.press("Enter")
+                page.locator("#resQ").press("Enter")
+                page.keyboard.type("s")
+                page.evaluate("finish()")
+                page.wait_for_selector("[data-check=s8][aria-busy=false]", state="attached", timeout=4000)
+                page.wait_for_selector("#resQ:focus", timeout=4000)
+                self.assertIn("第 1 / 3 页", page.inner_text("#tvRowsHint"))
+                page.keyboard.press("ArrowLeft")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "resQ")
+                self._assert_clean(errors, unexpected)
+
+    def test_tv_dedupe_last_group_removal_restores_neighbor_then_refresh(self):
+        page, errors, unexpected = self._open("apple")
+        groups = [{"kind":"name", "name":"演示", "items":[{"key":str(i)+s, "name":s} for s in "ab"]}
+                  for i in range(4)]
+        merges = []
+        def merge(route):
+            merges.append(route.request.post_data_json)
+            groups.pop()
+            route.fulfill(json={"moved":1})
+        page.route("**/api/dedupe", lambda r: r.fulfill(json={"similar":groups}))
+        page.route("**/api/dedupe/merge", merge)
+        page.on("dialog", lambda d: d.accept())
+        page.evaluate("location.hash = '#/dedupe'")
+        page.wait_for_selector("#ddCheck:focus")
+        page.locator("[data-sim=\"2\"]").select_option(index=1)
+        page.locator("#ddPager [data-page=last]").press("Enter")
+        self.assertFalse(merges)
+        page.keyboard.press("ArrowDown")
+        for i in reversed(range(4)):
+            page.wait_for_selector(f"#ddSelect{i}:focus", timeout=4000)
+            page.keyboard.press("ArrowRight")
+            self.assertEqual(page.evaluate("document.activeElement.id"), f"ddMerge{i}")
+            page.keyboard.press("Enter")
+        page.wait_for_selector("#ddCheck:focus", timeout=4000)
+        self.assertEqual(len(merges), 4)
+        self.assertEqual(merges[1], {"keep":"2b", "drop":["2a"]})
+        self._assert_clean(errors, unexpected)
+
+    def test_tv_file_preview_back_and_rescan_drop_late_results(self):
+        page, errors, unexpected = self._open("classic")
+        page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets":[]}))
+        page.evaluate("""() => {
+            window.qrcode = () => ({addData(){}, make(){}, createImgTag(){return "";}});
+            window.starts = 0; window.replies = [];
+            const fallback = window.fetch;
+            window.fetch = async (path, opt) => {
+                if(path !== "/api/import-pair") return fallback(path, opt);
+                const req = JSON.parse(opt.body);
+                if(req.action === "start") return Response.json({id:String(++starts), kind:req.kind, url:"http://p0.test/pair"});
+                return new Promise(resolve => replies.push(() => resolve(Response.json({status:"done",kind:"file",
+                    files:[{name:`saved${req.id}.py`,size:20}]}))));
+            };
+            location.hash = "#/import";
+        }""")
+        upload = page.locator("#importPhoneUploadBtn")
+        for n in (1, 2):
+            upload.press("Enter")
+            page.wait_for_function("n=>replies.length === n", arg=n, timeout=4000)
+        page.evaluate("replies[1]()")
+        page.wait_for_selector("#importPairConfirm", timeout=4000)
+        page.evaluate("replies[0]()")
+        self.assertIn("saved2.py", page.inner_text("#importPairBox"))
+        self.assertNotIn("saved1.py", page.inner_text("#importPairBox"))
+        self.assertGreaterEqual(page.locator("#importPairConfirm").bounding_box()["height"], 56)
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "importPairConfirm")
+        page.evaluate("history.back()")
+        page.wait_for_selector("#importPhoneUploadBtn:focus", timeout=4000)
+        self.assertEqual(page.locator("#importPairConfirm").count(), 0)
+        self.assertIn("收件箱", page.inner_text("#importPairBox"))
+        self._assert_clean(errors, unexpected)
 
     def test_tv_import_phone_fill_targets_textarea_and_focus(self):
         page, errors, unexpected = self._open("classic")

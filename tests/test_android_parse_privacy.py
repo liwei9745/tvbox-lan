@@ -114,6 +114,33 @@ class AndroidParsePrivacyTests(unittest.TestCase):
                 self.assertEqual(m._parsecheck_evidence(row),
                                  {"level": "media_found", "reason": reason, "playbackVerified": False})
 
+    def test_timeout_or_unavailable_player_is_not_a_failed_source(self):
+        m = self.m
+        for exc, reason in ((TimeoutError(SECRET), "timeout"), (ConnectionRefusedError(SECRET), "probe_unavailable")):
+            with patch.object(m, "load_cfg", return_value={"sites": [{"key": "one"}]}), \
+                    patch.object(m, "_parsecheck_support_reason", return_value=""), \
+                    patch.object(m, "_pj", side_effect=exc), patch.object(m, "health_record") as record, \
+                    patch.object(m, "save_cfg") as save:
+                row = m._parsecheck_one("one")
+                self.assertEqual(row["status"], "weak")
+                self.assertEqual(m._parsecheck_evidence(row)["reason"], reason)
+                self.assertNotIn("SECRET", json.dumps(row))
+                record.assert_not_called()
+                save.assert_not_called()
+
+    def test_probe_cannot_turn_failure_into_discovery_with_truthy_or_conflicting_fields(self):
+        m = self.m
+        for ok, code in (("true", "OK"), (True, "NAVIGATION_TIMEOUT"), (True, "BROWSER_UNAVAILABLE")):
+            payload = {"ok": ok, "error_code": code, "media": [{"url": SECRET}]}
+            with patch.object(m, "BROWSER_PROBE", "https://probe.invalid"), \
+                    patch.object(m, "browser_probe_status", return_value={"available": True}), \
+                    patch.object(m, "urlopen", return_value=io.BytesIO(json.dumps(payload).encode())):
+                row = m._parsecheck_browser_fallback({"status": "weak"}, SECRET)
+                self.assertEqual(row["status"], "weak")
+                safe = m._android_parse_row(row)
+                self.assertNotIn("SECRET", json.dumps(safe))
+                self.assertNotEqual(m._parsecheck_evidence(safe)["level"], "media_found")
+
     def test_about_skips_unconfigured_bridge(self):
         with patch.object(self.m, "PARSE_BRIDGE", ""), patch.object(self.m, "Request") as request, \
                 patch.object(self.m, "urlopen") as send, patch.object(self.m, "load_cfg", return_value={"sites": []}), \

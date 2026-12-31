@@ -201,6 +201,35 @@ class ResponsiveP0UiTests(unittest.TestCase):
         page.evaluate("(html) => document.querySelector('#page').insertAdjacentHTML('beforeend', html)", FIXTURE)
         page.wait_for_timeout(120)
 
+    def test_phone_preview_wraps_long_names_and_respects_reduced_motion(self):
+        for ui, width, height in (("classic", 320, 640), ("apple", 844, 390)):
+            with self.subTest(ui=ui):
+                page, errors, unexpected = self._open(width, height, True)
+                page.route("**/api/runtime", lambda r: r.fulfill(json={"kind":"desktop"}))
+                page.route("**/api/source-catalog", lambda r: r.fulfill(json={"presets":[]}))
+                def pair(route):
+                    if route.request.post_data_json["action"] == "start":
+                        return route.fulfill(json={"id":"p", "kind":"file", "url":ORIGIN+"/pair"})
+                    return route.fulfill(json={"kind":"file", "status":"done",
+                                               "files":[{"name":"x" * 100 + ".json", "size":300}]})
+                page.route("**/api/import-pair", pair)
+                page.evaluate("""ui => {
+                    document.documentElement.dataset.uiTheme = ui;
+                    document.documentElement.style.fontSize = "150%";
+                    window.qrcode = () => ({addData(){}, make(){}, createImgTag(){return "";}});
+                    location.hash = "#/import";
+                }""", ui)
+                page.locator("#importPhoneUploadBtn").tap()
+                page.wait_for_selector("#importPairConfirm", timeout=4000)
+                self.assertTrue(page.locator("#importPairBox").evaluate("""box =>
+                    box.scrollWidth <= box.clientWidth + 1 && box.getBoundingClientRect().right <= innerWidth + 1 &&
+                    [...box.querySelectorAll("button")].every(b => b.offsetHeight >= 48 && b.offsetWidth >= 48 &&
+                        getComputedStyle(b).animationName === "none" && getComputedStyle(b).transform === "none")"""))
+                page.locator("#importPairClose").tap()
+                self.assertIn("收件箱", page.inner_text("#importPairBox"))
+                self.assertEqual(errors, [])
+                self.assertEqual(unexpected, [])
+
     def test_narrow_review_wraps_long_source_name(self):
         page, errors, unexpected = self._open(320, 640, True)
         review = {"total":1,"asOf":"2026-12-31",

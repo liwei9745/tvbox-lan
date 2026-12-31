@@ -113,19 +113,19 @@ export default async function importPage(root){
       '<a class="btn ghost sm" href="#/web">在线源</a>' +
     '</div>' +
     '<div class="row" style="gap:6px;margin-bottom:8px;align-items:center">' +
-      '<button class="btn ghost sm" id="importPairBtn" type="button">📱 手机扫码填写源地址</button>' +
+      '<button class="btn ghost sm" id="importPairBtn" data-tv-down="#impChoose" type="button">📱 手机扫码填写源地址</button>' +
       '<span class="hint">TV 用手机扫码粘贴源地址；收到后自动填入下方输入区</span>' +
     '</div>' +
     '<div id="importPairBox" style="margin-bottom:8px"></div>' +
     card("上传导入",
       '<div id="drop" class="drop">' +
         '<div class="drop-ico">⇪</div>' +
-        '<div><b>拖文件到这里</b>，或 <label class="link">点击选择<input type="file" id="fileInput" multiple accept=".py,.zip,.json,.m3u,.txt,.js" hidden></label></div>' +
+        '<div><b>拖文件到这里</b>，或 <label class="link" id="impChoose" data-tv-up="#importPairBtn" data-tv-down="#importPhoneUploadBtn">点击选择<input type="file" id="fileInput" multiple accept=".py,.zip,.json,.m3u,.txt,.js" hidden></label></div>' +
         '<div class="hint">支持 .py / .zip / .json / .m3u / .txt（单文件 ≤ 20MB）</div>' +
         '<div class="hint">手机 / 平板 / TV 可多选；若系统选择器一次只选了一个，再点一次「点击选择」就能继续追加（最多 50 个）。</div>' +
       "</div>" +
       '<div class="row" style="margin-top:8px;align-items:center">' +
-        '<button class="btn ghost sm" id="importPhoneUploadBtn" type="button">📱 手机扫码上传本地源</button>' +
+        '<button class="btn ghost sm" id="importPhoneUploadBtn" data-tv-up="#impChoose" type="button">📱 手机扫码上传本地源</button>' +
         '<span class="hint">TV：手机扫码从文件管理器选文件上传；手机：直接打开文件管理器</span>' +
       '</div>' +
       '<div class="import-actions" style="margin-top:10px">' +
@@ -155,9 +155,9 @@ export default async function importPage(root){
         '<div class="field" style="margin-top:10px"><span>JS 地址（一行一个，支持 .js / .md5） <button class="btn ghost sm" type="button" data-scan-target="jsUrls">扫码</button></span>' +
           '<textarea id="jsUrls" rows="2" placeholder="https://…/spider.js 或 https://…/node/-/index.js.md5"></textarea></div>' +
         '<div class="row" style="margin-top:8px">' +
-          '<label class="btn ghost sm">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
+          '<label class="btn ghost sm" id="jsChoose" data-tv-right="#jsGo">选择本地 .js<input type="file" id="jsFile" accept=".js" hidden></label>' +
           '<span class="hint" id="jsFileName"></span>' +
-          '<button class="btn primary sm" id="jsGo" style="margin-left:auto">导入 JS 源</button></div>' +
+          '<button class="btn primary sm" id="jsGo" data-tv-left="#jsChoose" style="margin-left:auto">导入 JS 源</button></div>' +
         '<div class="hint" id="jsMsg" style="margin-top:8px"></div>') +
       card("猫影视 / G-box 接口",
         '<div class="hint" style="line-height:1.6">G-box 的两种接口都可以贴到这里：<b>猫影视配置接口</b>通常是 /open 多分区 JSON；<b>猫影视 node 配置接口</b>通常是 …/index.js.md5。' +
@@ -214,136 +214,222 @@ export default async function importPage(root){
       document.head.appendChild(s);
     });
   }
-  let importPairTimer = null, importPairSeq = 0;
+  const pairBox = $("#importPairBox", root), pairRoute = location.hash;
   const pairFieldLabels = {impUrl:"统一地址导入", jsUrls:"JS 地址", catUrls:"猫影视配置接口", catNodeUrls:"猫影视 node 配置接口"};
-  function stopImportPair(){
-    importPairSeq++;
-    if(importPairTimer){ clearTimeout(importPairTimer); importPairTimer = null; }
+  const pairButton = $("#importPairBtn", root);
+  let pair = null, elapsedTimer = null;
+  // 会话绑定本次挂载：同一标签重绘时 hash 可能完全不变。
+  function current(p){
+    return pair === p && pairBox.isConnected && location.hash === pairRoute;
   }
-  function fillTargetField(targetId, text){
-    const el = document.getElementById(targetId); if(!el) return false;
-    const incoming = text.split(/\s+/).filter(Boolean).join("\n"); if(!incoming) return false;
-    const cur = String(el.value || "").trim();
-    el.value = cur ? cur + "\n" + incoming : incoming;
-    try{ el.scrollIntoView({block:"center"}); }catch(_){}
-    const go = {impUrl:"impUrlGo", jsUrls:"jsGo", catUrls:"catGo", catNodeUrls:"catGo"}[targetId];
-    if(go){ const btn = document.getElementById(go); if(btn) setTimeout(() => btn.focus({preventScroll:true}), 100); }
-    return true;
+  let pendingReveal = null, revealFrame = 0;
+  function stopImportPair(consume = true){
+    pendingReveal = null;
+    cancelAnimationFrame(revealFrame);
+    const p = pair;
+    if(!p) return;
+    pair = null;
+    clearTimeout(p.timer);
+    pairButton.dataset.tvDown = "#impChoose";
+    if(consume && p.history && history.state?.importPair === p.history){
+      history.back();
+      return true;
+    }
   }
-  function handleTextPayload(text, targetId){
-    const box = $("#importPairBox");
-    if(targetId){
-      const ok = fillTargetField(targetId, text);
-      const label = pairFieldLabels[targetId] || targetId;
-      const n = text.split(/\s+/).filter(Boolean).length;
-      if(box) box.innerHTML = '<div class="hint">' + (ok ? ('已从手机收到 ' + n + ' 个地址，已填入“' + esc(label) + '”。请检查后点旁边“导入”按钮。') : '目标输入框不存在。') + '</div>';
-      toast(ok ? ('已填入手机扫码地址：' + label) : '没有找到目标输入框', !ok);
+  function closePair(p, consume = true){
+    if(!current(p)) return;
+    stopImportPair(consume);
+    pairBox.textContent = p.submitted ? "已关闭结果，已提交的导入不会撤销。" :
+      p.kind === "file" ? "已停止接收，已上传的文件仍保留在收件箱。" : "";
+    p.opener.focus();
+  }
+  function backPair(){
+    // 浏览器在 popstate 之后才恢复旧滚动位置。下一帧只校正位置，不重新抢焦。
+    if(pendingReveal){
+      revealFrame = requestAnimationFrame(pendingReveal);
+      pendingReveal = null;
+    }
+    if(pair && pair.history && history.state?.importPair !== pair.history) closePair(pair, false);
+  }
+  function escapePair(e){
+    if(pair && e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[data-tv-modal], body.nav-open")){
+      e.preventDefault(); closePair(pair);
+    }
+  }
+  function leaveImport(){
+    stopImportPair(false);
+    clearInterval(elapsedTimer);
+    presetTvObserver.disconnect();
+    window.removeEventListener("hashchange", leaveImport);
+    window.removeEventListener("pagehide", leaveImport);
+    window.removeEventListener("popstate", backPair);
+    document.removeEventListener("keydown", escapePair);
+  }
+  function pairError(p, msg){
+    if(!current(p)) return;
+    p.message.textContent = msg;
+    p.message.className = "pair-error";
+    p.content.textContent = "";
+    p.close.textContent = "关闭";
+  }
+  function revealPairResult(field, button){
+    if(pair || !pairBox.isConnected || location.hash !== pairRoute || document.activeElement !== button) return;
+    const top = ($(".topbar")?.getBoundingClientRect().bottom || 0) + 12;
+    const bottom = ($(".bottomnav")?.getBoundingClientRect().top || innerHeight) - 12;
+    const start = field.getBoundingClientRect().top, end = button.getBoundingClientRect().bottom;
+    if(start >= top && end <= bottom) return;
+    // 同时展示回填内容和操作；横屏高度不足时优先保住按钮焦点。
+    window.scrollBy(0, Math.max(end - bottom, (start + end - top - bottom) / 2));
+  }
+  function fillTargetField(p, text){
+    const parts = typeof text === "string" ? text.trim().split(/\s+/).filter(Boolean) : [];
+    if(!parts.length) return pairError(p, "未收到地址，请重新扫码。");
+    if(!p.field.isConnected || p.field.value !== p.original){
+      return pairError(p, "输入内容已变更，未回填手机地址。请核对后重新扫码。");
+    }
+    const returnFocus = pairBox.contains(document.activeElement) || document.activeElement === p.opener;
+    const goingBack = stopImportPair();
+    p.field.value = [p.original.trim(), ...parts].filter(Boolean).join("\n");
+    pairBox.textContent = "已从手机收到 " + parts.length + " 个地址，已填入“" + pairFieldLabels[p.field.id] + "”。请检查后再导入。";
+    if(returnFocus){
+      const go = {impUrl:"impUrlGo", jsUrls:"jsGo", catUrls:"catGo", catNodeUrls:"catGo"}[p.field.id];
+      const button = $("#" + go, root);
+      button.focus({preventScroll:true});
+      if(goingBack) pendingReveal = () => revealPairResult(p.field, button);
+      else revealPairResult(p.field, button);
+    }
+  }
+  function previewUpload(p, files){
+    const names = new Set();
+    let total = 0;
+    const valid = Array.isArray(files) && files.length > 0 && files.length <= 10 && files.every(f => {
+      const name = f?.name;
+      if(typeof name !== "string" || !name.trim() || name !== name.trim() || name.startsWith(".") ||
+         /[\/\\:\x00-\x1f\x7f]/.test(name) || !/\.(py|zip|json|m3u8?|txt)$/i.test(name) || names.has(name)) return false;
+      if(!Number.isSafeInteger(f.size) || f.size <= 0 || f.size > 20 * 1024 * 1024) return false;
+      names.add(name); total += f.size;
+      return total <= 32 * 1024 * 1024;
+    });
+    if(!valid) return pairError(p, "文件清单无效，尚未导入。请核对收件箱并重新扫码。");
+    const active = pairBox.contains(document.activeElement);
+    p.close.textContent = "取消";
+    p.message.textContent = "收到 " + files.length + " 个文件，尚未导入。取消后文件仍留在收件箱。如需更改选择，请取消后重新扫码。";
+    p.content.innerHTML = '<ol class="pair-list">' + files.map(f => {
+      const original = typeof f.original === "string" && f.original.trim() ? f.original : f.name;
+      const saved = original !== f.name ? "（保存为 " + esc(f.name) + "）" : "";
+      return '<li' + (isTv() ? ' tabindex="0"' : "") + '><bdi>' + esc(original) + "</bdi>" + saved + " · " + (f.size < 1024 ? f.size + " B" : human(f.size)) + "</li>";
+    }).join("") + "</ol>";
+    const confirm = document.createElement("button");
+    confirm.id = "importPairConfirm"; confirm.type = "button"; confirm.className = "btn primary";
+    confirm.textContent = "确认导入本批";
+    p.close.after(confirm);
+    if(active){ p.close.focus(); p.close.scrollIntoView({block:"center"}); }
+    confirm.addEventListener("click", async () => {
+      if(!current(p) || p.submitted || !confirm.isConnected) return;
+      if(Date.now() >= p.expires){
+        confirm.remove();
+        p.close.focus();
+        return pairError(p, "本批已过期，尚未导入。请核对收件箱后重新扫码。");
+      }
+      p.submitted = true;
+      confirm.setAttribute("aria-disabled", "true");
+      confirm.setAttribute("aria-busy", "true");
+      confirm.textContent = "正在导入…";
+      p.close.textContent = "关闭";
+      p.message.textContent = "正在导入本批文件，关闭不会撤销已提交的请求。";
+      try{
+        const result = await api("/api/import-inbox", {only:Array.from(names), origin:"手机扫码上传"});
+        if(!current(p)) return;
+        const rs = result.results;
+        if(result.ok === false || !Array.isArray(rs) || !rs.length || rs.some(x => !x || !x.status)) throw new Error();
+        const counts = presetCounts(rs);
+        const failed = counts.failed + counts.skipped;
+        const status = failed ? (counts.ok ? "部分成功" : "未导入") : "处理完成";
+        p.message.className = failed ? "pair-error" : "pair-success";
+        p.message.textContent = status + "：" + presetCountText(counts, false) + (failed ? "。请核对已导入的源，修正失败项后重新上传。" : "。");
+        refreshSourceMeta();
+        autoCheck(rs, {resultBox:p.content, safeErrors:true, active:() => current(p)});
+      }catch(_){
+        pairError(p, "导入失败或结果未确认。请先核对源列表和收件箱，再重新扫码。");
+      }finally{
+        const focused = document.activeElement === confirm;
+        confirm.remove();
+        if(focused && current(p)) p.close.focus();
+      }
+    });
+  }
+  async function pollImportPair(p){
+    if(!current(p)) return;
+    let r;
+    try{ r = await api("/api/import-pair", {action:"status", id:p.id}); }
+    catch(_){
+      if(!current(p)) return;
+      p.message.textContent = "暂时无法读取手机提交状态，正在重试…";
+    }
+    if(!current(p)) return;
+    if(!r || r.status === "pending"){
+      if(Date.now() >= p.expires) return pairError(p, "等待超时，请重新扫码。");
+      if(r) p.message.textContent = p.waiting;
+      p.timer = setTimeout(() => pollImportPair(p), r ? 1500 : 2000);
       return;
     }
-    const parts = text.split(/\s+/).filter(Boolean);
-    const el = $("#impUrl");
-    if(el && parts.length){
-      const cur = String(el.value || "").trim();
-      el.value = cur ? cur + "\n" + parts.join("\n") : parts.join("\n");
-    }
-    if(box) box.innerHTML = '<div class="hint">已从手机收到 ' + parts.length + ' 个地址，已填入「统一地址导入」输入框。请检查后点“自动识别并导入”。</div>';
-    toast("已收到手机填写，已填入源地址");
-    const targetBtn = $("#impUrlGo");
-    if(targetBtn) setTimeout(() => targetBtn.focus({preventScroll:true}), 50);
+    if(r.status !== "done" || r.ok === false || r.kind !== p.kind) return pairError(p, "扫码已失效，请重新扫码。");
+    if(p.kind === "file") previewUpload(p, r.files);
+    else fillTargetField(p, r.text);
   }
-  async function pollImportPair(id, seq, targetId, kind){
-    if(seq !== importPairSeq) return;
-    try{
-      const r = await api("/api/import-pair", {action:"status", id});
-      if(seq !== importPairSeq) return;
-      if(r.status === "done"){
-        stopImportPair();
-        if((r.kind || kind) === "file" || Array.isArray(r.files)){
-          const files = r.files || [];
-          if(!files.length){ $("#importPairBox").innerHTML = '<div class="hint">手机没有选择文件。</div>'; return; }
-          try{
-            const imp = await api("/api/import-inbox", {only:files.map(f => f.name), origin:"手机扫码上传"});
-            const rs = imp.results || [];
-            if(rs.length) show(rs);
-            autoCheck(rs);
-            await refreshSourceMeta();
-            const ok = rs.filter(y => y.status === "imported" || y.status === "replaced").length;
-            const names = files.map(f => f.original || f.name).join("、");
-            $("#importPairBox").innerHTML = '<div class="hint">手机已上传 ' + files.length + ' 个文件（' + esc(names) + '），已导入：成功 ' + ok + ' 条，共 ' + rs.length + ' 条。</div>';
-            toast("手机文件已导入：" + ok + " 条", ok === 0);
-          }catch(e){
-            $("#importPairBox").innerHTML = '<div class="hint">手机文件已上传，但导入失败：' + esc(e.message) + '</div>';
-            toast("手机文件导入失败：" + e.message, true);
-          }
-          return;
-        }
-        handleTextPayload(String(r.text || "").trim(), targetId || null);
-        return;
-      }
-      if(r.status === "pending"){ importPairTimer = setTimeout(() => pollImportPair(id, seq, targetId, kind), 1500); return; }
-      $("#importPairBox").innerHTML = '<div class="hint">扫码已过期，请重新点扫码按钮。</div>';
-      importPairSeq++; importPairTimer = null;
-    }catch(e){
-      if(seq === importPairSeq) importPairTimer = setTimeout(() => pollImportPair(id, seq, targetId, kind), 2000);
+  async function startPair(opener, kind, field){
+    if(!pairBox.isConnected || location.hash !== pairRoute) return;
+    const previous = pair?.history;
+    stopImportPair(false);
+    const file = kind === "file";
+    const p = pair = {opener, kind, field, original:field?.value, history:previous};
+    pairBox.innerHTML = '<section class="card"><b></b><div id="importPairMsg" role="status">正在生成二维码…</div>' +
+      '<div class="pair-content"></div><div class="row pair-actions"><button class="btn ghost" id="importPairClose" type="button">收起二维码</button></div></section>';
+    p.message = $("#importPairMsg", pairBox);
+    p.content = $(".pair-content", pairBox);
+    p.close = $("#importPairClose", pairBox);
+    pairButton.dataset.tvDown = "#importPairClose";
+    p.close.addEventListener("click", () => closePair(p));
+    $("b", pairBox).textContent = file ? "手机扫码上传本地源" : "手机扫码填写：" + pairFieldLabels[field.id];
+    if(file && !pageRuntime.kind) await runtimeReady;
+    if(!current(p)) return;
+    if(file && pageRuntime.kind === "android" && !pageRuntime.tvMode){
+      stopImportPair(); pairBox.textContent = ""; $("#fileInput", root).click(); return;
     }
-  }
-  async function startTextPair(targetId){
-    stopImportPair();
-    const seq = ++importPairSeq;
-    const box = $("#importPairBox");
-    box.innerHTML = '<div class="hint">正在生成二维码…</div>';
-    try{ box.scrollIntoView({block:"start"}); }catch(_){}
+    if(!previous){
+      try{
+        p.history = "pair-" + Date.now();
+        history.pushState({...history.state, importPair:p.history}, "");
+      }catch(_){ p.history = null; }
+    }
+    p.close.focus();
     try{
       await ensureQrLib();
-      const st = await api("/api/import-pair", {action:"start", kind:"text"});
-      if(seq !== importPairSeq) return;
-      const label = targetId ? pairFieldLabels[targetId] : "";
+      if(!current(p)) return;
+      const st = await api("/api/import-pair", {action:"start", kind});
+      if(!current(p)) return;
+      if(!st.id || !/^https?:\/\//i.test(st.url) || (st.kind && st.kind !== kind)) throw new Error();
+      p.id = st.id; p.expires = Date.now() + 900000;
       const qr = window.qrcode(0, "M"); qr.addData(st.url); qr.make();
-      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>' + (targetId ? '手机扫码填写：' + esc(label) : '手机扫码填写源地址') + '</b>' +
-        '<button class="btn ghost sm" id="importPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
-        '<div class="hint">用手机扫下面的二维码 → ' + (targetId ? '粘贴源地址' : '粘贴源地址（每行一个）') + ' → 点“发送到设备”。' + (targetId ? '会填入“' + esc(label) + '”输入框。' : 'TV/电脑页面会自动填入。') + '</div>' +
-        '<div style="margin:8px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5,8) + '</div>' +
-        '<div class="hint" style="word-break:break-all">手机打不开相机时，可直接复制链接打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>' +
-        '<div id="importPairMsg" class="hint" style="margin-top:6px">等待手机填写…（二维码 15 分钟内有效）</div></div>';
-      $("#importPairClose").addEventListener("click", () => { stopImportPair(); box.innerHTML = ""; });
-      pollImportPair(st.id, seq, targetId || null, "text");
-    }catch(e){ box.innerHTML = '<div class="hint">生成二维码失败：' + esc(e.message) + '</div>'; }
+      p.waiting = file ? "等待手机上传，文件先存到收件箱，确认后才会导入。" : "等待手机填写，发送后仅回填地址。";
+      p.message.textContent = p.waiting;
+      p.content.innerHTML = '<div class="pair-code">' + qr.createImgTag(5,8) + '</div>' +
+        '<div class="hint">二维码 15 分钟内有效，也可在手机打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>';
+      if(document.activeElement === p.close) pairBox.scrollIntoView({block:"center"});
+      pollImportPair(p);
+    }catch(_){ pairError(p, "生成二维码失败，请重新扫码。"); }
   }
-  async function startUploadPair(){
-    stopImportPair();
-    const seq = ++importPairSeq;
-    const box = $("#importPairBox");
-    box.innerHTML = '<div class="hint">正在准备手机上传二维码…</div>';
-    try{ box.scrollIntoView({block:"start"}); }catch(_){}
-    try{
-      await ensureQrLib();
-      const st = await api("/api/import-pair", {action:"start", kind:"file"});
-      if(seq !== importPairSeq) return;
-      const qr = window.qrcode(0, "M"); qr.addData(st.url); qr.make();
-      box.innerHTML = '<div class="card"><div class="row" style="align-items:center"><b>手机扫码上传本地源</b>' +
-        '<button class="btn ghost sm" id="importPairClose" type="button" style="margin-left:auto">收起二维码</button></div>' +
-        '<div class="hint">手机扫码 → 从手机文件管理器选择已下载的源文件 → 点“上传到设备”。上传完成后 TV 会自动导入这些文件。</div>' +
-        '<div style="margin:8px 0;background:white;display:inline-block;padding:6px;border-radius:8px">' + qr.createImgTag(5,8) + '</div>' +
-        '<div class="hint" style="word-break:break-all">手机打不开相机时，可直接复制链接打开：<a href="' + esc(st.url) + '" target="_blank" rel="noopener">' + esc(st.url) + '</a></div>' +
-        '<div id="importPairMsg" class="hint" style="margin-top:6px">等待手机上传源文件…（二维码 15 分钟内有效）</div></div>';
-      $("#importPairClose").addEventListener("click", () => { stopImportPair(); box.innerHTML = ""; });
-      pollImportPair(st.id, seq, null, "file");
-    }catch(e){ box.innerHTML = '<div class="hint">生成上传二维码失败：' + esc(e.message) + '</div>'; }
-  }
-  $("#importPairBtn").addEventListener("click", () => startTextPair(null));
-  document.querySelectorAll("[data-scan-target]").forEach(b => b.addEventListener("click", () => startTextPair(b.dataset.scanTarget)));
+  pairButton.addEventListener("click", e => startPair(e.currentTarget, "text", $("#impUrl", root)));
+  root.querySelectorAll("[data-scan-target]").forEach(b => b.addEventListener("click", () => startPair(b, "text", $("#" + b.dataset.scanTarget, root))));
   let pageRuntime = {};
   const runtimeReady = api("/api/runtime").then(rt => {
     pageRuntime = rt || {};
-    const ub = $("#importPhoneUploadBtn");
-    if(ub && pageRuntime.kind === "android" && !pageRuntime.tvMode) ub.textContent = "📂 打开手机文件管理器上传";
-    return pageRuntime;
-  }).catch(() => pageRuntime);
-  $("#importPhoneUploadBtn").addEventListener("click", async () => {
-    if(!pageRuntime.kind) await runtimeReady;
-    if(pageRuntime.kind === "android" && !pageRuntime.tvMode){ $("#fileInput").click(); return; }
-    startUploadPair();
-  });
+    if(pairBox.isConnected && pageRuntime.kind === "android" && !pageRuntime.tvMode){
+      $("#importPhoneUploadBtn", root).textContent = "📂 打开手机文件管理器上传";
+    }
+  }).catch(() => {});
+  function startUploadPair(e){ startPair(e.currentTarget, "file"); }
+  $("#importPhoneUploadBtn").addEventListener("click", startUploadPair);
 
   function monitorTypeLabel(k){ return ({py:"Python",js:"JS",cms:"CMS",jar:"JAR / csp_",conflux:"Conflux",other:"其他"})[k] || k || "其他"; }
   function monitorShort(v, n){ v=String(v||""); return v.length>n ? v.slice(0,n)+"…" : v; }
@@ -417,10 +503,16 @@ export default async function importPage(root){
   });
   // TV 运行时可能晚于页面加载；类变化时重新应用分页显隐。
   const presetTvObserver = new MutationObserver(() => {
-    if(!presetList.isConnected){ presetTvObserver.disconnect(); return; }
+    if(!presetList.isConnected){ leaveImport(); return; }
     if(isTv()) applyPresetPage();
   });
   presetTvObserver.observe(document.documentElement, {attributes:true, attributeFilter:["class"]});
+  presetTvObserver.observe(root, {childList:true});
+  if(root !== $("#page") && $("#page")) presetTvObserver.observe($("#page"), {childList:true});
+  window.addEventListener("hashchange", leaveImport);
+  window.addEventListener("pagehide", leaveImport);
+  window.addEventListener("popstate", backPair);
+  document.addEventListener("keydown", escapePair);
   function syncPresetAll(){
     const boxes = presetBoxes(); const all = boxes.length > 0 && boxes.every(x => x.checked);
     presetAll.textContent = all ? "取消全选" : "全选";
@@ -467,6 +559,7 @@ export default async function importPage(root){
   const progressText = $("#presetProgressText"), presetMsg = $("#presetMsg");
   const presetRun = $("#presetRun");
   if(presetBatch){
+    if(presetBatch.running) trackElapsed(presetBatch);
     renderPresetBatch(presetBatch, true);
     updatePresetTime(presetBatch);
   }
@@ -484,6 +577,14 @@ export default async function importPage(root){
     return items.length ? items.map(item => presetResult(item, name)) :
       [{file:name, status:"skipped", reason:"接口没有返回可导入的内容"}];
   }
+  // 批量导入可跨标签继续，只有当前挂载的视图需要计时。
+  function trackElapsed(batch){
+    clearInterval(elapsedTimer);
+    elapsedTimer = setInterval(() => {
+      if(!batch.running || !presetList.isConnected){ clearInterval(elapsedTimer); return; }
+      updatePresetTime(batch);
+    }, 1000);
+  }
   presetImport.addEventListener("click", async () => {
     if(presetImport.disabled || presetBatch?.running) return;
     const boxes = presetBoxes();
@@ -498,10 +599,9 @@ export default async function importPage(root){
     const batch = {ids, done:0, running:true, started:0, message:"", logs:[], logCount:0};
     presetBatch = batch;
     const results = [];
-    let timer;
     try{
       renderPresetBatch(batch, true);
-      timer = setInterval(() => updatePresetTime(batch), 1000);
+      trackElapsed(batch);
       for(let i=0; i<rows.length; i++){
         const {row, name} = rows[i];
         const prefix = (i+1) + "/" + rows.length + " " + name + "：";
@@ -528,7 +628,7 @@ export default async function importPage(root){
     }catch(_){
       batch.message = "导入中断，已处理 " + batch.done + " / " + rows.length + " 个接口。请先核对已导入的源再重试。";
     }finally{
-      clearInterval(timer);
+      clearInterval(elapsedTimer);
       batch.running = false;
       lockPresets(false);
       const elapsed = $("#presetElapsed");
@@ -566,10 +666,12 @@ export default async function importPage(root){
   }
   function setInboxHint(){
     api("/api/runtime").then(rt => {
+      if(!pairBox.isConnected) return;
       const hint = $("#inboxHint"); if(!hint) return;
       const p = (rt && (rt.inboxRel || rt.inbox)) || "data/inbox";
       hint.innerHTML = '收件箱是<b>当前服务端上的一个文件夹</b>（不是邮箱）：<code>' + esc(p) + '</code>（相对数据根目录 ROOT，路径随系统自动解析，不依赖绝对目录）。把 .py / .zip / .json / .m3u / .txt 放进去后，点「从收件箱导入」即可；当前环境：' + esc(rt.label || "-") + '。<br>手机 / 平板 / TV 建议直接用上方「点击选择」，支持多选或多次追加。';
     }).catch(() => {
+      if(!pairBox.isConnected) return;
       const hint = $("#inboxHint"); if(hint) hint.textContent = "收件箱是当前服务端上的一个文件夹（不是邮箱）；目录显示需要连接服务器。";
     });
   }
@@ -673,18 +775,27 @@ export default async function importPage(root){
     finally{ if(btn) btn.disabled=false; }
   }
   $("#impUrlGo").addEventListener("click", autoImportUrls);
-  $("#impInbox").addEventListener("click", async () => {
-    try{ const r = await api("/api/import-inbox", { origin: "收件箱" }); show(r.results || []); autoCheck(r.results || []); }
-    catch(e){ toast(e.message, true); }
+  $("#impInbox").addEventListener("click", async e => {
+    if(pair?.kind === "file") return toast("请先在扫码预览中确认或关闭本批文件。", true);
+    const btn = e.currentTarget;
+    if(btn.disabled || !confirm("将导入整个收件箱，包括已取消扫码但留在收件箱的文件。确定继续？")) return;
+    btn.disabled = true;
+    try{
+      const r = await api("/api/import-inbox", { origin: "收件箱" });
+      if(!btn.isConnected) return;
+      show(r.results || []); autoCheck(r.results || []);
+    }catch(_){ if(btn.isConnected) toast("收件箱导入失败，请核对源列表后重试。", true); }
+    finally{ btn.disabled = false; }
   });
 
-  async function autoCheck(results, {resultBox = $("#impResult"), safeErrors = false} = {}){
+  async function autoCheck(results, {resultBox = $("#impResult"), safeErrors = false, active = () => true} = {}){
     if(!results || !results.length) return;
     if(!$("#impAuto") || !$("#impAuto").checked) return;
     const keys = [...new Set(results.filter(x => x.status === "imported" || x.status === "replaced").map(x => x.key).filter(Boolean))];
     if(!keys.length) return;
     try{
       const [h, rt] = await Promise.all([api("/api/health/summary"), api("/api/runtime")]);
+      if(!active()) return;
       const info = {}; (h.items || []).forEach(x => { info[x.key] = x; });
       const caps = rt.capabilities || {};
       const cmsKeys = keys.filter(k => (info[k] || {}).sourceType === "cms" && caps.cmsDirect);
@@ -692,8 +803,9 @@ export default async function importPage(root){
       const jsKeys = keys.filter(k => (info[k] || {}).sourceType === "js" && caps.nodeRunner);
       let started = 0;
       if(cmsKeys.length){ try{ const r = await api("/api/cms-scan", {keys:cmsKeys}); if(r.started) started += cmsKeys.length; }catch(e){} }
-      if(jsKeys.length){ try{ const r = await api("/api/js/scan", {keys:jsKeys, promote:false, demote_bad:false}); if(r.ok) started += jsKeys.length; }catch(e){} }
-      if(pyKeys.length){ try{ const r = await api("/api/stage", {action:"check", keys:pyKeys}); if(r.started) started += pyKeys.length; }catch(e){} }
+      if(active() && jsKeys.length){ try{ const r = await api("/api/js/scan", {keys:jsKeys, promote:false, demote_bad:false}); if(r.ok) started += jsKeys.length; }catch(e){} }
+      if(active() && pyKeys.length){ try{ const r = await api("/api/stage", {action:"check", keys:pyKeys}); if(r.started) started += pyKeys.length; }catch(e){} }
+      if(!active()) return;
       const other = keys.length - cmsKeys.length - pyKeys.length - jsKeys.length;
       if(started){
         const box = resultBox;
@@ -702,7 +814,7 @@ export default async function importPage(root){
       }else if(keys.length){
         toast("本次新增源暂不支持自动检测：" + (other || keys.length) + " 个，可用本机实播/客户端验证", false);
       }
-    }catch(e){ toast(safeErrors ? "未能启动自动检测，请稍后到检测中心重试" : "自动检测失败：" + e.message, true); }
+    }catch(e){ if(active()) toast(safeErrors ? "未能启动自动检测，请稍后到检测中心重试" : "自动检测失败：" + e.message, true); }
   }
 
   const jsFile = $("#jsFile");

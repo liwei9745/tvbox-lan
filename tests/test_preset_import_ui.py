@@ -25,6 +25,7 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <link rel="stylesheet" href="/assets/pages.css">
 <main id="page"></main>
 <script>
+window.qrcode = () => ({addData(){}, make(){}, createImgTag(){return "";}});
 window.pending = [];
 window.requests = [];
 window.metaRefreshes = 0;
@@ -36,7 +37,8 @@ window.fetch = async (path, opt) => {
   if (path === "/api/runtime") return Response.json({kind:"test", capabilities:{nodeRunner:true}});
   if (path === "/api/health/summary") return Response.json({items:[{key:"saved-js", sourceType:"js"}]});
   if (path === "/api/js/scan") return Response.json({ok:true});
-  if (path === "/api/import-js" || path === "/api/import-url" || path === "/api/import-preset") {
+  if (path === "/api/import-pair" || path === "/api/import-inbox" ||
+      path === "/api/import-js" || path === "/api/import-url" || path === "/api/import-preset") {
     return new Promise(resolve => pending.push((data, status) => resolve(Response.json(data, {status}))));
   }
   throw Error("Unexpected mock path: " + path);
@@ -45,6 +47,7 @@ window.fetch = async (path, opt) => {
 <script type="module">
   import importPage from "/assets/pages/import.js";
   importPage(document.querySelector("#page"));
+  window.remount = () => importPage(document.querySelector("#page"));
 </script>"""
 
 
@@ -102,6 +105,114 @@ class PresetImportUiTests(unittest.TestCase):
     def release(page, data, status=200):
         page.wait_for_function("pending.length === 1")
         page.evaluate("([data, status]) => pending.shift()(data, status)", [data, status])
+
+    def upload(self, page, files):
+        page.click("#importPhoneUploadBtn")
+        self.release(page, {"id": "batch", "kind": "file", "url": ORIGIN + "/import-upload?id=batch"})
+        self.release(page, {"status": "done", "kind": "file", "files": files})
+
+    def test_phone_file_confirm_only_saved_names_once(self):
+        page = self.page([])
+        files = [{"original": "<img>.json", "name": "saved-1.json", "size": 42},
+                 {"original": "test.py", "name": "saved-2.py", "size": 2048}]
+        self.upload(page, files)
+        box = page.locator("#importPairBox")
+        expect(box).to_contain_text("尚未导入")
+        expect(box).to_contain_text("<img>.json")
+        expect(box.locator("img")).to_have_count(0)
+        expect(box).to_contain_text("42 B")
+        expect(box).to_contain_text("2 个文件")
+        self.assertFalse(page.evaluate("requests.some(r => /import-inbox|scan/.test(r.path))"))
+        page.eval_on_selector("#importPairConfirm", "b => { b.click(); b.click(); }")
+        expect(box).to_contain_text("正在导入")
+        self.assertEqual(page.evaluate("requests.filter(r=>r.path==='/api/import-inbox').map(r=>r.body)"),
+                         [{"origin": "手机扫码上传", "only": ["saved-1.json", "saved-2.py"]}])
+        self.release(page, {"results": [{"status": "imported", "key": "saved-js"},
+                                        {"status": "invalid", "reason": SECRET_URL}]})
+        expect(box).to_contain_text("部分成功")
+        expect(box).to_contain_text("失败 1")
+        self.assertNotIn("secret-token", page.inner_text("body"))
+        self.assertEqual(page.evaluate("requests.filter(r=>r.path==='/api/js/scan').length"), 1)
+
+    def test_phone_rejects_invalid_batches_and_cancelled_confirm(self):
+        page = self.page([])
+        good = {"name": "saved.json", "size": 10}
+        for batch in (None, [], [None], [good, good], [good, {}], [{"name": "../path.json", "size": 1}],
+                      [{"name": " ", "size": 10}], [{"name": "saved.json", "size": 0}]):
+            self.upload(page, batch)
+            expect(page.locator("#importPairBox")).to_contain_text("清单无效")
+            expect(page.locator("#importPairConfirm")).to_have_count(0)
+        self.upload(page, [good])
+        page.evaluate("window.oldConfirm = document.querySelector('#importPairConfirm')")
+        page.click("#importPairClose")
+        expect(page.locator("#importPairBox")).to_contain_text("收件箱")
+        expect(page.locator("#importPhoneUploadBtn")).to_be_focused()
+        page.evaluate("oldConfirm.click()")
+        self.assertFalse(page.evaluate("requests.some(r=>/import-inbox|scan/.test(r.path))"))
+
+    def test_phone_late_start_poll_confirm_and_changed_input(self):
+        page = self.page([])
+        start = {"id": "x", "url": ORIGIN + "/import-pair?id=x"}
+        page.click("#importPairBtn")
+        page.wait_for_function("pending.length === 1")
+        page.keyboard.press("Escape")
+        self.release(page, start)
+        self.assertEqual(page.evaluate("pending.length"), 0)
+        page.click("#importPairBtn")
+        self.release(page, start)
+        page.fill("#impUrl", "new value")
+        self.release(page, {"kind": "text", "status": "done", "text": "old"})
+        expect(page.locator("#impUrl")).to_have_value("new value")
+        page.click("#importPairBtn")
+        self.release(page, start)
+        page.wait_for_function("pending.length === 1", timeout=3000)
+        page.evaluate("remount()")
+        page.fill("#impUrl", "next page")
+        self.release(page, {"kind": "text", "status": "done", "text": "late"})
+        expect(page.locator("#impUrl")).to_have_value("next page")
+        self.upload(page, [{"name": "saved.json", "size": 10}])
+        page.click("#importPairConfirm")
+        page.evaluate("remount()")
+        self.release(page, {"results": [{"status": "imported", "key": "saved-js"}]})
+        expect(page.locator("#importPairBox")).to_be_empty()
+        self.assertFalse(page.evaluate("requests.some(r=>/summary|scan/.test(r.path))"))
+        self.assertEqual(page.evaluate("metaRefreshes"), 0)
+
+    def test_phone_pending_timer_and_observer_dispose_on_same_tab_reentry(self):
+        page = self.page([])
+        page.evaluate("""() => {
+            const timeout = window.setTimeout, cancel = window.clearTimeout;
+            const disconnect = MutationObserver.prototype.disconnect;
+            window.removed = 0; window.cleared = false;
+            MutationObserver.prototype.disconnect = function(){ removed++; return disconnect.call(this); };
+            window.setTimeout = (fn, ms, ...args) => {
+                const id = timeout(fn, ms, ...args);
+                if(ms === 1500) window.pollTimer = id;
+                return id;
+            };
+            window.clearTimeout = id => {
+                if(id && id === window.pollTimer) window.cleared = true;
+                cancel(id);
+            };
+        }""")
+        page.click("#importPhoneUploadBtn")
+        self.release(page, {"id": "batch", "url": ORIGIN + "/import-upload?id=batch"})
+        self.release(page, {"status": "pending"})
+        page.wait_for_function("!!window.pollTimer", timeout=3000)
+        page.evaluate("remount()")
+        page.wait_for_function("cleared && removed > 0", timeout=3000)
+        self.assertEqual(page.evaluate("requests.filter(r => r.path === '/api/import-pair').length"), 2)
+
+    def test_phone_failed_confirm_has_no_retry_or_sensitive_output(self):
+        page = self.page([])
+        self.upload(page, [{"name": "saved.json", "size": 42}])
+        page.click("#importPairConfirm")
+        self.release(page, {"error": SECRET_URL}, 409)
+        expect(page.locator("#importPairBox")).to_contain_text("导入失败")
+        expect(page.locator("#importPairConfirm")).to_have_count(0)
+        expect(page.locator("#importPairClose")).to_be_focused()
+        self.assertNotIn("secret-token", page.inner_text("body"))
+        self.assertFalse(page.evaluate("requests.some(r=>/summary|scan/.test(r.path))"))
 
     def test_progress_tracks_request_settlement_and_sanitizes_outcomes(self):
         presets = [

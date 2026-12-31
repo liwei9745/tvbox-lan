@@ -29,7 +29,8 @@ function ensureQrLib(){
 
 export default async function backupPage(root, tvReady){
   root.innerHTML = '<div id="cZip"></div><div id="cDav"></div><div id="cSync"></div>' +
-    '<div class="settings-grid"><div id="cVersions"></div><div id="cFiles"></div></div>';
+    '<div class="settings-grid backup-tables"><div id="cVersions"></div><div id="cFiles"></div></div>';
+  const zipPanel = $("#cZip");
 
   let zipData = null, zipInfo = null;
   const isTv = () => document.documentElement.classList.contains("tv-mode");
@@ -51,6 +52,7 @@ export default async function backupPage(root, tvReady){
     const gr = await api("/api/backup/groups");
     GROUP_LIST = gr.groups || [];
   }catch(e){}
+  if(!zipPanel.isConnected) return;
   if(!GROUP_LIST.length){
     GROUP_LIST = [
       {id:"sites", name:"源配置", desc:"data/sites.json"},
@@ -197,8 +199,11 @@ export default async function backupPage(root, tvReady){
     '<div id="davListBox" style="margin-top:8px"></div>');
 
   await load();
+  if(!zipPanel.isConnected) return;
   await loadDavConfig();
+  if(!zipPanel.isConnected) return;
   await loadSyncBackups();
+  if(!zipPanel.isConnected) return;
 
   function checkedGroups(){
     return Array.from(document.querySelectorAll("[data-bk-grp]:checked")).map(x => x.dataset.bkGrp);
@@ -268,10 +273,11 @@ export default async function backupPage(root, tvReady){
     try{ versions = (await api("/api/versions")).items || []; }catch(e){}
     try{ backups = ((await api("/api/settings")).maintenance || {}).backups || []; }catch(e){}
 
+    if(!zipPanel.isConnected) return;
     $("#cVersions").innerHTML = card("发布版本",
       '<div class="row" style="gap:6px">' + tag("共 " + versions.length + " 个快照") +
         '<span style="margin-left:auto"></span>' +
-        '<a class="btn ghost sm" href="/api/export?fmt=zip">导出 zip</a></div>' +
+        '<a class="btn ghost sm" id="expZip" href="/api/export?fmt=zip" data-tv-down="#btnExp">导出 zip</a></div>' +
       '<div class="row" style="margin-top:10px;gap:6px">' +
         '<span class="hint">单格式导出：</span>' +
         '<select id="expFmt" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)">' +
@@ -280,7 +286,7 @@ export default async function backupPage(root, tvReady){
           '<option value="tgyy">tgyy.json</option><option value="catvod">catvod.json</option>' +
           '<option value="m3u">live.m3u</option><option value="txt">live.txt</option>' +
         '</select>' +
-        '<button class="btn ghost sm" id="btnExp">下载</button></div>' +
+        '<button class="btn ghost sm" id="btnExp" data-tv-up="#expZip" data-tv-down="#vPager [data-page]">下载</button></div>' +
       pagerHtml("vPager", "vRange", "发布版本翻页", "#vBody [data-rb]", "#btnExp") +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>版本</th><th>标签</th><th>时间</th><th>站数</th><th>大小</th><th>操作</th></tr></thead><tbody id="vBody"></tbody></table></div>' +
@@ -288,7 +294,7 @@ export default async function backupPage(root, tvReady){
 
     $("#cFiles").innerHTML = card("数据备份（自动 JSON）",
       '<div class="row" style="gap:6px">' + tag("共 " + backups.length + " 份") +
-        '<span style="margin-left:auto"></span><button class="btn primary sm" id="bkNow">立即备份</button></div>' +
+        '<span style="margin-left:auto"></span><button class="btn primary sm" id="bkNow" data-tv-down="#bPager [data-page]">立即备份</button></div>' +
       pagerHtml("bPager", "bRange", "数据备份翻页", "#bBody [data-restore]", "#bkNow") +
       '<div class="scroll" style="overflow:auto;max-height:44vh;margin-top:10px">' +
         '<table class="tbl"><thead><tr><th>文件</th><th>操作</th></tr></thead><tbody id="bBody"></tbody></table></div>' +
@@ -296,6 +302,7 @@ export default async function backupPage(root, tvReady){
 
     renderVersions();
     renderBackups();
+    if(!versions.length) $("#btnExp").dataset.tvDown = "#bkNow";
     $("#btnExp").addEventListener("click", () => { location.href = "/api/export?fmt=" + $("#expFmt").value; });
     $("#bkNow").addEventListener("click", async () => {
       try{ const r = await api("/api/backup", {}); toast("已备份 " + (r.name || "")); load(); }
@@ -417,8 +424,8 @@ export default async function backupPage(root, tvReady){
   async function loadDavConfig(){
     try{
       const r = await api("/api/backup/webdav");
-      fillDavConfig(r.config || {});
-    }catch(e){ $("#davMsg").textContent = "WebDAV 配置读取失败：" + e.message; }
+      if(zipPanel.isConnected) fillDavConfig(r.config || {});
+    }catch(e){ if(zipPanel.isConnected) $("#davMsg").textContent = "WebDAV 配置读取失败：" + e.message; }
   }
   function davMsg(s, bad){
     $("#davMsg").textContent = s || "";
@@ -482,11 +489,25 @@ export default async function backupPage(root, tvReady){
     }catch(e){ davMsg("上传失败：" + e.message, true); }
   });
 
-  let pairTimer = null;
+  let pairTimer = null, pairSeq = 0;
+  function stopPair(){
+    pairSeq++;
+    clearTimeout(pairTimer);
+    pairTimer = null;
+  }
+  function leaveBackup(){
+    stopPair();
+    window.removeEventListener("hashchange", leaveBackup);
+    window.removeEventListener("pagehide", leaveBackup);
+  }
+  window.addEventListener("hashchange", leaveBackup);
+  window.addEventListener("pagehide", leaveBackup);
+  const validPair = seq => zipPanel.isConnected && seq === pairSeq;
   async function awaitPair(pid, seq){
+    if(!validPair(seq)) return;
     try{
       const r = await api("/api/backup/webdav/pair", { action:"status", id:pid });
-      if(!document.body.contains($("#davPairBox"))) return;
+      if(!validPair(seq)) return;
       if(r.status === "done"){
         fillDavConfig(r.config || {});
         $("#davPairMsg").textContent = "已收到手机填写，WebDAV 配置已保存。";
@@ -495,13 +516,17 @@ export default async function backupPage(root, tvReady){
       }
       if(r.status === "pending"){ pairTimer = setTimeout(() => awaitPair(pid, seq), 1500); return; }
       $("#davPairMsg").textContent = "扫码配对已过期，请重新点击「手机扫码填写」。";
-    }catch(e){ pairTimer = setTimeout(() => awaitPair(pid, seq), 2000); }
+    }catch(e){ if(validPair(seq)) pairTimer = setTimeout(() => awaitPair(pid, seq), 2000); }
   }
   $("#davPairBtn").addEventListener("click", async () => {
-    if(pairTimer) clearTimeout(pairTimer);
+    stopPair();
+    const seq = pairSeq;
+    $("#davPairBox").textContent = "正在生成二维码…";
     try{
       await ensureQrLib();
+      if(!validPair(seq)) return;
       const st = await api("/api/backup/webdav/pair", { action:"start" });
+      if(!validPair(seq)) return;
       const qr = window.qrcode(0, "M");
       qr.addData(st.url); qr.make();
       $("#davPairBox").innerHTML = '<div class="card flat">' +
@@ -513,12 +538,13 @@ export default async function backupPage(root, tvReady){
         '<div id="davPairMsg" class="hint" style="margin-top:6px">等待手机填写…（二维码 15 分钟内有效）</div>' +
       '</div>';
       $("#davPairClose").addEventListener("click", () => {
-        if(pairTimer) clearTimeout(pairTimer);
-        pairTimer = null;
+        if(!validPair(seq)) return;
+        stopPair();
+        $("#davPairBtn").focus();
         $("#davPairBox").innerHTML = '';
       });
-      awaitPair(st.id, st.id);
-    }catch(e){ $("#davPairBox").textContent = "生成二维码失败：" + e.message; }
+      awaitPair(st.id, seq);
+    }catch(e){ if(validPair(seq)) $("#davPairBox").textContent = "生成二维码失败，请重新扫码。"; }
   });
-  if(!isTv()) tvReady?.then(() => { if(isTv()){ renderVersions(); renderBackups(); } });
+  if(!isTv()) tvReady?.then(() => { if(zipPanel.isConnected && isTv()){ renderVersions(); renderBackups(); } });
 }

@@ -52,6 +52,16 @@ class DiagnosticsReportTests(unittest.TestCase):
         self.assertIn("未访问真实源或外部探针", report["text"])
         self.assertEqual(ready.call_args.args[0], self.m.PLAYER_INTERNAL)
 
+    def test_blank_and_duplicate_counts_are_disjoint(self):
+        for keys, invalid, empty, duplicates in ((["", "  ", "a", " a "], 0, 2, 1),
+                                                 ([None, "", "a", "a", "a", "b", "b"], 2, 2, 3),
+                                                 ([], 2, 0, 0), ([], 0, 0, 0)):
+            sites = [{"key": k, "api": "x"} for k in keys] + [None] * invalid
+            with self.subTest(keys=keys, invalid=invalid):
+                report, _ = self.report(sites=sites)
+                self.assertEqual(report["sources"], {"total": len(keys), "missingApi": 0,
+                    "emptyKeys": empty, "duplicateKeys": duplicates, "invalidEntries": invalid})
+
     def test_warnings_are_counted_and_preserve_safe_fixed_reasons(self):
         report, _ = self.report(sites=[
             {"key": "dup", "api": "./a.py"}, {"key": "dup", "api": ""}, "not-an-object", 42], player=False,

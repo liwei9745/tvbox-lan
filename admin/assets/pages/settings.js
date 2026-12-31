@@ -38,8 +38,12 @@ function nodeStartupLabel(mode){
   return mode === "eager" ? "随服务启动" : mode === "on-demand" ? "按需启动" : "暂不可读";
 }
 
-let dataDirPollTimer = null;
-function stopDataDirPoll(){ if(dataDirPollTimer){ clearTimeout(dataDirPollTimer); dataDirPollTimer = null; } }
+let dataDirPollTimer = null, dataDirEpoch = 0;
+function stopDataDirPoll(){
+  dataDirEpoch++;
+  clearTimeout(dataDirPollTimer);
+  dataDirPollTimer = null;
+}
 async function fetchDataLocation(){
   const r = await fetch("/api/data-location", { cache: "no-store" });
   const j = await r.json().catch(() => ({ error: "响应不是 JSON" }));
@@ -177,9 +181,11 @@ function dataDirCardHtml(dl){
 }
 function startDataDirPoll(){
   stopDataDirPoll();
+  const epoch = dataDirEpoch;
   const tick = async () => {
     try{
       const dl = await fetchDataLocation();
+      if(epoch !== dataDirEpoch) return;
       const m = dl.migration || {};
       if(m.state === "running"){
         dataDirShow("正在迁移：" + (m.phase || "复制中") + " · " + (m.files || 0) + "/" + (m.totalFiles || 0) + " 个文件 · " + (m.percent || 0) + "%（" + dataDirFmtSize(m.bytes) + " / " + dataDirFmtSize(m.totalBytes) + "）");
@@ -204,13 +210,14 @@ function startDataDirPoll(){
       }
       dataDirPollTimer = setTimeout(tick, 1000);
     }catch(e){
-      dataDirPollTimer = setTimeout(tick, 1200);
+      if(epoch === dataDirEpoch) dataDirPollTimer = setTimeout(tick, 1200);
     }
   };
   tick();
 }
 function waitDataDirRestart(){
   stopDataDirPoll();
+  const epoch = dataDirEpoch;
   const started = Date.now();
   let sawDown = false;
   let n = 0;
@@ -218,6 +225,7 @@ function waitDataDirRestart(){
     n++;
     try{
       const dl = await fetchDataLocation();
+      if(epoch !== dataDirEpoch) return;
       const m = dl.migration || {};
       const rs = String(m.restart || "");
       if(rs === "manual" || rs.indexOf("手动") === 0){
@@ -226,10 +234,10 @@ function waitDataDirRestart(){
       }
       if(dl && dl.ok && (sawDown || Date.now() - started > 4500)){
         dataDirShow("服务已就绪，正在刷新页面…");
-        setTimeout(() => location.reload(), 600);
+        dataDirPollTimer = setTimeout(() => location.reload(), 600);
         return;
       }
-    }catch(e){ sawDown = true; }
+    }catch(e){ if(epoch !== dataDirEpoch) return; sawDown = true; }
     if(n > 90){
       dataDirShow("服务未在预期时间内恢复，请手动重启（桌面版：关闭后重新打开；独立版：关闭窗口后重新运行）。", true);
       return;
@@ -254,6 +262,17 @@ export default async function settingsPage(root){
       '<div class="set-group" data-g="diag"><div id="cDiagnostics"></div></div>' +
       '<div class="set-group" data-g="maint"><div id="cService"></div><div id="cDataDir"></div><div id="cMaint"></div></div>' +
     "</div>";
+  const grid = $("#setGrid", root);
+  let qrTimer = null;
+  function leaveSettings(){
+    clearInterval(svTimer);
+    clearInterval(qrTimer);
+    stopDataDirPoll();
+    window.removeEventListener("hashchange", leaveSettings);
+    window.removeEventListener("pagehide", leaveSettings);
+  }
+  window.addEventListener("hashchange", leaveSettings);
+  window.addEventListener("pagehide", leaveSettings);
   function applySetTab(id){
     const q = new URLSearchParams((location.hash.split("?")[1] || ""));
     q.set("tab", id);
@@ -274,13 +293,18 @@ export default async function settingsPage(root){
   async function renderDiagnostics(){
     const box = $("#cDiagnostics");
     if(!box || box.dataset.loading === "1") return;
-    const restoreFocus = !!(document.activeElement && document.activeElement.id === "btnRefreshDiag");
+    const previous = $("#btnRefreshDiag", box);
+    if(previous) previous.setAttribute("aria-busy", "true");
+    const copy = $("#btnCopyDiag", box);
+    if(copy) copy.disabled = true;
+    let restoreFocus = false;
     box.dataset.loading = "1";
     const oldMsg = $("#diagMsg"); if(oldMsg) oldMsg.textContent = "读取中…";
-    if(!box.querySelector(".diag-report")) box.innerHTML = card("状态诊断", '<div class="hint" role="status">读取中…</div>');
+    if(!previous) box.innerHTML = card("状态诊断", '<div class="hint" role="status">读取中…</div>');
     let report = null;
     try{
       const data = await api("/api/diagnostics");
+      if(!box.isConnected) return;
       if(!data || typeof data !== "object" || !Array.isArray(data.checks) || data.checks.some(c => !c || typeof c !== "object") || typeof data.text !== "string" || !data.text.trim()){
         throw new Error("invalid diagnostics response");
       }
@@ -289,6 +313,7 @@ export default async function settingsPage(root){
           '<span class="row" style="gap:8px;flex-wrap:wrap">' + tag(diagBadge(c.status), diagTone(c.status)) + '<b>' + esc(c.title || "") + '</b></span>' +
           '<span class="hint" style="flex:1;min-width:180px;text-align:right">' + esc(c.detail || "") + '</span>' +
         '</div>').join("");
+      restoreFocus = document.activeElement === previous;
       box.innerHTML = card("状态诊断",
         '<div class="row" style="gap:8px;flex-wrap:wrap">' + tag(diagBadge(data.summary?.status), diagTone(data.summary?.status)) +
           tag("运行端 " + (data.runtime?.label || data.runtime?.kind || "未知")) + tag("源 " + (data.sources?.total || 0)) + '</div>' +
@@ -300,17 +325,20 @@ export default async function settingsPage(root){
         '<div id="diagMsg" class="hint" role="status" style="margin-top:8px"></div>');
       report = data;
     }catch(_){
-      box.innerHTML = card("状态诊断", '<div class="hint" style="color:var(--bad)">诊断摘要暂不可用，请稍后重试或查看运行日志。</div><div class="row" style="margin-top:12px"><button class="btn ghost" id="btnRefreshDiag" type="button">重新诊断</button></div>');
+      if(!box.isConnected) return;
+      restoreFocus = document.activeElement === previous;
+      box.innerHTML = card("状态诊断", '<div class="hint" id="diagMsg" role="status" style="color:var(--bad)">诊断摘要暂不可用，请稍后重试或查看运行日志。</div><div class="row" style="margin-top:12px"><button class="btn ghost" id="btnRefreshDiag" type="button">重新诊断</button></div>');
     }finally{
       delete box.dataset.loading;
-      const refresh = $("#btnRefreshDiag");
+      const refresh = box.isConnected && $("#btnRefreshDiag", box);
       if(refresh){
         refresh.addEventListener("click", () => renderDiagnostics());
-        if(restoreFocus) requestAnimationFrame(() => { try{ refresh.focus({preventScroll:true}); }catch(_){} });
+        if(restoreFocus) refresh.focus();
       }
     }
     if(!report) return;
-    $("#btnCopyDiag")?.addEventListener("click", async () => {
+    const copyButton = $("#btnCopyDiag", box);
+    copyButton?.addEventListener("click", async () => {
       const text = report.text || "";
       let ok = false;
       try{ if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(text); ok = true; } }catch(_){}
@@ -320,7 +348,8 @@ export default async function settingsPage(root){
         catch(_){}
         finally{ ta.remove(); focused?.focus({preventScroll:true}); }
       }
-      const m = $("#diagMsg"); if(m) m.textContent = ok ? "已复制诊断摘要" : "复制失败，请检查浏览器剪贴板权限";
+      if(!box.isConnected || !copyButton.isConnected) return;
+      const m = $("#diagMsg", box); if(m) m.textContent = ok ? "已复制诊断摘要" : "复制失败，请检查浏览器剪贴板权限";
       toast(ok ? "已复制诊断摘要" : "复制失败", !ok);
     });
   }
@@ -342,6 +371,8 @@ export default async function settingsPage(root){
     return true;
   }
   async function load(){
+    if(!grid.isConnected) return;
+    clearInterval(qrTimer);
     if(svTimer){ clearInterval(svTimer); svTimer=null; }
     stopDataDirPoll();
     let st = {}, state = {}, pub = {}, creds = [], ro = {}, rt = {capabilities:{}}, dl = null;
@@ -352,6 +383,7 @@ export default async function settingsPage(root){
     try{ ro = (await api("/api/rollout")).config || {}; }catch(e){}
     try{ rt = await api("/api/runtime"); }catch(e){}
     try{ dl = await fetchDataLocation(); }catch(e){}
+    if(!grid.isConnected) return;
 
     const net = st.net || {}, scan = st.scan || {}, maint = st.maintenance || {}, tg = st.tg || {};
     const sites = state.sites || [];
@@ -634,6 +666,7 @@ export default async function settingsPage(root){
     }
 
     const svResult = await api("/api/service/status").catch(() => ({ok:false}));
+    if(!grid.isConnected) return;
     const sv = svResult.ok === false ? {ok:false}: (svResult.ok ? svResult : {ok:false});
     const svPref = sv.ok ? Object.assign({}, sv) : {};
     $("#cService").innerHTML = card("服务与后台",
@@ -679,7 +712,7 @@ export default async function settingsPage(root){
       $("#cService .card")?.insertAdjacentHTML("beforeend", '<div class="hint" style="margin-top:8px">Docker 控制未开启：需要挂载 /var/run/docker.sock，并设置环境变量 TVBOX_DOCKER_CONTROL=1。</div>');
     }
     svTimer=setInterval(async () => {
-      if(!document.getElementById("svLifeStat")){ clearInterval(svTimer); svTimer=null; return; }
+      if(!grid.isConnected || !document.getElementById("svLifeStat")){ clearInterval(svTimer); svTimer=null; return; }
       await refreshServiceStatus();
     }, 5000);
     $("#svRefresh").addEventListener("click", () => load());
@@ -799,12 +832,15 @@ export default async function settingsPage(root){
         out.innerHTML = '二维码链接：<a href="' + esc(r.url || "") + '" target="_blank" rel="noopener">打开扫码页</a>' +
           '<br><span class="hint" id="qrState">等待扫码…</span>';
         let n = 0;
-        const timer = setInterval(async () => {
+        if(!out.isConnected) return;
+        clearInterval(qrTimer);
+        const timer = qrTimer = setInterval(async () => {
           n++;
           if(n > 60){ clearInterval(timer); return; }
           try{
             const s = await api("/api/qrlogin/status?key=" + encodeURIComponent(key));
-            const el = $("#qrState");
+            if(!out.isConnected || qrTimer !== timer) return;
+            const el = $("#qrState", out);
             if(el) el.textContent = (s.message || s.state || "") + "（" + n + "s）";
             if(s.state === "ok" || s.state === "expired" || s.state === "error" || !s.running){
               clearInterval(timer);

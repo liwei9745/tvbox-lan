@@ -146,7 +146,7 @@ class LifecycleStaticTests(unittest.TestCase):
         for target in ("impUrl", "jsUrls", "catUrls", "catNodeUrls"):
             self.assertIn('data-scan-target="' + target + '"', imp)
         self.assertIn("importPhoneUploadBtn", imp); self.assertIn("startUploadPair", imp)
-        self.assertIn("打开手机文件管理器上传", imp); self.assertIn('kind:"file"', imp)
+        self.assertIn("打开手机文件管理器上传", imp); self.assertIn('startPair(e.currentTarget, "file")', imp)
         self.assertIn("/api/import-inbox", imp); self.assertIn("CERTIFICATE_VERIFY_FAILED", imp)
         self.assertIn("/import-upload", admin); self.assertIn("import_upload_submit", admin)
         css = (ROOT / "admin/assets/base.css").read_text(encoding="utf-8")

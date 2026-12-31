@@ -72,6 +72,60 @@ class AndroidProbeDefaultsTests(unittest.TestCase):
                 self.assertIs(status["available"], False)
                 self.check_offline_page(admin)
 
+    def test_android_report_only_reads_current_local_evidence(self):
+        with isolated_admin(TVBOX_INPROC="1", TVBOX_ANDROID_TV="1", TVBOX_ANDROID_ABI="arm64-v8a",
+                            PLAYER_INTERNAL="http://127.0.0.1:18091", BROWSER_PROBE=PAGE, JS_DEV=PAGE) as m, \
+                patch.object(m, "JSDEV_STARTER") as start, patch.object(m, "js_dev_active") as active, \
+                patch.object(m.runtime_checks, "service_json") as probe, patch.object(m.player_clients, "scan") as scan, \
+                patch.object(m.runtime_checks, "ready", return_value=True) as player, \
+                patch.object(m, "browser_probe_status") as browser, patch.object(m, "save_cfg") as save, \
+                patch.object(m, "load_cfg", return_value={"sites": [{"key": "SECRET", "api": PAGE}]}), \
+                patch.object(m, "_read_json") as status:
+            Path(m.DATA).mkdir(parents=True, exist_ok=True)
+            def report(word):
+                data = m.diagnostics_report()
+                self.assertEqual((data["runtime"]["edition"], data["runtime"]["abi"]), ("tv", "arm64-v8a"))
+                node = next(c for c in data["checks"] if c["id"] == "node")
+                self.assertIn(word, node["detail"])
+                self.assertEqual(node["status"], {"就绪": "ok", "失败": "warn"}.get(word, "info"))
+                self.assertIn("实播", data["text"])
+                for text in ("SECRET", "player.invalid", "private-query"):
+                    self.assertNotIn(text, json.dumps(data))
+            pid = os.getpid()
+            for owner, state, expected in ((pid + 1, "failed", "未验证"), (pid, "starting", "启动中"),
+                                           (pid, "failed", "失败"), (pid, "running", "未验证"),
+                                           (pid, "ready", "未验证"), (pid, "SECRET", "未验证")):
+                status.return_value = {"pid": owner, "state": state, "message": PAGE}
+                report(expected)
+            status.side_effect = OSError("SECRET")
+            report("未验证")
+            status.side_effect = None
+            status.return_value = {"pid": pid, "state": "running"}
+            key = ("", "", m._JS_DEV_EMBEDDED_URL, "", start)
+            health = {"service": "tvbox-jsdev", "ok": True, "secret": PAGE}
+            cached = {"base": key[2], "healthy": True, "health": health, "using_remote": False}
+            for cache_key, age, ok, expected in ((key, 0, True, "就绪"), (key, 5, True, "未验证"),
+                                                   (key, 0, "true", "未验证"), (key, 0, False, "未验证"),
+                                                   ((PAGE, *key[1:]), 0, True, "未验证")):
+                health["ok"] = ok
+                m._JS_DEV_ACTIVE_CACHE["entry"] = (cache_key, m.time.monotonic() - age, cached)
+                report(expected)
+            for mock in (start, active, probe, scan, browser, save):
+                mock.assert_not_called()
+            self.assertEqual(player.call_count, 12)
+
+    def test_android_report_never_contacts_an_external_player_or_echoes_untrusted_metadata(self):
+        with isolated_admin(TVBOX_INPROC="1", PLAYER_INTERNAL=PAGE, APP_VERSION=PAGE) as m, \
+                patch.object(m.runtime_checks, "ready") as player, \
+                patch.object(m, "update_runtime", return_value={"kind": "android", "label": PAGE,
+                            "androidAbi": PAGE, "androidEdition": PAGE}), \
+                patch.object(m, "load_cfg", side_effect=ValueError(PAGE)), \
+                patch.object(m, "load_parsecheck", side_effect=OSError(PAGE)):
+            report = m.diagnostics_report()
+            player.assert_not_called()
+            self.assertNotIn("player.invalid", json.dumps(report))
+            self.assertEqual(next(c["status"] for c in report["checks"] if c["id"] == "player"), "warn")
+
     def test_android_runtime_without_boot_environment(self):
         with patch.object(sys, "getandroidapilevel", create=True, return_value=31), isolated_admin() as admin:
             self.assertEqual(admin.PARSE_BRIDGE, "")
