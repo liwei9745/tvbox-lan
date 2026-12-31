@@ -111,3 +111,5 @@ jobs:
           mapfile -t files < <(find tools/jsdev -name '*.mjs' -type f | sort)
           for f in "${files[@]}"; do node --check "$f"; done
           echo "node --check ${#files[@]} files OK"
+      - name: Syntax check workbench scripts
+        run: bash scripts/check_workbench_js.sh
