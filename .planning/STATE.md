@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 current_phase: 8
 current_phase_name: P2 TV 10-foot 字号、精简视图与底部 deck 唯一导航
 status: complete
-last_updated: "2026-12-31T09:30:00.000Z"
+last_updated: "2026-12-31T09:50:00.000Z"
 last_activity: 2026-12-31
 progress:
   total_phases: 8
@@ -11,7 +11,7 @@ progress:
   total_plans: 8
   completed_plans: 8
   percent: 100
-stopped_at: "v0.6 engineering on feat/browser-runtime-gates: diagnostics, LAN consent, Android self-check, TV source pagination verified; macOS ARM64 enhanced bundle still waiting on GitHub runner capacity; release/deploy not done."
+stopped_at: "v0.6 development on feat/browser-runtime-gates: phases 9-16 delivered with CI and records (see docs/v0.6.0-交付状态.md); HK1 new-UI/system-bar/3m field checks and optional voice remain; release/deploy not done."
 milestone: null
 ---
 
