@@ -126,9 +126,9 @@ jar uf build/probe.apk -C build classes.dex
 
 为评估系统 WebView 旧版或缺失时的替代方案，另建独立 x86_64 GeckoView 128.0.3 调试 APK 与手动 GitHub 托管模拟器验证，不改正式 Gradle 依赖。前一轮 [52903474199](https://github.com/liwei9745/tvbox-lan/actions/runs/52903474199) 已用独立引擎通过 HLS / DASH、HTML 伪媒体、403 和五条固定请求，页面渲染「GeckoView fixture: PASS」，observed UA 为 Firefox 128（系统仍安装 WebView 83）。
 
-[请求白名单实验 52905227584](https://github.com/liwei9745/tvbox-lan/actions/runs/52905227584) 在同一实验 APK 内加入随包 Manifest V2 WebExtension，以 `webRequest.onBeforeRequest` 的阻塞模式仅允许五个精确回环 URL。页面主动请求同源但未授权的 `/blocked.m3u8`，扩展在网络栈前取消并回传路径；回环服务器本来会对该路径返回 200 HLS，但实际未收到它（`unexpected=0`），页面、服务器与扩展三方证据一致。最终截图可见 `policy blocked: true`，结果为 `policyReady=true`、`policyBlocked=true`、`status=pass`，单次 2756 ms，同提交 Python 646 项、跳过 71。
+[直接路径白名单实验 52905227584](https://github.com/liwei9745/tvbox-lan/actions/runs/52905227584) 加入随包 Manifest V2 WebExtension，以 `webRequest.onBeforeRequest` 阻塞模式仅允许精确回环 URL。页面主动请求同源但未授权的 `/blocked.m3u8`，扩展在网络栈前取消并回传路径；服务器本来会对此返回 200 HLS，但实际未收到（`unexpected=0`）。[重定向验证 52906606889](https://github.com/liwei9745/tvbox-lan/actions/runs/52906606889) 增加允许首跳 `/redirect.m3u8`，它返回 302 到未授权的 `/blocked-redirect.m3u8`；扩展在第二跳再次拦截。日志分别记录两条 path，结果为 `policyReady=true`、`policyBlocked=true`、`policyBlockedPaths=2`、`unexpected=0`、`status=pass`，服务器只记录六个允许路径，截图显示 `policy blocked: true` 与 `redirect blocked: true`。本次 2949 ms、同提交 Python 646 项、跳过 71。
 
-这是**独立引擎固定样例和硬编码白名单**证据，不是正式工作台、HK1 / ARM、公网页面或真实播放验收，也没有证明重定向链、其他协议、扩展崩溃/禁用与用户授权后的完整在线隔离。实验 APK 仅 x86_64、86.65 MiB，包含内核但不含正式应用的 Python / Node / 多架构资源；带扩展运行一次采样主进程、`:tab21`、`:gpu` 合计 PSS 284.1 MiB、RSS 670.1 MiB（无扩展基线的 PSS 为 269.6 MiB）。最新版 162 要求 compileSdk 37.2，当前选用 128 仅为工具链兼容实验；不能把该旧版直接作为长期在线内核。
+这是**独立引擎固定样例和硬编码白名单**证据，不是正式工作台、HK1 / ARM、公网页面或真实播放验收；同源 302 已验证，但公网 TLS、跨域多跳重定向、其他协议、扩展崩溃/禁用与用户授权后的完整在线隔离仍待验证。实验 APK 仅 x86_64、86.65 MiB，包含内核但不含正式应用的 Python / Node / 多架构资源；本次带扩展运行采样主进程、`:tab4`、`:gpu` 合计 PSS 286.2 MiB、RSS 673.9 MiB（直接路径策略运行为 284.1 MiB，无扩展基线 269.6 MiB）。最新版 162 要求 compileSdk 37.2，当前选用 128 仅为工具链兼容实验；不能把该旧版直接作为长期在线内核。
 
 完整复现、权限、体积、内存数据和限制见 [GeckoView 随包引擎实验](../.planning/spikes/002-geckoview-probe/README.md)。该实验由 `tests.yml` 的手动 `gecko_spike` 输入按需调用，普通推送与正式构建不启用；下一步若推进在线模式，仍需当前维护内核、用户授权/撤销、DNS 与重定向复核、所有通道的取消和证据脱敏。
 
