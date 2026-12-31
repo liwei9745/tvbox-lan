@@ -83,6 +83,10 @@ jobs:
         env:
           TVBOX_REQUIRE_BROWSER_TESTS: "1"
         run: python -B -m unittest discover -s tests -p test_responsive_p2_ui.py -v
+      - name: Verify offline manifest responses and negative controls
+        env:
+          TVBOX_REQUIRE_BROWSER_TESTS: "1"
+        run: python -B tests/test_android_manifest_fixture.py -v
       - name: Verify Android Node settings and detection center
         run: python -B tests/stage_mobile_smoke.py --bundled-chromium
   js-syntax:

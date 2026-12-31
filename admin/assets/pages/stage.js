@@ -2,7 +2,7 @@
 import { api, esc, fmtTime, toast, $ } from "../core.js";
 import { ensurePlayerClient } from "../player-clients.js";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
-import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231g";
+import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231h";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },

@@ -1,7 +1,7 @@
 /* ============ pages/browser.js：浏览器嗅探（自动检测源为主，手动 URL 仅高级调试） ============ */
 import { api, esc, fmtTime, toast } from "../core.js";
 import { card, tag, empty } from "../ui.js";
-import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231g";
+import { bindProbeCheck, bindMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231h";
 import { mountLanCapability } from "../lan-capability.js?v=20261231d";
 
 const ERR_LABEL = {

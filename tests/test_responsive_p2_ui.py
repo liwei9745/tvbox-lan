@@ -224,6 +224,47 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(checks, [{"confirm":True}]*2)
         self._assert_clean(errors, unexpected)
 
+    def test_manifest_check_requires_complete_new_evidence_and_keeps_legacy_wav_only(self):
+        page, errors, unexpected = self._open("classic")
+        page.evaluate("location.hash = '#/browser'")
+        page.wait_for_selector("#browserStatus")
+        page.evaluate("""() => {
+            window.nextReport = {};
+            window.currentReport = {run:0};
+            window.TVBoxAndroid = {
+                startMediaCheck(){ currentReport = {...nextReport, run:currentReport.run + 1}; },
+                cancelMediaCheck(){},
+                mediaCheckStatus(){ return JSON.stringify(currentReport); }
+            };
+            window.dispatchEvent(new Event("tvbox-media-ready"));
+        }""")
+        holder = page.locator("#nativeMediaCheck")
+        button = holder.locator("button")
+        button.wait_for()
+
+        def run(report):
+            page.evaluate("value => { window.nextReport = value; }", report)
+            button.press("Enter")
+            page.wait_for_function("document.querySelector('#nativeMediaCheck button').innerText === '本机 WebView 自检'", timeout=3000)
+            return holder.locator("[role=status]").inner_text()
+
+        legacy = dict(status="pass", page=True, request=True, elapsedMs=321, provider="83.0.4103.106")
+        complete = dict(legacy, manifestSuite=1, hls=True, dash=True, rejectedFake=True, denied=True, playbackVerified=False)
+        self.assertNotIn("HLS", run(legacy))
+        text = run(complete)
+        self.assertIn("自检通过", text)
+        self.assertIn("未验证实际源播放。 · WebView 83.0.4103.106 · 321 ms", text)
+        self.assertIn("HLS / DASH", text)
+        for key in ("manifestSuite", "hls", "dash", "rejectedFake", "denied", "playbackVerified"):
+            with self.subTest(missing=key):
+                self.assertNotIn("自检通过", run({k: v for k, v in complete.items() if k != key}))
+        for changed in ({"manifestSuite": 2}, {"denied": 1}, {"hls": "true"}, {"dash": False},
+                        {"rejectedFake": False}, {"playbackVerified": True}, {"request": False}):
+            with self.subTest(changed=changed):
+                self.assertNotIn("自检通过", run(dict(complete, **changed)))
+        self.assertIn("清单", run(dict(complete, status="manifest-error")))
+        self._assert_clean(errors, unexpected)
+
     def test_native_webview_check_is_explicit_and_not_playback_evidence(self):
         page, errors, unexpected = self._open("classic")
         page.evaluate("location.hash = '#/browser'")

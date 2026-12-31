@@ -84,7 +84,7 @@ function mount(holder){
      !["startMediaCheck", "mediaCheckStatus", "cancelMediaCheck"].every(k => typeof bridge?.[k] === "function")) return;
   // WebView 83 lacks flex gap. Keep the halo clear even when the status wraps.
   holder.innerHTML = '<div class="row" style="gap:0"><button class="btn ghost sm" type="button" style="margin:12px 16px 0 0">本机 WebView 自检</button>' +
-    '<span class="hint" role="status" style="margin-top:12px">仅检查内置静音样例，不联网、不检测你的源。</span></div>';
+    '<span class="hint" role="status" style="margin-top:12px">仅检查内置静音样例和离线清单，不联网、不检测你的源。</span></div>';
   const button = holder.querySelector("button"), note = holder.querySelector("[role=status]");
   let timer = null;
   function finish(text, cancel = false){
@@ -131,11 +131,21 @@ function mount(holder){
       const duration = Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0 ? ` · ${result.elapsedMs} ms` : "";
       const suffix = (result.provider ? " · WebView " + result.provider : "") + duration;
       if(result.status === "pass" && result.page === true && result.request === true){
-        finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix);
+        // An incomplete new report must never fall back to the older WAV-only verdict.
+        const fields = ["manifestSuite", "hls", "dash", "rejectedFake", "denied", "playbackVerified"];
+        const extended = fields.some(key => Object.prototype.hasOwnProperty.call(result, key));
+        if(extended && !(result.manifestSuite === 1 && result.hls === true && result.dash === true &&
+                         result.rejectedFake === true && result.denied === true && result.playbackVerified === false)){
+          finish("清单自检证据不完整，未确认本机能力。" + suffix);
+          return;
+        }
+        const detail = extended ? " · 离线 HLS / DASH、伪媒体与拒绝检查通过。" : "";
+        finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix + detail);
         return;
       }
       const reasons = {cancelled:"已取消自检", timeout:"自检超时", "asset-error":"缺少本地样例",
         "webview-error":"WebView 运行异常，请检查系统 WebView 后重试",
+        "manifest-error":"离线清单或拒绝检查失败",
         "state-error":"页面状态异常", "media-error":"样例媒体加载失败", "missing-request":"未观察到样例请求"};
       finish((reasons[result.status] || "本机能力未确认") + suffix);
     }, 300);

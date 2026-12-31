@@ -18,7 +18,8 @@ image="system-images;android-30;google_apis;x86_64"
 # Build only the standalone self-targeting instrumentation; no production APK or signing material.
 mkdir -p "$build/assets/diagnostics"
 cp "$production/assets/diagnostics/probe.html" "$build/assets/diagnostics/"
-javac --release 8 -classpath "$android" -d "$build/classes" "$src/OfflineProbe.java" "$production/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java"
+javac --release 8 -classpath "$android" -d "$build/classes" "$src/OfflineProbe.java" "$production/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java" \
+  "$production/java/com/liwei9745/tvboxlan/OfflineManifestProbe.java"
 "$tools/aapt2" link -I "$android" --manifest "$src/AndroidManifest.xml" -A "$build/assets" -o "$build/raw.apk"
 jar cf "$build/classes.jar" -C "$build/classes" .
 "$tools/d8" --lib "$android" --min-api 24 --output "$build" "$build/classes.jar"
@@ -60,11 +61,14 @@ device shell dumpsys webviewupdate | grep -F "Current WebView package"
 device install -t "$build/test.apk"
 report=$(device shell am instrument -w org.example.offlineprobe/.OfflineProbe | tr -d "\r")
 printf "%s\n" "$report"
-for line in "INSTRUMENTATION_RESULT: firstStatus=cancelled" "INSTRUMENTATION_RESULT: firstCallbacks=1" "INSTRUMENTATION_RESULT: page=true" "INSTRUMENTATION_RESULT: request=true" "INSTRUMENTATION_RESULT: status=pass" "INSTRUMENTATION_CODE: -1"; do
+for line in "INSTRUMENTATION_RESULT: firstStatus=cancelled" "INSTRUMENTATION_RESULT: firstCallbacks=1" "INSTRUMENTATION_RESULT: page=true" "INSTRUMENTATION_RESULT: request=true" \
+  "INSTRUMENTATION_RESULT: manifestSuite=1" "INSTRUMENTATION_RESULT: hls=true" "INSTRUMENTATION_RESULT: dash=true" \
+  "INSTRUMENTATION_RESULT: rejectedFake=true" "INSTRUMENTATION_RESULT: denied=true" "INSTRUMENTATION_RESULT: playbackVerified=false" \
+  "INSTRUMENTATION_RESULT: status=pass" "INSTRUMENTATION_CODE: -1"; do
   grep -Fqx -- "$line" <<< "$report" || exit 1
 done
 grep -Eq '^INSTRUMENTATION_RESULT: elapsedMs=[0-9]+$' <<< "$report" || exit 1
-echo "PASS: isolated Android 11 WebView cancelled exactly once, retried, requested the local media fixture and read its metadata"
+echo "PASS: isolated Android 11 WebView cancelled once, retried, checked WAV metadata, HLS, DASH, fake media and HTTP 403; no playback verdict"
 
 # Opt-in only after all emulator identity and isolation checks have passed.
 if [[ ${1:-} == --apps ]]; then

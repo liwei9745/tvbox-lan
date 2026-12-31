@@ -32,10 +32,13 @@ public final class OfflineMediaCheck {
             "(function(){var a=document.getElementById('sample');" +
             "if(document.title!=='offline-fixture'||!a)return -1;" +
             "if(a.error)return -2;" +
+            "var m=document.documentElement.dataset.manifestState;" +
+            "if(m==='fail')return -3;if(m!=='pass')return 0;" +
             "return a.currentSrc==='" + MEDIA + "' && a.paused && a.readyState>=1 && " +
             "Math.abs(a.duration-1)<0.01 ? 1 : 0;})()";
 
     private final AtomicBoolean requested = new AtomicBoolean();
+    private final OfflineManifestProbe manifests = new OfflineManifestProbe();
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView view;
     private boolean loaded;
@@ -73,7 +76,7 @@ public final class OfflineMediaCheck {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setJavaScriptEnabled(true); // Only the fixed, read-only STATE expression.
+        settings.setJavaScriptEnabled(true); // CSP pins the bundled script. No native JS interface.
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 return true;
@@ -83,6 +86,12 @@ public final class OfflineMediaCheck {
                 if (!r.isForMainFrame() && "GET".equals(r.getMethod()) && MEDIA.equals(r.getUrl().toString())) {
                     requested.set(true);
                     return new WebResourceResponse("audio/wav", null, new ByteArrayInputStream(silence()));
+                }
+                OfflineManifestProbe.Resource resource = manifests.intercept(
+                        r.isForMainFrame(), r.getMethod(), r.getUrl().toString());
+                if (resource != null) {
+                    return new WebResourceResponse(resource.mime, "UTF-8",
+                            new ByteArrayInputStream(resource.body.getBytes(StandardCharsets.UTF_8)));
                 }
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Denied", null,
                         new ByteArrayInputStream(new byte[0]));
@@ -103,7 +112,8 @@ public final class OfflineMediaCheck {
         try {
             view.evaluateJavascript(STATE, result -> {
                 if (done) return;
-                if ("1".equals(result)) end(requested.get() ? "pass" : "missing-request");
+                if ("1".equals(result)) end(requested.get() && manifests.complete() ? "pass" : "missing-request");
+                else if ("-3".equals(result)) end("manifest-error");
                 else if ("0".equals(result)) main.postDelayed(this::checkState, 150);
                 else end("-2".equals(result) ? "media-error" : "state-error");
             });
@@ -124,6 +134,14 @@ public final class OfflineMediaCheck {
         report.putBoolean("page", loaded);
         report.putBoolean("request", requested.get());
         report.putString("status", status);
+        // A partial or cancelled check must not certify any part of the manifest suite.
+        boolean verified = "pass".equals(status);
+        report.putInt("manifestSuite", 1);
+        report.putBoolean("hls", verified);
+        report.putBoolean("dash", verified);
+        report.putBoolean("rejectedFake", verified);
+        report.putBoolean("denied", verified);
+        report.putBoolean("playbackVerified", false);
         if (startedAt >= 0) report.putLong("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
         listener.finished(report);
     }

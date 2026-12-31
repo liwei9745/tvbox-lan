@@ -117,6 +117,10 @@ internal class UpdateBridge(
             }.getOrNull()
             mediaSnapshot = JSONObject().put("run", mediaRun).put("status", report.getString("status"))
                 .put("page", report.getBoolean("page")).put("request", report.getBoolean("request"))
+                .put("manifestSuite", report.getInt("manifestSuite"))
+                .put("hls", report.getBoolean("hls")).put("dash", report.getBoolean("dash"))
+                .put("rejectedFake", report.getBoolean("rejectedFake")).put("denied", report.getBoolean("denied"))
+                .put("playbackVerified", false)
                 .put("elapsedMs", report.getLong("elapsedMs", -1L))
                 .put("provider", provider.orEmpty()).toString()
         }

@@ -1,7 +1,9 @@
 """Contracts for the disposable API 30 instrumented test; never use local adb."""
+import base64
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -35,6 +37,28 @@ class OfflineWebViewContracts(unittest.TestCase):
         for item in ("addJavascriptInterface(", "startActivity(", "setWebContentsDebuggingEnabled("):
             self.assertNotIn(item, src)
 
+    def test_fixture_script_hash_and_restricted_destinations(self):
+        html = (SRC.parents[1] / "main/assets/diagnostics/probe.html").read_text(encoding="utf8")
+        self.assertEqual(html.count("<script"), 1)
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}';", html)
+        self.assertIn("default-src 'none'; media-src https://fixture.invalid/silence.wav;", html)
+        targets = html.split("connect-src ", 1)[1].split(";", 1)[0].split()
+        self.assertCountEqual(targets, ["https://fixture.invalid/" + path for path in
+                                        ("index.m3u8", "manifest.mpd", "fake.m3u8", "denied.m3u8")])
+        self.assertIn('credentials: "omit"', script)
+        self.assertIn('redirect: "error"', script)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK needed for JVM routing check")
+    def test_manifest_allowlist_and_per_run_request_evidence(self):
+        java = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/OfflineManifestProbe.java"
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", out, str(java),
+                            str(ROOT / "tests/java/OfflineManifestContract.java")], check=True, timeout=30)
+            subprocess.run(["java", "-ea", "-cp", out, "com.liwei9745.tvboxlan.OfflineManifestContract"],
+                           check=True, timeout=15)
+
     def test_native_check_is_local_foreground_and_limited_to_two_routes(self):
         path = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/UpdateBridge.kt"
         src = path.read_text(encoding="utf8")
@@ -61,6 +85,10 @@ class OfflineWebViewContracts(unittest.TestCase):
         self.assertLess(script.index("airplane_mode_on"), script.index("device install"))
         for field in ("firstStatus=cancelled", "firstCallbacks=1", "page=true", "request=true", "status=pass", "elapsedMs=", "INSTRUMENTATION_CODE: -1"):
             self.assertIn(field, script)
+        for field in ("manifestSuite=1", "hls=true", "dash=true", "rejectedFake=true", "denied=true",
+                      "playbackVerified=false"):
+            self.assertIn("INSTRUMENTATION_RESULT: " + field, script)
+        self.assertIn("OfflineManifestProbe.java", script)
         self.assertIn("trap cleanup EXIT", script)
         probe = (SRC / "OfflineProbe.java").read_text(encoding="utf8")
         self.assertEqual(probe.count("first.cancel();"), 2)

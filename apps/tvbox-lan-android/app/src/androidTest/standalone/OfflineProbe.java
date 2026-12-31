@@ -28,6 +28,12 @@ public final class OfflineProbe extends Instrumentation {
                 report.putString("firstStatus", cancelled.getString("status", "missing"));
                 report.putInt("firstCallbacks", calls[0]);
                 boolean ok = calls[0] == 1 && "cancelled".equals(report.getString("firstStatus"))
+                        && !cancelled.getBoolean("hls") && !cancelled.getBoolean("dash")
+                        && !cancelled.getBoolean("rejectedFake") && !cancelled.getBoolean("denied")
+                        && report.getInt("manifestSuite") == 1
+                        && report.getBoolean("hls") && report.getBoolean("dash")
+                        && report.getBoolean("rejectedFake") && report.getBoolean("denied")
+                        && !report.getBoolean("playbackVerified", true)
                         && "pass".equals(report.getString("status")) && report.getBoolean("page")
                         && report.getBoolean("request") && report.getLong("elapsedMs", -1L) >= 0;
                 finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);

@@ -1,5 +1,45 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src https://fixture.invalid/silence.wav">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src https://fixture.invalid/silence.wav; connect-src https://fixture.invalid/index.m3u8 https://fixture.invalid/manifest.mpd https://fixture.invalid/fake.m3u8 https://fixture.invalid/denied.m3u8; script-src 'sha256-TN56MeKxYDeJGMVXh/iLBKAkCfv9yFflWT4N8aqcNYQ='; base-uri 'none'; form-action 'none'">
 <title>offline-fixture</title>
 <audio id="sample" preload="auto" muted src="https://fixture.invalid/silence.wav"></audio>
+<script>
+(async function () {
+  const state = document.documentElement.dataset;
+  state.manifestState = "running";
+  // A bounded fixture check, not a general playlist parser or decoder.
+  function isHls(text) {
+    const lines = text.trim().split(/\r?\n/);
+    return lines[0] === "#EXTM3U" && lines[1] === "#EXT-X-TARGETDURATION:1" &&
+      lines[2] === "#EXTINF:1," && lines[3] === "segment.ts" &&
+      lines[4] === "#EXT-X-ENDLIST" && lines.length === 5;
+  }
+  function isDash(text) {
+    const ns = "urn:mpeg:dash:schema:mpd:2011";
+    const xml = new DOMParser().parseFromString(text, "application/xml");
+    let node = xml.documentElement;
+    for (const name of ["MPD", "Period", "AdaptationSet", "Representation", "BaseURL"]) {
+      if (!node || node.localName !== name || node.namespaceURI !== ns) return false;
+      if (name === "Representation" && (node.id !== "sample" || node.getAttribute("bandwidth") !== "8000")) return false;
+      if (name === "BaseURL") return node.textContent.trim() === "segment.mp4";
+      node = node.firstElementChild;
+    }
+    return false;
+  }
+  async function read(path, status) {
+    const r = await fetch(path, {credentials: "omit", cache: "no-store", redirect: "error"});
+    if (r.status !== status) throw new Error("unexpected status");
+    return r.text();
+  }
+  try {
+    const [hls, dash, fake] = await Promise.all([
+      read("/index.m3u8", 200), read("/manifest.mpd", 200),
+      read("/fake.m3u8", 200), read("/denied.m3u8", 403)
+    ]);
+    const ok = isHls(hls) && isDash(dash) && /<html[\s>]/i.test(fake) && !isHls(fake);
+    state.manifestState = ok ? "pass" : "fail";
+  } catch (_) {
+    state.manifestState = "fail";
+  }
+})();
+</script>
