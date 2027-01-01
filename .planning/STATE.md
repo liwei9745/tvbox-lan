@@ -3,7 +3,7 @@ gsd_state_version: "1.0"
 current_phase: 16
 current_phase_name: 候选回归与交付
 status: verifying
-last_updated: "2027-01-01T06:15:00.000Z"
+last_updated: "2027-01-01T12:36:11.000Z"
 last_activity: 2027-01-01
 progress:
   total_phases: 16
@@ -11,7 +11,7 @@ progress:
   total_plans: 8
   completed_plans: 8
   percent: 19
-stopped_at: "v0.6.0/61 final candidate 3df1c63 verified: version sync (t3/t4 pass), same-SHA non-release CI, x86_64 API30 AVD app-smoke, 8 APK and desktop/server/Docker product checks, HK1 in-place upgrade 0.5.1/60 -> 0.6.0/61 and read-only recheck (no P0/P1); startup optimization not implemented; release approval outstanding; no tag/Release/image push/deploy/main merge."
+stopped_at: "0.6.0/62 test candidate 55a2922 verified on WebView 83. Android 16/WebView 143 and real player retest pending; no release approval."
 milestone: null
 ---
 
@@ -22,14 +22,14 @@ milestone: null
 See: .planning/PROJECT.md (updated 2026-12-29; 多端设计/实现见 `docs/多端响应式设计审查.md`、`docs/源测试体系.md` §57/§58/§59).
 
 **Core value:** 检测结论必须可信、可解释，并且不因一次网络抖动误判源的质量。
-**Current focus:** 定版候选 **`3df1c63`**（v0.6.0 / Android versionCode 61）已完成版本元数据同步与 README 发布说明（t2，t3 独立核验 PASS、t4 独立审查 pass）、白名单提交与同 SHA 五条非发布 CI/构建（t5）、8 APK 与桌面/独立服务端/Docker 产物校验、以及 HK1 TV/mobile 0.5.1/60→0.6.0/61 保留数据升级与只读复验（t6，无 P0/P1）。证据与未测项见 [v0.6.0 定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md) 与 [交付状态](../docs/v0.6.0-交付状态.md)。**未发布**（未 tag/Release/推镜像/部署/合 main），启动优化未实施，正式发布需用户另行批准；`0df9fb6`（0.5.1/60）与 `f1c62a74`、`fc935f3666` 仅作历史基线与对照，后续仅文档提交不替换定版候选 SHA。
+**Current focus:** [手机真机反馈修复 · 55a2922](../docs/v0.6.0-真机反馈修复-55a2922.md)。v0.6.0/62 测试候选 `55a2922` 已通过同 SHA 非发布 CI、AVD、8 APK 校验与 HK1 只读回归；Android 16 / WebView 143、播放器自动返回和后台播放待用户复测，未发布。
 
 ## Current Position
 
 Phase: 16 of 16 (候选回归与交付)
 Plan: 9–16 为交付复核，未补造执行计划。
-Status: v0.6.0/61 定版候选 `3df1c63` 已核验（同 SHA 非发布 CI/AVD、8 APK 与全平台产物、HK1 原地升级与只读复验通过），等待用户人工验收与正式发布批准；未发布、未部署。
-Last activity: 2027-01-01 — t7 新建 v0.6.0 定版验收报告 `docs/v0.6.0-定版验收-3df1c63.md`，更新交付状态、GSD 状态/路线图/需求与下载包 `C:/Users/Administrator/Downloads/TVBox-LAN-0.6.0-3df1c63/`；仅文档提交推送，候选代码自 t5 起未变；HK1 升级 0.6.0/61 成功；启动未优化；发布待批。
+Status: 等待用户手机复测与独立发布批准。
+Last activity: 2027-01-01 — 交付 [手机真机反馈修复 · 55a2922](../docs/v0.6.0-真机反馈修复-55a2922.md)、三份测试 APK 及 SHA256SUMS；历史 3df1c63/61 已由新测试候选取代。
 
 Progress: 历史计划 8/8 已执行，但仅 3/16 个阶段（6–8）有完整的旧计划、摘要及验证记录；候选按分级矩阵记录，百分比不是放行标准。
 
@@ -92,18 +92,18 @@ Progress: 历史计划 8/8 已执行，但仅 3/16 个阶段（6–8）有完整
 
 ### Pending Todos
 
-- **HK1**：定版候选 `3df1c63`（v0.6.0/61）TV/mobile armeabi-v7a 已原地升级并只读复验完成（t6：版本 0.6.0/61、firstInstallTime 未变、state SHA 恒 `f4edc06d…`、189 源、绑定/备份不变、P2-01 默认焦点/一次 DOWN、经典↔Apple、WebView 自检 283ms、mobile 0.6.0/0 源、无 P0/P1）；`0df9fb6`（0.5.1/60）与 `f1c62a74` 的 HK1 记录仅作历史基线。实体遥控、3 米观感、真实手机与写入型操作仍未验；定版轮次未重跑六项完整矩阵/未进设备页/未重新解密备份。
+- **HK1（历史）**：定版候选 `3df1c63`（v0.6.0/61）TV/mobile armeabi-v7a 已原地升级并只读复验完成（t6：版本 0.6.0/61、firstInstallTime 未变、state SHA 恒 `f4edc06d…`、189 源、绑定/备份不变、P2-01 默认焦点/一次 DOWN、经典↔Apple、WebView 自检 283ms、mobile 0.6.0/0 源、无 P0/P1）；`0df9fb6`（0.5.1/60）与 `f1c62a74` 的 HK1 记录仅作历史基线。实体遥控、3 米观感、真实手机与写入型操作仍未验；定版轮次未重跑六项完整矩阵/未进设备页/未重新解密备份。
 - **现场/真机**：真实 Android 手机的系统状态栏/导航栏颜色与图标、刘海/安全区、软键盘、150% 字号、读屏、真竖屏与相机扫码均未验（HK1 TV 全屏下系统栏不可见，`wm size 540x960` 覆盖不等同）；HK1 3 米观看距离/过扫描/实体遥控人工确认待做。
 - **P2-4**：最近查询和返回已落地；§66 仅旧记录，扫码预览确认及冲突处理见本次候选矩阵。真实手机扫码待验，语音可选。
 - **TV 长路径**：上一轮 `f1c62a74` 已将立即备份/导出 ZIP/预设导入缩短为 0/1/3 键，本轮 `0df9fb6` 沿用；hard 诊断 471→525（+54 仅 stage、节点距离 −1/0/+1、非致命、非验收阈值）；现场不运行依赖用户管理台的审计。
-- **发布决策**：v0.6.0/61 已定版为 `3df1c63` 候选，建议可作为正式发布候选；tag/GitHub Release、Docker 镜像推送、飞牛部署、main 合并仍需用户另行明确批准并另备发布/回滚计划；人工验收缺口（实体手机/系统栏/软键盘/150%/读屏/真竖屏/相机扫码、实体遥控/3 米/过扫描、真实源写入/备份恢复/长稳/断电一致性）见定版验收 §6；启动优化单独立项、另行决定（未实施、不设门槛）。
+- **发布决策**：55a2922 仅供测试；tag、Release、镜像推送、部署和合并 main 均未批准。
 - **P3 剩余/观察**：容器查询扩展/移动优先重构、逻辑属性/RTL、横屏/折叠屏/分屏、PWA、系统字号；Android/iPad 真机矩阵；F2 skip-link 局部覆盖首张 KPI 卡片（合同允许记录）、F6 设备页顶栏副标题 ADB/SSH 字样（低、范围外）；F1 LEFT 行为变化已接受为观察、不要求返工。
 - 旧阶段（1–5）部分缺少 VERIFICATION 记录；若严格里程碑审计需补验证或归档。
 
 ### Blockers/Concerns
 
-- 未放行：版本已定版为 v0.6.0/61（`3df1c63`）候选，但正式发布批准未解决——tag/GitHub Release/Docker 推送/飞牛部署/main 合并均未执行，需用户另行批准。HK1 定版轮次原地升级 0.5.1/60→0.6.0/61 成功、只读复验 P0=0/P1=0、无数据/绑定变化；真实手机/系统栏/软键盘/150%/读屏/真竖屏/相机扫码、实体遥控/3 米/过扫描、长稳/断电一致性、真实源写入未验；定版轮次未重跑六项完整矩阵/未进设备页/未重新解密备份；F1 LEFT 行为变化已接受为观察、F2/F3/F4/F6 见 0df9fb6 验收文档 §8；启动优化未实施、不设门槛。旧 UI 记录与旧 0.5.1 结果不可外推/替代。
+- 未放行：v0.6.0/62 测试候选 `55a2922` 已通过同 SHA 非发布 CI、AVD、8 APK 校验与 HK1 只读回归；Android 16 / WebView 143、播放器自动返回和后台播放待用户复测，未发布。
 - 840 档位侧栏使内容盒约 592px，设置页按内容阈值退回单列（有意；非 TV）。
 - HK1 为 TV 宿主、系统栏隐藏：系统栏颜色/图标与 3 米人工观感仍待真机/现场；P1 桥接/CI 编译通过。
 - clients 行内 URL 链接（默认 4 个，高约 24px）为 56px 统计例外；如要求所有可聚焦元素 ≥56px 需另行调整。
-- 定版候选 3df1c63：同 SHA 非发布 CI（Playwright）、x86_64 CI AVD、HK1 真机（t6）证据分层记录；0df9fb6 的六项 UI 修复证据复用（行为路径 diff 证明未变）；启动优化未实施（方案 A 仅先测后定、未获批准）；正式发布另待用户批准；`0df9fb6`（0.5.1/60）与 `f1c62a74` 记录仅作历史基线，不替代定版证据。
+- 历史定版候选 3df1c63：同 SHA 非发布 CI（Playwright）、x86_64 CI AVD、HK1 真机（t6）证据分层记录；0df9fb6 的六项 UI 修复证据复用（行为路径 diff 证明未变）；启动优化未实施（方案 A 仅先测后定、未获批准）；正式发布另待用户批准；`0df9fb6`（0.5.1/60）与 `f1c62a74` 记录仅作历史基线，不替代定版证据。

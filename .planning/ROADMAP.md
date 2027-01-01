@@ -141,7 +141,9 @@ Plans:
 Plans:
 - [x] 08-01: tv.css 10-foot、底部 5 项 deck 唯一导航 + 更多抽屉（最终 C 方案）、页面精简与显示全部、P2 回归、飞牛部署与验证记录
 
-以下阶段为交付追踪，不补造历史计划或验收。代码/单测/模拟器/成品/真机按 **v0.6.0 定版候选** [定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md) 独立记录（[质量加固验收 · 0df9fb6](../docs/v0.6.0-质量加固验收-0df9fb6.md) 为六项 UI 修复与行为证据来源，[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md)、[fc935f3666 矩阵](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线）；未勾选表示整体验收仍有缺口，不表示未实现。定版候选 `3df1c63`（**v0.6.0 / Android versionCode 61**，父 `d1165c3`）完成版本元数据/README/断言同步（t3 核验 PASS、t4 审查 pass）、同 SHA 五条非发布 CI/构建（Unit Tests 53095157661、Android 53095168509、Integrated Desktop 53095174809、Standalone Server 53095180592、Server Image 53095186497；release/publish skipped）、8 APK 与全平台产物校验、HK1 TV/mobile 0.5.1/60→0.6.0/61 保留数据升级与只读复验（t6，无 P0/P1、state SHA 恒 `f4edc06d…`、189 源）；六项 UI 逻辑与 `0df9fb6` 相同（diff 证明仅版本元数据/README/断言）；**未发布/未部署/未打标签/未推镜像/未合并 main**，正式发布待用户另行批准；启动优化未实施。
+最新证据：[手机真机反馈修复 · 55a2922](../docs/v0.6.0-真机反馈修复-55a2922.md)。v0.6.0/62 测试候选 `55a2922` 已通过同 SHA 非发布 CI、AVD、8 APK 校验与 HK1 只读回归；Android 16 / WebView 143、播放器自动返回和后台播放待用户复测，未发布。
+
+历史基线：以下阶段为交付追踪，不补造历史计划或验收。代码/单测/模拟器/成品/真机按 **v0.6.0 定版候选** [定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md) 独立记录（[质量加固验收 · 0df9fb6](../docs/v0.6.0-质量加固验收-0df9fb6.md) 为六项 UI 修复与行为证据来源，[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md)、[fc935f3666 矩阵](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线）；未勾选表示整体验收仍有缺口，不表示未实现。定版候选 `3df1c63`（**v0.6.0 / Android versionCode 61**，父 `d1165c3`）完成版本元数据/README/断言同步（t3 核验 PASS、t4 审查 pass）、同 SHA 五条非发布 CI/构建（Unit Tests 53095157661、Android 53095168509、Integrated Desktop 53095174809、Standalone Server 53095180592、Server Image 53095186497；release/publish skipped）、8 APK 与全平台产物校验、HK1 TV/mobile 0.5.1/60→0.6.0/61 保留数据升级与只读复验（t6，无 P0/P1、state SHA 恒 `f4edc06d…`、189 源）；六项 UI 逻辑与 `0df9fb6` 相同（diff 证明仅版本元数据/README/断言）；**未发布/未部署/未打标签/未推镜像/未合并 main**，正式发布待用户另行批准；启动优化未实施。
 
 ### Phase 9: 跨平台自包含运行时
 **Goal**: 桌面安装/提取、独立服务端下载复验、Docker 双架构断网浏览器；缺一个平台就分列待验。
@@ -181,7 +183,8 @@ Plans:
 ### Phase 16: 候选回归与交付
 **Goal**: 同一 SHA 记录离线全量、脚本、强制浏览器、成品和未验项；构建不等于发布许可。
 **Requirements**: RC-16
-**Evidence**: [v0.6.0 定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md)（版本同步与 t3/t4 核验、同 SHA 五条非发布 CI/AVD、8 APK 与桌面/服务端/Docker 产物、HK1 升级与只读复验、启动观察、未测项与发布门禁）；六项修复行为证据沿用 [质量加固验收 · 0df9fb6](../docs/v0.6.0-质量加固验收-0df9fb6.md)（历史：[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md)、[fc935f3666](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线）。定版候选 `3df1c63`（v0.6.0/61）：README 第 167 行新增 1 条（1346 字符）；Unit Tests 53095157661（python-tests 730 tests OK skipped=109、js-syntax 2 classic + 40 modules、browser-smoke 全部 OK）、Android 53095168509（x86_64 API 30 AVD app-smoke 9 PASS、release skipped）、Integrated Desktop 53095174809（三平台 `TVBox-LAN-0.6.0-*`、release skipped）、Standalone Server 53095180592（三平台 + verify-download、release skipped）、Server Image 53095186497（amd64+arm64 本地构建、publish skipped）均 attempt 1 success；8 APK SHA256SUMS 8/8、v2 签名 `73e2a217…a5cd35`、0.6.0/61/ABI 通过；HK1 TV/mobile `adb install -r` 0.5.1/60→0.6.0/61 成功、firstInstallTime 未变、state SHA 恒 `f4edc06d…`、189 源、liveness/parse idle、备份 4 文件元数据与 `/api/backups` 未变、绑定 saved/clients 逐字段未变、FongMi PID 13033 未变、无业务写/FATAL、无 P0/P1；P2-01 默认焦点在激活源检测页签、一次 DOWN 到一键检测未确认，经典↔Apple、WebView 自检 283ms、状态诊断显示 0.6.0；启动观察 TV S3 18092.5/S5 中点 20363.5ms、mobile 5311.7/7509.4ms（对比 0df9fb6 t7 18483.7/20374.0、5340.8/7417.0，各 n=3、同量级、不设门槛、不宣称提速/降速），F2 首启单列；**未实施启动优化**；正式发布（tag/Release/镜像推送/飞牛部署/合 main）**待用户另行批准**，本轮未执行。
+**Current evidence**: [手机真机反馈修复 · 55a2922](../docs/v0.6.0-真机反馈修复-55a2922.md)（手机反馈候选 0.6.0/62，实机验证仅 HK1；用户手机待测）。
+**Previous evidence**: [v0.6.0 定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md)（版本同步与 t3/t4 核验、同 SHA 五条非发布 CI/AVD、8 APK 与桌面/服务端/Docker 产物、HK1 升级与只读复验、启动观察、未测项与发布门禁）；六项修复行为证据沿用 [质量加固验收 · 0df9fb6](../docs/v0.6.0-质量加固验收-0df9fb6.md)（历史：[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md)、[fc935f3666](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线）。定版候选 `3df1c63`（v0.6.0/61）：README 第 167 行新增 1 条（1346 字符）；Unit Tests 53095157661（python-tests 730 tests OK skipped=109、js-syntax 2 classic + 40 modules、browser-smoke 全部 OK）、Android 53095168509（x86_64 API 30 AVD app-smoke 9 PASS、release skipped）、Integrated Desktop 53095174809（三平台 `TVBox-LAN-0.6.0-*`、release skipped）、Standalone Server 53095180592（三平台 + verify-download、release skipped）、Server Image 53095186497（amd64+arm64 本地构建、publish skipped）均 attempt 1 success；8 APK SHA256SUMS 8/8、v2 签名 `73e2a217…a5cd35`、0.6.0/61/ABI 通过；HK1 TV/mobile `adb install -r` 0.5.1/60→0.6.0/61 成功、firstInstallTime 未变、state SHA 恒 `f4edc06d…`、189 源、liveness/parse idle、备份 4 文件元数据与 `/api/backups` 未变、绑定 saved/clients 逐字段未变、FongMi PID 13033 未变、无业务写/FATAL、无 P0/P1；P2-01 默认焦点在激活源检测页签、一次 DOWN 到一键检测未确认，经典↔Apple、WebView 自检 283ms、状态诊断显示 0.6.0；启动观察 TV S3 18092.5/S5 中点 20363.5ms、mobile 5311.7/7509.4ms（对比 0df9fb6 t7 18483.7/20374.0、5340.8/7417.0，各 n=3、同量级、不设门槛、不宣称提速/降速），F2 首启单列；**未实施启动优化**；正式发布（tag/Release/镜像推送/飞牛部署/合 main）**待用户另行批准**，本轮未执行。
 
 ## Progress
 
@@ -205,4 +208,4 @@ Plans:
 | 13. 扫码确认与遥控操作 | — | 分级复核 | 待签核 |
 | 14. 质量观察 | — | 分级复核 | 待签核 |
 | 15. 跨端与反馈 | — | 分级复核 | 待签核 |
-| 16. 候选回归与交付 | — | v0.6.0/61 定版候选 3df1c63 已核验·发布待批 | 不发布 |
+| 16. 候选回归与交付 | — | 0.6.0/62 测试候选 55a2922 · 用户手机待测 | 不发布 |
