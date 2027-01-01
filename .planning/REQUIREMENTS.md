@@ -78,7 +78,7 @@
 
 ## v0.6 候选验收（不改正式版本）
 
-以下按整体验收勾选：**质量加固候选 0df9fb6** 的分层结果见 [质量加固验收](../docs/v0.6.0-质量加固验收-0df9fb6.md)，[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md) 与 [fc935f3666 矩阵](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线。整体仍不勾选：正式定版/发布未批准，真实手机/系统栏/软键盘/150% 字号/读屏/实体遥控/3 米/过扫描/断电一致性/真实源写入等未验，启动优化未实施。
+以下按整体验收勾选：**定版候选 3df1c63**（v0.6.0/61）的结果见 [v0.6.0 定版验收](../docs/v0.6.0-定版验收-3df1c63.md)；六项修复行为证据沿用 [质量加固验收](../docs/v0.6.0-质量加固验收-0df9fb6.md)，[上一轮最终候选 f1c62a74](../docs/v0.6.0-最终候选验收-f1c62a74.md) 与 [fc935f3666 矩阵](../docs/v0.6.0-候选验收-fc935f3666.md) 仅作历史基线。整体仍不勾选：正式发布未批准，真实手机/系统栏/软键盘/150% 字号/读屏/实体遥控/3 米/过扫描/断电一致性/真实源写入等未验，启动优化未实施。
 
 - [ ] **RC-09**: 桌面安装/提取、独立服务端下载复验、Docker 双架构断网浏览器；缺一个平台就分列待验。
 - [ ] **RC-10**: 核对手机与 TV 各四包的来源、签名及校验和；模拟器只证明受测 ABI 与离线样例。
@@ -88,6 +88,19 @@
 - [ ] **RC-14**: 连续三天可比才作趋势解释；缺天或回退标证据不足，不自动转正或治理。
 - [ ] **RC-15**: 触控、短屏、放大、底栏、遥控和减少动效分验；系统栏、三米观感与过扫描须现场检查。
 - [ ] **RC-16**: 同一 SHA 记录离线全量、脚本、强制浏览器、成品和未验项；构建不等于发布许可。
+
+## v0.6.0 定版（候选 3df1c63，不发布）
+
+依据 [v0.6.0 定版计划](../docs/v0.6.0-定版计划.md) 与 [v0.6.0 定版验收 · 3df1c63](../docs/v0.6.0-定版验收-3df1c63.md)。勾选表示**定版候选**的版本、证据与交付物已验证，**不代表正式发布**；发布动作未执行、需用户另行批准。
+
+- [x] **REL-01（版本同步）**: 服务端 `RELEASE_VERSION`、桌面 `package.json`、Android `versionName` 统一 **0.6.0**，Android `versionCode` **60→61**；`tests/test_update_platform.py` 实际断言 61 且保留动态一致性断言；`APP_VERSION`、夹具、历史 docs、工作流、依赖与业务代码未改（t2/t3 PASS/t4 pass）。
+- [x] **REL-02（README 发布说明）**: README 在 v0.5.1 前新增 1 行 v0.6.0 条目（1346 字符，与定版计划 §3.2 逐字节一致）；历史条目未改；无 v0.7/Media3/Gecko/启动优化/已发布等禁用内容。
+- [x] **REL-03（同 SHA 非发布 CI）**: 定版提交 `3df1c63394ed252dd3baba72617835734cd75b83` 的 Unit Tests 53095157661（python-tests 730 tests OK skipped=109、js-syntax 2 classic + 40 modules、browser-smoke 全 OK）、Android 53095168509（x86_64 API 30 AVD app-smoke 9 PASS）、Integrated Desktop 53095174809、Standalone Server 53095180592、Server Image 53095186497 均 attempt 1 completed/success；release/publish skipped；未运行 release-all/desktop/gecko；无 tag/Release。
+- [x] **REL-04（8 APK 与全平台产物）**: 8 APK SHA256SUMS 8/8、apksigner v2、证书 `73e2a217…a5cd35`（同 0df9fb6）、包名 `com.liwei9745.tvboxlan(.mobile)`、versionName 0.6.0 / versionCode 61、native-code ABI 全部通过；桌面 `TVBox-LAN-0.6.0-*` 四产物；独立服务端三 zip 内 RELEASE_VERSION=0.6.0；Docker amd64/arm64 本地构建 revision=S、层内 0.6.0（未推送）。
+- [x] **REL-05（HK1 保留数据升级与只读复验）**: HK1RBOX-X4 TV/mobile armeabi-v7a `adb install -r` 0.5.1/60→**0.6.0/61** Success（未卸载/未清数据，firstInstallTime 未变、base.apk SHA 匹配）；TV state SHA 恒 `f4edc06d801bb4c41706636b5d07e0a1c04d343c3c9fa4727e9e00e978c6356a`（189 源、bytes 8279529、disabled 0、lives 1、publish 189）、liveness/parse idle、备份 4 文件元数据与 `/api/backups` 未变、绑定 saved/clients 逐字段未变、FongMi PID 13033 未变、无业务写/FATAL；状态诊断显示 0.6.0；P2-01 默认焦点在激活源检测页签、一次 DOWN 到一键检测且未确认；经典↔Apple 切换恢复；WebView 自检 283ms；mobile 0.6.0/0 源；**无 P0/P1**；限制如实记录（未重跑六项完整矩阵/未进设备页/未重新解密备份/未真实源写入）。
+- [x] **REL-06（启动观察，不优化）**: 定版候选 TV S 中位 S3 18092.5ms / S5 中点 20363.5ms（0df9fb6 t7：18483.7 / 20374.0），mobile 5311.7 / 7509.4ms（5340.8 / 7417.0），各 n=3、同量级、仅观测、不设门槛、不宣称提速或降速；F2 升级首启单列；**未实施启动优化**，建议单独立项先剖析 `/api/state` 冷路径。
+- [x] **REL-07（报告、索引与下载包）**: 定版验收报告、交付状态、GSD STATE/ROADMAP/REQUIREMENTS 同步；下载包 `C:/Users/Administrator/Downloads/TVBox-LAN-0.6.0-3df1c63/` 含 TV armeabi-v7a、mobile arm64-v8a、mobile universal 三新 APK + 报告 + SHA256SUMS（逐个复算），保留旧下载目录；仅文档提交推送，候选代码自 t5 未变。
+- [ ] **REL-08（正式发布，未批准）**: tag（含 v0.6.0）、GitHub Release、Docker 镜像推送、飞牛部署、合并 main 均未执行；需用户另行明确批准并准备发布/回滚计划。
 
 ## v2 Requirements
 
@@ -123,15 +136,15 @@
 | RC-13 | Phase 13 | 分级复核 |
 | RC-14 | Phase 14 | 分级复核 |
 | RC-15 | Phase 15 | 分级复核 |
-| RC-16 | Phase 16 | 分级复核（质量加固候选 0df9fb6 同 SHA 证据已记录；方案 A 六项已修复；启动未优化；正式定版/发布待批准） |
+| RC-16 | Phase 16 | 分级复核（定版候选 3df1c63 同 SHA 证据已记录；六项 UI 证据沿用 0df9fb6（diff 证明未变）；HK1 升级 0.6.0/61 无 P0/P1；启动未优化；正式发布待批准） |
 
 **Coverage:**
 - v1 requirements: 12 total (all complete)
 - v0.5 requirements: 9 total (all complete)
-- v0.6 原多端要求：10 项历史计划完成；候选新增 8 项分级复核 + 方案 A 质量加固 7 项（QH-01..07 已验证，不代表发布批准），整体待验收。
+- v0.6 原多端要求：10 项历史计划完成；候选新增 8 项分级复核 + 方案 A 质量加固 7 项（QH-01..07 已验证）+ v0.6.0 定版 8 项（REL-01..07 已验证、REL-08 正式发布待批准；勾选不代表发布批准），整体待人工验收/发布批准。
 - Mapped to phases: 39
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-29*
-*Last updated: 2027-01-01 — 记录质量加固候选 0df9fb6 的六项修复、同 SHA CI/AVD/HK1 分层证据、启动基线与未测项；上一轮 f1c62a74 与旧候选 fc935f3666/43fbf5f 仅作历史基线，不代表当前候选验收；版本仍 0.5.1/60，未实施启动优化，正式定版与发布未批准。*
+*Last updated: 2027-01-01 — 记录 v0.6.0/61 定版候选 3df1c63 的版本同步、同 SHA 五条非发布 CI/构建、8 APK 与全平台产物、HK1 保留数据升级与只读复验（无 P0/P1）、启动观察与发布门禁；六项 UI 证据沿用 0df9fb6（diff 证明行为未变）；上一轮 f1c62a74 与旧候选 fc935f3666/43fbf5f 仅作历史基线，不替代定版证据；版本 0.6.0/61，未实施启动优化，未 tag/Release/推镜像/部署/合 main，正式发布待用户另行批准。*
