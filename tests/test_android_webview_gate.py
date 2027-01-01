@@ -37,6 +37,124 @@ class OfflineWebViewContracts(unittest.TestCase):
         for item in ("addJavascriptInterface(", "startActivity(", "setWebContentsDebuggingEnabled("):
             self.assertNotIn(item, src)
 
+    def test_only_exact_bundled_main_page_is_served(self):
+        main = SRC.parents[1] / "main"
+        manifest = ET.parse(main / "AndroidManifest.xml")
+        self.assertCountEqual([e.attrib[A+"name"] for e in manifest.iter() if e.tag.startswith("uses-permission")],
+                              ["android.permission." + p for p in (
+                                  "INTERNET", "ACCESS_NETWORK_STATE", "FOREGROUND_SERVICE",
+                                  "FOREGROUND_SERVICE_DATA_SYNC", "RECEIVE_BOOT_COMPLETED",
+                                  "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES", "REORDER_TASKS")])
+        src = (main / "java/com/liwei9745/tvboxlan/OfflineMediaCheck.java").read_text(encoding="utf8")
+        self.assertIn('PAGE = "https://fixture.invalid/probe.html";', src)
+        self.assertIn('getAssets().open("diagnostics/probe.html")', src)
+        self.assertIn("open(bytes.toByteArray())", src)
+        self.assertIn("WebSettings.LOAD_NO_CACHE", src)
+        self.assertIn("view.loadDataWithBaseURL(PAGE, html,", src)
+        self.assertNotIn(".loadUrl(", src)
+        self.assertRegex(src, r"shouldOverrideUrlLoading\([^)]*\) \{\s*return true;")
+        route = " ".join(src.split("shouldInterceptRequest(", 1)[1].split("onReceivedError(", 1)[0].split())
+        self.assertIn('if (r.isForMainFrame() && "GET".equals(r.getMethod()) && PAGE.equals(r.getUrl().toString())) { '
+                      'return new WebResourceResponse("text/html", "UTF-8", 200, "OK", null, '
+                      'new ByteArrayInputStream(pageBytes));', route)
+        self.assertIn('!r.isForMainFrame() && "GET".equals(r.getMethod()) && MEDIA.equals(r.getUrl().toString())', route)
+        self.assertIn("manifests.intercept( r.isForMainFrame(), r.getMethod(), r.getUrl().toString())", route)
+        self.assertIn('403, "Denied", null, new ByteArrayInputStream(new byte[0])', route)
+        self.assertEqual(route.count("return "), 4)
+
+    def test_main_frame_diagnostics_and_strict_success(self):
+        java = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan"
+        src = (java / "OfflineMediaCheck.java").read_text(encoding="utf8")
+        bridge = (java / "UpdateBridge.kt").read_text(encoding="utf8")
+        for callback, status, code in (("onReceivedError", "page-load-error", "getErrorCode()"),
+                                       ("onReceivedHttpError", "page-http-error", "getStatusCode()")):
+            body = src.split(callback + "(", 1)[1].split("@Override", 1)[0]
+            self.assertRegex(body, r"\{\s*if \(r == null \|\| !r.isForMainFrame\(\)\) return;")
+            self.assertIn(code, body)
+            self.assertIn(f'end("{status}");', body)
+        for field in ("errorKind", "errorCode", "httpStatus", "errorDescription", "errorUrl", "errorStage"):
+            kind = "Int" if field in ("errorCode", "httpStatus") else "String"
+            self.assertIn(f'report.put{kind}("{field}", {field})', src)
+            self.assertIn(f'.put("{field}", report.get{kind}("{field}",', bridge)
+        for marker in ('main.postDelayed(() -> end("timeout"), 15000)', "main.removeCallbacksAndMessages(null)",
+                       'requested.get() && manifests.complete() ? "pass" : "missing-request"',
+                       'boolean verified = "pass".equals(status)', 'report.putBoolean("playbackVerified", false)'):
+            self.assertIn(marker, src)
+        self.assertEqual(src.count("view.destroy()"), 1)
+        for key in ("hls", "dash", "rejectedFake", "denied"):
+            self.assertIn(f'report.putBoolean("{key}", verified)', src)
+
+    def test_player_return_is_native_scoped_and_replaceable(self):
+        src = (SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf8")
+        for name in ("launchPlayerClient", "launchKnownPlayerClient", "launchPlayerClientPackage"):
+            body = src.split("fun " + name + "(", 1)[1].split("@android.webkit.JavascriptInterface", 1)[0]
+            self.assertIn("if (!adminPageActive) return false", body)
+            self.assertIn("Intent.FLAG_ACTIVITY_NEW_TASK.inv()", body)
+            self.assertIn("launchPlayerAndReturnToAdmin(launch,", body)
+        block = src.split("private fun launchPlayerAndReturnToAdmin", 1)[1].split("private fun applySystemBarTheme", 1)[0]
+        self.assertIn("Lifecycle.State.RESUMED", block)
+        self.assertIn("!hasWindowFocus()", block)
+        self.assertIn("adminPageActive && !isFinishing && !isDestroyed && ::web.isInitialized && isAdminUrl(web.url)", src)
+        self.assertIn("returnHandler = Handler(Looper.getMainLooper())", src)
+        self.assertIn("PLAYER_RETURN_DELAY_MS = 2000L", src)
+        self.assertLess(block.index("cancelPendingReturnToFront()"), block.index("startActivity(launch)"))
+        self.assertIn("returnHandler.removeCallbacks(it)", block)
+        self.assertIn("pendingReturnToFront = null", block)
+        self.assertNotIn("evaluateJavascript", block)
+        self.assertEqual(src.count("startActivity(launch)"), 1)
+        self.assertNotIn("force-stop", src)
+        for name in ("onDestroy", "onPageStarted", "onPageFinished", "onResume", "doUpdateVisitedHistory"):
+            body = src.split("override fun " + name + "(", 1)[1].split("override fun ", 1)[0]
+            self.assertIn("cancelPendingReturnToFront()", body)
+
+    def test_home_other_app_lock_or_unknown_task_never_force_return(self):
+        src = (SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf8")
+        for capture in ("val route = web.url ?: return", "val player = launch.component?.packageName ?: return",
+                        "val ownerTask = taskId", "val pending = PlayerHandoff(route, player, ownerTask)"):
+            self.assertLess(src.index(capture), src.index("startActivity(launch)"))
+        self.assertIn("if (pendingReturnToFront?.route != url) cancelPendingReturnToFront()", src)
+        handoff = src.split("private inner class PlayerHandoff", 1)[1].split("private fun isAdminUrl", 1)[0]
+        self.assertIn("if (!canUseAdminPage() || web.url != route || taskId != ownerTask) return", handoff)
+        self.assertRegex(handoff, r"if \(!playerStillInFront\(\)\) return\s+startActivity\(Intent\(this@MainActivity,")
+        self.assertIn("Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP", handoff)
+        self.assertIn("SDK_INT < 33 || isInMultiWindowMode || isInPictureInPictureMode) return false", handoff)
+        self.assertIn("?.isInteractive != true) return false", handoff)
+        self.assertIn("?.isKeyguardLocked != false) return false", handoff)
+        self.assertRegex(handoff, r"getRunningTasks\(1\)\?\.singleOrNull\(\)\s+\?: return false")
+        self.assertIn("return top.taskId == ownerTask && top.isRunning && top.isVisible() && "
+                      "top.topActivity?.packageName == player", " ".join(handoff.split()))
+        self.assertNotIn("moveTaskToFront", src)
+
+    def test_old_early_and_repeated_js_cannot_consume_new_handoff(self):
+        src = (SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf8")
+        # Manual return cancels A. Neither a stale callback A nor any old JS may consume B.
+        self.assertRegex(src, r"super\.onResume\(\)\s+(?://[^\n]*\s+)?cancelPendingReturnToFront\(\)")
+        self.assertIn("fun returnToApp() = Unit\n", src)
+        self.assertNotIn("playerLaunchActive", src)
+        self.assertRegex(src, r"if \(pendingReturnToFront !== this\) return\s+cancelPendingReturnToFront\(\)\s+try")
+        self.assertEqual(src.count("pendingReturnToFront = pending"), 1)
+        # Publish only after launch; posting or launch failure must clear the slot as well.
+        self.assertIn("startActivity(launch) pendingReturnToFront = pending "
+                      "if (!returnHandler.postDelayed(pending, PLAYER_RETURN_DELAY_MS)) cancelPendingReturnToFront() "
+                      "} catch (e: RuntimeException) { cancelPendingReturnToFront()", " ".join(src.split()))
+
+    def test_title_retry_has_one_deadline_and_stops_on_cancel(self):
+        src = (SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/OfflineMediaCheck.java").read_text(encoding="utf8")
+        self.assertEqual(src.count('main.postDelayed(() -> end("timeout"), 15000)'), 1)
+        self.assertIn("if (!done && !pageFinished && PAGE.equals(url)) { pageFinished = true; checkTitle();",
+                      " ".join(src.split()))
+        retry = src.split("private void checkTitle()", 1)[1].split("private void checkState()", 1)[0]
+        self.assertIn('if (done) return; try { if (!"offline-fixture".equals(view.getTitle())) { '
+                      "main.postDelayed(this::checkTitle, 150); return; } loaded = true; checkState();",
+                      " ".join(retry.split()))
+        self.assertIn("if(document.title!=='offline-fixture'||!a)return -1;", src)
+        self.assertIn('if ("timeout".equals(status)) { errorStage = !pageFinished ? "page-load" : '
+                      '!loaded ? "page-title" : "probe-state"; }', " ".join(src.split()))
+        self.assertIn('public void cancel() { end("cancelled"); }', src)
+        end = src.split("private void end(String status)", 1)[1]
+        self.assertRegex(end, r"if \(done\) return;\s+done = true;")
+        self.assertLess(end.index("main.removeCallbacksAndMessages(null)"), end.index("view.destroy()"))
+
     def test_fixture_script_hash_and_restricted_destinations(self):
         html = (SRC.parents[1] / "main/assets/diagnostics/probe.html").read_text(encoding="utf8")
         self.assertEqual(html.count("<script"), 1)

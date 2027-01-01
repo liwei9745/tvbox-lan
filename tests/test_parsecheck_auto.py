@@ -308,7 +308,7 @@ class ParsecheckAutoTests(unittest.TestCase):
         self.assertIn("pages.css?v=20261230", app)
         # Both routes must load the same versioned media-check module: it owns the active check.
         # Page module versions may advance independently.
-        version = "20261231h"
+        version = "20270101c"
         for route in ("stage", "browser"):
             self.assertRegex(app, r'/assets/pages/' + route + r'\.js\?v=[0-9]{8}[a-z]"')
             page = (ROOT / "admin" / "assets" / "pages" / f"{route}.js").read_text(encoding="utf-8")

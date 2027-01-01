@@ -27,10 +27,10 @@
 <link rel="stylesheet" href="/assets/base.css?v=20261230u">
 <link rel="stylesheet" href="/assets/components.css?v=20261230u">
 <link rel="stylesheet" href="/assets/layout.css?v=20261231c">
-<link rel="stylesheet" href="/assets/pages.css?v=20261230u2">
+<link rel="stylesheet" href="/assets/pages.css?v=20261230u3">
 <link rel="stylesheet" href="/assets/update.css?v=20261230u">
 <link rel="stylesheet" href="/assets/apple-theme.css?v=20261230u">
-<link rel="stylesheet" href="/assets/touch.css?v=20261231c">
+<link rel="stylesheet" href="/assets/touch.css?v=20261231c2">
 <link rel="stylesheet" href="/assets/tv.css?v=20261231d2">
 <link rel="stylesheet" href="/assets/adb-panel.css?v=20261230y">
 </head>
@@ -185,10 +185,10 @@
 <script type="module">
 import { render, route, connectEvents, api, $, toast } from "/assets/core.js";
 import dashboard from "/assets/pages/dashboard.js?v=20261231g";
-import stagePage from "/assets/pages/stage.js?v=20261231t";
+import stagePage from "/assets/pages/stage.js?v=20270101c";
 import libraryPage from "/assets/pages/library.js";
 import trendsPage from "/assets/pages/trends.js?v=20261231b";
-import browserPage from "/assets/pages/browser.js?v=20261231h";
+import browserPage from "/assets/pages/browser.js?v=20270101c";
 import clientsPage from "/assets/pages/clients.js";
 import recordsPage from "/assets/pages/records.js";
 import tasksPage from "/assets/pages/tasks.js";
@@ -198,7 +198,7 @@ import sitesPage from "/assets/pages/sites.js";
 import playPage from "/assets/pages/play.js";
 import livePage from "/assets/pages/live.js";
 import backupPage from "/assets/pages/backup.js?v=20261231t";
-import devicesPage from "/assets/pages/devices.js?v=20261230y";
+import devicesPage from "/assets/pages/devices.js?v=20270101c";
 import importPage from "/assets/pages/import.js?v=20261231t";
 import dedupePage from "/assets/pages/dedupe.js?v=20261231t";
 import webPage from "/assets/pages/web.js";
@@ -298,6 +298,9 @@ function syncTitle(){
 window.addEventListener("hashchange", () => { syncTitle(); render(); });
 syncTitle();
 const tvReady = initTvNav();
+api("/api/runtime").then(rt => {
+  if(rt.kind === "android" && !rt.tvMode) document.documentElement.classList.add("android-phone");
+}).catch(() => {});
 render();
 initSearch(tvReady);
 initPhonePerm();

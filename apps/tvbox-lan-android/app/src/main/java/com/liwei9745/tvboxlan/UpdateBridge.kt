@@ -122,7 +122,14 @@ internal class UpdateBridge(
                 .put("rejectedFake", report.getBoolean("rejectedFake")).put("denied", report.getBoolean("denied"))
                 .put("playbackVerified", false)
                 .put("elapsedMs", report.getLong("elapsedMs", -1L))
-                .put("provider", provider.orEmpty()).toString()
+                .put("provider", provider.orEmpty())
+                // 主页面加载/HTTP 错误诊断字段：始终存在，无错误时为空/0，不改变既有字段语义。
+                .put("errorKind", report.getString("errorKind", ""))
+                .put("errorCode", report.getInt("errorCode", 0))
+                .put("httpStatus", report.getInt("httpStatus", 0))
+                .put("errorDescription", report.getString("errorDescription", ""))
+                .put("errorUrl", report.getString("errorUrl", ""))
+                .put("errorStage", report.getString("errorStage", "")).toString()
         }
         mediaCheck = check
         check.start()

@@ -205,7 +205,12 @@ html.tv-mode .subtab.tv-focus{
 body.gs-open{overflow:hidden}
 
 /* 检测中心：只覆盖本页的横滚表格和筛选条，其他页面保持原样 */
-#quickBar[hidden]{display:none!important}
+#quickBar[hidden],#deviceLog[hidden]{display:none!important}
+#deviceLog{max-height:26vh;overflow:auto;overflow-wrap:anywhere;padding:10px 12px;margin:8px 0;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);line-height:1.6;font-size:var(--fs-md,16px)}
+#deviceLog:focus{outline:2px solid var(--accent)}
+.tv-mode #deviceLog{font-size:20px}
+#quickText{min-width:0;overflow-wrap:anywhere}
 #provFilters{margin-top:8px;border-top:1px solid var(--line)}
 #provFilters summary{padding:10px 0;cursor:pointer;color:var(--text-2)}
 #provFilters summary:hover,#provFilters summary:active{color:var(--accent)}

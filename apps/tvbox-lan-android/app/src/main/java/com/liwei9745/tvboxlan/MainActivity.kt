@@ -33,9 +33,77 @@ class MainActivity : AppCompatActivity() {
     private var panel: ServicePanel? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     @Volatile private var adminPageActive = false
+    private val returnHandler = Handler(Looper.getMainLooper())
+    private var pendingReturnToFront: PlayerHandoff? = null
+
+    // 对象身份就是本次交接的代次。先消费再校验，失败也不允许重试或跨代返回。
+    private inner class PlayerHandoff(val route: String, val player: String, val ownerTask: Int) : Runnable {
+        override fun run() {
+            if (pendingReturnToFront !== this) return
+            cancelPendingReturnToFront()
+            try {
+                if (!canUseAdminPage() || web.url != route || taskId != ownerTask) return
+                if (!playerStillInFront()) return
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            } catch (e: RuntimeException) {
+                android.util.Log.w("TVBoxLan", "Player return unavailable; return manually", e)
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun playerStillInFront(): Boolean {
+            // getRunningTasks 可能只返回本应用的任务；仅排第一不证明可见。
+            // API 33 前没有公开的 TaskInfo.isVisible()，无法确认时请用户手动返回。
+            if (Build.VERSION.SDK_INT < 33 || isInMultiWindowMode || isInPictureInPictureMode) return false
+            if (getSystemService(android.os.PowerManager::class.java)?.isInteractive != true) return false
+            if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false) return false
+            val top = getSystemService(ActivityManager::class.java)?.getRunningTasks(1)?.singleOrNull()
+                ?: return false
+            return top.taskId == ownerTask && top.isRunning && top.isVisible() &&
+                top.topActivity?.packageName == player
+        }
+    }
+
+    private fun isAdminUrl(url: String?): Boolean {
+        val address = url?.substringBefore('#')?.substringBefore('?') ?: return false
+        return address == "$ADMIN_ORIGIN/app" || address.startsWith("$ADMIN_ORIGIN/app/")
+    }
+
+    private fun canUseAdminPage(): Boolean =
+        adminPageActive && !isFinishing && !isDestroyed && ::web.isInitialized && isAdminUrl(web.url)
 
     companion object {
         private const val FILE_CHOOSER_REQUEST = 4101
+        // 播放器成功启动后等待其完成前台切换/开始缓冲，再由原生 Handler 延迟一次回管理台。
+        private const val PLAYER_RETURN_DELAY_MS = 2000L
+    }
+
+    /** 播放器成功启动后由原生主线程 Handler 延迟回前台；不等待 JS 请求、不依赖 WebView 计时器。 */
+    private fun launchPlayerAndReturnToAdmin(launch: Intent, label: String) {
+        runOnUiThread {
+            if (!canUseAdminPage() || !hasWindowFocus() ||
+                !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@runOnUiThread
+            cancelPendingReturnToFront()
+            val route = web.url ?: return@runOnUiThread
+            val player = launch.component?.packageName ?: return@runOnUiThread
+            val ownerTask = taskId
+            if (ownerTask < 0 || player == packageName) return@runOnUiThread
+            val pending = PlayerHandoff(route, player, ownerTask)
+            try {
+                startActivity(launch)
+                pendingReturnToFront = pending
+                if (!returnHandler.postDelayed(pending, PLAYER_RETURN_DELAY_MS)) cancelPendingReturnToFront()
+            } catch (e: RuntimeException) {
+                cancelPendingReturnToFront()
+                android.util.Log.e("TVBoxLan", "launch $label failed", e)
+            }
+        }
+    }
+
+    private fun cancelPendingReturnToFront() {
+        pendingReturnToFront?.let { returnHandler.removeCallbacks(it) }
+        pendingReturnToFront = null
     }
 
     /**
@@ -127,11 +195,7 @@ class MainActivity : AppCompatActivity() {
                 // 放进当前 task：测试结束才能以 REORDER_TO_FRONT 回到本 Activity，
                 // 不做跨 task 的后台 startActivity（Android 10+ 会拦截）。
                 launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
-                runOnUiThread {
-                    try { startActivity(launch) } catch (e: Exception) {
-                        android.util.Log.e("TVBoxLan", "launch player client failed", e)
-                    }
-                }
+                launchPlayerAndReturnToAdmin(launch, "player client")
                 return true
             }
 
@@ -144,11 +208,7 @@ class MainActivity : AppCompatActivity() {
                     if (target == packageName) continue
                     val launch = packageManager.getLaunchIntentForPackage(target) ?: continue
                     launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
-                    runOnUiThread {
-                        try { startActivity(launch) } catch (e: Exception) {
-                            android.util.Log.e("TVBoxLan", "launch known player client failed", e)
-                        }
-                    }
+                    launchPlayerAndReturnToAdmin(launch, "known player client")
                     return true
                 }
                 return false
@@ -160,11 +220,7 @@ class MainActivity : AppCompatActivity() {
                 if (target == packageName) return false
                 val launch = packageManager.getLaunchIntentForPackage(target) ?: return false
                 launch.flags = launch.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
-                runOnUiThread {
-                    try { startActivity(launch) } catch (e: Exception) {
-                        android.util.Log.e("TVBoxLan", "launch player client package failed", e)
-                    }
-                }
+                launchPlayerAndReturnToAdmin(launch, "player client package")
                 return true
             }
 
@@ -196,17 +252,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             @android.webkit.JavascriptInterface
-            fun returnToApp() {
-                if (!adminPageActive) return
-                runOnUiThread {
-                    try {
-                        startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                    } catch (e: Exception) {
-                        try { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).moveTaskToFront(taskId, 0) } catch (_: Exception) {}
-                    }
-                }
-            }
+            // 保留旧 JS 接口；无代次的请求不能触发或取消任何交接。
+            fun returnToApp() = Unit
 
             @android.webkit.JavascriptInterface
             fun lanAddresses(): String {
@@ -376,11 +423,17 @@ class MainActivity : AppCompatActivity() {
                 // UpdateBridge 也需要页面开始/结束回调来重置令牌并注入 window.TVBoxAndroid。
                 view?.let { updates?.onPageStarted(it, url, favicon) }
                 adminPageActive = false
+                cancelPendingReturnToFront()
+            }
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (pendingReturnToFront?.route != url) cancelPendingReturnToFront()
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 view?.let { updates?.onPageFinished(it, url) }
-                adminPageActive = url != null && url.startsWith(ADMIN_ORIGIN + "/app")
+                adminPageActive = isAdminUrl(url) && isAdminUrl(view?.url)
+                if (!adminPageActive) cancelPendingReturnToFront()
                 if (!startupHistoryCleared && adminPageActive) {
                     startupHistoryCleared = true
                     view?.clearHistory()
@@ -413,6 +466,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 用户手动返回或原生返回后，不再响应上次启动的延迟回调和迟到的 JS 兜底。
+        cancelPendingReturnToFront()
         updates?.onResume()
         if (panel?.showing == true) showServicePanel()
         notifyWebResumed()
@@ -439,6 +494,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         updates?.close()
+        cancelPendingReturnToFront()
         panel?.dismiss()
         super.onDestroy()
     }

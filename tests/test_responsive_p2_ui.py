@@ -121,6 +121,286 @@ class ResponsiveP2UiTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(unexpected, [])
 
+    def test_mobile_theme_and_host_modes(self):
+        page, errors, unexpected = self._open(phone=True)
+        page.set_default_timeout(5000)
+        for width, height in ((320, 568), (360, 800), (390, 844), (1280, 720), (1920, 1080)):
+            page.set_viewport_size(dict(width=width, height=height))
+            for theme, color in (("apple", "light"), ("classic", "dark")):
+                selector = f"[data-ui-theme-set={theme}]"
+                page.click(".theme-switch " + selector)
+                self.assertEqual(page.get_attribute("html", "data-ui-theme"), theme)
+                self.assertEqual(page.get_attribute("html", "data-theme"), color)
+                self.assertEqual(page.get_attribute(".theme-switch " + selector, "aria-pressed"), "true")
+                self.assertEqual(page.get_attribute(".help-theme " + selector, "aria-checked"), "true")
+                self.assertTrue(page.evaluate("""() => {
+                    const rects = [...document.querySelectorAll("#navOpen, #pageTitle, .theme-switch button, #btnSearch, #btnHelp")]
+                        .filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect());
+                    return document.documentElement.scrollWidth <= innerWidth + 1 && rects.length >= 5 &&
+                        rects.every((r,i) => r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+                        rects.slice(i+1).every(b => b.left >= r.right || b.top >= r.bottom || b.bottom <= r.top)) &&
+                        [...document.querySelectorAll(".theme-switch button")].every(b => b.offsetWidth >= 48 && b.offsetHeight >= 48);
+                }"""), (width, theme))
+                page.click("#btnHelp")
+                self.assertTrue(page.is_visible("#helpMenu"))
+                page.keyboard.press("Escape")
+        page.click(".theme-switch [data-ui-theme-set=apple]")
+        page.evaluate("location.hash = '#/stage?mode=adb'")
+        page.wait_for_selector("#resBody tr")
+        page.reload()
+        page.wait_for_selector("#resBody tr")
+        self.assertEqual(page.get_attribute("html", "data-ui-theme"), "apple")
+        self.assertFalse(page.is_visible("[data-mode=adb]"))
+        self.assertFalse(page.is_visible("#adbPane"))
+        self.assertNotIn("ADB", page.inner_text("#page"))
+        self.assertIn("扫描并绑定", page.inner_text("#optTvWrap"))
+        self.assertTrue(page.is_disabled("#optTv"))
+        page.route(ORIGIN + "/api/runtime", lambda r: r.fulfill(json={"kind":"desktop-local", "capabilities":{"adbControl":True}}))
+        page.route(ORIGIN + "/api/tvverify", lambda r: r.fulfill(json={"items":{}}))
+        page.route(ORIGIN + "/api/adb?*", lambda r: r.fulfill(json={"ok":True, "raw":"mock log"}))
+        page.reload()
+        page.click("[data-mode=adb]")
+        self.assertTrue(page.is_visible("#adbPane"))
+        self.assertTrue(page.is_visible(".theme-switch"))
+        page.fill("#adbHost", "mock.invalid")
+        with page.expect_request("**/api/adb?action=logcat*"):
+            page.click("#adbLog")
+        self._assert_clean(errors, unexpected)
+
+    def _player_lifecycle_page(self):
+        page, errors, unexpected = self._open(phone=True, viewport=dict(width=390, height=844))
+        page.set_default_timeout(6000)
+        runtime = dict(kind="android", capabilities=dict(cmsDirect=True, localPlaybackTest=True, localPlayerClientSaved=True))
+        items = [dict(x, hasPlaybackCandidate=True) for x in STAGE_ITEMS[:2]]
+        page.route(ORIGIN + "/api/runtime", lambda r: r.fulfill(json=runtime))
+        page.route(ORIGIN + "/api/health/summary", lambda r: r.fulfill(json=dict(items=items, total=2)))
+        page.evaluate("""() => {
+            const fetchMock = window.fetch.bind(window);
+            const client = {port:9978, uuid:"local", uid:12, packageName:"mock.invalid", autoWake:true};
+            const state = window.playerMock = {calls:[], client, held:[], launches:0, returns:0};
+            window.TVBoxHost = {
+                launchPlayerClient(){ state.launches++; return true; },
+                launchPlayerClientPackage(){ state.launches++; return true; },
+                launchKnownPlayerClient(){ state.launches++; return true; },
+                returnToApp(){ state.returns++; }
+            };
+            window.fetch = async (url, opts) => {
+                const path = new URL(url, location.href).pathname;
+                if(path === "/api/health/summary") state.calls.push("summary");
+                if(!path.startsWith("/api/player-clients/")) return fetchMock(url, opts);
+                const op = path.split("/").pop();
+                state.calls.push(op);
+                const reply = (value, status=200) => new Response(JSON.stringify(value), {status});
+                if(op === "scan" && location.hash === "#/devices" && ++state.scans === 2) state.delay = "scan";
+                if(op === state.delay){
+                    state.delay = null;
+                    return new Promise(resolve => state.held.push((...args) => resolve(reply(...args))));
+                }
+                if(op === "test") return reply(state.result, state.status);
+                return reply({clients:[client], saved:client, url:"https://fixture.invalid/player"});
+            };
+        }""")
+        return page, errors, unexpected
+
+    def test_single_playback_strict_verdict_and_redacted_toast(self):
+        page, errors, unexpected = self._player_lifecycle_page()
+        page.evaluate("location.hash = '#/stage'")
+        # 冷唤醒进度同样使用安全摘要；仍在页时后续扫描及正常播放不可中断。
+        page.evaluate("Object.assign(playerMock, {delay:'scan', result:{ok:true}})")
+        page.locator("[data-playback]").first.click()
+        page.wait_for_function("() => playerMock.held.length === 1")
+        page.evaluate("""playerMock.held.shift()({clients:[], saved:{...playerMock.client,
+            packageName:"mock.invalid token=DEMO_WAKE"}})""")
+        page.wait_for_selector(".toast")
+        wake = page.locator(".toast").first.inner_text()
+        self.assertIn("已唤醒客户端", wake)
+        self.assertNotIn("DEMO_WAKE", wake)
+        page.wait_for_function("playerMock.returns === 1")
+        marker = " https://fixture.invalid/?token=DEMO_PRIVATE"
+        for i, (status, result, expected) in enumerate((
+                (200, dict(ok=True, message="有效判定" + marker), "通过：有效判定"),
+                (200, dict(ok=False, message="校验失败" + marker), "未通过：校验失败"),
+                (200, dict(ok=False, verdict="等待超时" + marker), "未通过：等待超时"),
+                (200, dict(ok="true", message="非布尔" + marker), "未通过：非布尔"),
+                (500, dict(error="服务异常" + marker), "未通过：服务异常")), 2):
+            page.evaluate("args => Object.assign(playerMock, args)", dict(status=status, result=result))
+            page.locator("[data-playback]").first.click()
+            page.wait_for_function("n => playerMock.returns === n", arg=i)
+            toast = page.locator(".toast").last
+            self.assertIn("本机实播" + expected, toast.inner_text())
+            self.assertEqual(toast.evaluate("el => el.classList.contains('err')"), i != 2)
+            self.assertNotIn("fixture.invalid", toast.inner_text())
+            self.assertNotIn("DEMO_PRIVATE", toast.inner_text())
+        self._assert_clean(errors, unexpected)
+
+    def test_single_playback_drops_stale_work(self):
+        page, errors, unexpected = self._player_lifecycle_page()
+        page.evaluate("location.hash = '#/stage'")
+        def hold(op, index=0):
+            page.evaluate("op => playerMock.delay = op", op)
+            page.locator("[data-playback]").nth(index).click()
+            page.wait_for_function("() => !playerMock.delay")
+        def snapshot():
+            return page.evaluate("[playerMock.calls, playerMock.launches, playerMock.returns, document.querySelectorAll('.toast').length]")
+        for op in ("scan", "source-context", "test"):
+            for status in (200, 500):
+                hold(op)
+                page.evaluate("location.hash = '#/dashboard'")
+                page.wait_for_selector("#page .quick-link")
+                page.evaluate("location.hash = '#/stage'")
+                page.wait_for_selector("[data-playback]")
+                before = snapshot()
+                page.evaluate("""([op, status]) => playerMock.held.shift()({clients:op === "scan" ? [] : [playerMock.client],
+                    saved:playerMock.client,
+                    ok:true, message:"OLD", error:"OLD"}, status)""", [op, status])
+                page.wait_for_timeout(120)
+                self.assertEqual(snapshot(), before, (op, status))
+        # 同页新的单源取代旧代次，再用真机批次取代该单源。
+        hold("test")
+        hold("test", 1)
+        before = snapshot()
+        page.evaluate("playerMock.held.shift()({ok:true, message:'OLD'})")
+        page.wait_for_timeout(120)
+        self.assertEqual(snapshot(), before)
+        page.route(ORIGIN + "/api/settings", lambda r: r.fulfill(json={}))
+        page.route(ORIGIN + "/api/check/quick", lambda r: r.fulfill(json=dict(started=True, state=dict(finished=True))))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.check("#optTv")
+        page.evaluate("playerMock.delay = 'test'")
+        page.click("#btnQuick")
+        page.wait_for_function("() => playerMock.held.length === 2")
+        before = snapshot()
+        page.evaluate("playerMock.held.shift()({error:'OLD'}, 500)")
+        page.wait_for_timeout(120)
+        self.assertEqual(snapshot(), before)
+        page.evaluate("playerMock.result = {ok:true}; playerMock.held.shift()({ok:true})")
+        page.wait_for_selector("#btnQuick:enabled")
+        self.assertIn("通过 2", page.inner_text("#deviceLog"))
+        self._assert_clean(errors, unexpected)
+
+    def test_devices_pending_auto_wake_after_cta(self):
+        page, errors, unexpected = self._player_lifecycle_page()
+        for clients in ([], [dict(uuid="replacement", port=9981)]):
+            page.evaluate("playerMock.scans = 0")
+            page.evaluate("location.hash = '#/devices'")
+            page.wait_for_selector("#pcStage")
+            page.click("#pcStage")
+            page.wait_for_selector("#optTv:checked")
+            page.evaluate("clients => playerMock.held.shift()({clients, saved:playerMock.client})", clients)
+            page.wait_for_timeout(200)
+            self.assertEqual(page.evaluate("playerMock.launches"), 0)
+            self.assertNotIn("bind", page.evaluate("playerMock.calls"))
+            self.assertEqual(page.locator(".toast").count(), 0)
+        self._assert_clean(errors, unexpected)
+
+    def test_mobile_bound_batch(self):
+        page, errors, unexpected = self._open("apple", phone=True, viewport=dict(width=390, height=844))
+        page.set_default_timeout(6000)
+        client = dict(port=9978, uuid="fixture", uid=123, name="OK影视", autoWake=False, packageName="mock.invalid")
+        quick, pending, calls = [], [], []
+        saved = []
+        items = [dict(x, hasPlaybackCandidate=True) for x in STAGE_ITEMS[:2]]
+        items[0]["name"] = "演示源 https://fixture.invalid/?token=DEMO_SOURCE"
+        client["name"] = "OK影视 token=DEMO_CLIENT"
+        def respond(route):
+            req = route.request
+            path = urlsplit(req.url).path
+            calls.append(path)
+            if path == "/api/runtime":
+                return route.fulfill(json=dict(kind="android", capabilities=dict(cmsDirect=True, adbControl=True, localPlayerClientSaved=bool(saved))))
+            if path == "/api/player-clients/bind":
+                saved.append(client)
+                return route.fulfill(json=dict(saved=client))
+            if path == "/api/player-clients/unbind":
+                saved.clear()
+                return route.fulfill(json={})
+            if path == "/api/player-clients/scan":
+                return route.fulfill(json=dict(clients=[client], saved=client if saved else None))
+            if path == "/api/check/quick":
+                if req.method == "POST":
+                    quick.append(req.post_data_json)
+                    return route.fulfill(json=dict(started=True))
+                return route.fulfill(json=dict(state=dict(finished=True, result=dict(items=items, total=2))))
+            if path == "/api/settings":
+                return route.fulfill(json={})
+            if path == "/api/player-clients/source-context":
+                return route.fulfill(json=dict(clients=[client], url="https://fixture.invalid/player"))
+            if path == "/api/player-clients/test":
+                pending.append(route)
+                return
+            route.fallback()
+        page.route(ORIGIN + "/api/**", respond)
+        page.evaluate("""() => {window.launches = []; window.returns = 0; window.TVBoxHost = {
+            launchPlayerClient(){ launches.push(document.querySelector("#deviceLog").innerText); return true; },
+            returnToApp(){ window.returns++; }}}""")
+        page.evaluate("location.hash = '#/devices'")
+        page.wait_for_selector("[data-pc-bind]")
+        for phrase in ("本机播放器真机实测", "桌面 ADB 控制", "不内置点播播放器"):
+            self.assertIn(phrase, page.inner_text("#androidDeviceNotice"))
+        self.assertFalse(page.is_visible("#pcStage"))
+        page.click("[data-pc-bind]")
+        page.wait_for_selector("#pcStage")
+        calls.clear()
+        page.click("#pcStage")
+        page.wait_for_selector("#resBody tr")
+        self.assertIn("/api/runtime", calls)
+        self.assertNotIn("/api/check/quick", calls)
+        self.assertEqual(page.evaluate("launches"), [])
+        self.assertTrue(page.is_checked("#optTv"))
+        self.assertFalse(page.is_visible("[data-mode=adb]"))
+        page.on("dialog", lambda dialog: dialog.accept())
+        # 两次在结果返回前离页；旧请求成功、HTTP 失败均不能抢回前台或影响新批次。
+        for count in (1, 2):
+            page.click("#btnQuick")
+            page.wait_for_function("n => launches.length === n", arg=count)
+            page.evaluate("location.hash = '#/devices'")
+            page.wait_for_selector("#pcStage")
+            page.click("#pcStage")
+            page.wait_for_selector("#resBody tr")
+        page.click("#btnQuick")
+        page.wait_for_function("launches.length === 3")
+        pending[0].fulfill(json=dict(ok=True, message="OLD_RESULT"))
+        pending[1].fulfill(status=500, json=dict(error="OLD_ERROR"))
+        page.wait_for_timeout(1050)
+        self.assertEqual(page.evaluate("[launches.length, window.returns]"), [3, 0])
+        self.assertNotIn("OLD_", page.inner_text("#deviceLog"))
+        self.assertTrue(page.is_disabled("#btnQuick"))
+        for i, msg in enumerate(("样例通过 Bearer DEMO_SUCCESS", "等待超时 https://fixture.invalid/?token=DEMO_ERROR")):
+            page.wait_for_function("i => launches.length > i + 2", arg=i)
+            self.assertNotIn("DEMO_", page.inner_text("#quickText"))
+            self.assertNotIn("DEMO_", page.evaluate("launches.at(-1)"))
+            self.assertIn("等待结果", page.evaluate("launches.at(-1)"))
+            self.assertIn("手动返回", page.evaluate("launches.at(-1)"))
+            self.assertIn(f"第 {i+1}/2 个源", page.inner_text("#quickText"))
+            self.assertEqual(page.get_attribute("#quickPbar", "aria-valuenow"), str(i*50))
+            page.evaluate("window.dispatchEvent(new Event('tvbox-resume'))")
+            pending[i + 2].fulfill(json=dict(ok=i==0, message=msg))
+        page.wait_for_selector("#btnQuick:enabled")
+        page.wait_for_timeout(1600)
+        self.assertEqual(page.evaluate("window.returns"), 2)
+        self.assertEqual([p["tv"] for p in quick], [False] * 3)
+        self.assertEqual(page.get_attribute("#quickPbar", "aria-valuenow"), "100")
+        self.assertTrue(page.is_visible("#quickPbar"))
+        log = page.inner_text("#deviceLog")
+        for line in log.splitlines():
+            self.assertRegex(line, r"^\d{2}:\d{2}:\d{2}")
+        for phrase in ("批次开始", "OK影视", "通过：样例通过", "未通过：等待超时", "完成：通过 1 / 未通过 1 / 共 2"):
+            self.assertIn(phrase, log)
+        self.assertNotIn("后台播放成功", log)
+        self.assertNotIn("DEMO_", log)
+        self.assertNotIn("fixture.invalid", log)
+        self.assertIn("演示源", log)
+        page.uncheck("#optTv")
+        page.click("#btnQuick")
+        page.wait_for_selector("#quickBar", state="hidden")
+        self.assertFalse(page.is_visible("#deviceLog"))
+        page.evaluate("location.hash = '#/devices'")
+        page.wait_for_selector("#pcStage")
+        page.click("#pcForget")
+        page.click("#pcForget")
+        page.wait_for_selector("#pcStage", state="detached")
+        self._assert_clean(errors, unexpected)
+
     def test_settings_diagnostics_tab_renders_only_local_report(self):
         page, errors, unexpected = self._open("classic")
         report = {
@@ -311,6 +591,17 @@ class ResponsiveP2UiTests(unittest.TestCase):
 
         legacy = dict(status="pass", page=True, request=True, elapsedMs=321, provider="83.0.4103.106")
         complete = dict(legacy, manifestSuite=1, hls=True, dash=True, rejectedFake=True, denied=True, playbackVerified=False)
+        for status, expected in (("page-load-error", "主页面加载失败 · 错误码 -2"),
+                                 ("page-http-error", "主页面 HTTP 错误 403"), ("timeout", "自检超时")):
+            result = run(dict(complete, status=status, errorCode=-2, httpStatus=403, provider="143.0"))
+            self.assertIn(expected + " · WebView 143.0 · 321 ms", result)
+            self.assertNotIn("自检通过", result)
+        for stage, hint in (("page-load", " · 等待主页面加载"), ("page-title", " · 等待页面标题"),
+                            ("probe-state", " · 等待媒体与清单判定"), ("unknown-marker", ""), ("constructor", ""), (None, "")):
+            report = dict(complete, status="timeout", provider="143.0", elapsedMs=15004)
+            if stage is not None:
+                report["errorStage"] = stage
+            self.assertEqual(run(report), "自检超时" + hint + " · WebView 143.0 · 15004 ms")
         self.assertNotIn("HLS", run(legacy))
         text = run(complete)
         self.assertIn("自检通过", text)
@@ -505,6 +796,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.wait_for_selector("#resBody tr", timeout=8000)
         page.wait_for_timeout(900)
         vis = lambda sel: page.evaluate("(sel) => [...document.querySelectorAll(sel)].filter(e=>{const c=getComputedStyle(e), r=e.getBoundingClientRect(); return c.display!=='none' && c.visibility!=='hidden' && r.width>0 && r.height>0;}).length", sel)
+        self.assertFalse(page.is_visible("[data-mode=adb]"))
+        self.assertFalse(page.is_visible("#adbPane"))
         self.assertEqual(vis("#resBody tr"), 4)
         self.assertEqual(vis("#resBody button"), 8)
         self.assertEqual(vis("#resBody .tv-action-more"), 4)

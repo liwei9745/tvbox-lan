@@ -1,8 +1,8 @@
 /* ============ pages/stage.js：检测中心（统一健康状态 + 一键检测 + 高级工具） ============ */
 import { api, esc, fmtTime, toast, $ } from "../core.js";
-import { ensurePlayerClient } from "../player-clients.js";
+import { ensurePlayerClient, clientLabel, playerSummary } from "../player-clients.js?v=20270101c";
 import { tag, empty, drawer, skeletonRows } from "../ui.js";
-import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20261231h";
+import { bindProbeCheck, bindMediaCheck, cancelMediaCheck, parseEvidence, parseCounts, parseSummary } from "../media-check.js?v=20270101c";
 
 const STATUS = {
   ok:      { label: "可用",   tone: "ok"   },
@@ -30,7 +30,6 @@ let FLT_LOCATION = "";
 let SUMMARY = { items: [], counts: {}, total: 0 };
 let QUICK_TIMER = null, advancedTimer = null;
 let QUICK_DEVICE_PENDING = false;
-let DEVICE_BATCH_RUNNING = false;
 let ADV_OPEN = false;
 const TV_ROWS = 4;
 let ROWS_PAGE = 0;
@@ -105,10 +104,15 @@ function setCapabilities(rt, initial){
   const caps = rt.capabilities || {};
   const js = canRunJs(caps);
   const adb = $('[data-mode="adb"]');
-  adb.disabled = !caps.adbControl;
+  const android = rt.kind === "android";
+  adb.style.display = android ? "none" : "";
+  adb.disabled = android || !caps.adbControl;
+  $("#adbHint").style.display = android ? "none" : "";
+  if(android) $("#pageSub").textContent = "源检测与本机播放器真机实测";
+  else if(!adb.dataset.wired){ wireAdb(); adb.dataset.wired = "1"; }
   if(adb.disabled && MODE === "adb"){ MODE = "engine"; writeState(); }
   const localClients = Number(caps.localPlayerClients || 0);
-  const tvReady = !!(caps.devicePlaybackTest && (localClients > 0 || caps.localPlayerClientSaved || caps.adbControl));
+  const tvReady = android ? !!(localClients > 0 || caps.localPlayerClientSaved) : !!(caps.devicePlaybackTest && (localClients > 0 || caps.localPlayerClientSaved || caps.adbControl));
   for(const [id, enabled] of Object.entries({
     optJs:js, optTv:tvReady, optDeep:caps.pythonRuntime,
     btnJsScan:js, optJsDeep:js, optJsPromote:js,
@@ -134,15 +138,16 @@ function setCapabilities(rt, initial){
       else if(jeng && jeng.error) notes.push("JS 预检未就绪：" + jeng.error);
       else notes.push(rt.kind === "android" ? "JS 预检未启用：内置 Node 尚未就绪（可重新打开 App 或配置远程 JS 执行器）" : "JS 预检不可用：未接入 Node 执行器（tools/jsdev）");
     }
-    if(!caps.devicePlaybackTest) notes.push("真机实测不可用：请先在设备连接页 ADB 连接或扫描本机客户端");
+    if(android) notes.push("App 不内置点播播放器，真机实测需本机 OK影视 / FongMi 的本地 API");
+    else if(!caps.devicePlaybackTest) notes.push("真机实测不可用：请先在设备连接页 ADB 连接或扫描本机客户端");
     else if(localClients > 0) notes.push("已发现本机 FongMi API ×" + localClients);
     else if(caps.localPlayerClientSaved) notes.push("已绑定本机客户端" + (caps.localPlayerAutoWake ? "，可自动唤醒" : ""));
     else if(caps.adbConnected) notes.push("真机实测：ADB 已连接" + (caps.adbControl ? "" : "（ADB 真机控制服务未就绪）"));
   }
   const optTvBox = $("#optTv"), optJsBox = $("#optJs");
-  if(optTvBox) optTvBox.title = !caps.devicePlaybackTest
+  if(optTvBox && !android) optTvBox.title = !caps.devicePlaybackTest
     ? "需先在设备连接页 ADB 连接设备，或扫描并绑定本机 FongMi 客户端"
-    : (localClients > 0 ? "用本机 FongMi API 逐源推送真实播放；自动切客户端，结束自动返回并更新实播状态"
+    : (localClients > 0 ? "用本机 FongMi API 逐源推送真实播放；将尝试切回管理台，必要时请手动返回"
                         : (caps.localPlayerClientSaved ? "已绑定本机客户端：会先自动唤醒，再逐源推送真实播放" : "通过已连接的 ADB 设备做真机实测（需 ADB 真机控制服务可用）"));
   if(optJsBox) optJsBox.title = caps.nodeRunner
     ? "用 Node 执行器跑 JS 源首页，ESM 自动打包"
@@ -171,6 +176,15 @@ function setCapabilities(rt, initial){
     else if(caps.adbConnected) tvState = "可用：ADB 已连接，将逐源做真机验证";
     else tvState = "可用：将逐源做真机实测";
   }
+  if(android){
+    tvState = tvReady ? "可用：使用本机 OK影视 / FongMi，按「一键检测」确认开始"
+                      : "不可用：请先在「设备连接」扫描并绑定本机 OK影视 / FongMi";
+    optTvBox.title = tvState;
+  }
+  if(tvReady && optTvBox.dataset.preselect){
+    optTvBox.checked = true;
+    delete optTvBox.dataset.preselect;
+  }
   setQuickOptState("optTv", tvReady, tvState, tvState);
   let jsOn = "可用：Node 执行器就绪，将运行 JS 源首页测试";
   let jsOff = "不可用：未接入 Node 执行器（请启动 tools/jsdev 或配置远程 JS 执行器）";
@@ -192,7 +206,7 @@ async function refreshCapabilities(initial = false){
   const control = $("#capRefresh");
   control.disabled = true;
   let info;
-  try{ info = await api("/api/runtime"); }catch(e){ info = {}; }
+  try{ info = await api("/api/runtime"); }catch(e){ info = {kind:runtime.kind}; }
   if(!control.isConnected) return;
   setCapabilities(info, initial);
   control.disabled = false;
@@ -238,16 +252,17 @@ export default async function stagePage(root, tvReady){
     '<div class="row" style="gap:10px;flex-wrap:wrap">' +
       '<div class="seg" id="modeSeg">' +
         '<button class="seg-btn' + (MODE === "engine" ? " on" : "") + '" data-mode="engine" data-tv-autofocus data-tv-down="#btnQuick">源检测</button>' +
-        '<button class="seg-btn" data-mode="adb" disabled data-tv-down="#btnQuick">真机测试</button>' +
+        '<button class="seg-btn" data-mode="adb" style="display:none" disabled data-tv-down="#btnQuick">真机测试</button>' +
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
     "</div>" +
     '<div class="row" style="flex-wrap:wrap;gap:8px"><span id="capInfo" class="hint" role="status" style="flex:1 1 12em;min-width:0;line-height:1.6">正在确认检测端…</span><button class="btn ghost sm" style="min-height:max(44px,var(--tap-min))" id="capRefresh" data-tv-down="#btnQuick" data-tv-left="[data-mode].on">刷新能力</button></div>' +
       '<div class="row" id="quickBar" role="status" style="display:none;margin-top:10px;gap:12px;align-items:center">' +
         '<span class="spin" id="quickSpin"></span>' +
-        '<div class="pbar" id="quickPbar" style="flex:1"><i id="quickFill"></i></div>' +
+        '<div class="pbar" id="quickPbar" role="progressbar" aria-label="检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="flex:1"><i id="quickFill"></i></div>' +
         '<span class="hint mono" id="quickText">0 / 0</span>' +
       "</div>" +
+    '<div id="deviceLog" role="log" aria-label="真机实测日志" aria-live="polite" tabindex="0" hidden></div>' +
     '<div class="card" id="quickCard">' +
       '<div class="quick-head">' +
         '<div class="quick-heading"><b>一键检测</b><span class="hint" id="healthMsg">读取中…</span></div>' +
@@ -318,7 +333,7 @@ export default async function stagePage(root, tvReady){
             '<button type="button" class="btn primary" id="btnJsScan"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-terminal"/></svg>运行 JS 源本地测试</button>' +
           "</div>" +
         "</div>" +
-        '<p class="adv-foot">单源检测、转正等操作在结果行右侧；真机测试请切换到上方「真机测试」标签页。以上工具均为可选，不影响日常一键检测。</p>' +
+        '<p class="adv-foot">单源检测、转正等操作在结果行右侧。<span id="adbHint" style="display:none">真机测试请切换到上方「真机测试」标签页。</span>以上工具均为可选，不影响日常一键检测。</p>' +
       "</div>" +
     "</div>" +
     '<div class="card" id="jsCard" style="display:none">' +
@@ -413,7 +428,21 @@ export default async function stagePage(root, tvReady){
   const stageBody = $("#resBody");
   stageBody.pendingChecks = new Set();
   let multiTimer, runTimer, mnTimer;
+  // TV 导航在 document 捕获方向键；仅在日志还有可滚动内容时消费上下键。
+  function scrollLog(e){
+    const log = e.target;
+    if(log.id !== "deviceLog" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if(!step) return;
+    const before = log.scrollTop;
+    log.scrollTop += step * Math.max(40, log.clientHeight - 40);
+    if(log.scrollTop !== before) e.preventDefault();
+  }
+  window.addEventListener("keydown", scrollLog, true);
+  const stageLog = $("#deviceLog");
   function leaveStage(){
+    stageLog.dataset.closed = "1";
+    window.removeEventListener("keydown", scrollLog, true);
     ++statusSeq; ++brSeq;
     brStopPoll();
     clearTimeout(QUICK_TIMER);
@@ -428,7 +457,12 @@ export default async function stagePage(root, tvReady){
   }
   window.addEventListener("hashchange", leaveStage);
   window.addEventListener("pagehide", leaveStage);
-  wireAdb();
+  const fromPlayer = new URLSearchParams(location.hash.split("?")[1]).get("tv") === "1";
+  if(fromPlayer){
+    $("#optTv").dataset.preselect = "1";
+    MODE = "engine";
+    writeState();
+  }
   $("#btnAdv").setAttribute("aria-expanded", ADV_OPEN ? "true" : "false");
   if(ADV_OPEN){ $("#advCard").style.display = ""; }
   function syncAdvNav(){
@@ -774,7 +808,7 @@ export default async function stagePage(root, tvReady){
   if(!stageBody.isConnected) return;
   await loadSummary();
   if(!stageBody.isConnected) return;
-  attachQuickProgress();
+  if(!fromPlayer) attachQuickProgress();
   const hp = new URLSearchParams(location.hash.split("?")[1] || "");
   if(hp.get("br") === "1"){
     $("#brCard").dataset.open = "1";
@@ -802,6 +836,7 @@ function paintMode(){
   const engine = MODE === "engine";
   $("#quickCard").style.display = engine ? "" : "none";
   $("#quickBar").hidden = !engine;
+  $("#deviceLog").hidden = !engine || !$("#deviceLog").childElementCount;
   $("#advCard").style.display = engine && ADV_OPEN ? "" : "none";
   $("#resCard").style.display = engine ? "" : "none";
   const brCard = $("#brCard");
@@ -826,19 +861,20 @@ function paintMode(){
   if(!engine) loadTv();
 }
 
-async function loadSummary(){
+async function loadSummary(active = () => true){
   const body = $("#resBody");
   if(!body) return;
   try{
     const d = await api("/api/health/summary");
-    if(!body.isConnected) return;
+    if(!body.isConnected || !active()) return;
     SUMMARY = d || { items: [], counts: {}, total: 0 };
     paintChips(); paintProvFilters(); paintRows();
     $("#healthMsg").textContent = "共 " + (SUMMARY.total || 0) + " 个源";
     const ts = SUMMARY.engine_ts ? fmtTime(SUMMARY.engine_ts) : "从未";
     $("#resCount").textContent = "最近检测：" + ts;
+    return true;
   }catch(e){
-    if(body.isConnected) $("#healthMsg").textContent = "读取失败：" + e.message;
+    if(body.isConnected && active()) $("#healthMsg").textContent = "读取失败：" + playerSummary(e.message);
   }
 }
 
@@ -925,14 +961,24 @@ function canRun(x){
 }
 
 async function localPlaybackCheck(button){
+  // 表格重绘会替换按钮；检测中心实例和本次操作共同确定回调归属。
+  const log = $("#deviceLog");
+  if(!button.isConnected || !log || log.dataset.closed) return;
+  const run = Symbol();
+  log.singleRun = run;
+  const active = () => log.isConnected && !log.dataset.closed && log.singleRun === run && /^#\/?stage(?:\?|$)/.test(location.hash);
   const key = button.dataset.playback;
   const oldText = button.textContent;
   button.disabled = true; button.textContent = "本机实播中…";
   let handoffStarted = false;
   try{
-    const ens = await ensurePlayerClient({ wake:true, status:(t) => { toast(t); } });
+    const ens = await ensurePlayerClient({ wake:true, active, status:t => {
+      if(active()) toast(playerSummary(t));
+    } });
+    if(!active()) return;
     if(!ens.ok) throw new Error(ens.error || "本机未发现 FongMi 兼容客户端");
     const prep = await api("/api/player-clients/source-context", {key});
+    if(!active()) return;
     const clients = prep.clients || [];
     const client = clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
     if(!client) throw new Error("本机未发现 FongMi 兼容客户端");
@@ -941,20 +987,26 @@ async function localPlaybackCheck(button){
     const canHandoff = !!(hasUidLaunch || hasNamedFallback);
     const payload = {port: client.port, url: prep.url, timeout: 15, sourceKey: key, allowInterrupt: false};
     if(canHandoff) payload.handoffDelayMs = 1500;
+    if(!active()) return;
     const pending = api("/api/player-clients/test", payload);
-    if(canHandoff){
+    if(active() && canHandoff){
       try{
         if(hasUidLaunch) handoffStarted = !!window.TVBoxHost.launchPlayerClient(client.uid);
-        if(!handoffStarted && hasNamedFallback) handoffStarted = !!window.TVBoxHost.launchKnownPlayerClient();
+        if(active() && !handoffStarted && hasNamedFallback) handoffStarted = !!window.TVBoxHost.launchKnownPlayerClient();
       }catch(_){ handoffStarted = false; }
     }
     const r = await pending;
-    await loadSummary();
-    toast(r.ok ? ("本机实播通过：" + (r.message || "")) : ("本机实播未通过：" + (r.message || r.verdict || "")), !r.ok);
-  }catch(e){ toast(e.message, true); }
-  finally {
-    button.disabled = false; button.textContent = oldText;
-    if(handoffStarted){ try{ window.TVBoxHost.returnToApp(); }catch(_){} }
+    if(!active()) return;
+    await loadSummary(active);
+    if(!active()) return;
+    const passed = r?.ok === true;
+    const detail = playerSummary(r?.message || r?.verdict || r?.error);
+    toast((passed ? "本机实播通过" : "本机实播未通过") + (detail ? "：" + detail : ""), !passed);
+  }catch(e){
+    if(active()) toast("本机实播未通过：" + playerSummary(e.message), true);
+  }finally{
+    if(button.isConnected){ button.disabled = false; button.textContent = oldText; }
+    if(active() && handoffStarted){ try{ window.TVBoxHost.returnToApp(); }catch(_){} }
   }
 }
 
@@ -1098,12 +1150,12 @@ function paintRows(){
     const st = STATUS[x.status] || STATUS.untested;
     return "<tr>" +
       '<td><div class="row" style="gap:6px"><span class="led ' + (x.status === "ok" ? "on" : x.status === "dead" ? "bad" : "idle") + '"></span>' +
-        "<div><b>" + esc(x.name) + "</b>" +
-        '<div class="hint mono" style="font-size:11px">' + esc(x.key) + (x.tag ? " · " + esc(x.tag) : "") +
+        "<div><b>" + esc(playerSummary(x.name)) + "</b>" +
+        '<div class="hint mono" style="font-size:11px">' + esc(playerSummary(x.key)) + (x.tag ? " · " + esc(x.tag) : "") +
         (x.importFrom ? " · " + esc(x.importFrom) : "") + " · " + esc(kindLabel(x.sourceType)) +
         (x.importName ? " · " + esc(x.importName) : "") + (x.importDate ? " · " + (x.importDateEst ? "≈" : "") + esc(x.importDate) : "") + "</div></div></div></td>" +
       "<td>" + tag(st.label, st.tone) + "</td>" +
-      '<td class="hint">' + esc(x.reason || "") + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
+      '<td class="hint">' + esc(playerSummary(x.reason)) + (x.stage === "promoted" ? ' <span class="tag ok">已转正</span>' : "") + (x.playbackOk ? ' <span class="tag ok">本机实播通过</span>' : "") + (x.playback && !x.playbackOk ? ' <span class="tag warn">实播待复测</span>' : "") + "</td>" +
       '<td><div class="row tv-actions">' +
         '<button class="btn ghost sm" data-check="' + esc(x.key) + '"' + (x.sourceType === "js" ? ' data-js-precheck style="min-height:max(44px,var(--tap-min))"' : '') + (canRun(x) ? "" : ' disabled title="此类型需要相应执行器或播放客户端，可查看网络检查说明"') + '>检测</button>' +
         '<button class="btn ghost sm tv-secondary" data-network="' + esc(x.key) + '"' + (runtime.capabilities?.httpProbe ? "" : " disabled") + '>网络</button>' +
@@ -1180,43 +1232,51 @@ function showDetail(key){
 }
 
 async function startQuick(){
+  const quick = $("#btnQuick");
   const deep = $("#optDeep").checked;
   const auto = $("#optAuto").checked;
   const tv = $("#optTv").checked;
   const js = $("#optJs").checked;
-  let localTv = Number(runtime.capabilities?.localPlayerClients || 0) > 0;
+  let localTv = runtime.kind === "android" || Number(runtime.capabilities?.localPlayerClients || 0) > 0;
   if(tv && !localTv && !runtime.capabilities?.localPlayerClientSaved && !runtime.capabilities?.adbControl){
     toast("未发现本机 FongMi API，ADB 真机控制服务也未就绪；请先到设备连接页扫描并绑定本机客户端", true);
     return;
   }
   if(tv && !confirm(localTv
-    ? "真机实测会用本机 FongMi 客户端逐个推送候选源真实播放，每个源最多 15 秒，结束后自动返回并更新实播状态。确定继续？"
+    ? "真机实测会用本机 FongMi 客户端逐个推送候选源真实播放，每个源最多 15 秒，将尝试切回管理台，必要时请手动返回。后台能否继续播放取决于系统和播放器。确定继续？"
     : (runtime.capabilities?.localPlayerClientSaved
         ? "已绑定本机客户端，将先自动唤醒它，然后按源逐个推送候选源真实播放，每个源最多 15 秒。确定继续？"
         : "真机实测会通过 ADB 在已连接的电视上逐个打开源验证，速度较慢，确定继续？"))) return;
+  $("#deviceLog").singleRun = null;
   if(tv && !localTv){
     $("#healthMsg").textContent = "正在扫描/自动唤醒本机客户端…";
+    const health = $("#healthMsg");
     try{
-      const ens = await ensurePlayerClient({ wake:true, status:(t) => { $("#healthMsg").textContent = t; } });
+      const ens = await ensurePlayerClient({ wake:true, active:() => quick.isConnected, status:t => { health.textContent = playerSummary(t); } });
+      if(!quick.isConnected) return;
       if(ens.ok){ localTv = true; runtime.capabilities.localPlayerClients = (ens.clients || []).length; }
-      else if(!runtime.capabilities?.adbControl){ $("#healthMsg").textContent = ens.error || "未发现本机 FongMi API"; toast(ens.error || "未发现本机 FongMi API", true); return; }
-    }catch(err){ if(!runtime.capabilities?.adbControl){ toast(err.message, true); return; } }
+      else if(!runtime.capabilities?.adbControl){ $("#healthMsg").textContent = playerSummary(ens.error) || "未发现本机 FongMi API"; toast(playerSummary(ens.error) || "未发现本机 FongMi API", true); return; }
+    }catch(err){ if(!quick.isConnected) return; if(!runtime.capabilities?.adbControl){ toast(playerSummary(err.message), true); return; } }
   }
   try{
     $("#btnQuick").disabled = true;
     const r = await api("/api/check/quick", { deep, auto_promote: auto, tv: tv && !localTv, js });
-    if(!r.started){ toast(r.error || "已有检测在运行", true); pollQuick(); return; }
+    if(!quick.isConnected) return;
+    if(!r.started){ toast(playerSummary(r.error) || "已有检测在运行", true); pollQuick(); return; }
+    $("#deviceLog").textContent = "";
+    $("#deviceLog").hidden = true;
     QUICK_DEVICE_PENDING = tv && localTv;
     $("#btnQuick").disabled = true;
     if(r.state?.skipped?.length) $("#healthMsg").textContent = "已跳过：" + r.state.skipped.join("；");
     $("#quickBar").style.display = "";
+    $("#quickPbar").setAttribute("aria-valuenow", "0");
     $("#quickFill").style.width = "0%";
     $("#quickPbar").classList.add("running");
     if($("#quickSpin")) $("#quickSpin").style.display = "";
     $("#quickText").textContent = "准备中… 0%";
 
     pollQuick();
-  }catch(e){ if($("#btnQuick")) $("#btnQuick").disabled = false; toast(e.message, true); }
+  }catch(e){ if(quick.isConnected){ quick.disabled = false; toast(playerSummary(e.message), true); } }
 }
 
 async function attachQuickProgress(){
@@ -1236,9 +1296,29 @@ async function attachQuickProgress(){
 }
 
 async function runTrueDeviceBatch(){
-  if(DEVICE_BATCH_RUNNING) return;
-  DEVICE_BATCH_RUNNING = true;
-  if($("#btnQuick")) $("#btnQuick").disabled = true;
+  const log = $("#deviceLog"), bar = $("#quickPbar"), text = $("#quickText");
+  if(!log || bar.classList.contains("running")) return;
+  log.singleRun = null;
+  const active = () => log.isConnected && !log.dataset.closed;
+  const health = $("#healthMsg"), button = $("#btnQuick"), fill = $("#quickFill");
+  button.disabled = true;
+  bar.classList.add("running");
+  $("#quickBar").style.display = "";
+  log.hidden = MODE !== "engine";
+  function append(message){
+    if(!active()) return;
+    const line = document.createElement("div");
+    line.textContent = new Date().toTimeString().slice(0, 8) + " · " + playerSummary(message);
+    const follow = log.scrollHeight - log.scrollTop <= log.clientHeight + 2;
+    log.appendChild(line);
+    if(follow) log.scrollTop = log.scrollHeight;
+  }
+  function progress(percent){
+    fill.style.width = percent + "%";
+    bar.setAttribute("aria-valuenow", String(percent));
+  }
+  progress(0);
+  text.textContent = "真机实测 · 准备候选源";
   try{
     let limit = 6;
     try{ const st = await api("/api/settings"); limit = Number((st.tv || {}).max_tv) || 6; }catch(_){}
@@ -1246,23 +1326,27 @@ async function runTrueDeviceBatch(){
     const all = (SUMMARY.items || []).filter(x => x.hasPlaybackCandidate);
     const fresh = all.filter(x => (x.stage || "") !== "promoted");
     const cand = (fresh.length ? fresh : all).slice(0, limit);
-    if(!cand.length){ $("#healthMsg").textContent = "真机实测：没有可播放候选（先完成一次源检测）"; toast("没有可做真机实测的候选", true); return; }
-    const ens = await ensurePlayerClient({ wake:true, status:(t) => { $("#healthMsg").textContent = t; } });
-    if(!ens.ok) throw new Error(ens.error || "本机未发现 FongMi API，请打开支持本地服务的 FongMi / OK影视并重试");
-    const clients = ens.clients || [];
-    const client0 = ens.client || clients.find(c => c.uid !== undefined && c.uid !== null) || clients[0];
-    $("#quickBar").style.display = "";
-    $("#quickPbar").classList.add("running");
-    if($("#quickSpin")) $("#quickSpin").style.display = "";
+    if(!active()) return;
+    if(!cand.length) throw new Error("没有可播放候选，请先完成一次源检测");
+    append(`批次开始 · 共 ${cand.length} 个候选源 · 将启动或唤醒本机 OK影视 / FongMi，等待本地 API 判定`);
+    const ens = await ensurePlayerClient({ wake:true, status:append, active });
+    if(!active()) return;
+    if(!ens.ok) throw new Error(ens.error || "未发现本机播放器，请打开 OK影视 / FongMi 的本地服务");
+    const client0 = ens.client;
+    append("使用客户端：" + clientLabel(client0));
     let passed = 0, failed = 0;
     for(let i = 0; i < cand.length; i++){
+      if(!active()) return;
       const item = cand[i], key = item.key;
-      $("#quickFill").style.width = Math.round(i * 100 / cand.length) + "%";
-      $("#quickText").textContent = "真机实测 · " + (i + 1) + " / " + cand.length + " · " + (item.name || key);
-      $("#healthMsg").textContent = "真机实测中… " + (i + 1) + " / " + cand.length;
+      const source = `第 ${i + 1}/${cand.length} 个源 · ${playerSummary(item.name || key)}`;
+      progress(Math.round(i * 100 / cand.length));
+      text.textContent = source;
+      append(source);
       let handoff = false;
       try{
         const prep = await api("/api/player-clients/source-context", { key });
+        if(!active()) return;
+        append("正在启动或联系播放器，等待结果（本机 API 最多 15 秒）。若未自动切回，请手动返回管理台");
         const c = (prep.clients || []).find(x => x.uid === client0.uid && x.uid !== undefined)
           || (prep.clients || []).find(x => x.port === client0.port) || (prep.clients || [])[0] || client0;
         const hasUid = c.uid !== undefined && c.uid !== null && window.TVBoxHost && typeof window.TVBoxHost.launchPlayerClient === "function";
@@ -1276,32 +1360,41 @@ async function runTrueDeviceBatch(){
             if(hasUid) handoff = !!window.TVBoxHost.launchPlayerClient(c.uid);
             if(!handoff && hasNamed) handoff = !!window.TVBoxHost.launchKnownPlayerClient();
           }catch(_){ handoff = false; }
+          if(!handoff) append("未能启动播放器，仍等待本机 API 判定");
         }
         const r = await pending;
-        if(r && r.ok) passed++; else failed++;
-      }catch(e){ failed++; }
+        if(!active()) return;
+        if(r?.ok === true){
+          passed++;
+          append("通过：" + (r.message || r.verdict || "本机 API 判定通过"));
+        }else{
+          failed++;
+          append("未通过：" + (r?.message || r?.verdict || r?.error || "未收到有效判定"));
+        }
+      }catch(e){ failed++; append("未通过：" + e.message); }
       finally{
-        if(handoff){ try{ window.TVBoxHost.returnToApp(); }catch(_){}
-          try{ await new Promise(r => setTimeout(r, 800)); }catch(_){ } }
+        if(active()) progress(Math.round((i + 1) * 100 / cand.length));
+        if(handoff && active()){
+          try{ window.TVBoxHost.returnToApp(); }catch(_){}
+          await new Promise(resolve => setTimeout(resolve, 800));
+        }
       }
     }
-    $("#quickFill").style.width = "100%";
-    $("#quickPbar").classList.remove("running");
-    if($("#quickSpin")) $("#quickSpin").style.display = "none";
-    $("#quickText").textContent = "真机实测完成 · 通过 " + passed + " · 未通过 " + failed;
-    await loadSummary();
-    $("#healthMsg").textContent = "真机实测完成 · 通过 " + passed + " · 未通过 " + failed + " · 已更新实播证据";
-    toast("真机实测完成：通过 " + passed + " / 未通过 " + failed);
-    const bar = $("#quickBar");
-    setTimeout(() => { if(bar && bar.isConnected) bar.style.display = "none"; }, 1500);
+    if(!active()) return;
+    const refreshed = await loadSummary(active);
+    if(!active()) return;
+    text.textContent = `真机实测完成：通过 ${passed} / 未通过 ${failed} / 共 ${cand.length}`;
+    health.textContent = text.textContent + (refreshed ? " · 已刷新证据列表" : " · 证据列表刷新失败");
+    append(health.textContent);
+    toast(text.textContent);
   }catch(e){
-    $("#healthMsg").textContent = "真机实测未完成：" + e.message;
-    toast(e.message, true);
+    if(!active()) return;
+    text.textContent = health.textContent = "真机实测未完成：" + playerSummary(e.message);
+    append(text.textContent);
+    toast(text.textContent, true);
   }finally{
-    DEVICE_BATCH_RUNNING = false;
-    if($("#btnQuick")) $("#btnQuick").disabled = !runtime.capabilities?.cmsDirect;
-    $("#quickPbar").classList.remove("running");
-    if($("#quickSpin")) $("#quickSpin").style.display = "none";
+    button.disabled = !runtime.capabilities?.cmsDirect;
+    bar.classList.remove("running");
   }
 }
 
@@ -1322,6 +1415,7 @@ async function pollQuick(){
       const pct = st.total ? Math.min(100, Math.round((st.done || 0) * 100 / st.total)) : 0;
       $("#quickPbar").classList.add("running");
       if($("#quickSpin")) $("#quickSpin").style.display = "";
+      $("#quickPbar").setAttribute("aria-valuenow", String(pct));
       $("#quickFill").style.width = pct + "%";
       $("#quickText").textContent = quickPhaseText(st.phase) + " · " + pct + "% · " + (st.done || 0) + " / " + (st.total || 0);
       QUICK_TIMER = setTimeout(pollQuick, 2000);
@@ -1329,10 +1423,11 @@ async function pollQuick(){
     }
     $("#quickPbar").classList.remove("running");
     if($("#quickSpin")) $("#quickSpin").style.display = "none";
+    $("#quickPbar").setAttribute("aria-valuenow", "100");
     $("#quickFill").style.width = "100%";
     $("#quickText").textContent = "完成 · 100%";
     const finishedBar = $("#quickBar");
-    if(!QUICK_DEVICE_PENDING) setTimeout(() => { if(finishedBar.isConnected && !$("#quickPbar").classList.contains("running")) finishedBar.style.display = "none"; }, 1200);
+    if(!QUICK_DEVICE_PENDING) setTimeout(() => { if(finishedBar.isConnected && !$("#deviceLog").childElementCount && !$("#quickPbar").classList.contains("running")) finishedBar.style.display = "none"; }, 1200);
     $("#btnQuick").disabled = !runtime.capabilities?.cmsDirect;
     if(st.finished && st.result && st.result.total !== undefined){
       SUMMARY = st.result;
@@ -1344,7 +1439,7 @@ async function pollQuick(){
     }else{
       await loadSummary();
     }
-    if(QUICK_DEVICE_PENDING){ QUICK_DEVICE_PENDING = false; await runTrueDeviceBatch(); }
+    if(bar.isConnected && QUICK_DEVICE_PENDING){ QUICK_DEVICE_PENDING = false; await runTrueDeviceBatch(); }
   }catch(e){
     if(!bar.isConnected) return;
     $("#quickText").textContent = "进度连接中断，正在重试…";

@@ -1,7 +1,7 @@
 /* ============ pages/devices.js：仅本机 SSH / ADB 设备连接测试 ============ */
 import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
-import { ensurePlayerClient, bindPlayerClient, forgetPlayerClient, setPlayerClientAutoWake, scanPlayerClientState, clientLabel } from "../player-clients.js";
+import { ensurePlayerClient, bindPlayerClient, forgetPlayerClient, setPlayerClientAutoWake, scanPlayerClientState, clientLabel, playerSummary } from "../player-clients.js?v=20270101c";
 
 /* P2-02：错误消息已经带终止标点时不再追加「。」，缺标点时只补一个，原因本身不改写。 */
 const SENTENCE_END = /[。.！!？?；;]$/;
@@ -195,11 +195,13 @@ export default async function devicesPage(root){
     }
   }
 
+  const pcPanel = root.querySelector("#playerClients");
+  const active = () => pcPanel.isConnected && /^#\/?devices(?:\?|$)/.test(location.hash);
   let pcClients = [];
   let pcSaved = null;
   let pcBusy = false;
 
-  function pcMsg(text){ const m = $("#pcScanMsg"); if(m) m.textContent = text; }
+  function pcMsg(text){ if(!active()) return; const m = $("#pcScanMsg"); if(m) m.textContent = playerSummary(text); }
 
   function pcRenderList(){
     const box = $("#pcListBox"); if(!box) return;
@@ -207,7 +209,7 @@ export default async function devicesPage(root){
     box.innerHTML = '<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">' + pcClients.map(c => {
       const bound = !!(pcSaved && pcSaved.uuid === c.uuid);
       return '<div class="card flat" style="flex:1;min-width:220px;margin:0">' + tag(bound ? "已绑定" : "FongMi API", bound ? "ok" : "") +
-        ' <b>' + esc(c.name || ("端口 " + c.port)) + '</b>' +
+        ' <b>' + esc(clientLabel(c)) + '</b>' +
         '<div class="hint mono">端口 ' + esc(c.port) + ' · ' + esc(c.modeName || "") + '</div>' +
         (bound ? '<div class="hint">当前连接，已保存</div>' : '<button class="btn primary sm" type="button" data-pc-bind="' + esc(c.port) + '">连接这个客户端</button>') +
         '</div>';
@@ -217,9 +219,10 @@ export default async function devicesPage(root){
   function pcShowSaved(){
     const box = $("#pcResult"); if(!box) return;
     box.innerHTML = pcSaved
-      ? tag(pcSaved.online ? "已连接" : "已保存", pcSaved.online ? "ok" : "") + ' ' + esc(pcSaved.name || ("端口 " + pcSaved.port)) +
+      ? tag(pcSaved.online ? "已连接" : "已保存", pcSaved.online ? "ok" : "") + ' ' + esc(clientLabel(pcSaved)) +
         '<div class="hint">端口 ' + esc(pcSaved.port) + (pcSaved.packageName ? ' · ' + esc(pcSaved.packageName) : "") +
-        ' · 下次打开自动' + (pcSaved.autoWake === false ? "唤醒已关闭" : "唤醒") + '</div>'
+        ' · 下次打开自动' + (pcSaved.autoWake === false ? "唤醒已关闭" : "唤醒") + '</div>' +
+        '<a class="btn primary" id="pcStage" style="margin-top:8px;min-height:max(44px,var(--tap-min))" href="#/stage?tv=1">去检测中心开始真机实测</a>'
       : "";
   }
 
@@ -237,8 +240,8 @@ export default async function devicesPage(root){
     $("#pcScan").addEventListener("click", () => scanPlayerClients(true));
     $("#pcListBox").addEventListener("click", e => { const b = e.target.closest("[data-pc-bind]"); if(b) bindFromButton(b); });
     $("#pcAutoWake").addEventListener("change", async () => {
-      try{ pcSaved = await setPlayerClientAutoWake($("#pcAutoWake").checked); pcShowSaved(); toast(pcSaved.autoWake === false ? "已关闭自动唤醒" : "已开启自动唤醒"); }
-      catch(e){ $("#pcAutoWake").checked = !$("#pcAutoWake").checked; toast(e.message, true); }
+      try{ pcSaved = await setPlayerClientAutoWake($("#pcAutoWake").checked); if(!active()) return; pcShowSaved(); toast(pcSaved.autoWake === false ? "已关闭自动唤醒" : "已开启自动唤醒"); }
+      catch(e){ if(!active()) return; $("#pcAutoWake").checked = !$("#pcAutoWake").checked; toast(playerSummary(e.message), true); }
     });
     let pcForgetArmed = false;
     $("#pcForget").addEventListener("click", async () => {
@@ -249,8 +252,8 @@ export default async function devicesPage(root){
         return;
       }
       pcForgetArmed = false; fb.textContent = "解除绑定";
-      try{ await forgetPlayerClient(); pcSaved = null; pcClients = []; $("#pcListBox").innerHTML = ""; $("#pcResult").textContent = ""; $("#pcForget").style.display = "none"; pcMsg("已解除绑定"); toast("已解除客户端绑定"); }
-      catch(e){ toast(e.message, true); }
+      try{ await forgetPlayerClient(); if(!active()) return; pcSaved = null; pcClients = []; $("#pcListBox").innerHTML = ""; $("#pcResult").textContent = ""; $("#pcForget").style.display = "none"; pcMsg("已解除绑定"); toast("已解除客户端绑定"); }
+      catch(e){ if(active()) toast(playerSummary(e.message), true); }
     });
     void resumePlayerClients();
   }
@@ -258,6 +261,7 @@ export default async function devicesPage(root){
   async function resumePlayerClients(){
     try{
       const st = await scanPlayerClientState();
+      if(!active()) return;
       pcClients = st.clients || []; pcSaved = st.saved || null;
       pcApplySaved(pcSaved);
       if(pcSaved){ $("#pcForget").style.display = ""; }
@@ -265,17 +269,18 @@ export default async function devicesPage(root){
       if(pcSaved && pcSaved.autoWake !== false){
         await scanPlayerClients(false);
       }else if(pcSaved){ pcMsg("已保存客户端连接；自动唤醒已关闭，点扫描可手动连接"); }
-      else pcMsg("尚未绑定。点击「扫描并唤醒本机客户端」");
+      else pcMsg("尚未绑定。请扫描并绑定本机 OK影视 / FongMi 后再去真机实测");
     }catch(e){ pcMsg(endSentence("读取本机客户端状态失败：" + e.message)); }
   }
 
   async function scanPlayerClients(manual){
-    if(pcBusy) return;
+    if(pcBusy || !active()) return;
     pcBusy = true;
     const btn = $("#pcScan"); if(btn) btn.disabled = true;
     try{
       pcMsg(manual ? "正在扫描本机回环 9978–9998，必要时自动唤醒客户端…" : "正在自动恢复已保存的本机客户端…");
-      const r = await ensurePlayerClient({ wake:true, status:pcMsg });
+      const r = await ensurePlayerClient({ wake:true, status:pcMsg, active });
+      if(!active()) return;
       pcClients = r.clients || []; if(r.saved) pcSaved = r.saved; else if(!r.ok) pcSaved = r.saved || pcSaved;
       pcApplySaved(pcSaved); pcRenderList(); pcShowSaved();
       if(r.ok){
@@ -284,20 +289,22 @@ export default async function devicesPage(root){
         if(r.saved) toast(r.woke ? "客户端已自动唤醒并绑定" : "本机客户端已绑定");
       }else{
         pcMsg(r.error || "未发现 FongMi 系本机客户端 API");
-        if(!r.woke) toast(r.error || "未发现本机客户端", true);
+        if(!r.woke) toast(playerSummary(r.error) || "未发现本机客户端", true);
       }
-    }catch(e){ pcMsg(endSentence("扫描/唤醒失败：" + e.message)); toast(e.message, true); }
+    }catch(e){ if(!active()) return; pcMsg(endSentence("扫描/唤醒失败：" + e.message)); toast(playerSummary(e.message), true); }
     finally{ pcBusy = false; if(btn) btn.disabled = false; }
   }
 
   async function bindFromButton(btn){
+    if(!active()) return;
     const c = pcClients.find(x => String(x.port) === String(btn.dataset.pcBind)); if(!c) return;
     btn.disabled = true;
     try{
       pcSaved = await bindPlayerClient(c, {autoWake:$("#pcAutoWake").checked !== false});
+      if(!active()) return;
       pcRenderList(); pcShowSaved(); $("#pcForget").style.display = "";
       toast("已连接并绑定：" + clientLabel(c));
-    }catch(e){ btn.disabled = false; toast(e.message, true); }
+    }catch(e){ if(!active()) return; btn.disabled = false; toast(playerSummary(e.message), true); }
   }
 
   // P2-02：Android/TV 运行端不显示桌面 URL / ADB 安装报错，也不发起桌面专属 ADB 枚举；保留本机播放器客户端绑定。
@@ -307,6 +314,8 @@ export default async function devicesPage(root){
     runtimeKind = rt && typeof rt.kind === "string" ? rt.kind : "";
   }catch(_){ /* 运行端信息不可读时沿用桌面行为，保留原有错误提示 */ }
   if(runtimeKind === "android"){
+    if(!panel.isConnected) return;
+    $("#pageSub").textContent = "绑定本机 OK影视 / FongMi，无需 ADB";
     renderAndroidNotice();
     renderPlayerClients();
     return;
@@ -326,7 +335,7 @@ function renderAndroidNotice(){
   const box = $("#devList");
   if(!box) return;
   box.innerHTML = card("设备连接与安装",
-    '<div class="hint" style="line-height:1.6" id="androidDeviceNotice">设备连接测试、ADB 画面预览与应用安装/更新需在桌面管理台（电脑）上操作，Android/TV 本机工作台不提供这些功能。下方“本机播放器客户端自动连接”仍可扫描、唤醒并绑定本机客户端。</div>');
+    '<div class="hint" style="line-height:1.6" id="androidDeviceNotice"><b>本机播放器真机实测</b>：App 不内置点播播放器，真实播放需安装 OK影视 / FongMi 并开启本地 HTTP API，无需 ADB 或 SSH。<br><b>桌面 ADB 控制</b>：设备连接测试、ADB 画面预览与应用安装/更新需在桌面管理台（电脑）上操作，Android/TV 本机工作台不提供这些功能。下方“本机播放器客户端自动连接”仍可扫描、唤醒并绑定本机客户端。</div>');
   const form = $("#devForm");
   if(form) form.style.display = "none";
 }

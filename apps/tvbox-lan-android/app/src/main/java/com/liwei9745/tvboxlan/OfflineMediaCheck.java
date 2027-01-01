@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -41,9 +42,17 @@ public final class OfflineMediaCheck {
     private final OfflineManifestProbe manifests = new OfflineManifestProbe();
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView view;
+    private boolean pageFinished;
     private boolean loaded;
     private boolean done;
     private long startedAt = -1;
+    // 主页面错误诊断；回调都在 UI 线程写入，随结果 Bundle 交给 UpdateBridge。
+    private String errorKind = "";
+    private int errorCode;
+    private int httpStatus;
+    private String errorDescription = "";
+    private String errorUrl = "";
+    private String errorStage = "";
 
     public OfflineMediaCheck(Context context, Listener listener) {
         this.context = context;
@@ -58,7 +67,7 @@ public final class OfflineMediaCheck {
             byte[] buffer = new byte[1024];
             int count;
             while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
-            open(bytes.toString("UTF-8"));
+            open(bytes.toByteArray());
         } catch (IOException e) {
             end("asset-error");
         } catch (RuntimeException e) {
@@ -68,7 +77,8 @@ public final class OfflineMediaCheck {
 
     public void cancel() { end("cancelled"); }
 
-    private void open(String html) {
+    private void open(final byte[] pageBytes) {
+        String html = new String(pageBytes, StandardCharsets.UTF_8);
         main.postDelayed(() -> end("timeout"), 15000);
         view = new WebView(context);
         WebSettings settings = view.getSettings();
@@ -83,6 +93,12 @@ public final class OfflineMediaCheck {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                // 若内核也拦截主页面，只允许精确的本地 GET；保留原 loadDataWithBaseURL 路径。
+                if (r.isForMainFrame() && "GET".equals(r.getMethod())
+                        && PAGE.equals(r.getUrl().toString())) {
+                    return new WebResourceResponse("text/html", "UTF-8", 200, "OK", null,
+                            new ByteArrayInputStream(pageBytes));
+                }
                 if (!r.isForMainFrame() && "GET".equals(r.getMethod()) && MEDIA.equals(r.getUrl().toString())) {
                     requested.set(true);
                     return new WebResourceResponse("audio/wav", null, new ByteArrayInputStream(silence()));
@@ -97,14 +113,53 @@ public final class OfflineMediaCheck {
                         new ByteArrayInputStream(new byte[0]));
             }
 
+            // 仅主页面（主框架）加载错误立即判非通过并保留原因；子资源/预期 403 仍由 STATE/清单/请求证据判定。
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r == null || !r.isForMainFrame()) return;
+                errorKind = "page-load";
+                errorStage = "main-frame";
+                errorCode = e != null ? e.getErrorCode() : 0;
+                errorDescription = e != null && e.getDescription() != null ? e.getDescription().toString() : "";
+                errorUrl = r.getUrl() != null ? r.getUrl().toString() : "";
+                end("page-load-error");
+            }
+
+            // 仅主页面（主框架）HTTP 错误立即判非通过；旧 WebView 83 的 denied.m3u8=403 是子资源，不会落到这里。
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
+                if (r == null || !r.isForMainFrame()) return;
+                errorKind = "page-http";
+                errorStage = "main-frame";
+                httpStatus = e != null ? e.getStatusCode() : 0;
+                String reason = e != null ? e.getReasonPhrase() : null;
+                errorDescription = reason != null && !reason.isEmpty()
+                        ? reason : (httpStatus > 0 ? "HTTP " + httpStatus : "");
+                errorUrl = r.getUrl() != null ? r.getUrl().toString() : "";
+                end("page-http-error");
+            }
+
             @Override public void onPageFinished(WebView v, String url) {
-                if (!done && !loaded && PAGE.equals(url) && "offline-fixture".equals(v.getTitle())) {
-                    loaded = true;
-                    checkState();
+                if (!done && !pageFinished && PAGE.equals(url)) {
+                    pageFinished = true;
+                    checkTitle();
                 }
             }
         });
         view.loadDataWithBaseURL(PAGE, html, "text/html", "UTF-8", PAGE);
+    }
+
+    // 页面完成和标题更新可能不同步。仅启动一条轮询链，共用原来的 15 秒截止时间。
+    private void checkTitle() {
+        if (done) return;
+        try {
+            if (!"offline-fixture".equals(view.getTitle())) {
+                main.postDelayed(this::checkTitle, 150);
+                return;
+            }
+            loaded = true;
+            checkState();
+        } catch (RuntimeException e) {
+            end("webview-error");
+        }
     }
 
     private void checkState() {
@@ -125,6 +180,9 @@ public final class OfflineMediaCheck {
     private void end(String status) {
         if (done) return;
         done = true;
+        if ("timeout".equals(status)) {
+            errorStage = !pageFinished ? "page-load" : !loaded ? "page-title" : "probe-state";
+        }
         main.removeCallbacksAndMessages(null);
         if (view != null) {
             try { view.destroy(); } catch (RuntimeException ignored) { status = "webview-error"; }
@@ -142,6 +200,12 @@ public final class OfflineMediaCheck {
         report.putBoolean("rejectedFake", verified);
         report.putBoolean("denied", verified);
         report.putBoolean("playbackVerified", false);
+        report.putString("errorKind", errorKind);
+        report.putInt("errorCode", errorCode);
+        report.putInt("httpStatus", httpStatus);
+        report.putString("errorDescription", errorDescription);
+        report.putString("errorUrl", errorUrl);
+        report.putString("errorStage", errorStage);
         if (startedAt >= 0) report.putLong("elapsedMs", SystemClock.elapsedRealtime() - startedAt);
         listener.finished(report);
     }

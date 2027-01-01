@@ -117,7 +117,8 @@ class UpdatePlatformTests(unittest.TestCase):
         gradle = (ANDROID / "app/build.gradle").read_text(encoding="utf-8")
         self.assertEqual(a.RELEASE_VERSION, desktop["version"])
         self.assertIn('versionName "%s"' % a.RELEASE_VERSION, gradle)
-        self.assertRegex(gradle, r"versionCode\s+61\b")
+        self.assertRegex(gradle, r"versionCode\s+62\b")
+        self.assertEqual(gradle.count("versionCode"), 1)
 
     def test_android_update_bridge_is_forwarded_by_main_webview_client(self):
         activity = (ANDROID / "app/src/main/java/com/liwei9745/tvboxlan/MainActivity.kt").read_text(encoding="utf-8")

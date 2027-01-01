@@ -19,7 +19,7 @@ android {
         applicationId "com.liwei9745.tvboxlan"
         minSdk 24
         targetSdk 35
-        versionCode 61
+        versionCode 62
         versionName "0.6.0"
         manifestPlaceholders = [
             appName: "TVBox-LAN",
@@ -115,4 +115,3 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
 }
-

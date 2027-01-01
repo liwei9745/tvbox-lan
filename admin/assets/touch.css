@@ -72,6 +72,18 @@ html:not(.tv-mode) .gs-label{min-width:0;overflow-wrap:anywhere}
   html:not(.tv-mode) .topbar .theme-switch,html:not(.tv-mode) .topbar .kbd-hint,
   html:not(.tv-mode) .topbar #metaSites{display:none}
 }
+html.android-phone:not(.tv-mode) .topbar .theme-switch{display:inline-flex;flex:none}
+html.android-phone:not(.tv-mode) .topbar .theme-switch button{min-width:var(--tap-min);min-height:var(--tap-min)}
+html.android-phone:not(.tv-mode) .topbar .theme-switch button:focus{outline:2px solid currentColor;outline-offset:-3px}
+@media (max-width:599px){
+  html.android-phone:not(.tv-mode) .topbar .theme-switch button{padding:3px;font-size:13px}
+  html.android-phone:not(.tv-mode) .topbar .theme-switch button::before{content:none}
+  html.android-phone:not(.tv-mode) .topbar .sub{display:none}
+}
+@media (max-width:374px){
+  html.android-phone:not(.tv-mode) .topbar{flex-wrap:wrap}
+  html.android-phone:not(.tv-mode) .topbar .meta{width:100%;justify-content:space-between}
+}
 #navClose{display:none}
 html:not(.tv-mode) .sidebar.open #navClose{display:inline-flex;flex-shrink:0;margin-left:auto}
 @media (min-width:600px){

@@ -143,8 +143,13 @@ function mount(holder){
         finish("自检通过：已验证静音样例请求和时长，未验证实际源播放。" + suffix + detail);
         return;
       }
-      const reasons = {cancelled:"已取消自检", timeout:"自检超时", "asset-error":"缺少本地样例",
+      const waiting = result.errorStage === "page-load" ? " · 等待主页面加载"
+        : result.errorStage === "page-title" ? " · 等待页面标题"
+        : result.errorStage === "probe-state" ? " · 等待媒体与清单判定" : "";
+      const reasons = {cancelled:"已取消自检", timeout:"自检超时" + waiting, "asset-error":"缺少本地样例",
         "webview-error":"WebView 运行异常，请检查系统 WebView 后重试",
+        "page-load-error":"主页面加载失败" + (Number.isInteger(result.errorCode) ? " · 错误码 " + result.errorCode : ""),
+        "page-http-error":"主页面 HTTP 错误" + (Number.isInteger(result.httpStatus) ? " " + result.httpStatus : ""),
         "manifest-error":"离线清单或拒绝检查失败",
         "state-error":"页面状态异常", "media-error":"样例媒体加载失败", "missing-request":"未观察到样例请求"};
       finish((reasons[result.status] || "本机能力未确认") + suffix);
