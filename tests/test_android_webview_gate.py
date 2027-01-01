@@ -177,6 +177,186 @@ class OfflineWebViewContracts(unittest.TestCase):
             subprocess.run(["java", "-ea", "-cp", out, "com.liwei9745.tvboxlan.OfflineManifestContract"],
                            check=True, timeout=15)
 
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK needed for WebView callbacks")
+    def test_webview83_empty_document_and_callback_ownership(self):
+        # Exercise the production Java callbacks on a JVM, not a browser or device. Only
+        # Android imports are removed; same-package doubles feed requests and virtual time.
+        java = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan"
+        check = (java / "OfflineMediaCheck.java").read_text(encoding="utf8")
+        source = "\n".join(line for line in check.splitlines() if not line.startswith("import android."))
+        harness = r'''package com.liwei9745.tvboxlan;
+import java.io.*;
+import java.util.*;
+import java.util.function.Consumer;
+
+class Context {
+    Context getAssets() { return this; }
+    InputStream open(String path) { return new ByteArrayInputStream(new byte[]{42}); }
+}
+class Bundle extends HashMap<String,Object> {
+    void putString(String k, String v) { put(k,v); }
+    void putBoolean(String k, boolean v) { put(k,v); }
+    void putInt(String k, int v) { put(k,v); }
+    void putLong(String k, long v) { put(k,v); }
+}
+class SystemClock { static long elapsedRealtime() { return 0; } }
+class Looper { static Looper getMainLooper() { return null; } }
+class Handler {
+    static Handler latest;
+    Map<Integer,Runnable> timers = new HashMap<>();
+    Handler(Looper l) { latest = this; }
+    void postDelayed(Runnable r, int ms) { assert timers.put(ms, r) == null; }
+    void removeCallbacksAndMessages(Object token) { timers.clear(); }
+    void fire(int ms) { timers.remove(ms).run(); }
+}
+class WebSettings {
+    static final int LOAD_NO_CACHE = 2;
+    void setAllowContentAccess(boolean v) { assert !v; }
+    void setAllowFileAccess(boolean v) { assert !v; }
+    void setBlockNetworkLoads(boolean v) { assert v; }
+    void setCacheMode(int v) { assert v == LOAD_NO_CACHE; }
+    void setJavaScriptEnabled(boolean v) {}
+}
+class WebView {
+    static WebView latest;
+    WebViewClient client; String title; int destroys; String state="1";
+    WebView(Context c) { latest = this; }
+    WebSettings getSettings() { return new WebSettings(); }
+    void setWebViewClient(WebViewClient c) { client = c; }
+    void loadDataWithBaseURL(String base, String html, String type, String charset, String history) {
+        assert Contract.PAGE.equals(base) && base.equals(history);
+    }
+    String getTitle() { return title; }
+    void evaluateJavascript(String js, Consumer<String> callback) { callback.accept(state); }
+    void destroy() { destroys++; }
+}
+abstract class WebViewClient {
+    abstract boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r);
+    abstract WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r);
+    abstract void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e);
+    abstract void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e);
+    abstract void onPageFinished(WebView v, String url);
+}
+class WebResourceRequest {
+    final String url, method; final boolean main;
+    WebResourceRequest(String u, String m, boolean f) { url=u; method=m; main=f; }
+    String getUrl() { return url; }
+    String getMethod() { return method; }
+    boolean isForMainFrame() { return main; }
+}
+class WebResourceResponse {
+    int code; String reason; InputStream body;
+    WebResourceResponse(String mime, String charset, InputStream data) { code=200; body=data; }
+    WebResourceResponse(String mime, String charset, int status, String text, Object headers, InputStream data) {
+        this(mime, charset, data); code=status; reason=text;
+    }
+    int getStatusCode() { return code; }
+    String getReasonPhrase() { return reason; }
+}
+class WebResourceError {
+    int getErrorCode() { return -2; }
+    String getDescription() { return "load failed"; }
+}
+
+class Contract {
+    static final String BASE="https://fixture.invalid/", PAGE=BASE+"probe.html";
+    static final String EMPTY="data:text/html;charset=utf-8;base64,";
+    static final WebResourceRequest placeholder = new WebResourceRequest(EMPTY,"GET",true);
+    static final WebResourceRequest page = new WebResourceRequest(PAGE,"GET",true);
+    final List<Bundle> reports = new ArrayList<>();
+    final OfflineMediaCheck check = new OfflineMediaCheck(new Context(), reports::add);
+    final WebView v; final Handler handler;
+    Contract() { check.start(); v=WebView.latest; handler=Handler.latest; }
+    WebResourceResponse route(WebResourceRequest r) { return v.client.shouldInterceptRequest(v,r); }
+    void http(WebResourceRequest r, WebResourceResponse response) { v.client.onReceivedHttpError(v,r,response); }
+    WebResourceResponse deny() throws IOException {
+        WebResourceResponse denied = route(placeholder);
+        assert denied.code == 403 && "Denied".equals(denied.reason) && denied.body.read() == -1;
+        return denied;
+    }
+    Bundle result(String status) {
+        assert reports.size()==1 && v.destroys==1 && handler.timers.isEmpty();
+        Bundle b=reports.get(0);
+        assert status.equals(b.get("status")) : b;
+        assert Boolean.FALSE.equals(b.get("playbackVerified"));
+        for (String field : Arrays.asList("hls","dash","rejectedFake","denied"))
+            assert Boolean.valueOf(status.equals("pass")).equals(b.get(field));
+        return b;
+    }
+    public static void main(String[] args) throws Exception {
+        Contract first=new Contract();
+        WebResourceResponse old=first.deny();
+        first.check.cancel(); first.check.cancel(); first.check.start();
+        Contract second=new Contract();
+        first.http(placeholder,old); first.v.client.onPageFinished(first.v,PAGE);
+        first.result("cancelled");
+        second.v.client.onReceivedHttpError(first.v,page,old);
+        second.v.client.onPageFinished(first.v,PAGE);
+        second.http(placeholder,second.deny());
+        assert second.reports.isEmpty() && second.route(page).body.read()==42;
+        for (String name : Arrays.asList("silence.wav","index.m3u8","manifest.mpd","fake.m3u8","denied.m3u8")) {
+            WebResourceRequest sub=new WebResourceRequest(BASE+name,"GET",false);
+            WebResourceResponse response=second.route(sub);
+            if (name.equals("denied.m3u8")) {
+                assert response.code==403; second.http(sub,response);
+            } else assert response.code==200;
+        }
+        second.v.client.onPageFinished(second.v,PAGE);
+        second.v.title="offline-fixture"; second.handler.fire(150);
+        Bundle pass=second.result("pass");
+        assert Boolean.TRUE.equals(pass.get("page")) && Boolean.TRUE.equals(pass.get("request"));
+
+        Contract timeout=new Contract();
+        timeout.http(placeholder,timeout.deny()); timeout.v.client.onPageFinished(timeout.v,EMPTY);
+        timeout.handler.fire(15000);
+        Bundle missing=timeout.result("timeout");
+        assert "page-load".equals(missing.get("errorStage"));
+        assert Boolean.FALSE.equals(missing.get("page")) && Boolean.FALSE.equals(missing.get("request"));
+        for (String stage : Arrays.asList("page-title","probe-state")) {
+            Contract pending=new Contract(); pending.http(placeholder,pending.deny());
+            if (stage.equals("probe-state")) pending.v.title="offline-fixture";
+            pending.v.state="0"; pending.v.client.onPageFinished(pending.v,PAGE);
+            pending.handler.fire(150); pending.handler.fire(15000);
+            assert stage.equals(pending.result("timeout").get("errorStage"));
+        }
+        Contract noEvidence=new Contract();
+        noEvidence.http(placeholder,noEvidence.deny()); noEvidence.v.title="offline-fixture";
+        noEvidence.v.client.onPageFinished(noEvidence.v,PAGE); noEvidence.result("missing-request");
+
+        Contract unpaired=new Contract(); unpaired.http(placeholder,old); unpaired.result("page-http-error");
+        Contract twice=new Contract(); WebResourceResponse once=twice.deny();
+        twice.http(placeholder,once); assert twice.reports.isEmpty();
+        twice.http(placeholder,once); twice.result("page-http-error");
+        for (WebResourceRequest r : Arrays.asList(page, new WebResourceRequest(EMPTY+"WA==","GET",true),
+                new WebResourceRequest(EMPTY,"POST",true), new WebResourceRequest(EMPTY+"#x","GET",true),
+                new WebResourceRequest("https://other.invalid/","GET",true))) {
+            Contract c=new Contract(); WebResourceResponse denied=c.deny();
+            if (r!=page) assert c.route(r).code==403;
+            c.http(r,denied); Bundle failed=c.result("page-http-error");
+            assert r.url.equals(failed.get("errorUrl")) && Integer.valueOf(403).equals(failed.get("httpStatus"));
+        }
+        for (int status : new int[]{403,500}) {
+            Contract c=new Contract(); WebResourceResponse bad=c.deny();
+            bad.code=status; if (status==403) bad.reason="Other";
+            c.http(placeholder,bad); c.result("page-http-error");
+        }
+        Contract after=new Contract(); after.http(placeholder,after.deny());
+        after.http(page,old); after.result("page-http-error");
+        Contract load=new Contract(); load.http(placeholder,load.deny());
+        load.v.client.onReceivedError(load.v,page,new WebResourceError());
+        assert Integer.valueOf(-2).equals(load.result("page-load-error").get("errorCode"));
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, production = Path(tmp) / "Contract.java", Path(tmp) / "OfflineMediaCheck.java"
+            stub.write_text(harness, encoding="utf8")
+            production.write_text(source, encoding="utf8")
+            subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", tmp, str(stub),
+                            str(production), str(java / "OfflineManifestProbe.java")], check=True, timeout=30)
+            subprocess.run(["java", "-ea", "-cp", tmp, "com.liwei9745.tvboxlan.Contract"],
+                           check=True, timeout=15)
+
     def test_native_check_is_local_foreground_and_limited_to_two_routes(self):
         path = SRC.parents[1] / "main/java/com/liwei9745/tvboxlan/UpdateBridge.kt"
         src = path.read_text(encoding="utf8")

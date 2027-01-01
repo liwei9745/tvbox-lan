@@ -28,6 +28,8 @@ public final class OfflineMediaCheck {
     private final Listener listener;
 
     private static final String PAGE = "https://fixture.invalid/probe.html";
+    // WebView 83 可对 loadDataWithBaseURL 的空占位地址报告主框架 403。它不是 PAGE。
+    private static final String EMPTY_DOCUMENT = "data:text/html;charset=utf-8;base64,";
     private static final String MEDIA = "https://fixture.invalid/silence.wav";
     private static final String STATE =
             "(function(){var a=document.getElementById('sample');" +
@@ -39,9 +41,10 @@ public final class OfflineMediaCheck {
             "Math.abs(a.duration-1)<0.01 ? 1 : 0;})()";
 
     private final AtomicBoolean requested = new AtomicBoolean();
+    private final AtomicBoolean emptyDocumentDenied = new AtomicBoolean();
     private final OfflineManifestProbe manifests = new OfflineManifestProbe();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private WebView view;
+    private volatile WebView view;
     private boolean pageFinished;
     private boolean loaded;
     private boolean done;
@@ -109,6 +112,10 @@ public final class OfflineMediaCheck {
                     return new WebResourceResponse(resource.mime, "UTF-8",
                             new ByteArrayInputStream(resource.body.getBytes(StandardCharsets.UTF_8)));
                 }
+                if (v == view && r.isForMainFrame() && "GET".equals(r.getMethod())
+                        && EMPTY_DOCUMENT.equals(r.getUrl().toString())) {
+                    emptyDocumentDenied.set(true);
+                }
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Denied", null,
                         new ByteArrayInputStream(new byte[0]));
             }
@@ -116,6 +123,7 @@ public final class OfflineMediaCheck {
             // 仅主页面（主框架）加载错误立即判非通过并保留原因；子资源/预期 403 仍由 STATE/清单/请求证据判定。
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r == null || !r.isForMainFrame()) return;
+                if (done || v != view) return;
                 errorKind = "page-load";
                 errorStage = "main-frame";
                 errorCode = e != null ? e.getErrorCode() : 0;
@@ -127,6 +135,13 @@ public final class OfflineMediaCheck {
             // 仅主页面（主框架）HTTP 错误立即判非通过；旧 WebView 83 的 denied.m3u8=403 是子资源，不会落到这里。
             @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
                 if (r == null || !r.isForMainFrame()) return;
+                if (done || v != view) return;
+                // 仍由拦截器拒绝该请求。仅忽略本次空占位的 Denied 回报；
+                // 不认定页面已加载，不停止超时，不接受任何携带正文的 data URL。
+                if (e != null && e.getStatusCode() == 403 && "Denied".equals(e.getReasonPhrase())
+                        && "GET".equals(r.getMethod()) && r.getUrl() != null
+                        && EMPTY_DOCUMENT.equals(r.getUrl().toString())
+                        && emptyDocumentDenied.compareAndSet(true, false)) return;
                 errorKind = "page-http";
                 errorStage = "main-frame";
                 httpStatus = e != null ? e.getStatusCode() : 0;
@@ -138,6 +153,7 @@ public final class OfflineMediaCheck {
             }
 
             @Override public void onPageFinished(WebView v, String url) {
+                if (v != view) return;
                 if (!done && !pageFinished && PAGE.equals(url)) {
                     pageFinished = true;
                     checkTitle();
