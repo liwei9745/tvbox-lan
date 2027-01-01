@@ -105,7 +105,8 @@ class P2StaticContractTests(unittest.TestCase):
             self.assertIn(needle, tv)
         stage = read("admin/assets/pages/stage.js")
         for needle in (
-            'data-tv-autofocus',
+            # P2-01：自动聚焦标记从 #btnQuick 有意识移到激活模式页签，并保留一次 DOWN 到一键检测。
+            'data-tv-autofocus data-tv-down="#btnQuick"',
             'data-tv-right="#btnAdv"',
             'data-tv-left="#btnQuick"',
             'data-tv-up="[data-mode].on"',
@@ -116,6 +117,10 @@ class P2StaticContractTests(unittest.TestCase):
             'href="#i-play"',
         ):
             self.assertIn(needle, stage)
+        self.assertNotIn('id="btnQuick" disabled data-tv-autofocus', stage,
+                         'P2-01: 一键检测不得再是默认焦点（会误触发起检测）')
+        self.assertIn('b.setAttribute("data-tv-autofocus", "")', stage,
+                      'P2-01: 激活/禁用状态变化时只在可用激活页签上维护自动聚焦标记')
         nav = read("admin/assets/tv-nav.js")
         for needle in (
             "function focusGuide(ae, dir)",
@@ -170,6 +175,65 @@ class P2StaticContractTests(unittest.TestCase):
         self.assertIn("--tap-min:44px", read("admin/assets/tokens.css"))
         self.assertIn("html.tv-mode{--tap-min:0px}", read("admin/assets/touch.css"))
         self.assertNotIn("tv-mode .bottomnav", read("tests/test_apple_preview.py"))
+
+    def test_p2_02_android_devices_copy_is_platform_aware_and_punctuation_is_normalized(self):
+        devices = read("admin/assets/pages/devices.js")
+        adb = read("admin/assets/pages/adb-panel.js")
+        for needle in ('runtimeKind === "android"', "renderAndroidNotice", "export function endSentence",
+                       "设备连接测试、ADB 画面预览与应用安装/更新需在桌面管理台（电脑）上操作",
+                       "本机播放器客户端自动连接", "扫描并唤醒本机客户端"):
+            self.assertIn(needle, devices)
+        android_branch = devices.split('if(runtimeKind === "android"){', 1)[1].split("await load();", 1)[0]
+        for forbidden in ("http://", "127.0.0.1", "请在本机打开", "只在运行管理台"):
+            self.assertNotIn(forbidden, android_branch, "Android 设备页不得输出桌面地址/引导")
+        self.assertIn("export function terminate", adb)
+        self.assertIn("export function withFollowup", adb)
+        self.assertIn('withFollowup("读取设备列表失败：" + e.message, "请刷新设备重试。")', adb)
+        self.assertNotIn('+ "。请刷新设备重试。"', adb)
+
+    def test_p3_01_02_03_and_o1_focus_layout_rules(self):
+        layout = read("admin/assets/layout.css")
+        for needle in (
+            ".topbar .meta{margin-left:auto;display:flex;align-items:center;gap:0;color:var(--muted);font-size:var(--fs-sm)}",
+            ".topbar .meta > * + *{margin-left:12px}",
+            "html:not(.tv-mode) .topbar #metaSites{white-space:nowrap;flex:0 0 auto}",
+            ".skip-link{position:absolute;left:12px;top:-96px;z-index:300", ".skip-link:focus{top:96px}",
+            ".topbar .meta > * + *{margin-left:5px}",
+        ):
+            self.assertIn(needle, layout)
+        apple = read("admin/assets/apple-theme.css")
+        for needle in (
+            'html[data-ui-theme="apple"] .topbar .meta{font-size:14px;color:#3c3c43;gap:0;}',
+            'html[data-ui-theme="apple"] .topbar .meta > * + *{margin-left:12px;}',
+            'html[data-ui-theme="apple"] .topbar .meta > * + *{margin-left:5px;}',
+        ):
+            self.assertIn(needle, apple)
+        pages = read("admin/assets/pages.css")
+        for needle in (
+            ".subtab:focus-visible{outline:2px solid var(--ring);outline-offset:-3px;border-radius:10px}",
+            "html.tv-mode .subtab:focus,",
+            "html.tv-mode .subtab.tv-focus{",
+            "box-shadow:inset 0 0 0 3px var(--ring),inset 0 0 0 5px var(--accent)!important;",
+            "transform:none!important;",
+        ):
+            self.assertIn(needle, pages)
+        # 焦点样式不得只依赖 :focus-visible（WebView 83 不支持，脚本聚焦不保证触发）。
+        self.assertIn("html.tv-mode .subtab:focus,", pages)
+        tv = read("admin/assets/tv.css")
+        for needle in (
+            "html.tv-mode .topbar .meta{font-size:17px;gap:0}",
+            "html.tv-mode .topbar .meta > * + *{margin-left:14px}",
+            "html.tv-mode .skip-link{left:var(--tv-pad);top:-96px}",
+            "html.tv-mode .skip-link:focus{top:calc(96px + env(safe-area-inset-top, 0px))}",
+        ):
+            self.assertIn(needle, tv)
+        nav = read("admin/assets/tv-nav.js")
+        self.assertIn("classList.add('tv-focus')", nav)
+        self.assertIn("classList.remove('tv-focus')", nav)
+        app = read("admin/app.html")
+        self.assertIn('<a class="skip-link" href="#page">跳到内容</a>', app)
+        self.assertLess(app.index('class="skip-link"'), app.index('<header class="topbar">'),
+                        "P3-03：跳过链接 DOM 顺序保持不变")
 
 
 if __name__ == "__main__":

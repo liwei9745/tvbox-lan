@@ -3,6 +3,16 @@ import { api, esc, toast, $ } from "../core.js";
 import { card, tag, empty } from "../ui.js";
 import { ensurePlayerClient, bindPlayerClient, forgetPlayerClient, setPlayerClientAutoWake, scanPlayerClientState, clientLabel } from "../player-clients.js";
 
+/* P2-02：错误消息已经带终止标点时不再追加「。」，缺标点时只补一个，原因本身不改写。 */
+const SENTENCE_END = /[。.！!？?；;]$/;
+const DANGLING_END = /[，,、：:]+$/;
+export function endSentence(message){
+  const text = String(message == null ? "" : message).trim();
+  if(!text) return "";
+  if(SENTENCE_END.test(text)) return text;
+  return text.replace(DANGLING_END, "") + "。";
+}
+
 function stamp(ts){ try{ return new Date(Number(ts || 0) * 1000).toLocaleString(); }catch(_){ return ""; } }
 
 export default async function devicesPage(root){
@@ -63,7 +73,7 @@ export default async function devicesPage(root){
       try{
         const r = await api("/api/device-connections/test", {id:b.dataset.devTest});
         if(!panel.isConnected) return;
-        toast(r.ok ? "连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok);
+        toast(r.ok ? "连接测试通过" : endSentence("连接测试失败：" + (r.message || "")), !r.ok);
         if(r.ok && showTarget) showTarget(r.details?.target);
         await load();
       }
@@ -72,7 +82,7 @@ export default async function devicesPage(root){
     root.querySelectorAll("[data-dev-trust]").forEach(b => b.addEventListener("click", async () => {
       const p = profiles.find(x => x.id === b.dataset.devTrust); if(!p) return;
       const old = b.textContent; b.disabled = true; b.textContent = "正在更新并重试…";
-      try{ const r = await api("/api/device-connections/test", {id:p.id, trustHostKey:true}); toast(r.ok ? "主机密钥已更新，连接测试通过" : ("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
+      try{ const r = await api("/api/device-connections/test", {id:p.id, trustHostKey:true}); toast(r.ok ? "主机密钥已更新，连接测试通过" : endSentence("连接测试失败：" + (r.message || "")), !r.ok); await load(); }
       catch(e){ toast(e.message, true); b.disabled = false; b.textContent = old; }
     }));
     root.querySelectorAll("[data-dev-edit]").forEach(b => b.addEventListener("click", () => {
@@ -153,7 +163,7 @@ export default async function devicesPage(root){
       if(!f){ $("#devKeyPicked").textContent = "未选择文件"; return; }
       if(f.size > 65536){ toast("密钥文件过大（最大 64 KB）", true); keyFile.value = ""; return; }
       try{ pickedKey = await f.text(); $("#devKeyPath").value = ""; $("#devKeyPicked").textContent = "已选择文件：" + f.name + "（保存时导入本机 .private/keys）"; }
-      catch(e){ toast("读取密钥文件失败：" + e.message, true); keyFile.value = ""; }
+      catch(e){ toast(endSentence("读取密钥文件失败：" + e.message), true); keyFile.value = ""; }
     });
     $("#devSave").addEventListener("click", async () => {
       const kind = $("#devKind").value;
@@ -164,7 +174,7 @@ export default async function devicesPage(root){
       if($("#devClearSecrets").checked) payload.clearSecrets = true;
       if(pickedKey) payload.keyData = pickedKey;
       try{ await api("/api/device-connections/save", payload); await load(); renderForm(null); toast("设备连接已保存，可继续添加下一条"); }
-      catch(e){ $("#devFormMsg").textContent = e.message; toast(e.message, true); }
+      catch(e){ $("#devFormMsg").textContent = endSentence(e.message); toast(endSentence(e.message), true); }
     });
   }
 
@@ -181,7 +191,7 @@ export default async function devicesPage(root){
       if(!panel.isConnected) return;
       adb?.dispose(); adb = null; panel.textContent = "";
       allowed = false;
-      $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(e.message) + '</div><div class="hint">请在本机打开 <code>' + esc("http://127.0.0.1" + (location.port ? ":" + location.port : "") + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = "";
+      $("#devList").innerHTML = card("设备连接测试（仅本机）", '<div class="hint" role="alert">' + esc(endSentence(e.message)) + '</div><div class="hint">请在本机打开 <code>' + esc("http://127.0.0.1" + (location.port ? ":" + location.port : "") + "/#/devices") + '</code>。</div>'); $("#devForm").innerHTML = "";
     }
   }
 
@@ -256,7 +266,7 @@ export default async function devicesPage(root){
         await scanPlayerClients(false);
       }else if(pcSaved){ pcMsg("已保存客户端连接；自动唤醒已关闭，点扫描可手动连接"); }
       else pcMsg("尚未绑定。点击「扫描并唤醒本机客户端」");
-    }catch(e){ pcMsg("读取本机客户端状态失败：" + e.message); }
+    }catch(e){ pcMsg(endSentence("读取本机客户端状态失败：" + e.message)); }
   }
 
   async function scanPlayerClients(manual){
@@ -276,7 +286,7 @@ export default async function devicesPage(root){
         pcMsg(r.error || "未发现 FongMi 系本机客户端 API");
         if(!r.woke) toast(r.error || "未发现本机客户端", true);
       }
-    }catch(e){ pcMsg("扫描/唤醒失败：" + e.message); toast(e.message, true); }
+    }catch(e){ pcMsg(endSentence("扫描/唤醒失败：" + e.message)); toast(e.message, true); }
     finally{ pcBusy = false; if(btn) btn.disabled = false; }
   }
 
@@ -290,6 +300,17 @@ export default async function devicesPage(root){
     }catch(e){ btn.disabled = false; toast(e.message, true); }
   }
 
+  // P2-02：Android/TV 运行端不显示桌面 URL / ADB 安装报错，也不发起桌面专属 ADB 枚举；保留本机播放器客户端绑定。
+  let runtimeKind = "";
+  try{
+    const rt = await api("/api/runtime");
+    runtimeKind = rt && typeof rt.kind === "string" ? rt.kind : "";
+  }catch(_){ /* 运行端信息不可读时沿用桌面行为，保留原有错误提示 */ }
+  if(runtimeKind === "android"){
+    renderAndroidNotice();
+    renderPlayerClients();
+    return;
+  }
   await load();
   if(!panel.isConnected) return;
   if(allowed) renderForm(null);
@@ -298,5 +319,14 @@ export default async function devicesPage(root){
   try{
     const { mountAdbPanel } = await import("./adb-panel.js");
     if(panel.isConnected && allowed) adb = mountAdbPanel(panel);
-  }catch(e){ if(panel.isConnected) toast("无法加载 ADB 预览：" + e.message, true); }
+  }catch(e){ if(panel.isConnected) toast(endSentence("无法加载 ADB 预览：" + e.message), true); }
+}
+
+function renderAndroidNotice(){
+  const box = $("#devList");
+  if(!box) return;
+  box.innerHTML = card("设备连接与安装",
+    '<div class="hint" style="line-height:1.6" id="androidDeviceNotice">设备连接测试、ADB 画面预览与应用安装/更新需在桌面管理台（电脑）上操作，Android/TV 本机工作台不提供这些功能。下方“本机播放器客户端自动连接”仍可扫描、唤醒并绑定本机客户端。</div>');
+  const form = $("#devForm");
+  if(form) form.style.display = "none";
 }

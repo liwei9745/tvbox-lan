@@ -2,6 +2,21 @@
 import { esc } from "../core.js";
 import { card, tag } from "../ui.js";
 
+/* P2-02：错误消息已带终止标点时不再追加「。」，缺标点时只补一个，避免「。。」。 */
+const SENTENCE_END = /[。.！!？?；;]$/;
+const DANGLING_END = /[，,、：:]+$/;
+export function terminate(message){
+  const text = String(message == null ? "" : message).trim();
+  if(!text) return "";
+  if(SENTENCE_END.test(text)) return text;
+  return text.replace(DANGLING_END, "") + "。";
+}
+export function withFollowup(message, followup){
+  const head = terminate(message);
+  const tail = String(followup == null ? "" : followup).trim();
+  return head + tail;
+}
+
 const identity = d => `${d.model || "Android"} · ${d.serial}`;
 const installed = d => d.installed ? (d.versionName || `版本号 ${d.versionCode ?? "未知"}`) : "未安装";
 const edition = d => d.edition === "tv" ? "电视" : d.edition === "mobile" ? "手机" : "类型未知";
@@ -130,10 +145,10 @@ export function mountAdbPanel(root){
           stop();
           toggle.textContent = "重试预览";
           el("Blank").querySelector("span").textContent = "预览已停止";
-          el("State").textContent = `连续 3 次失败：${error}。请检查连接后重试。`;
+          el("State").textContent = withFollowup("连续 3 次失败：" + error, "请检查连接后重试。");
           return;
         }
-        el("State").textContent = `刷新失败：${error}。5 秒后重试（${failures}/2）`;
+        el("State").textContent = withFollowup("刷新失败：" + error, `5 秒后重试（${failures}/2）。`);
         timer = setTimeout(capture, 5000);
       }
     }
@@ -184,7 +199,7 @@ export function mountAdbPanel(root){
         el("Apply").textContent = p.action === "update" ? "更新 TVBox-LAN" : "安装 TVBox-LAN";
         el("Apply").hidden = false;
       }
-    }catch(e){ if(!signal.aborted) clearPlan("检查失败：" + e.message); }
+    }catch(e){ if(!signal.aborted) clearPlan(terminate("检查失败：" + e.message)); }
     finally{ if(!signal.aborted) check.disabled = false; }
   };
 
@@ -216,7 +231,7 @@ export function mountAdbPanel(root){
       if(signal.aborted || !active()) return;
       showInfo(data.device);
       clearPlan(data.message || `${verb}完成`);
-    }catch(e){ if(!signal.aborted) clearPlan(`${verb}失败：${e.message}。请重新检查安装包。`); }
+    }catch(e){ if(!signal.aborted) clearPlan(withFollowup(`${verb}失败：` + e.message, "请重新检查安装包。")); }
     finally{
       if(!signal.aborted) installing = select.disabled = refresh.disabled = check.disabled = false;
     }
@@ -246,7 +261,7 @@ export function mountAdbPanel(root){
     try{
       const { device:d } = await request("info", target, signal);
       if(!signal.aborted && active()) showInfo(d);
-    }catch(e){ if(!signal.aborted) el("Info").textContent = "读取失败：" + e.message; }
+    }catch(e){ if(!signal.aborted) el("Info").textContent = terminate("读取失败：" + e.message); }
     finally{ if(!signal.aborted) check.disabled = false; }
   }
 
@@ -277,7 +292,7 @@ export function mountAdbPanel(root){
       }
     }catch(e){
       if(signal.aborted) return;
-      msg.textContent = "读取设备列表失败：" + e.message + "。请刷新设备重试。";
+      msg.textContent = withFollowup("读取设备列表失败：" + e.message, "请刷新设备重试。");
       refresh.disabled = false;
     }
   }

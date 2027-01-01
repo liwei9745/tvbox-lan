@@ -19,11 +19,15 @@ html.tv-mode .topbar{background:var(--bg);padding:12px var(--tv-pad);gap:16px;mi
 html.tv-mode .topbar h1{font-size:28px;line-height:1.2}
 html.tv-mode .topbar .sub{font-size:16px;margin-top:2px}
 html.tv-mode .topbar .eyebrow{display:none}
-html.tv-mode .topbar .meta{font-size:17px;gap:14px}
+html.tv-mode .topbar .meta{font-size:17px;gap:0}
+html.tv-mode .topbar .meta > * + *{margin-left:14px}
 html.tv-mode .topbar .meta .kbd-hint{display:none}
 html.tv-mode .topbar .icon-btn{font-size:18px;padding:10px 16px}
 html.tv-mode .topbar .meta .icon-btn{font-size:18px}
 html.tv-mode .topbar .nav-open{display:none}
+/* P3-03：TV 顶栏标题从左侧开始；跳过链接获焦时移到顶栏下方，避免遮住标题/副标题/顶栏按钮。 */
+html.tv-mode .skip-link{left:var(--tv-pad);top:-96px}
+html.tv-mode .skip-link:focus{top:calc(96px + env(safe-area-inset-top, 0px))}
 html.tv-mode .theme-switch{gap:4px;padding:4px;border-radius:16px}
 html.tv-mode .theme-switch button{font-size:16px;padding:6px 16px;border-radius:12px}
 html.tv-mode .help-menu{min-width:260px;padding:8px;border-radius:16px}

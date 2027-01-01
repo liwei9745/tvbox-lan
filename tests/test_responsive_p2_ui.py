@@ -61,8 +61,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
             raise unittest.SkipTest("No local Chromium browser is available")
         cls.addClassCleanup(cls.browser.close)
 
-    def _open(self, ui="classic", *, phone=False):
-        viewport = {"width": 320, "height": 640} if phone else {"width": 1280, "height": 720}
+    def _open(self, ui="classic", *, phone=False, viewport=None):
+        viewport = viewport or ({"width": 320, "height": 640} if phone else {"width": 1280, "height": 720})
         context = self.browser.new_context(viewport=viewport, reduced_motion="reduce",
                                            is_mobile=phone, has_touch=phone)
         self.addCleanup(context.close)
@@ -182,7 +182,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
         pending = []
         page.route("**/api/parsecheck", lambda route: pending.append(route))
         page.evaluate("location.hash = '#/stage'")
-        page.wait_for_selector("#btnQuick:focus")
+        # P2-01：页面就绪信号由旧的 #btnQuick:focus 改为激活模式页签获焦。
+        page.wait_for_selector("#modeSeg [data-mode].on:focus")
         if not page.locator("#btnBrowser").is_visible():
             page.locator("#btnAdv").press("Enter")
         with page.expect_request("**/api/parsecheck"):
@@ -224,7 +225,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
             };
             location.hash = "#/stage";
         }""")
-        page.wait_for_selector("#btnQuick:focus")
+        # P2-01：默认焦点在激活模式页签，不再自动落到一键检测。
+        page.wait_for_selector("#modeSeg [data-mode].on:focus")
         if not page.locator("#btnBrowser").is_visible():
             page.locator("#btnAdv").press("Enter")
         page.locator("#btnBrowser").press("Enter")
@@ -577,8 +579,14 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.evaluate("location.hash = '#/stage'")
         page.wait_for_selector("#resBody tr", timeout=8000)
         page.wait_for_timeout(1000)
-        self.assertTrue(page.locator("#btnQuick").evaluate("el => el === document.activeElement"),
-                        "stage should autofocus the primary 一键检测 action on TV")
+        # P2-01：默认焦点是只切换视图的激活模式页签，直接确认不会发起检测。
+        self.assertTrue(page.locator("#modeSeg [data-mode].on").evaluate("el => el === document.activeElement"),
+                        "stage should autofocus the active detection-mode tab on TV")
+        self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick",
+                         "P2-01: one DOWN from the active mode tab must reach 一键检测")
         reached = False
         checked_summary = False
         for _ in range(12):
@@ -1071,11 +1079,16 @@ class ResponsiveP2UiTests(unittest.TestCase):
         page.evaluate("location.hash = '#/stage'")
         page.wait_for_selector("#resBody tr", timeout=8000)
         page.wait_for_timeout(1000)
-        self.assertTrue(page.locator("#btnQuick").evaluate("el => el === document.activeElement"),
-                        "stage should autofocus 一键检测")
+        # P2-01：默认焦点改为激活模式页签；一次 DOWN 才到一键检测（保留既有焦点引导链）。
+        self.assertTrue(page.locator("#modeSeg [data-mode].on").evaluate("el => el === document.activeElement"),
+                        "stage should autofocus the active detection-mode tab")
+        self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
         self.assertTrue(page.locator("#btnQuick").is_enabled())
         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#btnQuick')).fontSize"), "21px")
         self.assertGreaterEqual(page.evaluate("Math.round(document.querySelector('#btnQuick').getBoundingClientRect().height)"), 64)
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(160)
+        self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
         # Primary action cluster: CTA ↔ 高级工具; CTA ↑/↓ ↔ mode tab.
         page.keyboard.press("ArrowRight")
         page.wait_for_timeout(160)
@@ -1167,7 +1180,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
             with self.subTest(ui=ui):
                 page, errors, unexpected = self._open(ui)
                 page.evaluate("location.hash = '#/stage'")
-                page.wait_for_selector("#btnQuick:focus")
+                # P2-01：默认焦点在激活模式页签，不再等待 #btnQuick 自动获焦。
+                page.wait_for_selector("#modeSeg [data-mode].on:focus")
                 page.evaluate("""() => {
                     const fallback = window.fetch;
                     window.fetch = async (path, opt) => {
@@ -1271,7 +1285,8 @@ class ResponsiveP2UiTests(unittest.TestCase):
                             window.finish = () => resolve(Response.json({total:1})); });
                     location.hash = "#/stage";
                 }""")
-                page.wait_for_selector("#btnQuick:focus")
+                # P2-01：默认焦点在激活模式页签，不再等待 #btnQuick 自动获焦。
+                page.wait_for_selector("#modeSeg [data-mode].on:focus")
                 last = page.locator('#tvRowsTools [data-page="last"]')
                 last.focus()
                 page.keyboard.down("Enter")
@@ -1775,6 +1790,358 @@ class ResponsiveP2UiTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("!!document.activeElement.closest('#page')"))
                     self.assertEqual(page.evaluate("location.hash"), "#/import")
                     self._assert_clean(errors, unexpected)
+
+    # ---------- P2-01 负向回归：默认焦点安全、确认前零检测请求、一键可达 ----------
+    def test_p2_01_tv_stage_default_focus_is_read_only_and_needs_down_then_confirm(self):
+        for ui in ("classic", "apple"):
+            with self.subTest(theme=ui):
+                page, errors, unexpected = self._open(ui)
+                page.evaluate("location.hash = '#/stage'")
+                page.wait_for_selector("#resBody tr", timeout=8000)
+                page.wait_for_selector("#modeSeg [data-mode].on:focus", timeout=5000)
+                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.mode"), "engine")
+                self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+                # 能力刷新完成（JS click，不模拟用户方向键）后再触发 focusout 兜底：仍不得自动聚焦一键检测。
+                page.evaluate("document.querySelector('#capRefresh').click()")
+                page.wait_for_timeout(500)
+                page.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+                page.wait_for_timeout(1000)
+                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.dataset.mode"), "engine",
+                                 "P2-01: capability refresh / focus fallback must not move focus to #btnQuick")
+                self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+                calls = []
+                page.on("request", lambda req: calls.append((req.method, urlsplit(req.url).path)))
+                # 在默认焦点直接确认：只切换/保持视图，不得发起任何检测/写请求。
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(500)
+                self.assertEqual([c for c in calls if c[0] == "POST"], [], calls)
+                for endpoint in ("/api/check/quick", "/api/cms/scan", "/api/js/scan", "/api/deepscan", "/api/liveness/start"):
+                    self.assertFalse([c for c in calls if c[1] == endpoint], endpoint)
+                # 一次 DOWN 到达一键检测，再确认才会发出恰好一次检测请求。
+                page.keyboard.press("ArrowDown")
+                page.wait_for_timeout(160)
+                self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "btnQuick")
+                self.assertTrue(page.locator("#btnQuick").is_enabled())
+                self._assert_tv_focus(page, "#btnQuick")
+                posts = []
+                def quick(route):
+                    if route.request.method == "POST":
+                        posts.append(route.request.post_data_json)
+                        return route.fulfill(json={"started": True, "state": {}})
+                    return route.fulfill(json={"running": False})
+                page.route("**/api/check/quick", quick)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(600)
+                # 检测项默认勾选随能力加载而变（此处 deep/js 可用）；关键是一次确认只发出一次检测请求。
+                self.assertEqual(len(posts), 1, posts)
+                self.assertEqual(posts[0], {"deep": True, "auto_promote": True, "tv": False, "js": True})
+                self._assert_clean(errors, unexpected)
+
+    # ---------- P2-02 平台区分、文案与标点 ----------
+    def _open_devices(self, runtime, ui="classic", viewport=None):
+        context = self.browser.new_context(viewport=viewport or {"width": 1280, "height": 720},
+                                           reduced_motion="reduce")
+        self.addCleanup(context.close)
+        errors, requests, unexpected = [], [], []
+        responses = dict(base.RESPONSES)
+        responses["/api/runtime"] = runtime
+        responses["/api/device-connections"] = {"ok": True, "profiles": [
+            {"id": "tv", "name": "Mock TV", "kind": "adb", "host": "192.0.2.2", "port": 5555}]}
+        responses["/api/player-clients"] = {"ok": True, "clients": [], "saved": None}
+        responses["/api/player-clients/scan"] = {"ok": True, "clients": [], "saved": None}
+        adb = {"body": {"ok": True, "devices": []}, "status": 200}
+        device_origin = "http://127.0.0.1:18090"
+        def handle(route):
+            req = route.request
+            url = urlsplit(req.url)
+            path = url.path
+            requests.append((req.method, path))
+            if url.netloc != "127.0.0.1:18090":
+                unexpected.append(req.method + " " + req.url)
+                return route.abort()
+            if path in ("/", "/app"):
+                return route.fulfill(path=ADMIN / "app.html", content_type="text/html; charset=utf-8")
+            if path.startswith("/assets/"):
+                file = (ADMIN / path[1:]).resolve()
+                if ASSETS in file.parents and file.is_file():
+                    mime = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                            ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png",
+                            ".json": "application/json; charset=utf-8"}.get(file.suffix, "application/octet-stream")
+                    return route.fulfill(path=file, content_type=mime)
+            if path.startswith("/api/device-connections/adb/"):
+                return route.fulfill(status=adb["status"], content_type="application/json; charset=utf-8",
+                                     body=json.dumps(adb["body"], ensure_ascii=False))
+            if path in responses:
+                return route.fulfill(status=200, content_type="application/json; charset=utf-8",
+                                     body=json.dumps(responses[path], ensure_ascii=False))
+            if path.startswith("/api/"):
+                return route.fulfill(status=200, content_type="application/json; charset=utf-8", body="{}")
+            unexpected.append(req.method + " " + path)
+            return route.fulfill(status=404, content_type="text/plain", body="not found")
+        context.route("**/*", handle)
+        page = context.new_page()
+        self.addCleanup(page.close)
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(device_origin + "/?nosse=1&ui=" + ui + "#/devices", wait_until="domcontentloaded", timeout=20000)
+        return page, errors, unexpected, requests, adb
+
+    def test_p2_02_android_devices_show_local_guidance_and_keep_player_clients(self):
+        for tv_mode in (True, False):
+            with self.subTest(tvMode=tv_mode):
+                runtime = {"kind": "android", "tvMode": tv_mode, "label": "Android", "capabilities": {}}
+                page, errors, unexpected, requests, adb = self._open_devices(runtime)
+                page.wait_for_selector("#androidDeviceNotice", timeout=8000)
+                page.wait_for_selector("#pcScan", timeout=8000)
+                page.wait_for_timeout(300)
+                text = page.inner_text("#page")
+                for forbidden in ("http://127.0.0.1", "/app#/devices", "只在运行管理台", "请在本机打开",
+                                  "读取设备列表失败", "未找到 ADB", "TVBOX_ADB", "Android 平台工具"):
+                    self.assertNotIn(forbidden, text, forbidden)
+                self.assertIn("桌面管理台（电脑）", text)
+                self.assertIn("设备连接测试、ADB 画面预览与应用安装/更新需在桌面管理台（电脑）上操作", text)
+                self.assertNotRegex(text, r"[。.！!？?；;，,]{2,}")
+                self.assertEqual(page.locator("#playerClients .card").count(), 1)
+                self.assertTrue(page.locator("#pcScan").is_visible())
+                self.assertFalse(page.locator("#pcScan").is_disabled())
+                self.assertEqual(page.locator("#androidDeviceNotice").count(), 1)
+                self.assertEqual(page.locator("#adbDevice").count(), 0, "Android 不应挂载桌面 ADB 面板")
+                self.assertEqual([r for r in requests if r[1].startswith("/api/device-connections")], [])
+                self.assertEqual([r for r in requests if "/api/device-connections/adb/" in r[1]], [])
+                self.assertEqual([r for r in requests if r[1].startswith("/api/player-clients") and r[1] != "/api/player-clients/scan"], [])
+                self._assert_clean(errors, unexpected)
+
+    def test_p2_02_desktop_devices_keep_adb_and_normalize_error_punctuation(self):
+        runtime = {"kind": "server-windows", "tvMode": False, "label": "Windows", "capabilities": {}}
+        page, errors, unexpected, requests, adb = self._open_devices(runtime)
+        page.wait_for_selector("#adbDevice", timeout=8000)
+        page.wait_for_function("document.querySelector('#adbListMsg').textContent.length > 0", timeout=8000)
+        desktop_text = page.inner_text("#devList")
+        self.assertIn("只在运行管理台的 电脑上打开", desktop_text)
+        self.assertIn("http://127.0.0.1:18090/app#/devices", desktop_text)
+        self.assertTrue(any(m == "POST" and p == "/api/device-connections/adb/list" for m, p in requests), requests)
+        page.wait_for_selector("#adbRefresh:not([disabled])", timeout=8000)
+        endings = ("未找到 ADB，请安装 Android 平台工具或设置 TVBOX_ADB。",
+                   "未找到 ADB，请安装 Android 平台工具或设置 TVBOX_ADB.",
+                   "未找到 ADB，请安装 Android 平台工具或设置 TVBOX_ADB！",
+                   "未找到 ADB，请安装 Android 平台工具或设置 TVBOX_ADB")
+        terminal = "。.！!？?；;"
+        for message in endings:
+            expected = ("读取设备列表失败：" + message + ("" if message[-1] in terminal else "。")
+                        + "请刷新设备重试。")
+            adb["body"] = {"ok": False, "error": message}
+            page.click("#adbRefresh")
+            page.wait_for_function("(e) => document.querySelector('#adbListMsg').textContent === e",
+                                   arg=expected, timeout=8000)
+            text = page.inner_text("#adbListMsg")
+            self.assertNotRegex(text, r"[。.！!？?；;，,]{2,}")
+            self.assertTrue(text.startswith("读取设备列表失败：未找到 ADB，请安装 Android 平台工具或设置 TVBOX_ADB"))
+            self.assertTrue(text.endswith("请刷新设备重试。"))
+        # 拼接函数本身覆盖「。」「.」「！」与无标点四种输入，输出无重复终止标点且不吞原因。
+        results = page.evaluate("""async () => {
+            const adb = await import('/assets/pages/adb-panel.js');
+            const dev = await import('/assets/pages/devices.js');
+            const ends = ['结束。', '结束.', '结束！', '结束'];
+            return {
+                join: ends.map(e => adb.withFollowup('读取失败：' + e, '请重试。')),
+                term: ends.map(e => adb.terminate('读取失败：' + e)),
+                dev: ends.map(e => dev.endSentence('读取失败：' + e))
+            };
+        }""")
+        for group in ("join", "term", "dev"):
+            for i, out in enumerate(results[group]):
+                self.assertIn("读取失败：结束", out, (group, i, out))
+                self.assertNotRegex(out, r"[。.！!？?；;，,]{2,}", (group, i, out))
+                self.assertIn(out[-1], terminal, (group, i, out))
+        self.assertEqual(results["join"], ["读取失败：结束。请重试。", "读取失败：结束.请重试。",
+                                           "读取失败：结束！请重试。", "读取失败：结束。请重试。"])
+        self._assert_clean(errors, unexpected)
+
+    # ---------- P3-01 宽屏手机顶栏：WebView 83 无 flex gap 时的间距回退 ----------
+    def test_p3_01_phone_wide_topbar_meta_spacing_dual_theme(self):
+        for ui in ("classic", "apple"):
+            for width, height in ((1280, 720), (1920, 1080)):
+                with self.subTest(theme=ui, width=width):
+                    page, errors, unexpected = self._open(ui, phone=True, viewport={"width": width, "height": height})
+                    for meta_text in ("0 源", "189 源 · 可用 42"):
+                        page.evaluate("(t) => { document.querySelector('#metaSites').textContent = t; }", meta_text)
+                        page.wait_for_timeout(80)
+                        info = page.evaluate("""() => {
+                            const box = s => { const e=document.querySelector(s); const r=e.getBoundingClientRect(); const cs=getComputedStyle(e);
+                              return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+                                visible:cs.display!=='none'&&cs.visibility!=='hidden'&&r.width>1&&r.height>1,
+                                scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,marginLeft:parseFloat(cs.marginLeft)||0}; };
+                            const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+                            const top=document.querySelector('.topbar'), meta=box('#metaSites'), search=box('#btnSearch'), help=box('#btnHelp'), sw=box('.theme-switch');
+                            const tr=document.querySelector('#pageTitle').getBoundingClientRect(), sr=document.querySelector('#pageSub').getBoundingClientRect();
+                            const controls=[meta,search,help,sw];
+                            return {meta, search, help, sw, topScroll:top.scrollWidth, topClient:top.clientWidth,
+                              metaVisible:meta.visible, metaGapLeft:meta.left-search.right, metaGapRight:help.left-meta.right,
+                              metaNoClip:meta.scrollWidth<=meta.clientWidth+1,
+                              inViewport:controls.every(c=>c.left>=-0.5&&c.right<=innerWidth+0.5&&c.top>=-0.5&&c.bottom<=innerHeight+0.5),
+                              overlaps:[overlap(search,help),overlap(meta,search),overlap(meta,help),overlap(sw,search),overlap(sw,help)],
+                              titleClear:controls.every(c=>overlap(c,{left:tr.left,right:tr.right,top:tr.top,bottom:tr.bottom})===0&&overlap(c,{left:sr.left,right:sr.right,top:sr.top,bottom:sr.bottom})===0)};
+                        }""")
+                        self.assertTrue(info["metaVisible"], (meta_text, info))
+                        self.assertGreaterEqual(info["metaGapLeft"], 8, (meta_text, info))
+                        self.assertGreaterEqual(info["metaGapRight"], 8, (meta_text, info))
+                        self.assertGreaterEqual(info["meta"]["marginLeft"], 8,
+                                                "WebView 83 ignores flex gap; margin-left fallback must provide the spacing")
+                        self.assertLessEqual(info["topScroll"], info["topClient"] + 1, info)
+                        self.assertTrue(info["metaNoClip"], info)
+                        self.assertTrue(info["inViewport"], info)
+                        self.assertEqual(info["overlaps"], [0, 0, 0, 0, 0], info)
+                        self.assertTrue(info["titleClear"], info)
+                    self._assert_clean(errors, unexpected)
+
+    # ---------- P3-02 / O-1 激活页签焦点环（WebView 83 :focus 回退 + 内嵌环不被裁剪） ----------
+    def _assert_subtab_focus_ring(self, page, selector):
+        info = page.evaluate("""(sel) => {
+            const el = document.querySelector(sel);
+            if(!el) return {missing:true};
+            const cs = getComputedStyle(el), after = getComputedStyle(el, '::after');
+            const p = el.closest('.subtabs'), pr = p && p.getBoundingClientRect(), r = el.getBoundingClientRect();
+            return {active: document.activeElement === el, shadow: cs.boxShadow,
+                    insetCount: (cs.boxShadow.match(/inset/g) || []).length,
+                    bg: cs.backgroundColor, afterBg: after.backgroundColor, afterH: after.height,
+                    outline: cs.outlineStyle, overflowX: p ? getComputedStyle(p).overflowX : '',
+                    inViewport: r.width > 1 && r.height > 1 && r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5,
+                    clipped: !!(p && (r.left < pr.left - 0.5 || r.right > pr.right + 0.5))};
+        }""", selector)
+        self.assertFalse(info.get("missing"), selector + " is missing")
+        self.assertTrue(info["active"], selector + " should be focused")
+        self.assertGreaterEqual(info["insetCount"], 2,
+                                "subtab focus ring must be an inset ring (not clipped by .subtabs overflow): " + str(info))
+        self.assertNotEqual(info["bg"], "rgba(0, 0, 0, 0)", "focused subtab needs a visible tint independent of the underline: " + str(info))
+        self.assertEqual(info["overflowX"], "auto")
+        self.assertTrue(info["inViewport"], info)
+        self.assertFalse(info["clipped"], info)
+
+    def test_p3_02_tv_settings_active_tab_focus_ring_dual_theme(self):
+        for ui in ("classic", "apple"):
+            with self.subTest(theme=ui):
+                page, errors, unexpected = self._open(ui)
+                defaults = {"/api/settings": {}, "/api/publish": {}, "/api/creds": {"items": []},
+                            "/api/rollout": {"config": {}},
+                            "/api/data-location": {"ok": True, "current": "/data", "editable": False, "reason": "test"},
+                            "/api/service/status": {"ok": True, "health": {"admin": True, "player": True}, "uptime_ms": 0, "restarts": 0}}
+                def respond(route):
+                    path = urlsplit(route.request.url).path
+                    if path in base.RESPONSES:
+                        return route.fulfill(json=base.RESPONSES[path])
+                    return route.fulfill(json=defaults.get(path, {}))
+                page.route("**/api/**", respond)
+                page.evaluate("location.hash = '#/settings'")
+                page.wait_for_selector("#setTabs .subtab.on", timeout=8000)
+                page.wait_for_selector("#setTabs .subtab.on:focus", timeout=5000)
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('role')"), "tab")
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-selected')"), "true")
+                self._assert_subtab_focus_ring(page, "#setTabs .subtab.on")
+                first = page.evaluate("document.activeElement.textContent")
+                page.keyboard.press("ArrowRight")
+                page.wait_for_timeout(200)
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('role')"), "tab")
+                self.assertFalse(page.evaluate("document.activeElement.classList.contains('on')"))
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(400)
+                self.assertTrue(page.evaluate("document.activeElement.classList.contains('on')"))
+                self.assertNotEqual(page.evaluate("document.activeElement.textContent"), first)
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-selected')"), "true")
+                self._assert_subtab_focus_ring(page, "#setTabs .subtab.on")
+                page.keyboard.press("ArrowLeft")
+                page.wait_for_timeout(160)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(400)
+                self.assertTrue(page.evaluate("document.activeElement.classList.contains('on')"))
+                self.assertEqual(page.evaluate("document.activeElement.textContent"), first)
+                self._assert_subtab_focus_ring(page, "#setTabs .subtab.on")
+                self._assert_clean(errors, unexpected)
+
+    def test_o_1_tv_import_default_tab_focus_ring_and_switch_dual_theme(self):
+        for ui in ("classic", "apple"):
+            with self.subTest(theme=ui):
+                page, errors, unexpected = self._open_tv_import(ui, 25)
+                # 地址/订阅页签会加载既有只读列表接口；隔离 mock，避免把正常页面数据请求记为意外请求。
+                page.route("**/api/sub/**", lambda r: r.fulfill(json={}))
+                page.route("**/api/extensions", lambda r: r.fulfill(json={}))
+                page.route("**/api/crawls", lambda r: r.fulfill(json={}))
+                self.assertEqual(page.evaluate("document.activeElement.dataset.tab"), "file")
+                self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-selected')"), "true")
+                self._assert_subtab_focus_ring(page, ".subtabs .subtab.on")
+                page.keyboard.press("ArrowRight")
+                page.wait_for_timeout(160)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                self.assertNotEqual(page.evaluate("document.activeElement.dataset.tab"), "file")
+                self._assert_subtab_focus_ring(page, ".subtabs .subtab.on")
+                page.keyboard.press("ArrowLeft")
+                page.wait_for_timeout(160)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                self.assertEqual(page.evaluate("document.activeElement.dataset.tab"), "file")
+                self._assert_subtab_focus_ring(page, ".subtabs .subtab.on")
+                # G1 预设导入路径不变：D → D → RIGHT（3 键）到导入选中预设。
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("ArrowRight")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "tvPresetImport")
+                self._assert_tv_focus(page, "#tvPresetImport")
+                self._assert_clean(errors, unexpected)
+
+    # ---------- P3-03 TV 跳过链接不遮挡标题且仍可聚焦 ----------
+    def test_p3_03_tv_skip_link_visible_without_covering_title_dual_theme(self):
+        for ui in ("classic", "apple"):
+            for width, height in ((1280, 720), (1920, 1080)):
+                with self.subTest(theme=ui, width=width):
+                    page, errors, unexpected = self._open(ui, viewport={"width": width, "height": height})
+                    page.locator(".skip-link").focus()
+                    page.wait_for_timeout(120)
+                    info = page.evaluate("""() => {
+                        const link=document.querySelector('.skip-link'); const r=link.getBoundingClientRect(); const cs=getComputedStyle(link);
+                        const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+                        const targets=[document.querySelector('#pageTitle'),document.querySelector('#pageSub'),
+                          ...[...document.querySelectorAll('.topbar button, .topbar a')].filter(e=>{const s=getComputedStyle(e),rr=e.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&rr.width>1&&rr.height>1;})];
+                        return {active:document.activeElement===link, tag:link.tagName, text:link.textContent, href:link.getAttribute('href'),
+                          top:r.top,bottom:r.bottom,left:r.left,right:r.right,vw:innerWidth,vh:innerHeight,
+                          visible:cs.display!=='none'&&cs.visibility!=='hidden'&&r.width>1&&r.height>1,
+                          focusIndicator:cs.boxShadow!=='none'||(cs.outlineStyle!=='none'&&parseFloat(cs.outlineWidth)>0),
+                          overlaps:targets.map(t=>({id:t.id||(t.textContent||'').trim().slice(0,8),area:overlap(r,t.getBoundingClientRect())}))};
+                    }""")
+                    self.assertTrue(info["active"], info)
+                    self.assertEqual(info["tag"], "A")
+                    self.assertEqual(info["text"], "跳到内容")
+                    self.assertEqual(info["href"], "#page")
+                    self.assertTrue(info["visible"], info)
+                    self.assertGreaterEqual(info["top"], 0, info)
+                    self.assertGreaterEqual(info["left"], 0, info)
+                    self.assertLessEqual(info["bottom"], info["vh"] + 0.5, info)
+                    self.assertLessEqual(info["right"], info["vw"] + 0.5, info)
+                    self.assertTrue(info["focusIndicator"], info)
+                    self.assertTrue(all(o["area"] == 0 for o in info["overlaps"]), info)
+                    page.keyboard.press("ArrowDown")
+                    page.wait_for_timeout(200)
+                    self.assertTrue(page.evaluate("!!document.activeElement.closest('#page')"),
+                                    "DOWN from the focused skip link should enter page content")
+                    self.assertFalse(page.evaluate("document.activeElement.classList.contains('skip-link')"))
+                    self._assert_clean(errors, unexpected)
+
+    def test_p3_03_non_tv_skip_link_focus_does_not_cover_header(self):
+        page, errors, unexpected = self._open("classic", phone=True, viewport={"width": 390, "height": 844})
+        page.locator(".skip-link").focus()
+        page.wait_for_timeout(120)
+        info = page.evaluate("""() => {
+            const link=document.querySelector('.skip-link'); const r=link.getBoundingClientRect(); const cs=getComputedStyle(link);
+            const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+            const targets=[document.querySelector('#pageTitle'),document.querySelector('#pageSub'),...document.querySelectorAll('.topbar button')]
+              .filter(e=>{const s=getComputedStyle(e),rr=e.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&rr.width>1&&rr.height>1;});
+            return {active:document.activeElement===link, visible:cs.display!=='none'&&cs.visibility!=='hidden'&&r.width>1&&r.height>1,
+              inViewport:r.top>=-0.5&&r.left>=-0.5&&r.bottom<=innerHeight+0.5&&r.right<=innerWidth+0.5,
+              overlaps:targets.map(t=>overlap(r,t.getBoundingClientRect()))};
+        }""")
+        self.assertTrue(info["active"], info)
+        self.assertTrue(info["visible"], info)
+        self.assertTrue(info["inViewport"], info)
+        self.assertTrue(all(a == 0 for a in info["overlaps"]), info)
+        self._assert_clean(errors, unexpected)
 
 
 if __name__ == "__main__":

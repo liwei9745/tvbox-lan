@@ -288,10 +288,14 @@ def smoke(browser, width, kind):
 
 def focus_js_precheck_with_dpad(page, button):
     expect(page.locator('html.tv-mode')).to_be_attached()
-    # P2 TV focus model (C design): the primary CTA is focused by default (tvOS FOCUS-06);
-    # explicit focus guides make the top task cluster predictable.
-    expect(page.locator('#btnQuick')).to_be_focused()
+    # P2-01: the default focus is the active detection-mode tab (read-only view switch), not the
+    # detection trigger. One DOWN reaches 一键检测; a further Enter is required to start detection.
+    expect(page.locator('#modeSeg [data-mode].on')).to_be_focused()
+    expect(page.locator('#btnQuick')).not_to_be_focused()
     expect(page.locator('#btnQuick')).to_be_enabled()
+    page.keyboard.press('ArrowDown')
+    expect(page.locator('#btnQuick')).to_be_focused()
+    # Explicit focus guides make the top task cluster predictable.
     page.keyboard.press('ArrowRight')
     expect(page.locator('#btnAdv')).to_be_focused()
     page.keyboard.press('ArrowLeft')

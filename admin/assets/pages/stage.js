@@ -234,9 +234,10 @@ export default async function stagePage(root, tvReady){
   ROWS_PAGE = 0;
   readState();
   root.innerHTML =
+    /* P2-01：默认焦点落在激活的检测模式页签（只切换视图，不发起检测）；#btnQuick 仍可一键到达。 */
     '<div class="row" style="gap:10px;flex-wrap:wrap">' +
       '<div class="seg" id="modeSeg">' +
-        '<button class="seg-btn" data-mode="engine" data-tv-down="#btnQuick">源检测</button>' +
+        '<button class="seg-btn' + (MODE === "engine" ? " on" : "") + '" data-mode="engine" data-tv-autofocus data-tv-down="#btnQuick">源检测</button>' +
         '<button class="seg-btn" data-mode="adb" disabled data-tv-down="#btnQuick">真机测试</button>' +
       "</div>" +
       '<span class="hint" id="modeHint"></span>' +
@@ -251,7 +252,7 @@ export default async function stagePage(root, tvReady){
       '<div class="quick-head">' +
         '<div class="quick-heading"><b>一键检测</b><span class="hint" id="healthMsg">读取中…</span></div>' +
         '<div class="quick-head-actions">' +
-          '<button class="btn primary" id="btnQuick" disabled data-tv-autofocus data-tv-up="#capRefresh" data-tv-left="[data-mode].on" data-tv-right="#btnAdv" data-tv-down=".quick-opt input:not(:disabled)"><svg class="ico" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#i-play"/></svg>一键检测</button>' +
+          '<button class="btn primary" id="btnQuick" disabled data-tv-up="#capRefresh" data-tv-left="[data-mode].on" data-tv-right="#btnAdv" data-tv-down=".quick-opt input:not(:disabled)"><svg class="ico" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#i-play"/></svg>一键检测</button>' +
           '<button class="btn ghost" id="btnAdv" aria-expanded="false" aria-controls="advCard" data-tv-left="#btnQuick" data-tv-up="[data-mode].on"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-sliders"/></svg>高级工具</button>' +
         '</div>' +
       '</div>' +
@@ -807,7 +808,20 @@ function paintMode(){
   if(brCard) brCard.style.display = (engine && brCard.dataset.open === "1") ? "" : "none";
   if(!engine) cancelMediaCheck($("#brMediaCheck"));
   $("#adbPane").style.display = engine ? "none" : "";
-  $("#modeSeg").querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === MODE));
+  const modeTabs = Array.from($("#modeSeg").querySelectorAll("[data-mode]"));
+  modeTabs.forEach(b => {
+    const active = b.dataset.mode === MODE;
+    b.classList.toggle("on", active);
+    // P2-01：只有当前激活且可用的模式页签携带自动聚焦标记，禁用页签（真机测试未就绪时）永不成为默认焦点。
+    if(active && !b.disabled) b.setAttribute("data-tv-autofocus", "");
+    else b.removeAttribute("data-tv-autofocus");
+  });
+  // 能力刷新/深链切换导致激活页签变化时，仅当焦点原本就在模式页签上才跟随到新的激活页签，不抢其它焦点。
+  const current = document.activeElement;
+  if(current && current.matches && current.matches("#modeSeg [data-mode]") && !current.classList.contains("on")){
+    const activeTab = modeTabs.find(b => b.classList.contains("on") && !b.disabled);
+    if(activeTab){ try{ activeTab.focus({preventScroll:true}); }catch(_){ activeTab.focus(); } }
+  }
   $("#modeHint").textContent = engine ? "按状态筛选检测结果" : "接真机做真机检测与控制";
   if(!engine) loadTv();
 }

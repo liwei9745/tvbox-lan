@@ -31,7 +31,10 @@
   position:sticky;top:0;z-index:50}
 .topbar h1{margin:0;font-size:var(--fs-lg);letter-spacing:.2px;line-height:1.3}
 .topbar .sub{color:var(--muted);font-size:var(--fs-sm);margin-top:2px}
-.topbar .meta{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--muted);font-size:var(--fs-sm)}
+.topbar .meta{margin-left:auto;display:flex;align-items:center;gap:0;color:var(--muted);font-size:var(--fs-sm)}
+/* P3-01：WebView 83 不支持 flex gap；用相邻外边距保证顶栏 meta 与搜索/帮助按钮间距（≥8px）。 */
+.topbar .meta > * + *{margin-left:12px}
+html:not(.tv-mode) .topbar #metaSites{white-space:nowrap;flex:0 0 auto}
 .content{padding:24px 28px 44px;display:flex;flex-direction:column;gap:20px;width:100%;min-width:0}
 #page{container-type:inline-size;container-name:page}
 
@@ -66,9 +69,9 @@
 }
 
 /* 可访问性：跳过导航 */
-.skip-link{position:absolute;left:12px;top:-48px;z-index:300;background:var(--surface-3);
+.skip-link{position:absolute;left:12px;top:-96px;z-index:300;background:var(--surface-3);
   border:1px solid var(--line-2);border-radius:8px;padding:8px 14px;color:var(--text);text-decoration:none}
-.skip-link:focus{top:12px}
+.skip-link:focus{top:96px}
 
 /* ===== 导航重构（六域 IA + 图标） ===== */
 .brand .brand-text{min-width:0;flex:1}
@@ -214,7 +217,8 @@
   .topbar{gap:8px}
   .topbar h1{font-size:18px;white-space:nowrap}
   .topbar .sub{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
-  .topbar .meta{gap:5px;font-size:12.5px;flex-shrink:0}
+  .topbar .meta{gap:0;font-size:12.5px;flex-shrink:0}
+  .topbar .meta > * + *{margin-left:5px}
   .topbar .meta .icon-btn{padding:7px 10px;font-size:12.5px;white-space:nowrap;min-height:max(44px,var(--tap-min))}
   .topbar .nav-open{min-height:max(44px,var(--tap-min));min-width:max(44px,var(--tap-min))}
   .topbar .meta .kbd-hint{display:none}

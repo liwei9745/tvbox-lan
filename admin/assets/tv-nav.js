@@ -248,7 +248,11 @@ export async function initTvNav(){
     }, 30);
   }
 
-  document.addEventListener('focusin', e => { if(e.target) remember(e.target); }, true);
+  document.addEventListener('focusin', e => {
+    // 显式焦点状态类：老旧 WebView 的 :focus-visible 不可用，样式可同时依赖 .tv-focus。
+    if(e.target && e.target.classList) e.target.classList.add('tv-focus');
+    if(e.target) remember(e.target);
+  }, true);
 
   let pressed = null;
   function releasePress(){
@@ -307,6 +311,7 @@ export async function initTvNav(){
 
   document.addEventListener('focusout', e => {
     const t = e.target;
+    if(t && t.classList) t.classList.remove('tv-focus');
     if(t && t.matches && t.matches(TEXT_INPUTS) && t.dataset.tvEditing){
       delete t.dataset.tvEditing;
       if(t.dataset.tvLocked) t.readOnly = true;
